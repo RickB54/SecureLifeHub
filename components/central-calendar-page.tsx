@@ -1,48 +1,92 @@
 "use client"
 
-import React, { useState, useEffect, useMemo, useCallback } from "react"
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import {
   Calendar as CalendarIcon,
   ArrowLeft,
   RefreshCw,
-  Settings,
-  ExternalLink,
-  Check,
-  Clock,
-  MapPin,
-  Shield,
-  LogOut,
-  AlertCircle,
-  Filter,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  Plus,
+  Search,
+  Printer,
   SlidersHorizontal,
-  X,
+  Filter,
+  Clock,
+  Stethoscope,
+  AlertTriangle,
+  AlertCircle,
+  Shield,
 } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
+import { supabase } from "@/lib/supabase"
 import { toast } from "sonner"
 import type { GoogleCalendarEventItem, GoogleCalendarItem } from "@/lib/google-calendar"
 import {
   CALENDAR_SECTIONS,
   CALENDAR_SECTION_MAP,
+  CalendarAppSettings,
   CalendarSectionKey,
-  SectionCalendarMapping,
+  DEFAULT_CALENDAR_SETTINGS,
+  UnifiedCalendarEvent,
   clearSharedCalendarCache,
   extractSlhItemsForSection,
+  fetchSlhAppointmentsLightweight,
+  formatShortTime,
   getSharedCalendarCache,
+  invalidateSlhAppointmentsCache,
+  isHolidayOrSportsCalendar,
   isLikelyBusinessCalendar,
   isValidCalendarSection,
-  loadSectionCalendarMapping,
+  loadCalendarSettingsFromDb,
+  mergeCalendarEvents,
   resolveCalendarsForSection,
-  saveSectionCalendarMapping,
+  saveCalendarSettingsToDb,
   setSharedCalendarCache,
+  toLocalDateKey,
 } from "@/lib/calendar-section-config"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
+import {
+  AddEventModal,
+  CalendarPdfModal,
+  CalendarSettingsDrawer,
+  EventActionSheet,
+} from "./calendar-modals"
+
+type CalendarViewMode = "month" | "week" | "year" | "upcoming"
+const VIEW_PREF_KEY = "slh_calendar_view_pref_v1"
 
 interface CentralCalendarPageProps {
   records?: any[]
   theme?: string
   standalone?: boolean
   onBack?: () => void
+}
+
+function addDaysLocal(base: Date, days: number): Date {
+  return new Date(base.getFullYear(), base.getMonth(), base.getDate() + days)
+}
+
+function getMonthGridDays(year: number, month: number, weekStartsOn: 0 | 1): Date[] {
+  const firstOfMonth = new Date(year, month, 1)
+  const dow = firstOfMonth.getDay()
+  const offset = (dow - weekStartsOn + 7) % 7
+  const start = new Date(year, month, 1 - offset)
+  const days: Date[] = []
+  for (let i = 0; i < 42; i++) {
+    days.push(new Date(start.getFullYear(), start.getMonth(), start.getDate() + i))
+  }
+  return days
+}
+
+function getWeekDays(anchor: Date, weekStartsOn: 0 | 1): Date[] {
+  const dow = anchor.getDay()
+  const offset = (dow - weekStartsOn + 7) % 7
+  const start = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate() - offset)
+  return Array.from({ length: 7 }, (_, i) => addDaysLocal(start, i))
 }
 
 export default function CentralCalendarPage({
@@ -53,86 +97,196 @@ export default function CentralCalendarPage({
 }: CentralCalendarPageProps) {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const { session } = useAuth()
+  const { user, session } = useAuth()
+  const userId = user?.id
   const accessToken = session?.access_token
 
   const rawSection = searchParams.get("section")
-  const initialSection: CalendarSectionKey | null = isValidCalendarSection(rawSection) ? rawSection : null
   const fromParam = searchParams.get("from")
   const openSettingsParam = searchParams.get("settings") === "1"
 
-  const [activeSection, setActiveSection] = useState<CalendarSectionKey | null>(initialSection)
-  const [showSettings, setShowSettings] = useState<boolean>(openSettingsParam)
-  const [sectionMapping, setSectionMapping] = useState<SectionCalendarMapping>(() =>
-    loadSectionCalendarMapping()
+  const [activeSection, setActiveSection] = useState<CalendarSectionKey | null>(
+    isValidCalendarSection(rawSection) ? rawSection : null
   )
+  const [viewMode, setViewMode] = useState<CalendarViewMode>("month")
+  const [cursorDate, setCursorDate] = useState<Date>(() => new Date())
+  const [selectedDayKey, setSelectedDayKey] = useState<string>(() => toLocalDateKey(new Date()))
+  const [searchQuery, setSearchQuery] = useState("")
+  const [mobileUpcomingOpen, setMobileUpcomingOpen] = useState(true)
 
+  // Settings (synced via app_settings table + localStorage fallback)
+  const [settings, setSettings] = useState<CalendarAppSettings>(DEFAULT_CALENDAR_SETTINGS)
+  const [settingsLoaded, setSettingsLoaded] = useState(false)
+  const [showSettingsDrawer, setShowSettingsDrawer] = useState<boolean>(openSettingsParam)
+
+  // Google Calendar state
   const [isConnected, setIsConnected] = useState(false)
   const [isExpired, setIsExpired] = useState(false)
-  const [isLoading, setIsLoading] = useState(false)
+  const [isLoadingEvents, setIsLoadingEvents] = useState(false)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [calendars, setCalendars] = useState<GoogleCalendarItem[]>(() => getSharedCalendarCache()?.calendars || [])
+  const [calendars, setCalendars] = useState<GoogleCalendarItem[]>(
+    () => getSharedCalendarCache()?.calendars || []
+  )
   const [selectedCalendarIds, setSelectedCalendarIds] = useState<string[]>([])
-  const [events, setEvents] = useState<GoogleCalendarEventItem[]>(() => getSharedCalendarCache()?.events || [])
+  const [googleEvents, setGoogleEvents] = useState<GoogleCalendarEventItem[]>(
+    () => getSharedCalendarCache()?.events || []
+  )
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(
+    () => getSharedCalendarCache()?.cachedAt || null
+  )
+
+  // Lightweight SLH appointments (reuses loaded records, or ONE small cached query if empty)
+  const [extraSlhRecords, setExtraSlhRecords] = useState<any[]>([])
+
+  // Modals
+  const [activeEvent, setActiveEvent] = useState<UnifiedCalendarEvent | null>(null)
+  const [addModalOpen, setAddModalOpen] = useState(false)
+  const [addModalDate, setAddModalDate] = useState<string>(() => toLocalDateKey(new Date()))
+  const [pdfModalOpen, setPdfModalOpen] = useState(false)
+
+  // Touch swipe tracking
+  const touchStartX = useRef<number | null>(null)
+
+  // Hydrate remembered view mode in useEffect (zero hydration mismatch)
+  useEffect(() => {
+    try {
+      const savedView = localStorage.getItem(VIEW_PREF_KEY) as CalendarViewMode | null
+      if (savedView && ["month", "week", "year", "upcoming"].includes(savedView)) {
+        setViewMode(savedView)
+      }
+    } catch {
+      // ignore
+    }
+  }, [])
+
+  const handleSetViewMode = (mode: CalendarViewMode) => {
+    setViewMode(mode)
+    try {
+      localStorage.setItem(VIEW_PREF_KEY, mode)
+    } catch {
+      // ignore
+    }
+  }
 
   useEffect(() => {
     setActiveSection(isValidCalendarSection(rawSection) ? rawSection : null)
   }, [rawSection])
 
   useEffect(() => {
-    if (openSettingsParam) setShowSettings(true)
+    if (openSettingsParam) setShowSettingsDrawer(true)
   }, [openSettingsParam])
 
-  const checkStatus = useCallback(async () => {
-    if (!accessToken) return { connected: false }
-    try {
-      const res = await fetch("/api/google-calendar/status", {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      })
-      const data = await res.json()
-      setIsConnected(!!data.connected)
-      setIsExpired(!!data.expired)
-      return data
-    } catch {
-      setIsConnected(false)
-      return { connected: false }
+  // Load app_settings ONCE per session
+  useEffect(() => {
+    let mounted = true
+    loadCalendarSettingsFromDb(userId).then((loaded) => {
+      if (!mounted) return
+      setSettings(loaded)
+      setSettingsLoaded(true)
+    })
+    return () => {
+      mounted = false
     }
-  }, [accessToken])
+  }, [userId])
 
-  const loadCalendars = useCallback(async () => {
-    if (!accessToken) return []
-    try {
-      const res = await fetch("/api/google-calendar/calendars", {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      })
-      const data = await res.json()
-      if (data.expired) {
-        setIsExpired(true)
-        return []
-      }
-      if (!res.ok) throw new Error(data.error || "Failed to load calendars")
-      const list: GoogleCalendarItem[] = data.calendars || []
-      setCalendars(list)
-      return list
-    } catch (e: any) {
-      setError(e.message)
-      return []
+  // Ensure SLH appointments are available even when /calendar loads standalone
+  useEffect(() => {
+    if (!userId) return
+    const hasApptsInProps = (records || []).some(
+      (r) =>
+        r.type === "appointment" ||
+        r.category === "Appointments" ||
+        r.item_metadata?.type === "Appointment" ||
+        r.item_metadata?.is_appointment
+    )
+    if (hasApptsInProps) {
+      setExtraSlhRecords([])
+      return
     }
-  }, [accessToken])
+    let mounted = true
+    fetchSlhAppointmentsLightweight(userId).then((rows) => {
+      if (mounted) setExtraSlhRecords(rows)
+    })
+    return () => {
+      mounted = false
+    }
+  }, [userId, records])
+
+  const combinedRecords = useMemo(() => {
+    if (extraSlhRecords.length === 0) return records
+    const ids = new Set((records || []).map((r) => r.id))
+    return [...(records || []), ...extraSlhRecords.filter((r) => !ids.has(r.id))]
+  }, [records, extraSlhRecords])
+
+  // Compute fetch range = union of visible period + Upcoming range (no prefetching)
+  const fetchRange = useMemo(() => {
+    const today = new Date()
+    today.setHours(0, 0, 0, 0)
+    const upcomingEnd = new Date(today.getTime() + settings.upcomingDays * 24 * 60 * 60 * 1000)
+    upcomingEnd.setHours(23, 59, 59, 999)
+
+    let visStart = new Date(cursorDate.getFullYear(), cursorDate.getMonth(), 1)
+    let visEnd = new Date(cursorDate.getFullYear(), cursorDate.getMonth() + 1, 0, 23, 59, 59, 999)
+
+    if (viewMode === "month") {
+      const grid = getMonthGridDays(cursorDate.getFullYear(), cursorDate.getMonth(), settings.weekStartsOn)
+      visStart = grid[0]
+      visEnd = new Date(grid[41].getFullYear(), grid[41].getMonth(), grid[41].getDate(), 23, 59, 59, 999)
+    } else if (viewMode === "week") {
+      const wk = getWeekDays(cursorDate, settings.weekStartsOn)
+      visStart = wk[0]
+      visEnd = new Date(wk[6].getFullYear(), wk[6].getMonth(), wk[6].getDate(), 23, 59, 59, 999)
+    } else if (viewMode === "year") {
+      visStart = new Date(cursorDate.getFullYear(), 0, 1)
+      visEnd = new Date(cursorDate.getFullYear(), 11, 31, 23, 59, 59, 999)
+    } else {
+      visStart = today
+      visEnd = upcomingEnd
+    }
+
+    const minTs = Math.min(visStart.getTime(), today.getTime())
+    const maxTs = Math.max(visEnd.getTime(), upcomingEnd.getTime())
+    return {
+      timeMin: new Date(minTs).toISOString(),
+      timeMax: new Date(maxTs).toISOString(),
+      visFromKey: toLocalDateKey(visStart),
+      visToKey: toLocalDateKey(visEnd),
+    }
+  }, [cursorDate, viewMode, settings.weekStartsOn, settings.upcomingDays])
 
   const loadEvents = useCallback(
-    async (calIds: string[], calList: GoogleCalendarItem[], forceRefresh = false) => {
+    async (
+      calIds: string[],
+      calList: GoogleCalendarItem[],
+      timeMin: string,
+      timeMax: string,
+      forceRefresh = false
+    ) => {
       if (!accessToken || calIds.length === 0) {
-        setEvents([])
+        setGoogleEvents([])
         return
       }
+      const rangeKey = `${calIds.slice().sort().join(",")}:${timeMin.slice(0, 10)}:${timeMax.slice(0, 10)}`
+      if (!forceRefresh) {
+        const cached = getSharedCalendarCache()
+        if (cached && cached.rangeKey === rangeKey) {
+          setGoogleEvents(cached.events)
+          setLastUpdatedAt(cached.cachedAt)
+          return
+        }
+      }
+
       if (forceRefresh) setIsRefreshing(true)
-      else setIsLoading(true)
+      else setIsLoadingEvents(true)
       setError(null)
 
       try {
-        const params = new URLSearchParams({ calendarIds: calIds.join(",") })
+        const params = new URLSearchParams({
+          calendarIds: calIds.join(","),
+          timeMin,
+          timeMax,
+        })
         if (forceRefresh) params.set("refresh", "true")
         const res = await fetch(`/api/google-calendar/events?${params.toString()}`, {
           headers: { Authorization: `Bearer ${accessToken}` },
@@ -142,362 +296,761 @@ export default function CentralCalendarPage({
           setIsExpired(true)
           return
         }
-        if (!res.ok) throw new Error(data.error || "Failed to load calendar events")
+        if (!res.ok) throw new Error(data.error || "Failed to load Google Calendar events")
         const loaded: GoogleCalendarEventItem[] = data.events || []
-        setEvents(loaded)
-        setSharedCalendarCache({
-          events: loaded,
-          calendars: calList,
-          cachedAt: data.cachedAt || Date.now(),
-        })
+        const ts = data.cachedAt || Date.now()
+        setGoogleEvents(loaded)
+        setLastUpdatedAt(ts)
+        setSharedCalendarCache({ events: loaded, calendars: calList, cachedAt: ts, rangeKey })
       } catch (e: any) {
-        setError(e.message)
+        setError(e.message || "Could not load calendar events")
       } finally {
-        setIsLoading(false)
+        setIsLoadingEvents(false)
         setIsRefreshing(false)
       }
     },
     [accessToken]
   )
 
+  // Initial Google status + calendars load (once)
   useEffect(() => {
-    if (!accessToken) return
+    if (!accessToken || !settingsLoaded) return
     let mounted = true
     ;(async () => {
-      const status = await checkStatus()
-      if (!mounted || !status?.connected || status?.expired) return
-      const list = await loadCalendars()
-      if (!mounted || list.length === 0) return
-      const preselected = resolveCalendarsForSection(activeSection, list, loadSectionCalendarMapping())
-      setSelectedCalendarIds(preselected)
-      await loadEvents(preselected, list, false)
+      try {
+        const statusRes = await fetch("/api/google-calendar/status", {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        })
+        const status = await statusRes.json()
+        if (!mounted) return
+        setIsConnected(!!status.connected)
+        setIsExpired(!!status.expired)
+        if (!status.connected || status.expired) return
+
+        const calRes = await fetch("/api/google-calendar/calendars", {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        })
+        const calData = await calRes.json()
+        if (!mounted) return
+        if (calData.expired) {
+          setIsExpired(true)
+          return
+        }
+        const list: GoogleCalendarItem[] = calData.calendars || []
+        setCalendars(list)
+
+        const initialIds = resolveCalendarsForSection(
+          activeSection,
+          list,
+          settings.sectionMapping,
+          settings.selectedCalendarIds
+        )
+        setSelectedCalendarIds(initialIds)
+      } catch (e: any) {
+        if (mounted) setError(e.message)
+      }
     })()
     return () => {
       mounted = false
     }
-  }, [accessToken, checkStatus, loadCalendars, loadEvents, activeSection])
+  }, [accessToken, settingsLoaded])
 
-  // Re-resolve calendars whenever section or mapping changes
+  // Re-resolve calendars when section or section mapping changes
   useEffect(() => {
     if (calendars.length === 0) return
-    const nextIds = resolveCalendarsForSection(activeSection, calendars, sectionMapping)
+    const nextIds = resolveCalendarsForSection(
+      activeSection,
+      calendars,
+      settings.sectionMapping,
+      settings.selectedCalendarIds
+    )
     setSelectedCalendarIds(nextIds)
-    if (isConnected && !isExpired && nextIds.length > 0) {
-      loadEvents(nextIds, calendars, false)
+  }, [activeSection, settings.sectionMapping, calendars])
+
+  // Fetch events whenever selected calendars or visible+upcoming range changes
+  useEffect(() => {
+    if (!isConnected || isExpired || selectedCalendarIds.length === 0) return
+    loadEvents(selectedCalendarIds, calendars, fetchRange.timeMin, fetchRange.timeMax, false)
+  }, [isConnected, isExpired, selectedCalendarIds, fetchRange.timeMin, fetchRange.timeMax, calendars, loadEvents])
+
+  const handleUpdateSettings = (next: CalendarAppSettings) => {
+    setSettings(next)
+    saveCalendarSettingsToDb(userId, next)
+  }
+
+  const handleToggleCalendar = (calId: string) => {
+    const next = selectedCalendarIds.includes(calId)
+      ? selectedCalendarIds.filter((id) => id !== calId)
+      : [...selectedCalendarIds, calId]
+    setSelectedCalendarIds(next)
+    if (!activeSection) {
+      handleUpdateSettings({ ...settings, selectedCalendarIds: next })
     }
-  }, [activeSection, sectionMapping, calendars, isConnected, isExpired, loadEvents])
+  }
 
   const handleConnect = async () => {
     if (!accessToken) {
       toast.error("Please sign in first.")
       return
     }
-    try {
-      const res = await fetch("/api/google-calendar/auth-url", {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      })
-      const data = await res.json()
-      if (!res.ok || !data.url) throw new Error(data.error || "Could not start Google connection")
-      window.location.href = data.url
-    } catch (e: any) {
-      toast.error(e.message)
-    }
+    const res = await fetch("/api/google-calendar/auth-url", {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
+    const data = await res.json()
+    if (res.ok && data.url) window.location.href = data.url
+    else toast.error(data.error || "Could not start Google connection")
   }
 
   const handleDisconnect = async () => {
     if (!accessToken || !confirm("Disconnect Google Calendar?")) return
-    try {
-      await fetch("/api/google-calendar/disconnect", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${accessToken}` },
-      })
-      clearSharedCalendarCache()
-      setIsConnected(false)
-      setCalendars([])
-      setEvents([])
-      toast.success("Google Calendar disconnected.")
-    } catch {
-      toast.error("Failed to disconnect")
-    }
+    await fetch("/api/google-calendar/disconnect", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
+    clearSharedCalendarCache()
+    setIsConnected(false)
+    setCalendars([])
+    setGoogleEvents([])
+    toast.success("Google Calendar disconnected.")
   }
 
-  const toggleCalendarId = (calId: string) => {
-    const next = selectedCalendarIds.includes(calId)
-      ? selectedCalendarIds.filter((id) => id !== calId)
-      : [...selectedCalendarIds, calId]
-    setSelectedCalendarIds(next)
-    if (isConnected && !isExpired) {
-      loadEvents(next, calendars, false)
-    }
-  }
+  // Merge Google events + SLH items + Search filter
+  const slhItems = useMemo(
+    () => extractSlhItemsForSection(combinedRecords, activeSection),
+    [combinedRecords, activeSection]
+  )
+  const slhAppointments = useMemo(
+    () => extractSlhItemsForSection(combinedRecords, "health").filter((i) => i.isAppointment),
+    [combinedRecords]
+  )
 
-  const toggleSectionCalendarMapping = (sec: CalendarSectionKey, calId: string) => {
-    setSectionMapping((prev) => {
-      const current = prev[sec] || []
-      const nextList = current.includes(calId)
-        ? current.filter((id) => id !== calId)
-        : [...current, calId]
-      const next = { ...prev, [sec]: nextList }
-      saveSectionCalendarMapping(next)
-      return next
+  const allUnifiedEvents = useMemo(
+    () => mergeCalendarEvents(googleEvents, slhItems),
+    [googleEvents, slhItems]
+  )
+
+  const filteredEvents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    if (!q) return allUnifiedEvents
+    return allUnifiedEvents.filter(
+      (ev) =>
+        ev.title.toLowerCase().includes(q) ||
+        (ev.location && ev.location.toLowerCase().includes(q)) ||
+        ev.calendarName.toLowerCase().includes(q)
+    )
+  }, [allUnifiedEvents, searchQuery])
+
+  const eventsByDate = useMemo(() => {
+    const map = new Map<string, UnifiedCalendarEvent[]>()
+    for (const ev of filteredEvents) {
+      const arr = map.get(ev.dateKey) || []
+      arr.push(ev)
+      map.set(ev.dateKey, arr)
+    }
+    return map
+  }, [filteredEvents])
+
+  // Upcoming grouped: Today, Tomorrow, This week, Later
+  const todayKey = toLocalDateKey(new Date())
+  const upcomingGroups = useMemo(() => {
+    const today = new Date()
+    today.setHours(0, 0, 0, 0)
+    const tomorrowKey = toLocalDateKey(addDaysLocal(today, 1))
+    const weekEndKey = toLocalDateKey(addDaysLocal(today, 7))
+    const rangeEndKey = toLocalDateKey(addDaysLocal(today, settings.upcomingDays))
+
+    const upcoming = filteredEvents.filter((e) => e.dateKey >= todayKey && e.dateKey <= rangeEndKey)
+    const groups: Array<{ label: string; items: Array<UnifiedCalendarEvent & { daysAway: number }> }> = [
+      { label: "Today", items: [] },
+      { label: "Tomorrow", items: [] },
+      { label: "This week", items: [] },
+      { label: "Later", items: [] },
+    ]
+
+    for (const ev of upcoming) {
+      const [y, m, d] = ev.dateKey.split("-").map(Number)
+      const evDate = new Date(y, (m || 1) - 1, d || 1)
+      const daysAway = Math.round((evDate.getTime() - today.getTime()) / (24 * 60 * 60 * 1000))
+      const enriched = { ...ev, daysAway }
+      if (ev.dateKey === todayKey) groups[0].items.push(enriched)
+      else if (ev.dateKey === tomorrowKey) groups[1].items.push(enriched)
+      else if (ev.dateKey <= weekEndKey) groups[2].items.push(enriched)
+      else groups[3].items.push(enriched)
+    }
+    return groups.filter((g) => g.items.length > 0)
+  }, [filteredEvents, todayKey, settings.upcomingDays])
+
+  const totalUpcomingCount = upcomingGroups.reduce((s, g) => s + g.items.length, 0)
+
+  // Period navigation
+  const shiftPeriod = (dir: -1 | 1) => {
+    setCursorDate((prev) => {
+      if (viewMode === "month") return new Date(prev.getFullYear(), prev.getMonth() + dir, 1)
+      if (viewMode === "week") return addDaysLocal(prev, dir * 7)
+      if (viewMode === "year") return new Date(prev.getFullYear() + dir, 0, 1)
+      return addDaysLocal(prev, dir * 30)
     })
   }
 
-  const handleShowAllCalendars = () => {
-    setActiveSection(null)
-    if (calendars.length > 0) {
-      const allNonBizOrAll = calendars.map((c) => c.id)
-      setSelectedCalendarIds(allNonBizOrAll)
-      if (isConnected && !isExpired) loadEvents(allNonBizOrAll, calendars, false)
+  const periodTitle = useMemo(() => {
+    if (viewMode === "month") {
+      return cursorDate.toLocaleDateString(undefined, { month: "long", year: "numeric" })
     }
-    if (standalone) {
-      router.replace("/calendar", { scroll: false })
+    if (viewMode === "week") {
+      const wk = getWeekDays(cursorDate, settings.weekStartsOn)
+      return `${wk[0].toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${wk[6].toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`
     }
+    if (viewMode === "year") return String(cursorDate.getFullYear())
+    return `Next ${settings.upcomingDays} Days`
+  }, [cursorDate, viewMode, settings.weekStartsOn, settings.upcomingDays])
+
+  const weekdayHeaders = useMemo(() => {
+    const sunFirst = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    return settings.weekStartsOn === 1 ? [...sunFirst.slice(1), sunFirst[0]] : sunFirst
+  }, [settings.weekStartsOn])
+
+  // Event actions (Import, Link, Edit+Sync, Use Google time, Re-create on 404, Add Event)
+  const refreshSlhAppts = async () => {
+    invalidateSlhAppointmentsCache()
+    if (userId) {
+      const rows = await fetchSlhAppointmentsLightweight(userId)
+      setExtraSlhRecords(rows)
+    }
+  }
+
+  const handleImportAsAppointment = async (ev: UnifiedCalendarEvent) => {
+    if (!userId) return
+    const { error: insErr } = await supabase.from("vault_items").insert({
+      user_id: userId,
+      type: "appointment",
+      category: "Appointments",
+      title: ev.title,
+      item_metadata: {
+        type: "Appointment",
+        is_appointment: true,
+        date: ev.startRaw,
+        location: ev.location || "",
+        notes: ev.description || "",
+        google_event_id: ev.googleEvent?.id || null,
+        google_calendar_id: ev.googleEvent?.calendarId || null,
+      },
+    })
+    if (insErr) {
+      toast.error(insErr.message)
+      return
+    }
+    await refreshSlhAppts()
+    toast.success("Imported as SLH appointment.")
+  }
+
+  const handleLinkToAppointment = async (ev: UnifiedCalendarEvent, slhApptId: string) => {
+    if (!userId || !ev.googleEvent) return
+    const target = slhAppointments.find((a) => a.id === slhApptId)
+    const meta = {
+      ...(target?.rawRecord?.item_metadata || {}),
+      google_event_id: ev.googleEvent.id,
+      google_calendar_id: ev.googleEvent.calendarId,
+    }
+    const { error: updErr } = await supabase
+      .from("vault_items")
+      .update({ item_metadata: meta })
+      .eq("id", slhApptId)
+      .eq("user_id", userId)
+    if (updErr) {
+      toast.error(updErr.message)
+      return
+    }
+    await refreshSlhAppts()
+    toast.success("Linked Google event to SLH appointment.")
+  }
+
+  const handleUpdateLinkedAppointment = async (params: {
+    slhItem: any
+    title: string
+    date: string
+    location: string
+    notes: string
+    syncToGoogle: boolean
+  }) => {
+    if (!userId) return {}
+    const nextMeta = {
+      ...(params.slhItem.rawRecord?.item_metadata || {}),
+      date: params.date,
+      location: params.location,
+      notes: params.notes,
+    }
+    const { error: updErr } = await supabase
+      .from("vault_items")
+      .update({ title: params.title, item_metadata: nextMeta })
+      .eq("id", params.slhItem.id)
+      .eq("user_id", userId)
+    if (updErr) {
+      toast.error(updErr.message)
+      return {}
+    }
+
+    if (params.syncToGoogle && params.slhItem.google_event_id && accessToken) {
+      const res = await fetch("/api/google-calendar/update-event", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          eventId: params.slhItem.google_event_id,
+          calendarId: params.slhItem.google_calendar_id || "primary",
+          fallbackCalendarIds: selectedCalendarIds,
+          start: params.date,
+          allDay: !params.date.includes("T"),
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.status === 404 || data.notFound) {
+        await refreshSlhAppts()
+        return { notFoundInGoogle: true }
+      }
+      if (data.movedToCalendarId) {
+        await supabase
+          .from("vault_items")
+          .update({
+            item_metadata: { ...nextMeta, google_calendar_id: data.movedToCalendarId },
+          })
+          .eq("id", params.slhItem.id)
+          .eq("user_id", userId)
+      }
+    }
+
+    await refreshSlhAppts()
+    if (isConnected && !isExpired) {
+      loadEvents(selectedCalendarIds, calendars, fetchRange.timeMin, fetchRange.timeMax, true)
+    }
+    toast.success("Appointment updated.")
+    return {}
+  }
+
+  const handleUseGoogleTime = async (ev: UnifiedCalendarEvent) => {
+    if (!userId || !ev.slhItem) return
+    const nextMeta = {
+      ...(ev.slhItem.rawRecord?.item_metadata || {}),
+      date: ev.startRaw,
+    }
+    await supabase
+      .from("vault_items")
+      .update({ item_metadata: nextMeta })
+      .eq("id", ev.slhItem.id)
+      .eq("user_id", userId)
+    await refreshSlhAppts()
+    toast.success("SLH appointment updated to match Google time.")
+  }
+
+  const handleRecreateInGoogle = async (ev: UnifiedCalendarEvent, calendarId: string) => {
+    if (!accessToken || !userId || !ev.slhItem) return
+    const res = await fetch("/api/google-calendar/create-event", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        summary: "Doctor appointment",
+        start: ev.slhItem.date,
+        allDay: !!ev.slhItem.allDay,
+        calendarId,
+        isMedical: true,
+        includeDetails: false,
+      }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || !data.event?.id) {
+      toast.error(data.error || "Could not re-create event in Google Calendar")
+      return
+    }
+    const nextMeta = {
+      ...(ev.slhItem.rawRecord?.item_metadata || {}),
+      google_event_id: data.event.id,
+      google_calendar_id: calendarId,
+    }
+    await supabase
+      .from("vault_items")
+      .update({ item_metadata: nextMeta })
+      .eq("id", ev.slhItem.id)
+      .eq("user_id", userId)
+    await refreshSlhAppts()
+    loadEvents(selectedCalendarIds, calendars, fetchRange.timeMin, fetchRange.timeMax, true)
+    toast.success("Re-created event in Google Calendar.")
+  }
+
+  const handleCreateEvent = async (payload: any) => {
+    if (!accessToken) {
+      toast.error("Connect Google Calendar first to create events.")
+      return
+    }
+    const res = await fetch("/api/google-calendar/create-event", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify(payload),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      toast.error(data.error || "Failed to create event")
+      return
+    }
+    toast.success("Event created in Google Calendar.")
+    loadEvents(selectedCalendarIds, calendars, fetchRange.timeMin, fetchRange.timeMax, true)
   }
 
   const sectionDef = activeSection ? CALENDAR_SECTION_MAP[activeSection] : null
   const backLabel = fromParam || sectionDef?.pageName || "Dashboard"
 
-  const slhItems = useMemo(
-    () => extractSlhItemsForSection(records, activeSection),
-    [records, activeSection]
-  )
+  const visibleCalendars = useMemo(() => {
+    if (!activeSection) return calendars
+    const mapped = settings.sectionMapping[activeSection] || []
+    return calendars.filter((c) => !isLikelyBusinessCalendar(c) || mapped.includes(c.id))
+  }, [calendars, activeSection, settings.sectionMapping])
 
   const handleBackClick = () => {
     if (onBack) {
       onBack()
       return
     }
-    if (typeof window !== "undefined" && window.history.length > 1) {
-      router.back()
-    } else {
-      router.push("/?page=dashboard")
-    }
+    if (typeof window !== "undefined" && window.history.length > 1) router.back()
+    else router.push("/?page=dashboard")
   }
 
-  const visibleCalendars = useMemo(() => {
-    if (!activeSection) return calendars
-    const mapped = sectionMapping[activeSection] || []
-    // Never show business calendars in a section unless explicitly mapped
-    return calendars.filter((c) => !isLikelyBusinessCalendar(c) || mapped.includes(c.id))
-  }, [calendars, activeSection, sectionMapping])
+  const handleShowAllCalendars = () => {
+    setActiveSection(null)
+    const defaultOn = calendars
+      .filter((c) => !isHolidayOrSportsCalendar(c) && !isLikelyBusinessCalendar(c))
+      .map((c) => c.id)
+    const nextIds = defaultOn.length > 0 ? defaultOn : calendars.slice(0, 1).map((c) => c.id)
+    setSelectedCalendarIds(nextIds)
+    if (standalone) router.replace("/calendar", { scroll: false })
+  }
+
+  // Reusable Upcoming List renderer (used in desktop right sticky panel, mobile collapsible card, and Upcoming full-width tab)
+  const renderUpcomingList = (fullWidth = false) => (
+    <div className="space-y-3">
+      {!isConnected && slhItems.length === 0 ? (
+        <div className="py-6 text-center space-y-2 border border-dashed border-white/10 rounded-xl">
+          <p className="text-xs text-gray-400">Connect Google Calendar to view upcoming events.</p>
+          <button
+            type="button"
+            onClick={handleConnect}
+            className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
+          >
+            Connect Google
+          </button>
+        </div>
+      ) : isLoadingEvents ? (
+        <div className="space-y-2">
+          {[1, 2, 3].map((n) => (
+            <div key={n} className="h-14 rounded-xl bg-white/5 animate-pulse" />
+          ))}
+        </div>
+      ) : upcomingGroups.length === 0 ? (
+        <div className="py-6 text-center text-xs text-gray-500">
+          No upcoming events in the next {settings.upcomingDays} days.
+        </div>
+      ) : (
+        upcomingGroups.map((grp) => (
+          <div key={grp.label} className="space-y-1.5">
+            <div className="text-[10px] font-black uppercase tracking-widest text-gray-400 px-1">
+              {grp.label}
+            </div>
+            <div className={fullWidth ? "grid grid-cols-1 md:grid-cols-2 gap-2" : "space-y-1.5"}>
+              {grp.items.map((ev) => (
+                <button
+                  key={ev.uid}
+                  type="button"
+                  onClick={() => setActiveEvent(ev)}
+                  className="w-full text-left p-2.5 rounded-xl bg-black/40 hover:bg-white/[0.06] border border-white/10 transition-colors cursor-pointer space-y-1"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {ev.isAppointment ? (
+                        <Stethoscope className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                      ) : (
+                        <span
+                          className="h-2.5 w-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: ev.calendarColor }}
+                        />
+                      )}
+                      <span className="text-xs font-bold text-white truncate">{ev.title}</span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {ev.hasConflict && (
+                        <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/35 text-[9px] font-black uppercase">
+                          Conflict
+                        </span>
+                      )}
+                      {ev.daysAway > 1 && (
+                        <span className="px-1.5 py-0.5 rounded bg-white/5 text-gray-400 text-[9px] font-bold">
+                          in {ev.daysAway}d
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-gray-400">
+                    <span className="truncate">
+                      {ev.dateKey} &bull; {formatShortTime(ev.startRaw, ev.allDay)}
+                    </span>
+                    <span className="text-[10px] text-gray-500 truncate max-w-[110px]">
+                      {ev.calendarName}
+                    </span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        ))
+      )}
+    </div>
+  )
+
+  const monthDays = useMemo(
+    () => getMonthGridDays(cursorDate.getFullYear(), cursorDate.getMonth(), settings.weekStartsOn),
+    [cursorDate, settings.weekStartsOn]
+  )
+  const weekDays = useMemo(
+    () => getWeekDays(cursorDate, settings.weekStartsOn),
+    [cursorDate, settings.weekStartsOn]
+  )
+  const selectedDayEvents = eventsByDate.get(selectedDayKey) || []
 
   return (
-    <div className={`min-h-screen ${theme === "light" ? "bg-gray-50 text-gray-900" : "bg-[#121212] text-white"} p-4 md:p-8`}>
-      <div className="max-w-6xl mx-auto space-y-6">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              {(activeSection || standalone) && (
-                <HealthTooltip content={`Return to ${backLabel}`}>
-                  <button
-                    type="button"
-                    onClick={handleBackClick}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 cursor-pointer"
-                  >
-                    <ArrowLeft className="h-3.5 w-3.5" />
-                    <span>Back to {backLabel}</span>
-                  </button>
-                </HealthTooltip>
-              )}
-              <h1 className="text-2xl md:text-3xl font-black tracking-tight flex items-center gap-2.5">
-                <CalendarIcon className="h-7 w-7 text-blue-400" />
-                <span>Calendar</span>
-              </h1>
-              {sectionDef && (
-                <span className="px-2.5 py-1 rounded-full bg-blue-500/20 border border-blue-500/35 text-xs font-bold text-blue-300">
-                  {sectionDef.label}
-                </span>
-              )}
-              {activeSection && (
-                <HealthTooltip content="Clear section filter and show all calendars">
-                  <button
-                    type="button"
-                    onClick={handleShowAllCalendars}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-semibold text-gray-300 hover:text-white cursor-pointer"
-                  >
-                    <Filter className="h-3 w-3" /> Show all calendars
-                  </button>
-                </HealthTooltip>
-              )}
-            </div>
-            <p className="text-xs text-gray-400">
-              {sectionDef
-                ? `Showing ${sectionDef.label} mapped Google calendar(s) and SLH schedule items.`
-                : "Central schedule across Google Calendar and Secure Life Hub."}
-            </p>
-          </div>
-
+    <div className={`min-h-screen ${theme === "light" ? "bg-gray-50 text-gray-900" : "bg-[#121212] text-white"} p-3 sm:p-5 md:p-6`}>
+      <div className="max-w-[1440px] mx-auto space-y-4">
+        {/* Top Bar */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/10 pb-3">
           <div className="flex items-center gap-2 flex-wrap">
-            <HealthTooltip content="Configure which Google calendars open for each SLH section">
+            {(activeSection || standalone) && (
+              <HealthTooltip content={`Return to ${backLabel}`}>
+                <button
+                  type="button"
+                  onClick={handleBackClick}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 cursor-pointer"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>Back to {backLabel}</span>
+                </button>
+              </HealthTooltip>
+            )}
+            <h1 className="text-xl sm:text-2xl font-black tracking-tight flex items-center gap-2">
+              <CalendarIcon className="h-6 w-6 text-blue-400" />
+              <span>Calendar</span>
+            </h1>
+            {sectionDef && (
+              <span className="px-2 py-0.5 rounded-full bg-blue-500/20 border border-blue-500/35 text-xs font-bold text-blue-300">
+                {sectionDef.label}
+              </span>
+            )}
+            {activeSection && (
               <button
                 type="button"
-                onClick={() => setShowSettings((v) => !v)}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer ${
-                  showSettings
-                    ? "bg-blue-600 text-white border-blue-500"
-                    : "bg-white/5 hover:bg-white/10 text-gray-200 border-white/10"
-                }`}
+                onClick={handleShowAllCalendars}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-semibold text-gray-300 cursor-pointer"
               >
-                <SlidersHorizontal className="h-3.5 w-3.5" />
-                <span>Calendar settings</span>
+                <Filter className="h-3 w-3" /> Show all calendars
+              </button>
+            )}
+          </div>
+
+          {/* Action Buttons */}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="relative flex-1 sm:flex-none min-w-[160px]">
+              <Search className="h-3.5 w-3.5 text-gray-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search titles & locations..."
+                className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-white focus:outline-none focus:border-blue-500"
+              />
+            </div>
+
+            <HealthTooltip content="Add a new Google Calendar event">
+              <button
+                type="button"
+                onClick={() => {
+                  setAddModalDate(selectedDayKey || todayKey)
+                  setAddModalOpen(true)
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Add Event</span>
+              </button>
+            </HealthTooltip>
+
+            <HealthTooltip content="Print or download Letter-size agenda PDF">
+              <button
+                type="button"
+                onClick={() => setPdfModalOpen(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 cursor-pointer"
+              >
+                <Printer className="h-3.5 w-3.5 text-cyan-400" />
+                <span className="hidden sm:inline">Print / PDF</span>
               </button>
             </HealthTooltip>
 
             {isConnected && !isExpired ? (
-              <>
-                <HealthTooltip content="Refresh Google Calendar events">
-                  <button
-                    type="button"
-                    onClick={() => loadEvents(selectedCalendarIds, calendars, true)}
-                    disabled={isRefreshing}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 cursor-pointer disabled:opacity-50"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin" : ""}`} />
-                    <span className="hidden sm:inline">Refresh</span>
-                  </button>
-                </HealthTooltip>
-                <HealthTooltip content="Disconnect Google Calendar">
-                  <button
-                    type="button"
-                    onClick={handleDisconnect}
-                    className="p-2 rounded-xl bg-white/5 hover:bg-red-500/20 border border-white/10 text-gray-400 hover:text-red-300 cursor-pointer"
-                    aria-label="Disconnect Google Calendar"
-                  >
-                    <LogOut className="h-4 w-4" />
-                  </button>
-                </HealthTooltip>
-              </>
+              <HealthTooltip content="Refresh Google Calendar events">
+                <button
+                  type="button"
+                  onClick={() =>
+                    loadEvents(selectedCalendarIds, calendars, fetchRange.timeMin, fetchRange.timeMax, true)
+                  }
+                  disabled={isRefreshing}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin" : ""}`} />
+                  <span className="hidden md:inline">Refresh</span>
+                </button>
+              </HealthTooltip>
             ) : (
               <button
                 type="button"
                 onClick={handleConnect}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold cursor-pointer"
               >
                 <Shield className="h-3.5 w-3.5" />
-                <span>{isExpired ? "Reconnect Google Calendar" : "Connect Google Calendar"}</span>
+                <span>{isExpired ? "Reconnect" : "Connect Google"}</span>
               </button>
             )}
+
+            <HealthTooltip content="Open Calendar settings and section mapping">
+              <button
+                type="button"
+                onClick={() => setShowSettingsDrawer(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 cursor-pointer"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Settings</span>
+              </button>
+            </HealthTooltip>
           </div>
         </div>
 
-        {/* Section Mapping Settings Panel */}
-        {showSettings && (
-          <div className="rounded-2xl bg-[#1a1a1a] border border-blue-500/30 p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-black uppercase tracking-wider text-white flex items-center gap-2">
-                  <Settings className="h-4 w-4 text-blue-400" /> Section Mapping
-                </h2>
-                <p className="text-xs text-gray-400 mt-0.5">
-                  Choose which Google calendar(s) open for each section shortcut. Unmapped sections default to Primary. Business calendars are never shown in a section unless mapped here.
-                </p>
-              </div>
+        {/* Navigation + View Switcher + Jump to Date */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          {/* Segmented control: Month | Week | Year | Upcoming */}
+          <div className="inline-flex rounded-xl bg-black/50 border border-white/10 p-1">
+            {(["month", "week", "year", "upcoming"] as CalendarViewMode[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => handleSetViewMode(m)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold capitalize transition-colors cursor-pointer ${
+                  viewMode === m ? "bg-blue-600 text-white" : "text-gray-400 hover:text-white"
+                }`}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+
+          {/* Today + Prev/Next + Title + Jump to date */}
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => {
+                const now = new Date()
+                setCursorDate(now)
+                setSelectedDayKey(toLocalDateKey(now))
+              }}
+              className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 cursor-pointer"
+            >
+              Today
+            </button>
+            <div className="inline-flex items-center rounded-xl bg-white/5 border border-white/10">
               <button
                 type="button"
-                onClick={() => setShowSettings(false)}
-                className="p-1.5 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white cursor-pointer"
+                onClick={() => shiftPeriod(-1)}
+                className="p-1.5 hover:bg-white/10 rounded-l-xl text-gray-300 cursor-pointer"
+                aria-label="Previous period"
               >
-                <X className="h-4 w-4" />
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => shiftPeriod(1)}
+                className="p-1.5 hover:bg-white/10 rounded-r-xl text-gray-300 cursor-pointer"
+                aria-label="Next period"
+              >
+                <ChevronRight className="h-4 w-4" />
               </button>
             </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {CALENDAR_SECTIONS.map((sec) => {
-                const mappedIds = sectionMapping[sec.key] || []
-                return (
-                  <div
-                    key={sec.key}
-                    className="p-3.5 rounded-xl bg-black/40 border border-white/10 space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <div className="text-xs font-bold text-white">{sec.label}</div>
-                        <div className="text-[11px] text-gray-500">{sec.description}</div>
-                      </div>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/5 text-gray-300 border border-white/10">
-                        {mappedIds.length > 0 ? `${mappedIds.length} mapped` : "Default: Primary"}
-                      </span>
-                    </div>
-
-                    {calendars.length === 0 ? (
-                      <div className="text-[11px] text-gray-500 italic">
-                        Connect Google Calendar to map specific calendars (defaults to Primary).
-                      </div>
-                    ) : (
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {calendars.map((cal) => {
-                          const checked = mappedIds.includes(cal.id)
-                          return (
-                            <button
-                              key={cal.id}
-                              type="button"
-                              onClick={() => toggleSectionCalendarMapping(sec.key, cal.id)}
-                              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
-                                checked
-                                  ? "bg-blue-600/25 border-blue-500/50 text-blue-200"
-                                  : "bg-white/5 border-white/10 text-gray-400 hover:text-white"
-                              }`}
-                            >
-                              {checked && <Check className="h-3 w-3 text-blue-400" />}
-                              <span>{cal.primary ? `${cal.summary} (Primary)` : cal.summary}</span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
+            <h2 className="text-sm sm:text-base font-black text-white min-w-[140px]">{periodTitle}</h2>
+            <input
+              type="date"
+              aria-label="Jump to date"
+              title="Jump to date"
+              value={selectedDayKey}
+              onChange={(e) => {
+                if (!e.target.value) return
+                const [y, m, d] = e.target.value.split("-").map(Number)
+                const next = new Date(y, (m || 1) - 1, d || 1)
+                setCursorDate(next)
+                setSelectedDayKey(e.target.value)
+              }}
+              className="px-2.5 py-1 rounded-xl bg-white/5 border border-white/10 text-xs text-gray-200"
+              style={{ colorScheme: "dark" }}
+            />
           </div>
-        )}
+        </div>
 
-        {/* Section Filter Bar */}
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <button
-            type="button"
-            onClick={handleShowAllCalendars}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
-              !activeSection
-                ? "bg-blue-600 text-white border-blue-500"
-                : "bg-white/5 text-gray-400 hover:text-white border-white/10"
-            }`}
-          >
-            All
-          </button>
-          {CALENDAR_SECTIONS.map((sec) => (
+        {/* Section Chips + Calendar Chips + Last Updated */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 flex-wrap">
             <button
-              key={sec.key}
               type="button"
-              onClick={() => setActiveSection(sec.key)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
-                activeSection === sec.key
+              onClick={handleShowAllCalendars}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                !activeSection
                   ? "bg-blue-600 text-white border-blue-500"
                   : "bg-white/5 text-gray-400 hover:text-white border-white/10"
               }`}
             >
-              {sec.label}
+              All
             </button>
-          ))}
+            {CALENDAR_SECTIONS.map((sec) => (
+              <button
+                key={sec.key}
+                type="button"
+                onClick={() => setActiveSection(sec.key)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                  activeSection === sec.key
+                    ? "bg-blue-600 text-white border-blue-500"
+                    : "bg-white/5 text-gray-400 hover:text-white border-white/10"
+                }`}
+              >
+                {sec.label}
+              </button>
+            ))}
+          </div>
+
+          {lastUpdatedAt && (
+            <span className="text-[11px] text-gray-500">
+              Last updated {new Date(lastUpdatedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
+            </span>
+          )}
         </div>
 
-        {/* Active Google Calendars Chips */}
         {visibleCalendars.length > 0 && (
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Calendars:</span>
+          <div className="flex items-center gap-1.5 flex-wrap">
             {visibleCalendars.map((cal) => {
               const active = selectedCalendarIds.includes(cal.id)
               return (
                 <button
                   key={cal.id}
                   type="button"
-                  onClick={() => toggleCalendarId(cal.id)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border cursor-pointer ${
+                  onClick={() => handleToggleCalendar(cal.id)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer ${
                     active
                       ? "bg-blue-500/20 border-blue-500/40 text-blue-200"
-                      : "bg-white/5 border-white/10 text-gray-400 hover:text-white"
+                      : "bg-white/5 border-white/10 text-gray-500 hover:text-gray-200"
                   }`}
                 >
                   <span
@@ -512,128 +1065,378 @@ export default function CentralCalendarPage({
         )}
 
         {error && (
-          <div className="p-3.5 rounded-xl bg-red-500/15 border border-red-500/30 text-xs text-red-200 flex items-center gap-2">
+          <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/30 text-xs text-red-200 flex items-center gap-2">
             <AlertCircle className="h-4 w-4 text-red-400 shrink-0" />
             <span>{error}</span>
           </div>
         )}
 
-        {/* Main Content Grid: Google Events + SLH Section Items */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Google Calendar Events (2 cols) */}
-          <div className="lg:col-span-2 rounded-2xl bg-[#1a1a1a] border border-white/10 p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-black uppercase tracking-wider text-white">
-                Upcoming Google Calendar Events ({events.length})
-              </h2>
-            </div>
+        {/* MOBILE COLLAPSIBLE UPCOMING CARD (expanded by default, above Month/Week/Year) */}
+        {viewMode !== "upcoming" && (
+          <div className="lg:hidden rounded-2xl bg-[#1a1a1a] border border-white/10 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setMobileUpcomingOpen((v) => !v)}
+              className="w-full px-4 py-3 flex items-center justify-between text-xs font-black uppercase tracking-wider text-white cursor-pointer"
+            >
+              <span>Upcoming ({totalUpcomingCount})</span>
+              {mobileUpcomingOpen ? <ChevronUp className="h-4 w-4 text-gray-400" /> : <ChevronDown className="h-4 w-4 text-gray-400" />}
+            </button>
+            {mobileUpcomingOpen && (
+              <div className="px-3 pb-3 border-t border-white/10 pt-3 max-h-72 overflow-y-auto">
+                {renderUpcomingList(false)}
+              </div>
+            )}
+          </div>
+        )}
 
-            {!isConnected ? (
-              <div className="py-10 text-center space-y-3 border border-dashed border-white/10 rounded-xl">
-                <CalendarIcon className="h-10 w-10 text-gray-600 mx-auto" />
-                <p className="text-sm font-bold text-gray-300">Google Calendar not connected</p>
-                <p className="text-xs text-gray-500 max-w-md mx-auto">
-                  Connect your Google Calendar to see events here and map specific calendars to each SLH section.
-                </p>
-                <button
-                  type="button"
-                  onClick={handleConnect}
-                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
-                >
-                  Connect Google Calendar
-                </button>
-              </div>
-            ) : isLoading ? (
-              <div className="py-10 text-center text-xs text-gray-400">Loading upcoming events...</div>
-            ) : events.length === 0 ? (
-              <div className="py-10 text-center text-xs text-gray-500">
-                No upcoming Google Calendar events found for the selected calendar(s).
-              </div>
-            ) : (
-              <div className="space-y-2.5 max-h-[600px] overflow-y-auto pr-1">
-                {events.map((ev) => {
-                  const startRaw = ev.start?.dateTime || ev.start?.date || ""
-                  const startLabel = startRaw
-                    ? new Date(startRaw).toLocaleString(undefined, {
-                        weekday: "short",
-                        month: "short",
-                        day: "numeric",
-                        ...(ev.start?.dateTime ? { hour: "numeric", minute: "2-digit" } : {}),
-                      })
-                    : "TBD"
-                  return (
-                    <div
-                      key={`${ev.calendarId}-${ev.id}`}
-                      className="p-3.5 rounded-xl bg-black/40 border border-white/10 flex items-start justify-between gap-3"
-                    >
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-sm font-bold text-white">{ev.summary || "(No Title)"}</span>
-                          {ev.calendarName && (
-                            <span className="px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] text-gray-400">
-                              {ev.calendarName}
+        {/* MAIN LAYOUT: Calendar View + Sticky Desktop Right Upcoming Panel */}
+        {viewMode === "upcoming" ? (
+          <div className="rounded-2xl bg-[#1a1a1a] border border-white/10 p-4 sm:p-5">
+            <h3 className="text-sm font-black uppercase tracking-wider text-white mb-4">
+              Upcoming Events ({totalUpcomingCount})
+            </h3>
+            {renderUpcomingList(true)}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Left/Main Calendar Grid (9 cols on desktop) */}
+            <div
+              className="lg:col-span-9 space-y-4"
+              onTouchStart={(e) => {
+                touchStartX.current = e.touches[0]?.clientX ?? null
+              }}
+              onTouchEnd={(e) => {
+                if (touchStartX.current === null) return
+                const endX = e.changedTouches[0]?.clientX ?? touchStartX.current
+                const diff = endX - touchStartX.current
+                if (Math.abs(diff) > 55) {
+                  shiftPeriod(diff < 0 ? 1 : -1)
+                }
+                touchStartX.current = null
+              }}
+            >
+              {/* MONTH VIEW */}
+              {viewMode === "month" && (
+                <div className="rounded-2xl bg-[#1a1a1a] border border-white/10 overflow-hidden">
+                  <div className="grid grid-cols-7 border-b border-white/10 bg-black/40">
+                    {weekdayHeaders.map((wd) => (
+                      <div key={wd} className="py-2 text-center text-[10px] font-black uppercase tracking-wider text-gray-400">
+                        {wd}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-7">
+                    {monthDays.map((day) => {
+                      const key = toLocalDateKey(day)
+                      const inMonth = day.getMonth() === cursorDate.getMonth()
+                      const isToday = key === todayKey
+                      const isSelected = key === selectedDayKey
+                      const isWeekend = day.getDay() === 0 || day.getDay() === 6
+                      const dayEvents = eventsByDate.get(key) || []
+
+                      return (
+                        <div
+                          key={key}
+                          onClick={() => {
+                            setSelectedDayKey(key)
+                            if (dayEvents.length === 0) {
+                              setAddModalDate(key)
+                              setAddModalOpen(true)
+                            }
+                          }}
+                          className={`min-h-[64px] sm:min-h-[104px] p-1.5 border-b border-r border-white/5 cursor-pointer transition-colors ${
+                            isWeekend ? "bg-white/[0.015]" : ""
+                          } ${!inMonth ? "opacity-40" : ""} ${
+                            isSelected ? "ring-1 ring-inset ring-blue-500 bg-blue-500/10" : "hover:bg-white/[0.03]"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between mb-1">
+                            <span
+                              className={`text-xs font-bold w-6 h-6 flex items-center justify-center rounded-full ${
+                                isToday ? "bg-blue-600 text-white" : "text-gray-300"
+                              }`}
+                            >
+                              {day.getDate()}
                             </span>
-                          )}
+                            {dayEvents.length > 0 && (
+                              <span className="sm:hidden text-[9px] font-black px-1.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300">
+                                {dayEvents.length}
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Phone: colored dots */}
+                          <div className="flex sm:hidden flex-wrap gap-1 mt-1">
+                            {dayEvents.slice(0, 4).map((ev) => (
+                              <span
+                                key={ev.uid}
+                                className="h-1.5 w-1.5 rounded-full"
+                                style={{ backgroundColor: ev.calendarColor }}
+                              />
+                            ))}
+                          </div>
+
+                          {/* Desktop: up to 3 chips + "+N more" */}
+                          <div className="hidden sm:block space-y-1">
+                            {dayEvents.slice(0, 3).map((ev) => (
+                              <button
+                                key={ev.uid}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setActiveEvent(ev)
+                                }}
+                                className="w-full text-left px-1.5 py-0.5 rounded-md text-[10px] font-semibold truncate flex items-center gap-1 hover:brightness-125 cursor-pointer"
+                                style={{
+                                  backgroundColor: `${ev.calendarColor}25`,
+                                  borderLeft: `2px solid ${ev.calendarColor}`,
+                                  color: "#f1f5f9",
+                                }}
+                              >
+                                {ev.isAppointment && <Stethoscope className="h-2.5 w-2.5 text-emerald-300 shrink-0" />}
+                                {!ev.allDay && (
+                                  <span className="opacity-75 shrink-0">
+                                    {formatShortTime(ev.startRaw, false)}
+                                  </span>
+                                )}
+                                <span className="truncate">{ev.title}</span>
+                              </button>
+                            ))}
+                            {dayEvents.length > 3 && (
+                              <div className="text-[10px] font-bold text-blue-400 px-1">
+                                +{dayEvents.length - 3} more
+                              </div>
+                            )}
+                          </div>
                         </div>
-                        <div className="flex items-center gap-3 text-xs text-blue-300 flex-wrap">
-                          <span className="inline-flex items-center gap-1">
-                            <Clock className="h-3 w-3" /> {startLabel}
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Selected Day Detail Panel (under Month view) */}
+              {viewMode === "month" && (
+                <div className="rounded-2xl bg-[#1a1a1a] border border-white/10 p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-black uppercase tracking-wider text-white">
+                      {selectedDayKey} ({selectedDayEvents.length} {selectedDayEvents.length === 1 ? "item" : "items"})
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddModalDate(selectedDayKey)
+                        setAddModalOpen(true)
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 text-[11px] font-bold cursor-pointer"
+                    >
+                      <Plus className="h-3 w-3" /> Add on this day
+                    </button>
+                  </div>
+                  {selectedDayEvents.length === 0 ? (
+                    <p className="text-xs text-gray-500">No events on {selectedDayKey}.</p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {selectedDayEvents.map((ev) => (
+                        <button
+                          key={ev.uid}
+                          type="button"
+                          onClick={() => setActiveEvent(ev)}
+                          className="w-full text-left p-2.5 rounded-xl bg-black/40 hover:bg-white/[0.06] border border-white/10 flex items-center justify-between gap-2 cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {ev.isAppointment ? (
+                              <Stethoscope className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                            ) : (
+                              <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: ev.calendarColor }} />
+                            )}
+                            <span className="text-xs font-bold text-white truncate">{ev.title}</span>
+                            {ev.hasConflict && (
+                              <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 text-[9px] font-black uppercase">
+                                Conflict
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[11px] text-gray-400 shrink-0">
+                            {formatShortTime(ev.startRaw, ev.allDay)}
                           </span>
-                          {ev.location && (
-                            <span className="inline-flex items-center gap-1 text-gray-400 truncate max-w-[260px]">
-                              <MapPin className="h-3 w-3" /> {ev.location}
-                            </span>
-                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* WEEK VIEW (7 columns on desktop, stacked agenda rows on phones, no hour grid) */}
+              {viewMode === "week" && (
+                <div className="grid grid-cols-1 md:grid-cols-7 gap-2.5">
+                  {weekDays.map((day) => {
+                    const key = toLocalDateKey(day)
+                    const isToday = key === todayKey
+                    const dayEvs = eventsByDate.get(key) || []
+                    return (
+                      <div
+                        key={key}
+                        className={`rounded-2xl bg-[#1a1a1a] border p-3 space-y-2 ${
+                          isToday ? "border-blue-500/60" : "border-white/10"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                          <div>
+                            <div className="text-[10px] font-black uppercase text-gray-400">
+                              {day.toLocaleDateString(undefined, { weekday: "short" })}
+                            </div>
+                            <div className={`text-sm font-black ${isToday ? "text-blue-400" : "text-white"}`}>
+                              {day.getDate()}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAddModalDate(key)
+                              setAddModalOpen(true)
+                            }}
+                            className="p-1 rounded-lg hover:bg-white/10 text-gray-500 hover:text-white cursor-pointer"
+                            title="Add event"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+
+                        {dayEvs.length === 0 ? (
+                          <p className="text-[11px] text-gray-600 italic">No events</p>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {dayEvs.map((ev) => (
+                              <button
+                                key={ev.uid}
+                                type="button"
+                                onClick={() => setActiveEvent(ev)}
+                                className="w-full text-left p-2 rounded-xl bg-black/40 hover:bg-white/[0.06] border border-white/10 space-y-0.5 cursor-pointer"
+                                style={{ borderLeft: `3px solid ${ev.calendarColor}` }}
+                              >
+                                <div className="text-[10px] text-gray-400 font-semibold">
+                                  {formatShortTime(ev.startRaw, ev.allDay)}
+                                </div>
+                                <div className="text-xs font-bold text-white leading-tight flex items-center gap-1">
+                                  {ev.isAppointment && <Stethoscope className="h-3 w-3 text-emerald-400 shrink-0" />}
+                                  <span className="truncate">{ev.title}</span>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
+              {/* YEAR VIEW (12 mini-month grids with intensity dots; tapping a month opens Month view) */}
+              {viewMode === "year" && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                  {Array.from({ length: 12 }, (_, mIdx) => {
+                    const y = cursorDate.getFullYear()
+                    const mDays = getMonthGridDays(y, mIdx, settings.weekStartsOn)
+                    const mLabel = new Date(y, mIdx, 1).toLocaleDateString(undefined, { month: "long" })
+                    return (
+                      <div
+                        key={mIdx}
+                        onClick={() => {
+                          setCursorDate(new Date(y, mIdx, 1))
+                          handleSetViewMode("month")
+                        }}
+                        className="rounded-2xl bg-[#1a1a1a] border border-white/10 hover:border-blue-500/40 p-3 cursor-pointer transition-colors"
+                      >
+                        <div className="text-xs font-black uppercase tracking-wider text-white mb-2">
+                          {mLabel}
+                        </div>
+                        <div className="grid grid-cols-7 gap-0.5 text-center">
+                          {mDays.map((d) => {
+                            const k = toLocalDateKey(d)
+                            const inM = d.getMonth() === mIdx
+                            const count = (eventsByDate.get(k) || []).length
+                            const dotOpacity = count >= 3 ? "bg-blue-400" : count === 2 ? "bg-blue-500/80" : "bg-blue-500/45"
+                            return (
+                              <div key={k} className={`py-0.5 flex flex-col items-center ${inM ? "" : "opacity-20"}`}>
+                                <span className={`text-[9px] ${k === todayKey ? "text-blue-400 font-black" : "text-gray-400"}`}>
+                                  {d.getDate()}
+                                </span>
+                                <span className={`h-1 w-1 rounded-full mt-0.5 ${count > 0 ? dotOpacity : "bg-transparent"}`} />
+                              </div>
+                            )
+                          })}
                         </div>
                       </div>
-                      {(ev as any).htmlLink && (
-                        <a
-                          href={(ev as any).htmlLink}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white shrink-0"
-                          title="Open in Google Calendar"
-                        >
-                          <ExternalLink className="h-3.5 w-3.5" />
-                        </a>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
 
-          {/* SLH Dated Items (1 col) */}
-          <div className="rounded-2xl bg-[#1a1a1a] border border-white/10 p-5 space-y-4">
-            <h2 className="text-sm font-black uppercase tracking-wider text-white">
-              SLH {sectionDef ? `${sectionDef.label} ` : ""}Items ({slhItems.length})
-            </h2>
-            {slhItems.length === 0 ? (
-              <div className="py-8 text-center text-xs text-gray-500">
-                No dated SLH items for this view.
+            {/* DESKTOP STICKY RIGHT-HAND UPCOMING PANEL (3 cols) */}
+            <aside className="hidden lg:block lg:col-span-3 sticky top-4 rounded-2xl bg-[#1a1a1a] border border-white/10 p-4 space-y-3 max-h-[calc(100vh-3rem)] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <h3 className="text-xs font-black uppercase tracking-wider text-white flex items-center gap-1.5">
+                  <Clock className="h-3.5 w-3.5 text-blue-400" />
+                  Upcoming ({totalUpcomingCount})
+                </h3>
+                <span className="text-[10px] text-gray-500">{settings.upcomingDays}d</span>
               </div>
-            ) : (
-              <div className="space-y-2 max-h-[600px] overflow-y-auto pr-1">
-                {slhItems.slice(0, 30).map((item) => (
-                  <div
-                    key={item.id}
-                    className="p-3 rounded-xl bg-black/40 border border-white/10 space-y-0.5"
-                  >
-                    <div className="text-xs font-bold text-white truncate">{item.title}</div>
-                    <div className="flex items-center justify-between gap-2 text-[11px] text-gray-400">
-                      <span className="truncate">{item.subtitle || item.section}</span>
-                      <span className="text-cyan-300 shrink-0">
-                        {new Date(item.date).toLocaleDateString()}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+              {renderUpcomingList(false)}
+            </aside>
           </div>
-        </div>
+        )}
       </div>
+
+      {/* Modals & Settings Drawer */}
+      <EventActionSheet
+        event={activeEvent}
+        onClose={() => setActiveEvent(null)}
+        slhAppointments={slhAppointments}
+        calendars={calendars}
+        selectedCalendarIds={selectedCalendarIds}
+        onImportAsAppointment={handleImportAsAppointment}
+        onLinkToAppointment={handleLinkToAppointment}
+        onUpdateLinkedAppointment={handleUpdateLinkedAppointment}
+        onUseGoogleTime={handleUseGoogleTime}
+        onRecreateInGoogle={handleRecreateInGoogle}
+      />
+
+      <AddEventModal
+        open={addModalOpen}
+        initialDate={addModalDate}
+        onClose={() => setAddModalOpen(false)}
+        calendars={calendars}
+        defaultCalendarId={settings.defaultNewEventCalendarId}
+        defaultReminders={settings.defaultReminders}
+        defaultMedical={activeSection === "health"}
+        onCreateEvent={handleCreateEvent}
+      />
+
+      <CalendarPdfModal
+        open={pdfModalOpen}
+        onClose={() => setPdfModalOpen(false)}
+        viewTitle={periodTitle}
+        defaultFrom={fetchRange.visFromKey}
+        defaultTo={fetchRange.visToKey}
+        events={filteredEvents}
+      />
+
+      <CalendarSettingsDrawer
+        open={showSettingsDrawer}
+        onClose={() => setShowSettingsDrawer(false)}
+        isConnected={isConnected}
+        isExpired={isExpired}
+        onConnect={handleConnect}
+        onDisconnect={handleDisconnect}
+        calendars={calendars}
+        selectedCalendarIds={selectedCalendarIds}
+        onToggleCalendar={handleToggleCalendar}
+        settings={settings}
+        onUpdateSettings={handleUpdateSettings}
+      />
     </div>
   )
 }

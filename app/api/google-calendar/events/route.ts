@@ -14,6 +14,8 @@ export async function GET(req: Request) {
     const url = new URL(req.url)
     const calendarIdsParam = url.searchParams.get("calendarIds")
     const forceRefresh = url.searchParams.get("refresh") === "true"
+    const timeMinParam = url.searchParams.get("timeMin")
+    const timeMaxParam = url.searchParams.get("timeMax")
 
     if (!calendarIdsParam) {
       return NextResponse.json({ events: [], cached: false })
@@ -28,8 +30,17 @@ export async function GET(req: Request) {
       return NextResponse.json({ events: [], cached: false })
     }
 
-    // Cache key based on user and sorted calendar IDs
-    const cacheKey = `events:${userId}:${calendarIds.slice().sort().join(",")}`
+    // Default range: today -> +60 days unless explicit visible+upcoming range passed
+    const now = new Date()
+    now.setHours(0, 0, 0, 0)
+    const sixtyDaysLater = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000)
+    sixtyDaysLater.setHours(23, 59, 59, 999)
+
+    const timeMin = timeMinParam && !isNaN(new Date(timeMinParam).getTime()) ? new Date(timeMinParam).toISOString() : now.toISOString()
+    const timeMax = timeMaxParam && !isNaN(new Date(timeMaxParam).getTime()) ? new Date(timeMaxParam).toISOString() : sixtyDaysLater.toISOString()
+
+    // Cache key based on user, sorted calendar IDs, and date range (day precision)
+    const cacheKey = `events:${userId}:${calendarIds.slice().sort().join(",")}:${timeMin.slice(0, 10)}:${timeMax.slice(0, 10)}`
 
     if (!forceRefresh) {
       const cached = getCachedData<GoogleCalendarEventItem[]>(cacheKey)
@@ -44,15 +55,6 @@ export async function GET(req: Request) {
     }
 
     const accessToken = await getValidAccessToken(supabase, userId)
-
-    // Calculate next 60 days
-    const now = new Date()
-    now.setHours(0, 0, 0, 0)
-    const sixtyDaysLater = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000)
-    sixtyDaysLater.setHours(23, 59, 59, 999)
-
-    const timeMin = now.toISOString()
-    const timeMax = sixtyDaysLater.toISOString()
 
     // First, fetch calendar details for background colors and names
     const calListRes = await fetch(
@@ -84,7 +86,7 @@ export async function GET(req: Request) {
           timeMin,
           timeMax,
           maxResults: "250",
-          fields: "items(id,summary,start,end,location,description,colorId,status)",
+          fields: "items(id,summary,start,end,location,description,colorId,status,htmlLink)",
         })
 
         const evRes = await fetch(
@@ -110,6 +112,7 @@ export async function GET(req: Request) {
             location: e.location,
             description: e.description,
             colorId: e.colorId,
+            htmlLink: e.htmlLink,
             calendarId: calId,
             calendarName: calInfo.summary,
             calendarColor: calInfo.backgroundColor,

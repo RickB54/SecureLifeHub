@@ -11,6 +11,7 @@ export interface GoogleCalendarItem {
   backgroundColor?: string
   primary?: boolean
   selected?: boolean
+  accessRole?: string
 }
 
 export interface GoogleCalendarEventItem {
@@ -21,6 +22,7 @@ export interface GoogleCalendarEventItem {
   location?: string
   description?: string
   colorId?: string
+  htmlLink?: string
   calendarId: string
   calendarName: string
   calendarColor: string

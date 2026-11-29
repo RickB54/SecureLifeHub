@@ -871,8 +871,16 @@ const HELP_PAGES: HelpPage[] = [
                         Tap the Calendar button in the header of Health Hub, Doctor Visit Hub, Vehicles, Bills, Budget, Goals, Tasks, Subscriptions, Business, Travel, or Gym Day Fit Tracker to jump straight to <code className="text-cyan-300">/calendar?section=...</code> with that section&apos;s mapped calendar(s) preselected. Use Back or &ldquo;Back to ...&rdquo; to return, or tap &ldquo;Show all calendars&rdquo; to view everything.
                     </div>
                     <div className="p-3 rounded-xl bg-white/5 border border-white/10">
+                        <strong className="text-white block mb-1">Full Views &amp; Persistent Upcoming Panel</strong>
+                        Switch between <strong>Month</strong>, <strong>Week</strong>, <strong>Year</strong>, and <strong>Upcoming</strong> views, use Today / prev-next / Jump to date (or swipe left/right on touch screens), and search titles or locations. The merged Upcoming list (Today, Tomorrow, This week, Later with conflict badges and 30/60/90-day range) stays sticky on the right on desktop and collapsible above the calendar on phones.
+                    </div>
+                    <div className="p-3 rounded-xl bg-white/5 border border-white/10">
+                        <strong className="text-white block mb-1">Event Actions, Linking &amp; Add Event</strong>
+                        Tap any event to view details, import a Google event as an SLH appointment, link it to an existing SLH appointment (deduplicated by <code className="text-cyan-300">google_event_id</code>), resolve time differences (&ldquo;Use Google time&rdquo; / &ldquo;Keep SLH time&rdquo;), or re-create a deleted event. Tap an empty day or <strong>Add Event</strong> to create events in writable Google calendars (medical events default to generic &ldquo;Doctor appointment&rdquo; unless Include details is checked), or click <strong>Print / PDF</strong> for a Letter-size agenda.
+                    </div>
+                    <div className="p-3 rounded-xl bg-white/5 border border-white/10">
                         <strong className="text-white block mb-1">Section Mapping &amp; Privacy</strong>
-                        Open Calendar Settings (from the Calendar header or global Settings) to map specific Google calendars to each section. Unmapped sections default to Primary, and business calendars are never shown in other sections unless explicitly mapped.
+                        Open the Calendar Settings drawer (from Calendar or global Settings) to sync preferences via <code className="text-cyan-300">app_settings</code>, map one Google calendar per section (default Primary; holiday/sports default OFF; business calendars stay hidden unless mapped), and set week start and default new-event calendar.
                     </div>
                     <div className="p-3 rounded-xl bg-white/5 border border-white/10">
                         <strong className="text-white block mb-1">Dashboard Card (Zero Auto-Fetch)</strong>

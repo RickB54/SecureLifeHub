@@ -1,5 +1,6 @@
 "use client"
 
+import { supabase } from "@/lib/supabase"
 import type { GoogleCalendarEventItem, GoogleCalendarItem } from "./google-calendar"
 
 export type CalendarSectionKey =
@@ -44,13 +45,40 @@ export function isValidCalendarSection(val?: string | null): val is CalendarSect
 }
 
 const SECTION_MAPPING_KEY = "slh_calendar_section_mapping_v1"
+const FULL_SETTINGS_KEY = "slh_calendar_full_settings_v1"
 const SHARED_CACHE_KEY = "slh_calendar_events_cache_v1"
+const CACHE_TTL_MS = 10 * 60 * 1000 // 10 minutes
 
 export type SectionCalendarMapping = Partial<Record<CalendarSectionKey, string[]>>
+
+export interface CalendarAppSettings {
+  sectionMapping: SectionCalendarMapping
+  selectedCalendarIds: string[]
+  defaultNewEventCalendarId: string
+  weekStartsOn: 0 | 1
+  upcomingDays: 30 | 60 | 90
+  defaultReminders: number[]
+}
+
+export const DEFAULT_CALENDAR_SETTINGS: CalendarAppSettings = {
+  sectionMapping: {},
+  selectedCalendarIds: [],
+  defaultNewEventCalendarId: "primary",
+  weekStartsOn: 0,
+  upcomingDays: 60,
+  defaultReminders: [30],
+}
 
 export function loadSectionCalendarMapping(): SectionCalendarMapping {
   if (typeof window === "undefined") return {}
   try {
+    const fullRaw = localStorage.getItem(FULL_SETTINGS_KEY)
+    if (fullRaw) {
+      const parsed = JSON.parse(fullRaw)
+      if (parsed?.sectionMapping && typeof parsed.sectionMapping === "object") {
+        return parsed.sectionMapping
+      }
+    }
     const raw = localStorage.getItem(SECTION_MAPPING_KEY)
     if (!raw) return {}
     const parsed = JSON.parse(raw)
@@ -65,7 +93,92 @@ export function saveSectionCalendarMapping(mapping: SectionCalendarMapping): voi
   try {
     localStorage.setItem(SECTION_MAPPING_KEY, JSON.stringify(mapping))
   } catch {
-    // ignore storage errors
+    // ignore
+  }
+}
+
+export function loadLocalCalendarSettings(): CalendarAppSettings {
+  if (typeof window === "undefined") return { ...DEFAULT_CALENDAR_SETTINGS }
+  try {
+    const raw = localStorage.getItem(FULL_SETTINGS_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      return {
+        ...DEFAULT_CALENDAR_SETTINGS,
+        ...parsed,
+        sectionMapping: parsed?.sectionMapping || loadSectionCalendarMapping(),
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return {
+    ...DEFAULT_CALENDAR_SETTINGS,
+    sectionMapping: loadSectionCalendarMapping(),
+  }
+}
+
+export function saveLocalCalendarSettings(settings: CalendarAppSettings): void {
+  if (typeof window === "undefined") return
+  try {
+    localStorage.setItem(FULL_SETTINGS_KEY, JSON.stringify(settings))
+    localStorage.setItem(SECTION_MAPPING_KEY, JSON.stringify(settings.sectionMapping || {}))
+  } catch {
+    // ignore
+  }
+}
+
+// Per-session in-memory settings cache (loaded ONCE from app_settings)
+let cachedRemoteSettings: { userId: string; settings: CalendarAppSettings } | null = null
+
+export async function loadCalendarSettingsFromDb(userId?: string): Promise<CalendarAppSettings> {
+  const local = loadLocalCalendarSettings()
+  if (!userId) return local
+  if (cachedRemoteSettings && cachedRemoteSettings.userId === userId) {
+    return cachedRemoteSettings.settings
+  }
+  try {
+    const { data, error } = await supabase
+      .from("app_settings")
+      .select("calendar_settings")
+      .eq("user_id", userId)
+      .maybeSingle()
+
+    if (!error && data?.calendar_settings && typeof data.calendar_settings === "object") {
+      const merged: CalendarAppSettings = {
+        ...DEFAULT_CALENDAR_SETTINGS,
+        ...local,
+        ...(data.calendar_settings as Partial<CalendarAppSettings>),
+      }
+      cachedRemoteSettings = { userId, settings: merged }
+      saveLocalCalendarSettings(merged)
+      return merged
+    }
+  } catch {
+    // Table may not exist yet; fall back cleanly to localStorage
+  }
+  cachedRemoteSettings = { userId, settings: local }
+  return local
+}
+
+export async function saveCalendarSettingsToDb(
+  userId: string | undefined,
+  settings: CalendarAppSettings
+): Promise<void> {
+  saveLocalCalendarSettings(settings)
+  if (!userId) return
+  cachedRemoteSettings = { userId, settings }
+  try {
+    await supabase.from("app_settings").upsert(
+      {
+        user_id: userId,
+        calendar_settings: settings,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "user_id" }
+    )
+  } catch {
+    // Graceful fallback if migration not yet run
   }
 }
 
@@ -74,23 +187,52 @@ export function isLikelyBusinessCalendar(cal: Pick<GoogleCalendarItem, "summary"
   return /\b(business|work|client|clients|company|office|corp|llc|enterprise)\b/i.test(cal.summary || "")
 }
 
+export function isHolidayOrSportsCalendar(cal: Pick<GoogleCalendarItem, "id" | "summary" | "primary">): boolean {
+  if (cal.primary) return false
+  const id = (cal.id || "").toLowerCase()
+  const name = (cal.summary || "").toLowerCase()
+  if (id.includes("#holiday@group.v.calendar.google.com") || id.includes("#sports@group.v.calendar.google.com")) {
+    return true
+  }
+  return /\b(holidays?|nfl|nba|mlb|nhl|ncaa|mls|sports?|soccer|football|baseball|basketball|hockey|patriots|celtics|bruins|red sox)\b/i.test(
+    name
+  )
+}
+
+export function isWritableCalendar(cal: GoogleCalendarItem): boolean {
+  if (cal.primary) return true
+  const role = (cal.accessRole || "").toLowerCase()
+  return role === "owner" || role === "writer"
+}
+
 /**
- * Resolves which Google Calendar IDs should be preselected for a section.
- * - Uses explicitly mapped calendars if set.
- * - Otherwise defaults to Primary calendar.
- * - Never includes business calendars unless explicitly mapped to that section.
+ * Resolves which Google Calendar IDs should be preselected for a section (or default view).
+ * - Uses explicitly mapped calendars for a section if set.
+ * - Otherwise defaults to Primary (or user's saved selection when no section is active).
+ * - Holiday/sports calendars default OFF.
+ * - Never includes business calendars in a section unless explicitly mapped.
  */
 export function resolveCalendarsForSection(
   section: CalendarSectionKey | null,
   calendars: GoogleCalendarItem[],
-  mapping: SectionCalendarMapping
+  mapping: SectionCalendarMapping,
+  savedSelectedIds?: string[]
 ): string[] {
   if (calendars.length === 0) return []
   const primary = calendars.find((c) => c.primary)
-  const fallbackId = primary ? [primary.id] : calendars.filter((c) => !isLikelyBusinessCalendar(c)).slice(0, 1).map((c) => c.id)
+  const fallbackPrimary = primary
+    ? [primary.id]
+    : calendars
+        .filter((c) => !isLikelyBusinessCalendar(c) && !isHolidayOrSportsCalendar(c))
+        .slice(0, 1)
+        .map((c) => c.id)
 
   if (!section) {
-    return fallbackId
+    if (Array.isArray(savedSelectedIds) && savedSelectedIds.length > 0) {
+      const valid = savedSelectedIds.filter((id) => calendars.some((c) => c.id === id))
+      if (valid.length > 0) return valid
+    }
+    return fallbackPrimary
   }
 
   const mapped = mapping[section]
@@ -99,26 +241,32 @@ export function resolveCalendarsForSection(
     if (validIds.length > 0) return validIds
   }
 
-  // Without a mapping, use Primary (never include unmapped business calendars)
-  return fallbackId
+  return fallbackPrimary
 }
+
+// ==============================================================================
+// SHARED 10-MINUTE CALENDAR CACHE (shared across Calendar page & Dashboard)
+// ==============================================================================
 
 export interface SharedCalendarCache {
   events: GoogleCalendarEventItem[]
   calendars: GoogleCalendarItem[]
   cachedAt: number
+  rangeKey?: string
 }
 
 let memoryCalendarCache: SharedCalendarCache | null = null
 
 export function getSharedCalendarCache(): SharedCalendarCache | null {
-  if (memoryCalendarCache) return memoryCalendarCache
+  if (memoryCalendarCache && Date.now() - memoryCalendarCache.cachedAt < CACHE_TTL_MS) {
+    return memoryCalendarCache
+  }
   if (typeof window === "undefined") return null
   try {
     const raw = sessionStorage.getItem(SHARED_CACHE_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw)
-    if (parsed && Array.isArray(parsed.events)) {
+    if (parsed && Array.isArray(parsed.events) && Date.now() - (parsed.cachedAt || 0) < CACHE_TTL_MS) {
       memoryCalendarCache = parsed
       return parsed
     }
@@ -148,20 +296,87 @@ export function clearSharedCalendarCache(): void {
   }
 }
 
-/**
- * Extracts lightweight SLH dated items for a given section (or all sections)
- * from already-loaded records (ZERO extra Supabase queries).
- */
+// ==============================================================================
+// REGISTERABLE CALENDAR SOURCE ADAPTERS + SLH APPOINTMENTS
+// ==============================================================================
+
 export interface SlhCalendarItem {
   id: string
   title: string
-  date: string
+  date: string // ISO datetime or YYYY-MM-DD
+  allDay?: boolean
   section: CalendarSectionKey
   subtitle?: string
+  doctor?: string
+  facility?: string
+  location?: string
+  notes?: string
+  google_event_id?: string | null
+  google_calendar_id?: string | null
+  isAppointment?: boolean
+  rawRecord?: any
+}
+
+export type CalendarSourceAdapter = (records: any[]) => SlhCalendarItem[]
+
+const registeredSources = new Map<string, CalendarSourceAdapter>()
+
+export function registerCalendarSource(sourceId: string, adapter: CalendarSourceAdapter): void {
+  registeredSources.set(sourceId, adapter)
+}
+
+export function getRegisteredCalendarSources(): Array<{ id: string; adapter: CalendarSourceAdapter }> {
+  return Array.from(registeredSources.entries()).map(([id, adapter]) => ({ id, adapter }))
+}
+
+// One small cached query for SLH appointments when Calendar loads standalone without records
+let cachedSlhAppointments: { userId: string; rows: any[] } | null = null
+
+export function invalidateSlhAppointmentsCache(): void {
+  cachedSlhAppointments = null
+}
+
+export async function fetchSlhAppointmentsLightweight(userId?: string): Promise<any[]> {
+  if (!userId) return []
+  if (cachedSlhAppointments && cachedSlhAppointments.userId === userId) {
+    return cachedSlhAppointments.rows
+  }
+  try {
+    const { data, error } = await supabase
+      .from("vault_items")
+      .select("id, title, type, category, item_metadata")
+      .eq("user_id", userId)
+      .or("category.eq.Appointments,type.eq.appointment,category.eq.Health Records")
+      .limit(200)
+
+    if (!error && Array.isArray(data)) {
+      const appts = data.filter(
+        (r: any) =>
+          r.type === "appointment" ||
+          r.category === "Appointments" ||
+          r.item_metadata?.type === "Appointment" ||
+          r.item_metadata?.is_appointment === true
+      )
+      cachedSlhAppointments = { userId, rows: appts }
+      return appts
+    }
+  } catch {
+    // ignore
+  }
+  return []
 }
 
 export function extractSlhItemsForSection(records: any[], section: CalendarSectionKey | null): SlhCalendarItem[] {
   const out: SlhCalendarItem[] = []
+  const seenIds = new Set<string>()
+
+  const pushItem = (item: SlhCalendarItem) => {
+    if (seenIds.has(item.id)) return
+    if (section && item.section !== section) return
+    seenIds.add(item.id)
+    out.push(item)
+  }
+
   for (const r of records || []) {
     const meta = r.item_metadata || {}
     const cat = String(r.category || "").toLowerCase()
@@ -170,11 +385,13 @@ export function extractSlhItemsForSection(records: any[], section: CalendarSecti
     let itemSection: CalendarSectionKey | null = null
     let dateStr: string | null = null
     let subtitle = ""
+    let isAppointment = false
 
-    if (meta.type === "Appointment" || type === "appointment" || cat === "appointments") {
+    if (meta.type === "Appointment" || type === "appointment" || cat === "appointments" || meta.is_appointment) {
       itemSection = "health"
       dateStr = meta.date || null
       subtitle = meta.doctor || "Appointment"
+      isAppointment = true
     } else if (cat === "medications" || type === "medication") {
       itemSection = "health"
       dateStr = meta.refillDate || meta.nextDose || null
@@ -218,19 +435,235 @@ export function extractSlhItemsForSection(records: any[], section: CalendarSecti
     }
 
     if (!itemSection || !dateStr) continue
-    if (section && itemSection !== section) continue
+    const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(String(dateStr).trim())
+    if (!isDateOnly && isNaN(new Date(dateStr).getTime())) continue
 
-    const parsed = new Date(dateStr)
-    if (isNaN(parsed.getTime())) continue
-
-    out.push({
+    pushItem({
       id: r.id,
       title: r.title || "Untitled",
-      date: dateStr,
+      date: String(dateStr).trim(),
+      allDay: isDateOnly,
       section: itemSection,
       subtitle,
+      doctor: meta.doctor || "",
+      facility: meta.facility_name || "",
+      location: meta.location || meta.facility_name || "",
+      notes: meta.notes || r.notes || "",
+      google_event_id: meta.google_event_id || meta.googleEventId || null,
+      google_calendar_id: meta.google_calendar_id || meta.googleCalendarId || null,
+      isAppointment,
+      rawRecord: r,
     })
   }
 
-  return out.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+  // Merge any dynamically registered adapters
+  for (const { adapter } of getRegisteredCalendarSources()) {
+    try {
+      for (const item of adapter(records || [])) {
+        pushItem(item)
+      }
+    } catch {
+      // ignore adapter error
+    }
+  }
+
+  return out.sort((a, b) => getSortTimestamp(a.date, !!a.allDay) - getSortTimestamp(b.date, !!b.allDay))
+}
+
+// ==============================================================================
+// TIMEZONE-SAFE DATE & UNIFIED MERGED CALENDAR EVENT HELPERS
+// ==============================================================================
+
+export function toLocalDateKey(d: Date): string {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, "0")
+  const day = String(d.getDate()).padStart(2, "0")
+  return `${y}-${m}-${day}`
+}
+
+/**
+ * All-day events strictly return YYYY-MM-DD with NO timezone shift.
+ */
+export function getDateKeyFromIso(raw?: string | null, isAllDay = false): string {
+  if (!raw) return ""
+  const s = String(raw).trim()
+  if (isAllDay || /^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    return s.slice(0, 10)
+  }
+  const d = new Date(s)
+  if (isNaN(d.getTime())) return s.slice(0, 10)
+  return toLocalDateKey(d)
+}
+
+export function getSortTimestamp(raw?: string | null, isAllDay = false): number {
+  if (!raw) return 0
+  const s = String(raw).trim()
+  if (isAllDay || /^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const [y, m, d] = s.slice(0, 10).split("-").map(Number)
+    return new Date(y, (m || 1) - 1, d || 1, 0, 0, 0, 0).getTime()
+  }
+  const t = new Date(s).getTime()
+  return isNaN(t) ? 0 : t
+}
+
+export function formatShortTime(raw?: string | null, isAllDay = false): string {
+  if (isAllDay || !raw || /^\d{4}-\d{2}-\d{2}$/.test(String(raw).trim())) return "All day"
+  const d = new Date(raw)
+  if (isNaN(d.getTime())) return ""
+  return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+}
+
+export interface UnifiedCalendarEvent {
+  uid: string
+  title: string
+  dateKey: string // YYYY-MM-DD (local or exact all-day)
+  startRaw: string
+  endRaw?: string
+  startTs: number
+  endTs: number
+  allDay: boolean
+  location?: string
+  description?: string
+  calendarName: string
+  calendarColor: string
+  source: "google" | "slh" | "linked"
+  googleEvent?: GoogleCalendarEventItem
+  slhItem?: SlhCalendarItem
+  isAppointment: boolean
+  timeDiffers: boolean
+  hasConflict: boolean
+}
+
+/**
+ * Merges Google Calendar events and SLH items:
+ * - Linked items (matching google_event_id) appear ONCE as source="linked".
+ * - Detects time drift between Google and SLH (> 2 minutes difference).
+ * - Flags overlapping timed events with hasConflict=true.
+ */
+export function mergeCalendarEvents(
+  googleEvents: GoogleCalendarEventItem[],
+  slhItems: SlhCalendarItem[]
+): UnifiedCalendarEvent[] {
+  const slhByGoogleId = new Map<string, SlhCalendarItem>()
+  for (const s of slhItems) {
+    if (s.google_event_id) {
+      slhByGoogleId.set(s.google_event_id, s)
+    }
+  }
+
+  const unified: UnifiedCalendarEvent[] = []
+  const consumedSlhIds = new Set<string>()
+
+  for (const g of googleEvents) {
+    const allDay = !g.start?.dateTime && !!g.start?.date
+    const startRaw = g.start?.dateTime || g.start?.date || ""
+    const endRaw = g.end?.dateTime || g.end?.date || ""
+    const dateKey = getDateKeyFromIso(startRaw, allDay)
+    const startTs = getSortTimestamp(startRaw, allDay)
+    const endTs = endRaw ? getSortTimestamp(endRaw, allDay) : startTs + 60 * 60 * 1000
+
+    const linkedSlh = slhByGoogleId.get(g.id)
+    if (linkedSlh) {
+      consumedSlhIds.add(linkedSlh.id)
+      const slhTs = getSortTimestamp(linkedSlh.date, !!linkedSlh.allDay)
+      const timeDiffers = !allDay && !linkedSlh.allDay && Math.abs(startTs - slhTs) > 2 * 60 * 1000
+
+      unified.push({
+        uid: `linked-${g.id}`,
+        title: linkedSlh.title || g.summary,
+        dateKey,
+        startRaw,
+        endRaw,
+        startTs,
+        endTs,
+        allDay,
+        location: linkedSlh.location || g.location,
+        description: linkedSlh.notes || g.description,
+        calendarName: g.calendarName || "Google Calendar",
+        calendarColor: g.calendarColor || "#10b981",
+        source: "linked",
+        googleEvent: g,
+        slhItem: linkedSlh,
+        isAppointment: !!linkedSlh.isAppointment,
+        timeDiffers,
+        hasConflict: false,
+      })
+    } else {
+      unified.push({
+        uid: `g-${g.calendarId}-${g.id}`,
+        title: g.summary || "(No Title)",
+        dateKey,
+        startRaw,
+        endRaw,
+        startTs,
+        endTs,
+        allDay,
+        location: g.location,
+        description: g.description,
+        calendarName: g.calendarName || "Google Calendar",
+        calendarColor: g.calendarColor || "#3b82f6",
+        source: "google",
+        googleEvent: g,
+        isAppointment: false,
+        timeDiffers: false,
+        hasConflict: false,
+      })
+    }
+  }
+
+  // Remaining unlinked SLH items
+  for (const s of slhItems) {
+    if (consumedSlhIds.has(s.id)) continue
+    const allDay = !!s.allDay
+    const dateKey = getDateKeyFromIso(s.date, allDay)
+    const startTs = getSortTimestamp(s.date, allDay)
+    const endTs = startTs + 60 * 60 * 1000
+
+    unified.push({
+      uid: `slh-${s.id}`,
+      title: s.title,
+      dateKey,
+      startRaw: s.date,
+      startTs,
+      endTs,
+      allDay,
+      location: s.location,
+      description: s.notes,
+      calendarName: s.isAppointment ? "SLH Health" : `SLH ${CALENDAR_SECTION_MAP[s.section]?.label || s.section}`,
+      calendarColor: s.isAppointment ? "#10b981" : "#06b6d4",
+      source: "slh",
+      slhItem: s,
+      isAppointment: !!s.isAppointment,
+      timeDiffers: false,
+      hasConflict: false,
+    })
+  }
+
+  // Sort: all-day first on same day, then by startTs
+  unified.sort((a, b) => {
+    if (a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey)
+    if (a.allDay !== b.allDay) return a.allDay ? -1 : 1
+    return a.startTs - b.startTs
+  })
+
+  // Detect overlapping timed events on the same day
+  const byDay = new Map<string, UnifiedCalendarEvent[]>()
+  for (const ev of unified) {
+    if (ev.allDay) continue
+    const arr = byDay.get(ev.dateKey) || []
+    arr.push(ev)
+    byDay.set(ev.dateKey, arr)
+  }
+  for (const dayList of byDay.values()) {
+    for (let i = 0; i < dayList.length; i++) {
+      for (let j = i + 1; j < dayList.length; j++) {
+        if (dayList[i].startTs < dayList[j].endTs && dayList[j].startTs < dayList[i].endTs) {
+          dayList[i].hasConflict = true
+          dayList[j].hasConflict = true
+        }
+      }
+    }
+  }
+
+  return unified
 }

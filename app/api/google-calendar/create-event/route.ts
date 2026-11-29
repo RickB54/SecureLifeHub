@@ -6,7 +6,18 @@ export async function POST(req: Request) {
   try {
     const { supabase, userId } = await getAuthenticatedSupabase(req)
     const body = await req.json()
-    const { start, end, calendarId = "primary" } = body
+    const {
+      start,
+      end,
+      allDay = false,
+      calendarId = "primary",
+      summary,
+      location,
+      description,
+      reminders,
+      isMedical = false,
+      includeDetails = false,
+    } = body
 
     if (!start) {
       return NextResponse.json({ error: "Start time is required" }, { status: 400 })
@@ -14,19 +25,52 @@ export async function POST(req: Request) {
 
     const accessToken = await getValidAccessToken(supabase, userId)
 
-    // Calculate end time (default to start + 1 hour if not provided)
-    const startDate = new Date(start)
-    const endDate = end ? new Date(end) : new Date(startDate.getTime() + 60 * 60 * 1000)
+    // For medical events without includeDetails checked, keep strictly generic title
+    const safeSummary =
+      isMedical && !includeDetails
+        ? "Doctor appointment"
+        : (summary && String(summary).trim()) || "Doctor appointment"
 
-    // Strictly generic title - NO medical details in Google
-    const eventPayload = {
-      summary: "Doctor appointment",
-      start: {
-        dateTime: startDate.toISOString(),
-      },
-      end: {
-        dateTime: endDate.toISOString(),
-      },
+    let eventStart: { date?: string; dateTime?: string }
+    let eventEnd: { date?: string; dateTime?: string }
+
+    if (allDay) {
+      // All-day events use YYYY-MM-DD directly with zero timezone shift
+      const startDay = String(start).slice(0, 10)
+      let endDay = end ? String(end).slice(0, 10) : startDay
+      if (endDay <= startDay) {
+        const [y, m, d] = startDay.split("-").map(Number)
+        const next = new Date(Date.UTC(y, m - 1, d + 1))
+        endDay = next.toISOString().slice(0, 10)
+      }
+      eventStart = { date: startDay }
+      eventEnd = { date: endDay }
+    } else {
+      const startDate = new Date(start)
+      const endDate = end ? new Date(end) : new Date(startDate.getTime() + 60 * 60 * 1000)
+      eventStart = { dateTime: startDate.toISOString() }
+      eventEnd = { dateTime: endDate.toISOString() }
+    }
+
+    const eventPayload: any = {
+      summary: safeSummary,
+      start: eventStart,
+      end: eventEnd,
+    }
+
+    if (!isMedical || includeDetails) {
+      if (location && String(location).trim()) eventPayload.location = String(location).trim()
+      if (description && String(description).trim()) eventPayload.description = String(description).trim()
+    }
+
+    if (Array.isArray(reminders) && reminders.length > 0) {
+      eventPayload.reminders = {
+        useDefault: false,
+        overrides: reminders
+          .map((m: any) => parseInt(String(m), 10))
+          .filter((n: number) => Number.isFinite(n) && n >= 0)
+          .map((minutes: number) => ({ method: "popup", minutes })),
+      }
     }
 
     const res = await fetch(

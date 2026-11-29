@@ -10,7 +10,7 @@ export async function GET(req: Request) {
 
     // Request calendar list with fields filter for minimal egress & quota
     const res = await fetch(
-      "https://www.googleapis.com/calendar/v3/users/me/calendarList?fields=items(id,summary,backgroundColor,primary,selected)",
+      "https://www.googleapis.com/calendar/v3/users/me/calendarList?fields=items(id,summary,backgroundColor,primary,selected,accessRole)",
       {
         headers: {
           Authorization: `Bearer ${accessToken}`,
@@ -38,6 +38,7 @@ export async function GET(req: Request) {
       backgroundColor: c.backgroundColor || "#3b82f6",
       primary: !!c.primary,
       selected: !!c.selected,
+      accessRole: c.accessRole || "reader",
     }))
 
     return NextResponse.json({ calendars })
