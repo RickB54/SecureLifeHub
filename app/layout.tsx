@@ -37,6 +37,7 @@ export const viewport: Viewport = {
 
 import AuthProvider from "@/components/auth-provider"
 import { Toaster } from "@/components/ui/toaster"
+import ScrollToTopButton from "@/components/scroll-to-top-button"
 
 export default function RootLayout({
   children,
@@ -47,6 +48,7 @@ export default function RootLayout({
     <html lang="en">
       <body suppressHydrationWarning>
         <AuthProvider>{children}</AuthProvider>
+        <ScrollToTopButton />
         <Toaster />
       </body>
     </html>

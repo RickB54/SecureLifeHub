@@ -240,70 +240,111 @@ export default function Passwords({
   // A-Z Selector States
   const [isDraggingAZ, setIsDraggingAZ] = useState(false);
   const [activeAZLetter, setActiveAZLetter] = useState<string | null>(null);
+  const isDraggingAZRef = useRef(false);
+  const activeAZLetterRef = useRef<string | null>(null);
+  const azBubbleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const azSidebarRef = useRef<HTMLDivElement>(null);
+  const azInlineRef = useRef<HTMLDivElement>(null);
+  const pendingScrollLetterRef = useRef<string | null>(null);
 
-  // Scroll to letter function
-  const scrollToLetter = (letter: string) => {
-    // Reveal list if hidden
-    if (!listVisible) {
-      setListVisible(true);
-      // Small delay to allow render
-      setTimeout(() => performScroll(letter), 100);
-    } else {
-      performScroll(letter);
-    }
+  const getCleanAZLetter = (pw: any): string => {
+    const title = String(pw?.title || pw?.website || "Untitled").trim();
+    const first = title.charAt(0).toUpperCase();
+    return /^[A-Z]$/.test(first) ? first : "#";
   };
 
-  const performScroll = (letter: string) => {
+  // Find the actual scrollable ancestor for the Vault list
+  const findVaultScrollContainer = (element?: HTMLElement | null): HTMLElement | null => {
+    const candidates: Array<HTMLElement | null> = [
+      document.getElementById("vault-list-container"),
+      document.getElementById("vault-table-container"),
+      document.getElementById("main-scroll-container"),
+      document.querySelector("main") as HTMLElement | null,
+    ];
+    for (const c of candidates) {
+      if (c && c.scrollHeight > c.clientHeight + 4) {
+        if (!element || c.contains(element)) return c;
+      }
+    }
+    return candidates.find(Boolean) || null;
+  };
+
+  const scrollToLetterAnchor = (letter: string, instant: boolean) => {
     const element = document.getElementById(`letter-group-${letter}`);
-    
-    // Find containers
-    const listContainer = document.getElementById('vault-list-container');
-    const tableContainer = document.getElementById('vault-table-container');
-    const container = listContainer || tableContainer || document.querySelector('main');
+    const container = findVaultScrollContainer(element);
 
-    if (element && container) {
-      // Reveal if hidden
-      if (!listVisible) setListVisible(true);
-
+    if (element && container && container.scrollHeight > container.clientHeight + 4) {
       const containerRect = container.getBoundingClientRect();
       const elementRect = element.getBoundingClientRect();
       const relativeTop = elementRect.top - containerRect.top + container.scrollTop;
-      
-      // Target scroll position (minus header offset)
-      const targetScroll = relativeTop - 10; 
-
       container.scrollTo({
-        top: targetScroll,
-        behavior: isDraggingAZ ? 'auto' : 'smooth'
+        top: Math.max(0, relativeTop - 10),
+        behavior: instant ? "auto" : "smooth",
       });
+    } else if (element) {
+      element.scrollIntoView({ behavior: instant ? "auto" : "smooth", block: "start" });
+    } else if (letter === "#" && container) {
+      container.scrollTo({ top: 0, behavior: instant ? "auto" : "smooth" });
+    }
+  };
 
-      // Feedback
-      setActiveAZLetter(letter);
-      if (!isDraggingAZ) {
-        setTimeout(() => setActiveAZLetter(null), 1000);
-      }
-    } else if (letter === "#") {
-      // Jump to top for #
-      container?.scrollTo({ top: 0, behavior: isDraggingAZ ? 'auto' : 'smooth' });
-      setActiveAZLetter("#");
-      if (!isDraggingAZ) setTimeout(() => setActiveAZLetter(null), 1000);
+  // Scroll to letter function (handles hidden list, pagination jump, and real scroll container)
+  const scrollToLetter = (letter: string, instant = false) => {
+    if (!listVisible) {
+      setListVisible(true);
+    }
+
+    // Find first matching record across all filteredPasswords (not just current page)
+    const matchIdx = filteredPasswords.findIndex((pw) => getCleanAZLetter(pw) === letter);
+    if (matchIdx === -1) return;
+
+    const targetPage = Math.floor(matchIdx / PAGE_SIZE) + 1;
+    activeAZLetterRef.current = letter;
+    setActiveAZLetter(letter);
+
+    if (azBubbleTimerRef.current) {
+      clearTimeout(azBubbleTimerRef.current);
+      azBubbleTimerRef.current = null;
+    }
+    if (!isDraggingAZRef.current) {
+      azBubbleTimerRef.current = setTimeout(() => {
+        activeAZLetterRef.current = null;
+        setActiveAZLetter(null);
+      }, 750);
+    }
+
+    if (targetPage !== currentPage) {
+      pendingScrollLetterRef.current = letter;
+      setCurrentPage(targetPage);
+    } else {
+      requestAnimationFrame(() => scrollToLetterAnchor(letter, instant));
     }
   };
 
   const alphabet = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("")];
 
-  // Handle slide gesture for A-Z
-  const handleAZMove = (clientY: number) => {
-    if (!azSidebarRef.current) return;
-    const rect = azSidebarRef.current.getBoundingClientRect();
+  // Resolve letter under finger using elementFromPoint first, then container position math
+  const resolveAZLetterFromPoint = (clientX: number, clientY: number, containerEl: HTMLElement | null): string | null => {
+    if (typeof document !== "undefined") {
+      const hit = document.elementFromPoint(clientX, clientY) as HTMLElement | null;
+      const attr = hit?.closest<HTMLElement>("[data-az-letter]")?.dataset?.azLetter;
+      if (attr) return attr;
+    }
+    if (!containerEl) return null;
+    const rect = containerEl.getBoundingClientRect();
+    if (rect.height <= 0) return null;
     const y = clientY - rect.top;
-    const percent = Math.max(0, Math.min(1, y / rect.height));
+    const percent = Math.max(0, Math.min(0.9999, y / rect.height));
     const index = Math.floor(percent * alphabet.length);
-    const letter = alphabet[Math.min(index, alphabet.length - 1)];
-    
-    if (letter !== activeAZLetter) {
-      performScroll(letter);
+    return alphabet[Math.min(index, alphabet.length - 1)] || null;
+  };
+
+  const handleAZPointerSelect = (clientX: number, clientY: number, containerEl: HTMLElement | null, instant: boolean) => {
+    const letter = resolveAZLetterFromPoint(clientX, clientY, containerEl);
+    if (!letter) return;
+    if (!availableAZLetters.has(letter)) return;
+    if (letter !== activeAZLetterRef.current || !instant) {
+      scrollToLetter(letter, instant);
     }
   };
 
@@ -766,6 +807,25 @@ export default function Passwords({
     const start = (currentPage - 1) * PAGE_SIZE;
     return filteredPasswords.slice(start, start + PAGE_SIZE);
   }, [filteredPasswords, currentPage]);
+
+  // Set of letters that actually exist in filteredPasswords (used to disable missing letters on A-Z ruler)
+  const availableAZLetters = useMemo(() => {
+    const set = new Set<string>();
+    for (const pw of filteredPasswords) {
+      set.add(getCleanAZLetter(pw));
+    }
+    return set;
+  }, [filteredPasswords]);
+
+  // Complete deferred A-Z scroll after pagination switches pages
+  useEffect(() => {
+    if (!pendingScrollLetterRef.current) return;
+    const letter = pendingScrollLetterRef.current;
+    pendingScrollLetterRef.current = null;
+    requestAnimationFrame(() => {
+      scrollToLetterAnchor(letter, isDraggingAZRef.current);
+    });
+  }, [currentPage, paginatedPasswords]);
 
   const renderPaginationBar = () => {
     if (filteredPasswords.length <= PAGE_SIZE) return null;
@@ -2286,69 +2346,87 @@ export default function Passwords({
     )
   }
 
-  // Render A-Z Scrollbar Sidebar
+  // Render A-Z Scrollbar Sidebar (unified Pointer Events for phone tap & drag)
   const renderAZSidebar = () => {
     if (!forceListView || selectedRecord) return null;
-    // Don't show if list is short
-    if (allFilteredSortedPasswords.length < 20) return null;
+    if (filteredPasswords.length === 0) return null;
+
+    const endAZDrag = () => {
+      isDraggingAZRef.current = false;
+      setIsDraggingAZ(false);
+      if (azBubbleTimerRef.current) clearTimeout(azBubbleTimerRef.current);
+      azBubbleTimerRef.current = setTimeout(() => {
+        activeAZLetterRef.current = null;
+        setActiveAZLetter(null);
+      }, 350);
+    };
 
     return (
       <>
         {/* Alphabet Bar */}
-        <div 
+        <div
           ref={azSidebarRef}
-          className={`fixed right-0 top-24 bottom-6 z-[100] flex flex-col items-center justify-center w-10 select-none touch-none transition-all duration-300 ${isDraggingAZ ? 'bg-black/60 backdrop-blur-md' : 'bg-transparent'}`}
-          onMouseDown={(e) => {
+          data-vault-az-ruler="true"
+          style={{ touchAction: "none" }}
+          className={`fixed right-0 top-24 bottom-6 z-[110] pointer-events-auto flex flex-col items-center justify-center w-10 select-none touch-none transition-colors duration-200 ${isDraggingAZ ? "bg-black/60 backdrop-blur-md" : "bg-transparent"}`}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // ignore capture errors on unsupported browsers
+            }
+            isDraggingAZRef.current = true;
             setIsDraggingAZ(true);
-            handleAZMove(e.clientY);
+            handleAZPointerSelect(e.clientX, e.clientY, azSidebarRef.current, false);
           }}
-          onMouseMove={(e) => {
-            if (isDraggingAZ) handleAZMove(e.clientY);
+          onPointerMove={(e) => {
+            if (!isDraggingAZRef.current) return;
+            e.preventDefault();
+            handleAZPointerSelect(e.clientX, e.clientY, azSidebarRef.current, true);
           }}
-          onMouseUp={() => {
-            setIsDraggingAZ(false);
-            setActiveAZLetter(null);
-          }}
-          onMouseLeave={() => {
-            setIsDraggingAZ(false);
-            setActiveAZLetter(null);
-          }}
-          onTouchStart={(e) => {
-            setIsDraggingAZ(true);
-            handleAZMove(e.touches[0].clientY);
-          }}
-          onTouchMove={(e) => {
-            if (isDraggingAZ) handleAZMove(e.touches[0].clientY);
-          }}
-          onTouchEnd={() => {
-            setIsDraggingAZ(false);
-            setActiveAZLetter(null);
-          }}
+          onPointerUp={endAZDrag}
+          onPointerCancel={endAZDrag}
         >
-          <div className="flex flex-col h-full w-full py-4 items-center justify-between">
-            {alphabet.map(letter => (
-              <div
-                key={letter}
-                className={`text-[10px] font-black w-full flex items-center justify-center transition-all ${
-                  activeAZLetter === letter 
-                    ? 'text-blue-400 scale-150' 
-                    : theme === 'light' ? 'text-gray-400 opacity-90' : 'text-gray-200 opacity-60 hover:opacity-100 hover:text-white'
-                }`}
-              >
-                {letter}
-              </div>
-            ))}
+          <div className="flex flex-col h-full w-full py-3 items-center justify-between">
+            {alphabet.map((letter) => {
+              const hasRecords = availableAZLetters.has(letter);
+              const isActive = activeAZLetter === letter;
+              return (
+                <div
+                  key={letter}
+                  data-az-letter={letter}
+                  aria-disabled={!hasRecords}
+                  className={`text-[10px] font-black w-full flex-1 flex items-center justify-center transition-transform ${
+                    !hasRecords
+                      ? "opacity-20 text-gray-500"
+                      : isActive
+                        ? "text-blue-400 scale-150"
+                        : theme === "light"
+                          ? "text-gray-500 opacity-90"
+                          : "text-gray-200 opacity-75"
+                  }`}
+                >
+                  {letter}
+                </div>
+              );
+            })}
           </div>
         </div>
 
         {/* Large Letter Popup Overlay */}
         {activeAZLetter && (
-          <div className="fixed inset-0 pointer-events-none z-[200] flex items-center justify-center animate-in zoom-in-50 fade-in duration-150">
-            <div className={`w-36 h-36 rounded-3xl flex items-center justify-center text-7xl font-black shadow-2xl border ${
-              theme === 'light' 
-                ? 'bg-white/90 border-gray-200 text-blue-600' 
-                : 'bg-black/80 border-white/20 text-blue-400'
-            } backdrop-blur-xl`}>
+          <div
+            data-scroll-top-ignore="true"
+            className="fixed inset-0 pointer-events-none z-[200] flex items-center justify-center animate-in zoom-in-50 fade-in duration-150"
+          >
+            <div
+              className={`w-28 h-28 rounded-3xl flex items-center justify-center text-6xl font-black shadow-2xl border ${
+                theme === "light"
+                  ? "bg-white/95 border-gray-200 text-blue-600"
+                  : "bg-black/85 border-white/20 text-blue-400"
+              } backdrop-blur-xl`}
+            >
               {activeAZLetter}
             </div>
           </div>
@@ -2797,23 +2875,64 @@ export default function Passwords({
                       {renderPaginationBar()}
                   </div>
 
-                  {/* A-Z Fast Selector */}
-                  <div className="absolute right-1 top-4 bottom-4 flex flex-col items-center justify-between py-2 z-20 pointer-events-none">
-                    <div className="flex flex-col items-center gap-0.5 pointer-events-auto bg-black/20 backdrop-blur-sm p-1 rounded-full border border-white/5">
-                      {"ABCDEFGHIJKLMNOPQRSTUVWXYZ#".split("").map(letter => (
-                        <button
-                          key={letter}
-                          onClick={() => {
-                            const element = document.getElementById(`letter-group-${letter}`);
-                            if (element) {
-                              element.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                            }
-                          }}
-                          className="text-[9px] font-black w-4 h-4 flex items-center justify-center rounded-full text-gray-400 hover:bg-blue-600 hover:text-white transition-all scale-100 hover:scale-125"
-                        >
-                          {letter}
-                        </button>
-                      ))}
+                  {/* A-Z Fast Selector (unified Pointer Events + touch-action: none) */}
+                  <div className="absolute right-1 top-4 bottom-4 flex flex-col items-center justify-between py-2 z-30 pointer-events-none">
+                    <div
+                      ref={azInlineRef}
+                      data-vault-az-ruler="true"
+                      style={{ touchAction: "none" }}
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        try {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                        } catch {
+                          // ignore
+                        }
+                        isDraggingAZRef.current = true;
+                        setIsDraggingAZ(true);
+                        handleAZPointerSelect(e.clientX, e.clientY, azInlineRef.current, false);
+                      }}
+                      onPointerMove={(e) => {
+                        if (!isDraggingAZRef.current) return;
+                        e.preventDefault();
+                        handleAZPointerSelect(e.clientX, e.clientY, azInlineRef.current, true);
+                      }}
+                      onPointerUp={() => {
+                        isDraggingAZRef.current = false;
+                        setIsDraggingAZ(false);
+                        setTimeout(() => {
+                          activeAZLetterRef.current = null;
+                          setActiveAZLetter(null);
+                        }, 350);
+                      }}
+                      onPointerCancel={() => {
+                        isDraggingAZRef.current = false;
+                        setIsDraggingAZ(false);
+                        activeAZLetterRef.current = null;
+                        setActiveAZLetter(null);
+                      }}
+                      className="flex flex-col items-center gap-0.5 pointer-events-auto select-none touch-none bg-black/30 backdrop-blur-sm p-1 rounded-full border border-white/10"
+                    >
+                      {alphabet.map((letter) => {
+                        const hasRecords = availableAZLetters.has(letter);
+                        const isActive = activeAZLetter === letter;
+                        return (
+                          <div
+                            key={letter}
+                            data-az-letter={letter}
+                            aria-disabled={!hasRecords}
+                            className={`text-[9px] font-black w-5 h-4 flex items-center justify-center rounded-full transition-all ${
+                              !hasRecords
+                                ? "opacity-20 text-gray-500"
+                                : isActive
+                                  ? "bg-blue-600 text-white scale-125"
+                                  : "text-gray-300 hover:bg-blue-600/60 hover:text-white cursor-pointer"
+                            }`}
+                          >
+                            {letter}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                </div>

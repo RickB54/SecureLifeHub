@@ -3,91 +3,143 @@
 import { CalendarShortcut } from "./calendar-shortcut"
 
 import { useState, useEffect, useMemo } from "react"
-import { Plus, Target, Trash2, CheckCircle2, Circle, Trophy, History, LayoutDashboard, TrendingUp, Calendar, Medal, ImageIcon, Pencil, HelpCircle } from "lucide-react"
+import { Plus, Target, Trash2, CheckCircle2, Circle, Trophy, History, LayoutDashboard, TrendingUp, Calendar, Medal, Pencil, Gift, RotateCcw } from "lucide-react"
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RechartsTooltip, Legend } from "recharts"
 import AddGoalModal from "./modals/add-goal-modal"
 import Lightbox from "./media/lightbox"
 import { toast } from "sonner"
 import { MOCKED_GOALS } from "../lib/mock-data"
 import MockDataBanner from "./ui/mock-data-banner"
+import { useAuth } from "./auth-provider"
+import { HealthTooltip } from "./health-ui/health-tooltip"
+import {
+    getCachedPlanningRecords,
+    isGoalRecord,
+    isHabitStackRecord,
+    loadSharedPlanningRecords,
+    removeSharedPlanningRecord,
+    subscribePlanningStore,
+    upsertSharedPlanningRecord,
+} from "@/lib/goals-store"
 
 interface GoalsProps {
     records: any[]
-    addItem: (item: any) => Promise<any>
-    updateItem: (id: string, updates: any) => Promise<any>
-    deleteItem: (id: string) => Promise<any>
+    addItem: (item: any, options?: { skipRefresh?: boolean; throwOnError?: boolean; silentToast?: boolean }) => Promise<any>
+    updateItem: (id: string, updates: any, options?: { skipRefresh?: boolean; throwOnError?: boolean; silentToast?: boolean }) => Promise<any>
+    deleteItem: (id: string, type?: string, options?: { skipRefresh?: boolean }) => Promise<any>
     theme: string
     initialTab?: string
     mockSettings?: Record<string, boolean>
 }
 
 export default function Goals({ records = [], addItem, updateItem, deleteItem, theme, initialTab = "active", mockSettings }: GoalsProps) {
+    const { user } = useAuth()
     const [activeTab, setActiveTab] = useState(initialTab) // 'dashboard', 'active', 'history', 'habits'
     const [showAddModal, setShowAddModal] = useState(false)
     const [editingGoal, setEditingGoal] = useState<any>(null)
+    const [justCompletedGoal, setJustCompletedGoal] = useState<any>(null)
+    const [planningRecords, setPlanningRecords] = useState<any[] | null>(() => getCachedPlanningRecords())
+
+    useEffect(() => {
+        setActiveTab(initialTab)
+    }, [initialTab])
+
+    // Shared cached Planning loader (loads item_metadata once, never refetches on tab switch)
+    useEffect(() => {
+        const unsub = subscribePlanningStore((data) => setPlanningRecords(data))
+        loadSharedPlanningRecords(user?.id)
+        return unsub
+    }, [user?.id])
 
     // Lightbox State
     const [lightboxOpen, setLightboxOpen] = useState(false)
     const [lightboxItems, setLightboxItems] = useState<any[]>([])
     const [lightboxIndex, setLightboxIndex] = useState(0)
 
-    // Mock data state
-    const [showMockData, setShowMockData] = useState(false)
-    const [isForcedMock, setIsForcedMock] = useState(false)
-
-    useEffect(() => {
-        if (typeof window !== 'undefined') {
-            const dismissed = localStorage.getItem('goals_mock_dismissed') === 'true'
-            const localMock = mockSettings?.['type-goals'] || false
-            const realRecordsCount = records.filter(r => r.item_metadata?.is_goal || r.category === "Goals").length
-            
-            setIsForcedMock(localMock)
-            
-            // RULE: If there are ANY real records, NEVER show mock data
-            if (realRecordsCount > 0) {
-                setShowMockData(false)
-            } else if (localMock) {
-                setShowMockData(true)
-            } else if (realRecordsCount === 0 && !dismissed) {
-                setShowMockData(true)
-            } else {
-                setShowMockData(false)
+    // Strict mock-data flag: ONLY show demo data when explicitly turned ON in Settings > Module Access
+    const isMockEnabled = useMemo(() => {
+        if (mockSettings && typeof mockSettings["type-goals"] === "boolean") {
+            return mockSettings["type-goals"]
+        }
+        if (typeof window !== "undefined") {
+            try {
+                const saved = JSON.parse(localStorage.getItem("hub_mock_settings") || "{}")
+                return Boolean(saved["type-goals"])
+            } catch {
+                return false
             }
         }
-    }, [records, mockSettings])
+        return false
+    }, [mockSettings])
 
     const handleClearMockData = () => {
-        setShowMockData(false)
-        if (typeof window !== 'undefined') {
-            const saved = localStorage.getItem("hub_mock_settings")
-            let mocks = saved ? JSON.parse(saved) : {}
-            mocks['type-goals'] = false
-            localStorage.setItem("hub_mock_settings", JSON.stringify(mocks))
-
-            localStorage.setItem('goals_mock_dismissed', 'true')
-            localStorage.setItem('goals_mock_enabled', 'false')
-            window.dispatchEvent(new Event('storage'))
+        if (typeof window !== "undefined") {
+            try {
+                const saved = localStorage.getItem("hub_mock_settings")
+                const mocks = saved ? JSON.parse(saved) : {}
+                mocks["type-goals"] = false
+                localStorage.setItem("hub_mock_settings", JSON.stringify(mocks))
+                localStorage.setItem("goals_mock_dismissed", "true")
+                localStorage.setItem("goals_mock_enabled", "false")
+                window.dispatchEvent(new Event("storage"))
+            } catch {
+                // ignore
+            }
         }
     }
 
-    const isDark = theme !== 'light'
-    
-    // Filter for items that are clearly identified as goals
-    const allGoals = useMemo(() => {
-        const base = showMockData ? MOCKED_GOALS : records;
-        return base.filter(r => r.item_metadata?.is_goal || r.category === "Goals")
-    }, [records, showMockData])
+    const isDark = theme !== "light"
 
-    // Helper to calculate progress
-    const getProgress = (item: any) => {
-        const steps = item.item_metadata?.steps || []
-        if (!steps || steps.length === 0) return 0
-        const completed = steps.filter((s: any) => s.completed).length
-        return Math.round((completed / steps.length) * 100)
+    // Merge planning store (has full item_metadata) with any real records from vault
+    const realRecords = useMemo(() => {
+        const byId = new Map<string, any>()
+        for (const r of records || []) {
+            if (!r?.id || r._isMock || String(r.id).startsWith("m")) continue
+            byId.set(r.id, r)
+        }
+        for (const r of planningRecords || []) {
+            if (!r?.id || r._isMock || String(r.id).startsWith("m")) continue
+            byId.set(r.id, r)
+        }
+        return Array.from(byId.values())
+    }, [records, planningRecords])
+
+    const realGoals = useMemo(() => realRecords.filter(isGoalRecord), [realRecords])
+    const habitStacks = useMemo(() => realRecords.filter(isHabitStackRecord), [realRecords])
+
+    // Never show mock data when toggle is OFF; never mix mock rows into real data
+    const showMockData = isMockEnabled && realGoals.length === 0
+
+    const allGoals = useMemo(() => {
+        if (showMockData) {
+            return MOCKED_GOALS.map((g) => ({ ...g, _isMock: true }))
+        }
+        return realGoals.filter((g) => !g._isMock)
+    }, [realGoals, showMockData])
+
+    // Exact progress ratio derived directly from saved step data
+    const getProgressRatio = (item: any): number => {
+        const steps = Array.isArray(item?.item_metadata?.steps) ? item.item_metadata.steps : []
+        if (steps.length === 0) {
+            return item?.item_metadata?.status === "completed" ? 100 : 0
+        }
+        const completed = steps.filter((s: any) => Boolean(s?.completed)).length
+        return (completed / steps.length) * 100
     }
 
-    const activeGoals = allGoals.filter(g => getProgress(g) < 100)
-    const completedGoals = allGoals.filter(g => getProgress(g) === 100)
+    const getProgress = (item: any): number => Math.round(getProgressRatio(item))
+
+    // A goal is completed only when explicitly marked completed OR all steps are checked and not explicitly reopened as active.
+    const isGoalCompleted = (g: any): boolean => {
+        const status = g?.item_metadata?.status
+        if (status === "completed") return true
+        if (status === "active" || status === "paused") return false
+        const steps = Array.isArray(g?.item_metadata?.steps) ? g.item_metadata.steps : []
+        return steps.length > 0 && steps.every((s: any) => Boolean(s?.completed))
+    }
+
+    const activeGoals = allGoals.filter((g) => !isGoalCompleted(g))
+    const completedGoals = allGoals.filter((g) => isGoalCompleted(g))
 
     // Analytics Data
     const totalGoals = allGoals.length
@@ -113,17 +165,80 @@ export default function Goals({ records = [], addItem, updateItem, deleteItem, t
         : "bg-[#1e1e1e] border border-white/10 hover:border-white/20"
 
     const toggleStep = async (item: any, stepIndex: number) => {
-        if (!item.item_metadata?.steps) return
+        if (item?._isMock || String(item?.id || "").startsWith("m")) {
+            toast.info("Demo goals are read-only. Create a real goal to track progress.")
+            return
+        }
+        const currentSteps = Array.isArray(item?.item_metadata?.steps) ? item.item_metadata.steps : []
+        if (!currentSteps[stepIndex]) return
 
-        const newSteps = [...item.item_metadata.steps]
-        newSteps[stepIndex].completed = !newSteps[stepIndex].completed
-
+        const newSteps = currentSteps.map((s: any, idx: number) =>
+            idx === stepIndex ? { ...s, completed: !s.completed } : { ...s }
+        )
+        const allDone = newSteps.length > 0 && newSteps.every((s: any) => Boolean(s.completed))
         const updatedMetadata = {
-            ...item.item_metadata,
-            steps: newSteps
+            ...(item.item_metadata || {}),
+            is_goal: true,
+            steps: newSteps,
+            status: allDone ? "completed" : "active",
+            completedAt: allDone ? new Date().toISOString() : null,
         }
 
-        await updateItem(item.id, { item_metadata: updatedMetadata })
+        // Optimistic immediate update to shared planning store (no full refetch!)
+        const updatedRecord = { ...item, item_metadata: updatedMetadata }
+        upsertSharedPlanningRecord(updatedRecord)
+
+        if (allDone) {
+            setJustCompletedGoal(updatedRecord)
+            toast.success(`Goal completed: ${item.title}!`, {
+                description: updatedMetadata.reward
+                    ? `Reward unlocked: ${updatedMetadata.reward}`
+                    : "Moved to History — click View in History or Reopen anytime.",
+                action: {
+                    label: "View in History",
+                    onClick: () => setActiveTab("history"),
+                },
+            })
+        }
+
+        try {
+            const ok = await updateItem(
+                item.id,
+                { item_metadata: updatedMetadata },
+                { skipRefresh: true, throwOnError: true, silentToast: true }
+            )
+            if (ok === false) throw new Error("Failed to save step progress")
+        } catch (err: any) {
+            // Revert optimistic update on failure
+            upsertSharedPlanningRecord(item)
+            if (allDone) setJustCompletedGoal(null)
+            toast.error(err?.message || "Could not save step progress")
+        }
+    }
+
+    const reopenGoalAsActive = async (item: any) => {
+        if (item?._isMock) return
+        const nextMeta = {
+            ...(item.item_metadata || {}),
+            is_goal: true,
+            status: "active",
+            completedAt: null,
+        }
+        upsertSharedPlanningRecord({ ...item, item_metadata: nextMeta })
+        try {
+            const ok = await updateItem(
+                item.id,
+                { item_metadata: nextMeta },
+                { skipRefresh: true, throwOnError: true, silentToast: true }
+            )
+            if (ok === false) throw new Error("Failed to reopen goal")
+            if (justCompletedGoal?.id === item.id) setJustCompletedGoal(null)
+            toast.success("Goal moved back to Active Goals")
+            setActiveTab("active")
+        } catch (err: any) {
+            upsertSharedPlanningRecord(item)
+            toast.error(err?.message || "Failed to reopen goal")
+        }
     }
 
     const openLightbox = (goal: any, photoIndex: number) => {
@@ -158,40 +273,95 @@ export default function Goals({ records = [], addItem, updateItem, deleteItem, t
 
                 {/* Tabs */}
                 <div className="flex gap-4 border-b border-white/10 pb-4 justify-between items-center">
-                    <div className="flex gap-2">
+                    <div className="flex gap-2 flex-wrap">
                         {[
-                            { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-                            { id: 'active', label: 'Active Goals', icon: Target },
-                            { id: 'habits', label: 'Habit Stacks', icon: TrendingUp },
-                            { id: 'history', label: 'History', icon: History }
+                            { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, tip: 'View goal completion stats, chart, and achievement badges' },
+                            { id: 'active', label: `Active Goals (${activeGoals.length})`, icon: Target, tip: 'Track in-progress goals, check off steps, and see your reward' },
+                            { id: 'habits', label: 'Habit Stacks', icon: TrendingUp, tip: 'Build daily trigger-action habit chains and track streaks' },
+                            { id: 'history', label: `History (${completedGoals.length})`, icon: History, tip: 'View completed goals, unlocked rewards, edit or reopen them' }
                         ].map((tab) => (
-                            <button
-                                key={tab.id}
-                                onClick={() => setActiveTab(tab.id)}
-                                className={`px-4 py-2 rounded-lg text-sm font-bold uppercase tracking-wider transition-all flex items-center gap-2 ${activeTab === tab.id
-                                    ? "bg-pink-600 text-white shadow-lg shadow-pink-500/20"
-                                    : "text-gray-400 hover:text-white hover:bg-white/5"
-                                    }`}
-                            >
-                                <tab.icon className="h-4 w-4" /> {tab.label}
-                            </button>
+                            <HealthTooltip key={tab.id} content={tab.tip}>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab(tab.id)}
+                                    className={`px-4 py-2 rounded-lg text-sm font-bold uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer ${activeTab === tab.id
+                                        ? "bg-pink-600 text-white shadow-lg shadow-pink-500/20"
+                                        : "text-gray-400 hover:text-white hover:bg-white/5"
+                                        }`}
+                                >
+                                    <tab.icon className="h-4 w-4" /> {tab.label}
+                                </button>
+                            </HealthTooltip>
                         ))}
                     </div>
-                    <button
-                        onClick={() => setShowAddModal(true)}
-                        className="flex items-center bg-pink-600 text-white px-6 py-2 rounded-xl shadow-md hover:bg-pink-700 transition-all font-medium text-sm"
-                    >
-                        <Plus className="h-4 w-4 mr-2" /> Set Goal
-                    </button>
+                    <HealthTooltip content="Create a new goal with steps, deadline, and completion reward">
+                        <button
+                            type="button"
+                            onClick={() => setShowAddModal(true)}
+                            className="flex items-center bg-pink-600 text-white px-6 py-2 rounded-xl shadow-md hover:bg-pink-700 transition-all font-medium text-sm cursor-pointer"
+                        >
+                            <Plus className="h-4 w-4 mr-2" /> Set Goal
+                        </button>
+                    </HealthTooltip>
                 </div>
             </div>
 
             {/* Content Area */}
             <div className="flex-1 overflow-y-auto px-8 pb-8 custom-scrollbar">
                 {showMockData && (
-                    <MockDataBanner theme={theme} onClear={handleClearMockData} isForced={isForcedMock} pageName="Goals" />
-                )
-                }
+                    <MockDataBanner theme={theme} onClear={handleClearMockData} isForced={isMockEnabled} pageName="Goals" />
+                )}
+
+                {/* Celebratory Reward Banner when a goal is just completed */}
+                {justCompletedGoal && activeTab === "active" && (
+                    <div className="mb-6 p-5 rounded-2xl bg-gradient-to-r from-emerald-500/15 via-amber-500/15 to-pink-500/15 border border-emerald-500/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-in fade-in duration-300">
+                        <div className="flex items-start gap-3">
+                            <div className="p-2.5 rounded-xl bg-amber-500/20 text-amber-400 shrink-0">
+                                <Trophy className="h-6 w-6" />
+                            </div>
+                            <div className="space-y-1">
+                                <div className="text-sm font-black text-white">
+                                    Goal Completed: {justCompletedGoal.title}!
+                                </div>
+                                {justCompletedGoal.item_metadata?.reward ? (
+                                    <div className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+                                        <Gift className="h-3.5 w-3.5" /> Reward Unlocked: {justCompletedGoal.item_metadata.reward}
+                                    </div>
+                                ) : (
+                                    <div className="text-xs text-gray-300">
+                                        Your completed goal is saved in History. You can view it there or reopen it anytime to add more steps.
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setJustCompletedGoal(null)
+                                    setActiveTab("history")
+                                }}
+                                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+                            >
+                                View in History
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => reopenGoalAsActive(justCompletedGoal)}
+                                className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-gray-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                                <RotateCcw className="h-3.5 w-3.5" /> Keep Active
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setJustCompletedGoal(null)}
+                                className="px-2.5 py-2 rounded-xl text-gray-400 hover:text-white text-xs cursor-pointer"
+                            >
+                                Dismiss
+                            </button>
+                        </div>
+                    </div>
+                )}
 
                 {/* === DASHBOARD TAB === */}
                 {activeTab === 'dashboard' && (
@@ -303,30 +473,50 @@ export default function Goals({ records = [], addItem, updateItem, deleteItem, t
                                                 </p>
                                             </div>
                                             <button
+                                                type="button"
                                                 onClick={() => setEditingGoal(item)}
                                                 className="text-gray-400 hover:text-blue-400 transition-colors ml-4 p-1"
+                                                title="Edit goal"
                                             >
                                                 <Pencil className="h-5 w-5" />
                                             </button>
                                             <button
-                                                onClick={() => { if (confirm("Delete goal?")) deleteItem(item.id) }}
+                                                type="button"
+                                                onClick={async () => {
+                                                    if (item._isMock) return
+                                                    if (confirm("Delete goal?")) {
+                                                        await deleteItem(item.id, "item", { skipRefresh: true })
+                                                        removeSharedPlanningRecord(item.id)
+                                                        toast.success("Goal deleted")
+                                                    }
+                                                }}
                                                 className="text-gray-400 hover:text-red-500 transition-colors ml-2 p-1"
+                                                title="Delete goal"
                                             >
                                                 <Trash2 className="h-5 w-5" />
                                             </button>
                                         </div>
 
                                         {/* Progress */}
-                                        <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2 mb-2">
+                                        <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2 mb-2 overflow-hidden">
                                             <div
-                                                className="bg-pink-500 h-2 rounded-full transition-all duration-500 ease-out"
-                                                style={{ width: `${progress}%` }}
+                                                className="bg-pink-500 h-2 rounded-full transition-all duration-300 ease-out"
+                                                style={{ width: `${getProgressRatio(item)}%` }}
                                             />
                                         </div>
-                                        <div className="flex justify-between text-xs opacity-60 mb-6">
+                                        <div className="flex justify-between text-xs opacity-60 mb-4">
                                             <span>{progress}% Complete</span>
                                             <span>{steps.filter((s: any) => s.completed).length}/{steps.length} Steps</span>
                                         </div>
+
+                                        {/* Reward preview */}
+                                        {item.item_metadata?.reward && (
+                                            <div className="mb-4 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-300 flex items-center gap-2">
+                                                <Gift className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                                                <span className="font-semibold">Reward:</span>
+                                                <span className="truncate">{item.item_metadata.reward}</span>
+                                            </div>
+                                        )}
 
                                         {/* Photos */}
                                         {photos.length > 0 && (
@@ -384,24 +574,37 @@ export default function Goals({ records = [], addItem, updateItem, deleteItem, t
                                 <p className="text-xs text-gray-400 font-black uppercase tracking-[0.3em] max-w-md leading-relaxed">Compound your growth by stacking atomic habits into unbreakable chains of execution.</p>
                             </div>
                             <button 
+                                type="button"
                                 onClick={async () => {
                                     const name = prompt("Enter Architecture Name (e.g. Morning Ritual):")
-                                    if (!name) return
-                                    await addItem({
-                                        type: "habit-stack",
-                                        title: name,
-                                        category: "Goals",
-                                        item_metadata: {
-                                            is_habit_stack: true,
-                                            habits: [
-                                                { trigger: "Waking up", action: "Drink 500ml water", icon: "💧" }
-                                            ],
-                                            color: "#ec4899",
-                                            streak: 0,
-                                            lastCompleted: null,
-                                            history: []
+                                    if (!name || !name.trim()) return
+                                    try {
+                                        const created = await addItem(
+                                            {
+                                                type: "habit-stack",
+                                                title: name.trim(),
+                                                category: "Goals",
+                                                item_metadata: {
+                                                    is_habit_stack: true,
+                                                    custom_type: "habit-stack",
+                                                    habits: [
+                                                        { trigger: "Waking up", action: "Drink 500ml water", icon: "💧" }
+                                                    ],
+                                                    color: "#ec4899",
+                                                    streak: 0,
+                                                    lastCompleted: null,
+                                                    history: []
+                                                }
+                                            },
+                                            { skipRefresh: true, throwOnError: true, silentToast: true }
+                                        )
+                                        if (created) {
+                                            upsertSharedPlanningRecord(created)
+                                            toast.success("Habit stack created")
                                         }
-                                    })
+                                    } catch (err: any) {
+                                        toast.error(err?.message || "Failed to create habit stack")
+                                    }
                                 }}
                                 className="relative z-10 bg-pink-600 hover:bg-pink-500 text-white px-8 py-4 rounded-2xl shadow-2xl shadow-pink-900/40 transition-all hover:scale-105 active:scale-95 font-black uppercase tracking-widest text-xs flex items-center gap-2"
                             >
@@ -410,11 +613,15 @@ export default function Goals({ records = [], addItem, updateItem, deleteItem, t
                         </div>
 
                         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                            {records.filter(r => r.type === "habit-stack" || r.item_metadata?.is_habit_stack).map(stack => (
+                            {habitStacks.map(stack => {
+                                const stackMeta = stack.item_metadata || {}
+                                const stackHabits = Array.isArray(stackMeta.habits) ? stackMeta.habits : []
+                                const stackStreak = Number(stackMeta.streak || 0)
+                                return (
                                 <div key={stack.id} className={`group p-10 rounded-[3.5rem] border transition-all duration-500 hover:shadow-2xl relative overflow-hidden flex flex-col ${isDark ? 'bg-[#151515] border-white/5 hover:border-pink-500/30' : 'bg-white border-gray-100 shadow-xl'}`}>
                                     {/* Stability Index Background */}
                                     <div className="absolute top-0 right-0 h-1 w-full bg-white/5 overflow-hidden">
-                                        <div className="h-full bg-pink-500 transition-all duration-1000" style={{ width: `${Math.min(100, (stack.item_metadata.streak || 0) * 10)}%` }} />
+                                        <div className="h-full bg-pink-500 transition-all duration-1000" style={{ width: `${Math.min(100, stackStreak * 10)}%` }} />
                                     </div>
 
                                     <div className="relative z-10 flex flex-col h-full">
@@ -423,13 +630,41 @@ export default function Goals({ records = [], addItem, updateItem, deleteItem, t
                                                 <div className="flex items-center gap-3 mb-4">
                                                     <span className="text-[9px] font-black uppercase px-3 py-1 rounded-full bg-pink-500 text-black tracking-widest">Active Link</span>
                                                     <span className="text-[9px] font-black uppercase px-3 py-1 rounded-full bg-white/5 text-gray-500 border border-white/5 tracking-widest">
-                                                       {stack.item_metadata?.streak || 0} Solar Cycle Streak
+                                                       {stackStreak} Solar Cycle Streak
                                                     </span>
                                                 </div>
                                                 <h3 className="text-3xl font-black italic tracking-tighter text-white uppercase group-hover:text-pink-500 transition-colors">{stack.title}</h3>
                                             </div>
                                             <div className="flex gap-1">
-                                                <button onClick={() => deleteItem(stack.id)} className="p-3 rounded-2xl bg-white/5 hover:bg-red-500/10 text-gray-700 hover:text-red-500 transition-all">
+                                                <button
+                                                    type="button"
+                                                    onClick={async () => {
+                                                        const nextTitle = prompt("Rename Habit Stack:", stack.title)
+                                                        if (!nextTitle || !nextTitle.trim()) return
+                                                        try {
+                                                            await updateItem(stack.id, { title: nextTitle.trim() }, { skipRefresh: true, throwOnError: true, silentToast: true })
+                                                            upsertSharedPlanningRecord({ ...stack, title: nextTitle.trim() })
+                                                            toast.success("Habit stack renamed")
+                                                        } catch (err: any) {
+                                                            toast.error(err?.message || "Failed to rename stack")
+                                                        }
+                                                    }}
+                                                    className="p-3 rounded-2xl bg-white/5 hover:bg-blue-500/10 text-gray-400 hover:text-blue-400 transition-all"
+                                                    title="Rename stack"
+                                                >
+                                                    <Pencil className="h-5 w-5" />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={async () => {
+                                                        if (!confirm("Delete this habit stack?")) return
+                                                        await deleteItem(stack.id, "item", { skipRefresh: true })
+                                                        removeSharedPlanningRecord(stack.id)
+                                                        toast.success("Habit stack deleted")
+                                                    }}
+                                                    className="p-3 rounded-2xl bg-white/5 hover:bg-red-500/10 text-gray-400 hover:text-red-500 transition-all"
+                                                    title="Delete stack"
+                                                >
                                                     <Trash2 className="h-5 w-5" />
                                                 </button>
                                             </div>
@@ -437,11 +672,11 @@ export default function Goals({ records = [], addItem, updateItem, deleteItem, t
 
                                         {/* Habit Chain */}
                                         <div className="space-y-0 flex-1 ml-4 border-l-2 border-dashed border-white/10 pl-10 pb-4">
-                                            {(stack.item_metadata?.habits || []).map((h: any, idx: number) => (
+                                            {stackHabits.map((h: any, idx: number) => (
                                                 <div key={idx} className="relative py-6 group/item">
                                                     {/* Connector Dot */}
                                                     <div className="absolute -left-[3.15rem] top-1/2 -translate-y-1/2 h-8 w-8 rounded-full bg-[#151515] border-2 border-white/10 flex items-center justify-center group-hover/item:border-pink-500 transition-colors z-20">
-                                                        <div className={`h-2 w-2 rounded-full ${stack.item_metadata.lastCompleted === new Date().toDateString() ? 'bg-pink-500 shadow-[0_0_10px_#ec4899]' : 'bg-white/20'}`} />
+                                                        <div className={`h-2 w-2 rounded-full ${stackMeta.lastCompleted === new Date().toDateString() ? 'bg-pink-500 shadow-[0_0_10px_#ec4899]' : 'bg-white/20'}`} />
                                                     </div>
                                                     
                                                     <div className="flex items-center gap-6">
@@ -455,19 +690,49 @@ export default function Goals({ records = [], addItem, updateItem, deleteItem, t
                                                             <p className="text-xl font-bold text-white uppercase tracking-tight group-hover/item:text-pink-400 transition-colors line-clamp-1">I will {h.action}</p>
                                                         </div>
 
-                                                        <div className="flex gap-1 opacity-0 group-hover/item:opacity-100 transition-opacity">
+                                                        <div className="flex gap-1 opacity-60 group-hover/item:opacity-100 transition-opacity">
                                                             <button 
+                                                                type="button"
                                                                 onClick={async () => {
                                                                     const trigger = prompt("Edit Trigger:", h.trigger)
                                                                     const action = prompt("Edit Action:", h.action)
                                                                     if (!action) return
-                                                                    const newHabits = [...stack.item_metadata.habits]
-                                                                    newHabits[idx] = { ...h, trigger: trigger || h.trigger, action }
-                                                                    await updateItem(stack.id, { item_metadata: { ...stack.item_metadata, habits: newHabits } })
+                                                                    const newHabits = stackHabits.map((item: any, i: number) =>
+                                                                        i === idx ? { ...item, trigger: trigger || item.trigger, action } : item
+                                                                    )
+                                                                    const nextMeta = { ...stackMeta, is_habit_stack: true, habits: newHabits }
+                                                                    upsertSharedPlanningRecord({ ...stack, item_metadata: nextMeta })
+                                                                    try {
+                                                                        await updateItem(stack.id, { item_metadata: nextMeta }, { skipRefresh: true, throwOnError: true, silentToast: true })
+                                                                        toast.success("Habit updated")
+                                                                    } catch (err: any) {
+                                                                        upsertSharedPlanningRecord(stack)
+                                                                        toast.error(err?.message || "Failed to update habit")
+                                                                    }
                                                                 }}
-                                                                className="p-2 text-gray-700 hover:text-white"
+                                                                className="p-2 text-gray-400 hover:text-white"
+                                                                title="Edit habit"
                                                             >
                                                                 <Pencil className="h-4 w-4" />
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={async () => {
+                                                                    const newHabits = stackHabits.filter((_: any, i: number) => i !== idx)
+                                                                    const nextMeta = { ...stackMeta, is_habit_stack: true, habits: newHabits }
+                                                                    upsertSharedPlanningRecord({ ...stack, item_metadata: nextMeta })
+                                                                    try {
+                                                                        await updateItem(stack.id, { item_metadata: nextMeta }, { skipRefresh: true, throwOnError: true, silentToast: true })
+                                                                        toast.success("Habit removed")
+                                                                    } catch (err: any) {
+                                                                        upsertSharedPlanningRecord(stack)
+                                                                        toast.error(err?.message || "Failed to remove habit")
+                                                                    }
+                                                                }}
+                                                                className="p-2 text-gray-400 hover:text-red-400"
+                                                                title="Remove habit"
+                                                            >
+                                                                <Trash2 className="h-4 w-4" />
                                                             </button>
                                                         </div>
                                                     </div>
@@ -475,15 +740,24 @@ export default function Goals({ records = [], addItem, updateItem, deleteItem, t
                                             ))}
 
                                             <button 
+                                                type="button"
                                                 onClick={async () => {
                                                     const trigger = prompt("After what event?")
                                                     const action = prompt("What action will you take?")
                                                     if (!trigger || !action) return
                                                     const icon = prompt("Emoji Icon?", "🔥")
-                                                    const newHabits = [...(stack.item_metadata.habits || []), { trigger, action, icon: icon || "🔥" }]
-                                                    await updateItem(stack.id, { item_metadata: { ...stack.item_metadata, habits: newHabits } })
+                                                    const newHabits = [...stackHabits, { trigger, action, icon: icon || "🔥" }]
+                                                    const nextMeta = { ...stackMeta, is_habit_stack: true, habits: newHabits }
+                                                    upsertSharedPlanningRecord({ ...stack, item_metadata: nextMeta })
+                                                    try {
+                                                        await updateItem(stack.id, { item_metadata: nextMeta }, { skipRefresh: true, throwOnError: true, silentToast: true })
+                                                        toast.success("Habit added")
+                                                    } catch (err: any) {
+                                                        upsertSharedPlanningRecord(stack)
+                                                        toast.error(err?.message || "Failed to add habit")
+                                                    }
                                                 }}
-                                                className="w-full mt-6 py-4 border-2 border-dashed border-white/5 rounded-3xl text-[9px] font-black uppercase tracking-[0.4em] text-gray-700 hover:text-pink-500 hover:border-pink-500/30 transition-all flex items-center justify-center gap-2"
+                                                className="w-full mt-6 py-4 border-2 border-dashed border-white/5 rounded-3xl text-[9px] font-black uppercase tracking-[0.4em] text-gray-500 hover:text-pink-500 hover:border-pink-500/30 transition-all flex items-center justify-center gap-2"
                                             >
                                                 <Plus className="h-3 w-3" /> Expand Architecture
                                             </button>
@@ -492,20 +766,27 @@ export default function Goals({ records = [], addItem, updateItem, deleteItem, t
                                         {/* Persistence Control */}
                                         <div className="mt-12 pt-10 border-t border-white/5 grid grid-cols-2 gap-4">
                                             <button 
+                                                type="button"
                                                 onClick={async () => {
                                                     const today = new Date().toDateString()
-                                                    if (stack.item_metadata.lastCompleted === today) {
-                                                        toast.error("Architecture secured for current cycle")
+                                                    if (stackMeta.lastCompleted === today) {
+                                                        toast.info("Already completed for today")
                                                         return
                                                     }
-                                                    await updateItem(stack.id, { 
-                                                        item_metadata: { 
-                                                            ...stack.item_metadata, 
-                                                            lastCompleted: today,
-                                                            streak: (stack.item_metadata.streak || 0) + 1
-                                                        } 
-                                                    })
-                                                    toast.success("Routine verified. Momentum +1 🔥")
+                                                    const nextMeta = {
+                                                        ...stackMeta,
+                                                        is_habit_stack: true,
+                                                        lastCompleted: today,
+                                                        streak: stackStreak + 1
+                                                    }
+                                                    upsertSharedPlanningRecord({ ...stack, item_metadata: nextMeta })
+                                                    try {
+                                                        await updateItem(stack.id, { item_metadata: nextMeta }, { skipRefresh: true, throwOnError: true, silentToast: true })
+                                                        toast.success("Routine verified. Momentum +1 🔥")
+                                                    } catch (err: any) {
+                                                        upsertSharedPlanningRecord(stack)
+                                                        toast.error(err?.message || "Failed to save streak")
+                                                    }
                                                 }}
                                                 className="col-span-1 py-5 bg-gradient-to-r from-pink-600 to-rose-600 text-white rounded-[2rem] font-black uppercase italic tracking-tighter shadow-3xl shadow-pink-900/40 hover:scale-[1.02] active:scale-[0.98] transition-all text-[10px]"
                                             >
@@ -514,13 +795,14 @@ export default function Goals({ records = [], addItem, updateItem, deleteItem, t
                                             <div className="col-span-1 p-4 rounded-[2rem] bg-white/2 border border-white/5 flex flex-col items-center justify-center">
                                                 <span className="text-[8px] font-black uppercase text-gray-600 tracking-widest mb-1">Stability Index</span>
                                                 <p className="text-xl font-black italic text-white tracking-tighter">
-                                                    {Math.min(100, (stack.item_metadata.streak || 0) * 8)}<span className="text-[10px] opacity-20 not-italic uppercase ml-1">%</span>
+                                                    {Math.min(100, stackStreak * 8)}<span className="text-[10px] opacity-20 not-italic uppercase ml-1">%</span>
                                                 </p>
                                             </div>
                                         </div>
                                     </div>
                                 </div>
-                            ))}
+                                )
+                            })}
                         </div>
                     </div>
                 )}
@@ -534,27 +816,98 @@ export default function Goals({ records = [], addItem, updateItem, deleteItem, t
                                 <p className="text-gray-500">No completed goals yet. Keep going!</p>
                             </div>
                         ) : (
-                            completedGoals.map(item => (
-                                <div key={item.id} className={`p-6 rounded-2xl ${glassCardStyle} flex justify-between items-center opacity-75 hover:opacity-100 transition-opacity`}>
-                                    <div className="flex items-center gap-4">
-                                        <div className="p-3 bg-green-500/20 text-green-500 rounded-full">
-                                            <Trophy className="h-6 w-6" />
+                            completedGoals.map(item => {
+                                const steps = Array.isArray(item.item_metadata?.steps) ? item.item_metadata.steps : []
+                                return (
+                                <div key={item.id} className={`p-6 rounded-2xl ${glassCardStyle} border-l-4 border-l-emerald-500 space-y-4 transition-all`}>
+                                    <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-4">
+                                        <div className="flex items-start gap-4 min-w-0">
+                                            <div className="p-3 bg-green-500/20 text-green-500 rounded-full shrink-0">
+                                                <Trophy className="h-6 w-6" />
+                                            </div>
+                                            <div className="min-w-0">
+                                                <h3 className={`font-bold text-lg ${theme === 'light' ? 'text-gray-900' : 'text-white'}`}>{item.title}</h3>
+                                                <p className="text-xs opacity-60">
+                                                    Completed on {new Date(item.item_metadata?.completedAt || item.updatedAt || Date.now()).toLocaleDateString()}
+                                                    {steps.length > 0 ? ` • ${steps.filter((s: any) => s.completed).length}/${steps.length} steps` : ""}
+                                                </p>
+                                                {item.item_metadata?.description && (
+                                                    <p className="text-sm text-gray-400 mt-1.5">{item.item_metadata.description}</p>
+                                                )}
+                                            </div>
                                         </div>
-                                        <div>
-                                            <h3 className={`font-bold text-lg ${theme === 'light' ? 'text-gray-900' : 'text-white'}`}>{item.title}</h3>
-                                            <p className="text-sm opacity-60">Completed on {new Date(item.updatedAt || Date.now()).toLocaleDateString()}</p>
+                                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                                            <div className="text-green-500 font-bold text-sm flex items-center gap-1.5 mr-1">
+                                                <CheckCircle2 className="h-4 w-4" /> 100%
+                                            </div>
+                                            <HealthTooltip content="Move this goal back to Active Goals to continue adding steps">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => reopenGoalAsActive(item)}
+                                                    className="px-3 py-1.5 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-300 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                                                >
+                                                    <RotateCcw className="h-3.5 w-3.5" /> Reopen
+                                                </button>
+                                            </HealthTooltip>
+                                            <HealthTooltip content="Edit goal details or add more steps (reopens as Active)">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setEditingGoal(item)}
+                                                    className="text-gray-400 hover:text-blue-400 p-2 cursor-pointer"
+                                                    title="Edit goal"
+                                                >
+                                                    <Pencil className="h-4 w-4" />
+                                                </button>
+                                            </HealthTooltip>
+                                            <HealthTooltip content="Delete completed goal from history">
+                                                <button
+                                                    type="button"
+                                                    onClick={async () => {
+                                                        if (item._isMock) return
+                                                        if (confirm("Delete history record?")) {
+                                                            await deleteItem(item.id, "item", { skipRefresh: true })
+                                                            removeSharedPlanningRecord(item.id)
+                                                            toast.success("Goal deleted")
+                                                        }
+                                                    }}
+                                                    className="text-gray-400 hover:text-red-500 p-2 cursor-pointer"
+                                                    title="Delete goal"
+                                                >
+                                                    <Trash2 className="h-4 w-4" />
+                                                </button>
+                                            </HealthTooltip>
                                         </div>
                                     </div>
-                                    <div className="flex items-center gap-4">
-                                        <div className="text-green-500 font-bold flex items-center gap-2">
-                                            <CheckCircle2 className="h-5 w-5" /> 100%
+
+                                    {item.item_metadata?.reward && (
+                                        <div className="px-3.5 py-2.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-xs text-amber-200 flex items-center gap-2">
+                                            <Gift className="h-4 w-4 text-amber-400 shrink-0" />
+                                            <strong className="text-amber-300">Reward Unlocked:</strong>
+                                            <span>{item.item_metadata.reward}</span>
                                         </div>
-                                        <button onClick={() => { if (confirm("Delete history record?")) deleteItem(item.id) }} className="text-gray-500 hover:text-red-500 p-2">
-                                            <Trash2 className="h-4 w-4" />
-                                        </button>
-                                    </div>
+                                    )}
+
+                                    {steps.length > 0 && (
+                                        <div className="space-y-1.5 pt-2 border-t border-white/10">
+                                            {steps.map((step: any, idx: number) => (
+                                                <div
+                                                    key={idx}
+                                                    onClick={() => toggleStep(item, idx)}
+                                                    className="flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-white/5 cursor-pointer text-xs text-gray-300"
+                                                >
+                                                    {step.completed ? (
+                                                        <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                                                    ) : (
+                                                        <Circle className="h-4 w-4 text-gray-400 shrink-0" />
+                                                    )}
+                                                    <span className={step.completed ? "line-through opacity-70" : ""}>{step.title}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
                                 </div>
-                            ))
+                                )
+                            })
                         )}
                     </div>
                 )}
@@ -569,11 +922,28 @@ export default function Goals({ records = [], addItem, updateItem, deleteItem, t
                         setEditingGoal(null)
                     }}
                     onAdd={async (data) => {
-                        await addItem(data)
+                        const created = await addItem(data, {
+                            skipRefresh: true,
+                            throwOnError: true,
+                            silentToast: true,
+                        })
+                        if (!created) throw new Error("Failed to create goal. Please check your connection and try again.")
+                        upsertSharedPlanningRecord(created)
+                        toast.success("Goal created successfully")
                         setShowAddModal(false)
                     }}
                     onEdit={async (id, data) => {
-                        await updateItem(id, data)
+                        const ok = await updateItem(id, data, {
+                            skipRefresh: true,
+                            throwOnError: true,
+                            silentToast: true,
+                        })
+                        if (ok === false) throw new Error("Failed to save goal changes.")
+                        upsertSharedPlanningRecord({ ...(editingGoal || {}), id, ...data })
+                        if (data?.item_metadata?.status === "active") {
+                            setActiveTab("active")
+                        }
+                        toast.success("Goal updated successfully")
                         setEditingGoal(null)
                     }}
                 />

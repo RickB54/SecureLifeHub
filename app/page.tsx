@@ -592,6 +592,8 @@ function HomeContent() {
         return <HealthRecords key="type-health-records" {...commonProps} initialTab={(searchParams.get("tab") as any) || "dashboard"} />
       case "type-vitals":
         return <HealthRecords key="type-vitals" {...commonProps} initialTab="vitals" />
+      case "type-lab-results":
+        return <HealthRecords key="type-lab-results" {...commonProps} initialTab="labs" />
       case "type-medications":
         return <HealthRecords key="type-medications" {...commonProps} initialTab="meds" />
       case "type-health-ai":
@@ -605,9 +607,18 @@ function HomeContent() {
       case "type-doctors":
         return <Doctors {...commonProps} />
       case "type-gdft":
-        return <GdftShell {...commonProps} />
+        return (
+          <div data-disable-scroll-to-top="true" className="h-full">
+            <GdftShell {...commonProps} />
+          </div>
+        )
       case "type-app-dev-journal":
-        return <AppDevJournalShell setActivePage={handleNavigate} theme={theme} />
+      case "type-ag-tracker":
+        return (
+          <div data-disable-scroll-to-top="true" className="h-full">
+            <AppDevJournalShell setActivePage={handleNavigate} theme={theme} />
+          </div>
+        )
       case "doctor-visit-hub":
       case "type-doctor-visit-hub":
       case "type-visit-hub-notes":

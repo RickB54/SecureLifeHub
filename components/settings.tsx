@@ -42,6 +42,7 @@ import {
   Calendar as CalendarIcon
 } from "lucide-react"
 import { sidebarSections } from "@/lib/sidebar-config"
+import { ALL_REGISTRY_MODULES, MODULE_REGISTRY_GROUPS } from "@/lib/module-registry"
 import { toast } from "sonner"
 import CsvImporter from "./csv-importer"
 import JsonImporter from "./json-importer"
@@ -822,7 +823,7 @@ export default function Settings({
               </div>
 
               <div className="grid grid-cols-2 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {sidebarSections.map(section => {
+                {MODULE_REGISTRY_GROUPS.map(section => {
                   const isSectionActive = section.items.some(i => i.id === (startupPage || "dashboard"));
                   const activeItemName = section.items.find(i => i.id === (startupPage || "dashboard"))?.label;
                   
@@ -975,6 +976,8 @@ export default function Settings({
                 </div>
               </button>
             </div>
+
+            <ScrollToTopPreferenceRow />
             
             <div className={`h-px w-full ${currentTheme === 'light' ? 'bg-gray-100' : 'bg-white/5'}`} />
 
@@ -1647,6 +1650,43 @@ export default function Settings({
   )
 }
 
+function ScrollToTopPreferenceRow() {
+  const [enabled, setEnabled] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true
+    const raw = localStorage.getItem("slh_show_scroll_to_top")
+    return raw === null ? true : raw === "true"
+  })
+
+  const toggle = () => {
+    const next = !enabled
+    setEnabled(next)
+    try {
+      localStorage.setItem("slh_show_scroll_to_top", String(next))
+      window.dispatchEvent(new CustomEvent("slh-scroll-to-top-pref-changed", { detail: { enabled: next } }))
+    } catch {
+      // ignore
+    }
+    toast.success(next ? "Scroll-to-top button enabled" : "Scroll-to-top button hidden")
+  }
+
+  return (
+    <div className="flex items-center justify-between p-4 rounded-xl bg-black/20 border border-white/5">
+      <div>
+        <div className="font-bold">Show scroll-to-top button</div>
+        <div className="text-xs opacity-50">Show floating Back to top button after scrolling down</div>
+      </div>
+      <button
+        type="button"
+        onClick={toggle}
+        title="Toggle floating scroll-to-top button"
+        className={`relative h-8 w-14 rounded-full transition-colors cursor-pointer ${enabled ? "bg-blue-600" : "bg-gray-700"}`}
+      >
+        <div className={`absolute top-1 left-1 h-6 w-6 rounded-full bg-white transition-transform ${enabled ? "translate-x-6" : ""}`} />
+      </button>
+    </div>
+  )
+}
+
 function ModuleAccessSettings({ 
   theme, 
   records, 
@@ -1658,26 +1698,12 @@ function ModuleAccessSettings({
   deleteItem: (id: string, type?: string, options?: any) => Promise<void>,
   bulkAddItems?: (items: any[]) => Promise<void>
 }) {
-  // These IDs must match `activePage` values used in page.tsx
-  const modules = [
-    { id: "passwords", label: "Vault (Passwords)" },
-    { id: "type-diary", label: "My Diary" },
-    { id: "financial-cards", label: "Financial Hub" },
-    { id: "type-budget", label: "Budget Manager" },
-    { id: "type-health-records", label: "Health Records" },
-    { id: "type-vehicles", label: "Vehicles" },
-    { id: "type-business", label: "Business Hub" },
-    { id: "type-assets", label: "Inventory & Assets" },
-    { id: "type-digital-life", label: "Digital Life" },
-    { id: "type-subscriptions", label: "Subscriptions" },
-    { id: "type-secure-notes", label: "Secure Notes" },
-    { id: "type-media", label: "Secure Media" },
-    { id: "type-goals", label: "Goals" },
-    { id: "type-knowledge", label: "Education & Knowledge" },
-    { id: "type-travel", label: "Travel & Plans" },
-    { id: "secure-database", label: "Secure Database Architect" },
-    { id: "type-tasks", label: "Task Architect" }
-  ]
+  // Single source of truth derived from sidebarSections via MODULE_REGISTRY_GROUPS
+  const lockableGroups = MODULE_REGISTRY_GROUPS.map((g) => ({
+    ...g,
+    items: g.items.filter((m) => m.lockable),
+  })).filter((g) => g.items.length > 0)
+  const modules = ALL_REGISTRY_MODULES.filter((m) => m.lockable)
 
   const [securitySettings, setSecuritySettings] = useState<Record<string, { isLocked: boolean, pin: string }>>(() => {
     try {
@@ -1958,89 +1984,137 @@ function ModuleAccessSettings({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {modules.map(mod => {
-            const setting = securitySettings[mod.id] || { isLocked: false, pin: "" }
-            const isMockEnabled = mockSettings[mod.id] || false
-            const isEditing = editingPin === mod.id
+          <div className="space-y-4">
+          {lockableGroups.map((group) => {
+            const allGroupLocked = group.items.every((m) => Boolean(securitySettings[m.id]?.isLocked))
+            const toggleGroupLock = () => {
+              const nextSettings = { ...securitySettings }
+              const nextLocked = !allGroupLocked
+              for (const m of group.items) {
+                const cur = nextSettings[m.id] || { isLocked: false, pin: "1234" }
+                nextSettings[m.id] = {
+                  ...cur,
+                  isLocked: nextLocked,
+                  pin: cur.pin && cur.pin.trim() !== "" ? cur.pin : "1234",
+                }
+              }
+              saveSettings(nextSettings)
+            }
 
             return (
-              <div key={mod.id} className={`p-4 rounded-xl flex items-center justify-between transition-all ${theme === 'light' ? 'bg-gray-50 border border-gray-100' : 'bg-black/20 border border-white/5 hover:border-white/10'} `}>
-                <div className="flex items-center gap-4">
-                  <div className={`p-2 rounded-lg transition-colors ${setting.isLocked ? 'bg-emerald-500/20 text-emerald-500' : 'bg-gray-500/10 text-gray-400'} `}>
-                    {setting.isLocked ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
-                  </div>
-                  <div>
-                    <h3 className={`font-medium text-sm ${theme === 'light' ? 'text-gray-900' : 'text-gray-200'} `}>{mod.label}</h3>
-                    {setting.isLocked && (
-                      <div className="flex flex-col gap-0.5 mt-0.5">
-                        <p className="text-[10px] text-gray-500 font-mono">PIN: {setting.pin ? "••••" : "Not Set"}</p>
-                        {(!setting.pin || setting.pin === "1234") && (
-                          <span className="text-[10px] text-amber-400 font-medium">Default PIN is 1234 - change it</span>
-                        )}
-                      </div>
-                    )}
-                  </div>
+              <div
+                key={group.id}
+                className={`rounded-2xl border p-3.5 space-y-3 ${
+                  theme === "light" ? "bg-gray-50/70 border-gray-200" : "bg-black/25 border-white/10"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+                  <span className="text-[11px] font-black uppercase tracking-widest text-gray-300">
+                    {group.title} ({group.items.length})
+                  </span>
+                  <label className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-blue-400 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={allGroupLocked}
+                      onChange={toggleGroupLock}
+                      className="rounded accent-blue-500 cursor-pointer"
+                    />
+                    <span>Select all</span>
+                  </label>
                 </div>
 
-                <div className="flex items-center gap-3">
-                  {/* Mock Data Toggle */}
-                  <div className="flex flex-col items-center gap-1 mr-2 border-r border-white/10 pr-4">
-                    <span className="text-[9px] uppercase tracking-wider text-gray-500 font-bold">Toggle Mock Data</span>
-                    <div className="flex items-center gap-2">
-                      <Database className={`h-4 w-4 ${isMockEnabled ? 'text-yellow-400' : 'text-gray-500'}`} />
-                      <button
-                        onClick={() => toggleMock(mod.id)}
-                        className={`relative inline-flex h-5 w-9 items-center rounded-full transition-all focus:outline-none ${isMockEnabled ? 'bg-yellow-500' : 'bg-gray-700'}`}
-                        title="Toggle Mock/Demo Data"
-                      >
-                        <span className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${isMockEnabled ? "translate-x-5" : "translate-x-1"}`} />
-                      </button>
-                    </div>
-                  </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {group.items.map((mod) => {
+                    const setting = securitySettings[mod.id] || { isLocked: false, pin: "" }
+                    const isMockEnabled = mockSettings[mod.id] || false
+                    const isEditing = editingPin === mod.id
 
-                  {/* Lock Toggle */}
-                  <div className="flex flex-col items-center gap-1">
-                    <span className="text-[9px] uppercase tracking-wider text-gray-500 font-bold">Toggle Access Lock</span>
-                    {isEditing ? (
-                      <div className="flex items-center gap-2 animate-in fade-in slide-in-from-right-5 mt-1">
-                        <input
-                          type="text"
-                          maxLength={4}
-                          placeholder="PIN"
-                          value={tempPin}
-                          onChange={(e) => setTempPin(e.target.value.replace(/[^0-9]/g, ''))}
-                          className={`w-16 px-2 py-1 text-center text-sm rounded bg-transparent border focus:outline-none focus:border-blue-500 ${theme === 'light' ? 'border-gray-300' : 'border-white/20'} `}
-                          autoFocus
-                        />
-                        <button onClick={() => handleSetPin(mod.id)} className="p-1 hover:bg-green-500/20 text-green-500 rounded transition-colors"><Check className="h-4 w-4" /></button>
-                        <button onClick={() => { setEditingPin(null); setTempPin("") }} className="p-1 hover:bg-red-500/20 text-red-500 rounded transition-colors"><X className="h-4 w-4" /></button>
+                    return (
+                      <div key={mod.id} className={`p-3.5 rounded-xl flex items-center justify-between gap-2 transition-all ${theme === 'light' ? 'bg-white border border-gray-200' : 'bg-black/30 border border-white/5 hover:border-white/10'}`}>
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className={`p-2 rounded-lg shrink-0 transition-colors ${setting.isLocked ? 'bg-emerald-500/20 text-emerald-500' : 'bg-gray-500/10 text-gray-400'}`}>
+                            {setting.isLocked ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
+                          </div>
+                          <div className="min-w-0">
+                            <h3 className={`font-medium text-sm truncate ${theme === 'light' ? 'text-gray-900' : 'text-gray-200'}`}>{mod.label}</h3>
+                            {setting.isLocked && (
+                              <div className="flex flex-col gap-0.5 mt-0.5">
+                                <p className="text-[10px] text-gray-500 font-mono">PIN: {setting.pin ? "••••" : "Not Set"}</p>
+                                {(!setting.pin || setting.pin === "1234") && (
+                                  <span className="text-[10px] text-amber-400 font-medium">Default PIN is 1234 - change it</span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-3 shrink-0">
+                          {/* Mock Data Toggle ONLY where module supports demo data */}
+                          {mod.supportsMockData && (
+                            <div className="flex flex-col items-center gap-1 border-r border-white/10 pr-3">
+                              <span className="text-[9px] uppercase tracking-wider text-gray-500 font-bold">Mock Data</span>
+                              <div className="flex items-center gap-1.5">
+                                <Database className={`h-3.5 w-3.5 ${isMockEnabled ? 'text-yellow-400' : 'text-gray-500'}`} />
+                                <button
+                                  type="button"
+                                  onClick={() => toggleMock(mod.id)}
+                                  className={`relative inline-flex h-5 w-9 items-center rounded-full transition-all focus:outline-none cursor-pointer ${isMockEnabled ? 'bg-yellow-500' : 'bg-gray-700'}`}
+                                  title="Toggle Mock/Demo Data"
+                                >
+                                  <span className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${isMockEnabled ? "translate-x-5" : "translate-x-1"}`} />
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Lock Toggle */}
+                          <div className="flex flex-col items-center gap-1">
+                            <span className="text-[9px] uppercase tracking-wider text-gray-500 font-bold">Lock</span>
+                            {isEditing ? (
+                              <div className="flex items-center gap-1.5 animate-in fade-in slide-in-from-right-5 mt-1">
+                                <input
+                                  type="text"
+                                  maxLength={4}
+                                  placeholder="PIN"
+                                  value={tempPin}
+                                  onChange={(e) => setTempPin(e.target.value.replace(/[^0-9]/g, ''))}
+                                  className={`w-14 px-2 py-1 text-center text-sm rounded bg-transparent border focus:outline-none focus:border-blue-500 ${theme === 'light' ? 'border-gray-300' : 'border-white/20'}`}
+                                  autoFocus
+                                />
+                                <button type="button" onClick={() => handleSetPin(mod.id)} className="p-1 hover:bg-green-500/20 text-green-500 rounded transition-colors"><Check className="h-4 w-4" /></button>
+                                <button type="button" onClick={() => { setEditingPin(null); setTempPin("") }} className="p-1 hover:bg-red-500/20 text-red-500 rounded transition-colors"><X className="h-4 w-4" /></button>
+                              </div>
+                            ) : (
+                              <div className="flex items-center mt-0.5">
+                                {setting.isLocked && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingPin(mod.id)}
+                                    className="text-[10px] font-medium text-blue-400 hover:text-blue-300 transition-colors mr-1.5"
+                                  >
+                                    PIN
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => toggleLock(mod.id)}
+                                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/50 cursor-pointer ${setting.isLocked ? 'bg-blue-600' : 'bg-gray-700'}`}
+                                  title="Toggle Access Lock"
+                                >
+                                  <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${setting.isLocked ? "translate-x-6" : "translate-x-1"}`} />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                    ) : (
-                      <div className="flex items-center mt-1">
-                        {setting.isLocked && (
-                          <button
-                            onClick={() => setEditingPin(mod.id)}
-                            className="text-[10px] font-medium text-blue-400 hover:text-blue-300 transition-colors mr-2"
-                          >
-                            CHANGE PIN
-                          </button>
-                        )}
-                        <button
-                          onClick={() => toggleLock(mod.id)}
-                          className={`relative inline-flex h-6 w-11 items-center rounded-full transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/50 ${setting.isLocked ? 'bg-blue-600' : 'bg-gray-700'} `}
-                          title="Toggle Access Lock"
-                        >
-                          <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${setting.isLocked ? "translate-x-6" : "translate-x-1"}`} />
-                        </button>
-                      </div>
-                    )}
-                  </div>
+                    )
+                  })}
                 </div>
               </div>
             )
           })}
-        </div>
+          </div>
         </div>
       )}
     </div>

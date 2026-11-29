@@ -93,7 +93,10 @@ export function useVault() {
                 const prevById = new Map(prev.map(p => [p.id, p]))
                 return mappedItems.map(i => {
                     const existing: any = prevById.get(i.id)
-                    if (existing?._detailsLoaded && existing.updated_at === i.updated_at) {
+                    const existingTs = existing?.updated_at ? new Date(existing.updated_at).getTime() : 0
+                    const incomingTs = i.updated_at ? new Date(i.updated_at).getTime() : 0
+                    const sameVersion = existingTs > 0 && incomingTs > 0 && Math.abs(existingTs - incomingTs) < 2000
+                    if (existing?._detailsLoaded && (existing.updated_at === i.updated_at || sameVersion)) {
                         return {
                             ...i,
                             password: existing.password,
@@ -203,9 +206,11 @@ export function useVault() {
 
     const ALLOWED_VAULT_TYPES = ['password', 'note', 'financial-card', 'contact', 'address']
 
-    const addItem = async (item: Partial<VaultItem> & { item_metadata?: any }, options?: { skipRefresh?: boolean }) => {
+    const addItem = async (item: Partial<VaultItem> & { item_metadata?: any }, options?: { skipRefresh?: boolean; throwOnError?: boolean; silentToast?: boolean }) => {
         if (!user) {
-            toast.error("You must be signed in to add items to your vault.")
+            const msg = "You must be signed in to add items to your vault."
+            if (!options?.silentToast) toast.error(msg)
+            if (options?.throwOnError) throw new Error(msg)
             return null
         }
         try {
@@ -265,22 +270,22 @@ export function useVault() {
                 return updated
             })
 
-            toast.success("Item added")
+            if (!options?.silentToast) toast.success("Item added")
             if (!options?.skipRefresh) await fetchData() // Force sync
             return newItem
         } catch (error: any) {
             console.error("=== CAUGHT ERROR IN addItem ===")
             console.error("Raw error:", error)
-            console.error("Error type:", typeof error)
-            console.error("Error constructor:", error?.constructor?.name)
-            console.error("Error keys:", error ? Object.keys(error) : "null")
             if (error?.message) console.error("Message:", error.message)
             if (error?.code) console.error("Code:", error.code)
             if (error?.details) console.error("Details:", error.details)
             if (error?.hint) console.error("Hint:", error.hint)
             console.error("=== END CAUGHT ERROR ===")
 
-            toast.error(error?.message || error?.hint || "Failed to add item")
+            const errMsg = error?.message || error?.hint || "Failed to add item"
+            if (!options?.silentToast) toast.error(errMsg)
+            if (options?.throwOnError) throw new Error(errMsg)
+            return null
         }
     }
 
@@ -326,7 +331,7 @@ export function useVault() {
         }
     }
 
-    const updateItem = async (id: string, updates: Partial<VaultItem>, options?: { skipRefresh?: boolean }) => {
+    const updateItem = async (id: string, updates: Partial<VaultItem>, options?: { skipRefresh?: boolean; throwOnError?: boolean; silentToast?: boolean }) => {
         try {
             // Define known schema columns to prevent errors
             const schemaFields = [
@@ -382,14 +387,16 @@ export function useVault() {
                 updated_at: dbPayload.updated_at,
                 updatedAt: dbPayload.updated_at,
                 item_metadata: dbPayload.item_metadata || item.item_metadata,
-                _detailsLoaded: (item as any)._detailsLoaded || ('password' in updates),
+                _detailsLoaded: (item as any)._detailsLoaded || ('password' in updates) || ('item_metadata' in updates),
             } : item))
-            toast.success("Item updated")
+            if (!options?.silentToast) toast.success("Item updated")
             if (!options?.skipRefresh) await fetchData() // Force sync
             return true
         } catch (error: any) {
             console.error("Update error:", error)
-            toast.error(error?.message || "Failed to update item")
+            const errMsg = error?.message || "Failed to update item"
+            if (!options?.silentToast) toast.error(errMsg)
+            if (options?.throwOnError) throw new Error(errMsg)
             return false
         }
     }

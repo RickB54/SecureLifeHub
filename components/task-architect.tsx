@@ -2,100 +2,114 @@
 
 import { CalendarShortcut } from "./calendar-shortcut"
 
-import { useState, useMemo } from "react"
+import { useState, useMemo, useEffect } from "react"
 import { 
   CheckCircle2, 
-  Circle, 
   Plus, 
   Trash2, 
   Search, 
-  Filter, 
   Calendar, 
-  Flag, 
   Tag, 
-  ChevronDown, 
   Clock, 
-  LayoutDashboard, 
   ListTodo, 
-  MoreVertical,
   AlertCircle,
   TrendingUp,
   Target,
-  Database
+  Database,
+  Pencil,
 } from "lucide-react"
 import { toast } from "sonner"
 import { MOCKED_TASKS } from "../lib/mock-data"
 import MockDataBanner from "./ui/mock-data-banner"
-import { useEffect } from "react"
-
-interface Task {
-  id: string
-  title: string
-  description?: string
-  priority: 'low' | 'medium' | 'high' | 'urgent'
-  category: string
-  dueDate?: string
-  completed: boolean
-  createdAt: string
-}
+import { useAuth } from "./auth-provider"
+import {
+  getCachedPlanningRecords,
+  isTaskArchitectRecord,
+  loadSharedPlanningRecords,
+  removeSharedPlanningRecord,
+  subscribePlanningStore,
+  upsertSharedPlanningRecord,
+} from "@/lib/goals-store"
 
 interface TaskArchitectProps {
   records: any[]
-  addItem: (item: any) => Promise<any>
-  updateItem: (id: string, updates: any) => Promise<any>
-  deleteItem: (id: string) => Promise<any>
+  addItem: (item: any, options?: { skipRefresh?: boolean; throwOnError?: boolean; silentToast?: boolean }) => Promise<any>
+  updateItem: (id: string, updates: any, options?: { skipRefresh?: boolean; throwOnError?: boolean; silentToast?: boolean }) => Promise<any>
+  deleteItem: (id: string, type?: string, options?: { skipRefresh?: boolean }) => Promise<any>
   theme: string
   mockSettings?: Record<string, boolean>
 }
 
 export default function TaskArchitect({ records = [], addItem, updateItem, deleteItem, theme, mockSettings }: TaskArchitectProps) {
-  // Mock data state
-  const [showMockData, setShowMockData] = useState(false)
-  const [isForcedMock, setIsForcedMock] = useState(false)
+  const { user } = useAuth()
+  const [planningRecords, setPlanningRecords] = useState<any[] | null>(() => getCachedPlanningRecords())
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const dismissed = localStorage.getItem('tasks_mock_dismissed') === 'true'
-      const localMock = mockSettings?.['type-tasks'] || false
-      const realRecordsCount = records.filter(r => r.type === "architect-task").length
-      
-      setIsForcedMock(localMock)
-      
-      // RULE: If there are ANY real records, NEVER show mock data
-      if (realRecordsCount > 0) {
-        setShowMockData(false)
-      } else if (localMock) {
-        setShowMockData(true)
-      } else if (realRecordsCount === 0 && !dismissed) {
-        setShowMockData(true)
-      } else {
-        setShowMockData(false)
+    const unsub = subscribePlanningStore((data) => setPlanningRecords(data))
+    loadSharedPlanningRecords(user?.id)
+    return unsub
+  }, [user?.id])
+
+  // Strict mock-data check: NEVER show demo tasks when toggle is OFF
+  const isMockEnabled = useMemo(() => {
+    if (mockSettings && typeof mockSettings["type-tasks"] === "boolean") {
+      return mockSettings["type-tasks"]
+    }
+    if (typeof window !== "undefined") {
+      try {
+        const saved = JSON.parse(localStorage.getItem("hub_mock_settings") || "{}")
+        return Boolean(saved["type-tasks"])
+      } catch {
+        return false
       }
     }
-  }, [records, mockSettings])
+    return false
+  }, [mockSettings])
 
   const handleClearMockData = () => {
-    setShowMockData(false)
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem("hub_mock_settings")
-      let mocks = saved ? JSON.parse(saved) : {}
-      mocks['type-tasks'] = false
-      localStorage.setItem("hub_mock_settings", JSON.stringify(mocks))
-
-      localStorage.setItem('tasks_mock_dismissed', 'true')
-      localStorage.setItem('tasks_mock_enabled', 'false')
-      window.dispatchEvent(new Event('storage'))
+    if (typeof window !== "undefined") {
+      try {
+        const saved = localStorage.getItem("hub_mock_settings")
+        const mocks = saved ? JSON.parse(saved) : {}
+        mocks["type-tasks"] = false
+        localStorage.setItem("hub_mock_settings", JSON.stringify(mocks))
+        localStorage.setItem("tasks_mock_dismissed", "true")
+        localStorage.setItem("tasks_mock_enabled", "false")
+        window.dispatchEvent(new Event("storage"))
+      } catch {
+        // ignore
+      }
     }
   }
 
+  const realTasks = useMemo(() => {
+    const byId = new Map<string, any>()
+    for (const r of records || []) {
+      if (!r?.id || r._isMock || String(r.id).startsWith("m")) continue
+      if (isTaskArchitectRecord(r)) byId.set(r.id, r)
+    }
+    for (const r of planningRecords || []) {
+      if (!r?.id || r._isMock || String(r.id).startsWith("m")) continue
+      if (isTaskArchitectRecord(r)) byId.set(r.id, r)
+    }
+    return Array.from(byId.values())
+  }, [records, planningRecords])
+
+  const showMockData = isMockEnabled && realTasks.length === 0
+
   const tasks = useMemo(() => {
-    const base = showMockData ? MOCKED_TASKS : records;
-    return base.filter(r => r.type === "architect-task")
-  }, [records, showMockData])
+    if (showMockData) {
+      return MOCKED_TASKS.map((t) => ({ ...t, _isMock: true }))
+    }
+    return realTasks.filter((t) => !t._isMock)
+  }, [realTasks, showMockData])
+
   const [activeTab, setActiveTab] = useState<'all' | 'pending' | 'completed'>('all')
   const [searchQuery, setSearchQuery] = useState("")
   const [showAddModal, setShowAddModal] = useState(false)
-  const [editingTask, setEditingTask] = useState<Task | null>(null)
+  const [editingTask, setEditingTask] = useState<any | null>(null)
+  const [savingTask, setSavingTask] = useState(false)
+  const [taskError, setTaskError] = useState<string | null>(null)
 
   const glassCardStyle = theme === 'light'
     ? "bg-white/80 border border-gray-200 shadow-sm"
@@ -123,16 +137,30 @@ export default function TaskArchitect({ records = [], addItem, updateItem, delet
   }
 
   const toggleTask = async (task: any) => {
+    if (task?._isMock || String(task?.id || "").startsWith("m")) {
+      toast.info("Demo tasks are read-only. Create a real task to track progress.")
+      return
+    }
     const isCompleted = !task.item_metadata?.completed
-    await updateItem(task.id, { 
-      item_metadata: { 
-        ...task.item_metadata, 
-        completed: isCompleted,
-        completedAt: isCompleted ? new Date().toISOString() : null
-      } 
-    })
-    if (isCompleted) {
-      toast.success("Task Synchronized! ⚡")
+    const nextMeta = {
+      ...(task.item_metadata || {}),
+      is_architect_task: true,
+      custom_type: "architect-task",
+      completed: isCompleted,
+      completedAt: isCompleted ? new Date().toISOString() : null,
+    }
+    upsertSharedPlanningRecord({ ...task, item_metadata: nextMeta })
+    try {
+      const ok = await updateItem(
+        task.id,
+        { item_metadata: nextMeta },
+        { skipRefresh: true, throwOnError: true, silentToast: true }
+      )
+      if (ok === false) throw new Error("Failed to update task")
+      if (isCompleted) toast.success("Task completed")
+    } catch (err: any) {
+      upsertSharedPlanningRecord(task)
+      toast.error(err?.message || "Failed to update task")
     }
   }
 
@@ -219,7 +247,7 @@ export default function TaskArchitect({ records = [], addItem, updateItem, delet
       {/* Task Grid/List */}
       <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 space-y-4">
         {showMockData && (
-          <MockDataBanner theme={theme} onClear={handleClearMockData} isForced={isForcedMock} pageName="Task Architect" />
+          <MockDataBanner theme={theme} onClear={handleClearMockData} isForced={isMockEnabled} pageName="Task Architect" />
         )}
         {filteredTasks.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-24 opacity-20">
@@ -282,12 +310,36 @@ export default function TaskArchitect({ records = [], addItem, updateItem, delet
               </div>
 
               {/* Actions */}
-              <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                <button 
-                  onClick={() => deleteItem(task.id)}
-                  className="p-4 rounded-2xl bg-white/5 border border-white/5 text-gray-500 hover:text-red-500 hover:bg-red-500/10 hover:border-red-500/20 transition-all active:scale-95"
+              <div className="flex items-center gap-2 opacity-70 group-hover:opacity-100 transition-opacity">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (task._isMock) {
+                      toast.info("Demo tasks are read-only.")
+                      return
+                    }
+                    setTaskError(null)
+                    setEditingTask(task)
+                    setShowAddModal(true)
+                  }}
+                  className="p-3.5 rounded-2xl bg-white/5 border border-white/5 text-gray-400 hover:text-blue-400 hover:bg-blue-500/10 hover:border-blue-500/20 transition-all active:scale-95"
+                  title="Edit task"
                 >
-                  <Trash2 className="h-5 w-5" />
+                  <Pencil className="h-4 w-4" />
+                </button>
+                <button 
+                  type="button"
+                  onClick={async () => {
+                    if (task._isMock) return
+                    if (!confirm("Delete this task?")) return
+                    await deleteItem(task.id, "item", { skipRefresh: true })
+                    removeSharedPlanningRecord(task.id)
+                    toast.success("Task deleted")
+                  }}
+                  className="p-3.5 rounded-2xl bg-white/5 border border-white/5 text-gray-400 hover:text-red-500 hover:bg-red-500/10 hover:border-red-500/20 transition-all active:scale-95"
+                  title="Delete task"
+                >
+                  <Trash2 className="h-4 w-4" />
                 </button>
               </div>
 
@@ -302,41 +354,85 @@ export default function TaskArchitect({ records = [], addItem, updateItem, delet
         )}
       </div>
 
-      {/* Initialize Modal */}
+      {/* Initialize / Edit Task Modal */}
       {showAddModal && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#000000cc] backdrop-blur-xl p-6">
-          <div className={`${theme === 'light' ? 'bg-white' : 'bg-[#0f0f0f] border border-white/10'} w-full max-w-xl rounded-[3rem] p-10 shadow-3xl animate-in zoom-in-95 duration-200`}>
-            <div className="mb-10 text-center">
+          <div className={`${theme === 'light' ? 'bg-white' : 'bg-[#0f0f0f] border border-white/10'} w-full max-w-xl rounded-[3rem] p-10 shadow-3xl animate-in zoom-in-95 duration-200 max-h-[90vh] overflow-y-auto`}>
+            <div className="mb-8 text-center">
               <h2 className={`text-3xl font-black italic uppercase tracking-tighter ${theme === 'light' ? 'text-black' : 'text-white'}`}>
-                Architect New Objective
+                {editingTask ? "Edit Objective" : "Architect New Objective"}
               </h2>
               <p className="text-[10px] font-black uppercase tracking-[0.3em] text-blue-500/70 mt-2">Define your execution parameters</p>
             </div>
 
-            <form onSubmit={async (e) => {
+            {taskError && (
+              <div className="mb-4 p-3 rounded-xl bg-red-500/15 border border-red-500/30 text-red-200 text-xs">
+                {taskError}
+              </div>
+            )}
+
+            <form key={editingTask?.id || "new-task"} onSubmit={async (e) => {
               e.preventDefault()
+              if (savingTask) return
+              setTaskError(null)
               const fd = new FormData(e.currentTarget)
-              await addItem({
-                type: "architect-task",
-                title: fd.get("title"),
-                category: "Executive",
-                item_metadata: {
-                  description: fd.get("description"),
-                  priority: fd.get("priority"),
-                  category: fd.get("category"),
-                  dueDate: fd.get("dueDate"),
-                  completed: false,
-                  createdAt: new Date().toISOString()
+              const titleVal = String(fd.get("title") || "").trim()
+              if (!titleVal) {
+                setTaskError("Please enter a task title.")
+                return
+              }
+              setSavingTask(true)
+              try {
+                const meta = {
+                  ...(editingTask?.item_metadata || {}),
+                  is_architect_task: true,
+                  custom_type: "architect-task",
+                  description: String(fd.get("description") || "").trim(),
+                  priority: String(fd.get("priority") || "medium"),
+                  category: String(fd.get("category") || "").trim(),
+                  dueDate: String(fd.get("dueDate") || ""),
+                  completed: Boolean(editingTask?.item_metadata?.completed || false),
+                  createdAt: editingTask?.item_metadata?.createdAt || new Date().toISOString(),
                 }
-              })
-              setShowAddModal(false)
-              toast.success("Objective Initialized! 🎯")
-            }} className="space-y-8">
+                if (editingTask?.id) {
+                  const ok = await updateItem(
+                    editingTask.id,
+                    { title: titleVal, category: "Executive", type: "note", item_metadata: meta },
+                    { skipRefresh: true, throwOnError: true, silentToast: true }
+                  )
+                  if (ok === false) throw new Error("Failed to update task")
+                  upsertSharedPlanningRecord({ ...editingTask, title: titleVal, category: "Executive", item_metadata: meta })
+                  toast.success("Task updated")
+                } else {
+                  const created = await addItem(
+                    {
+                      type: "architect-task",
+                      title: titleVal,
+                      category: "Executive",
+                      item_metadata: meta,
+                    },
+                    { skipRefresh: true, throwOnError: true, silentToast: true }
+                  )
+                  if (!created) throw new Error("Failed to create task")
+                  upsertSharedPlanningRecord(created)
+                  toast.success("Task created")
+                }
+                setShowAddModal(false)
+                setEditingTask(null)
+              } catch (err: any) {
+                const msg = err?.message || "Failed to save task"
+                setTaskError(msg)
+                toast.error(msg)
+              } finally {
+                setSavingTask(false)
+              }
+            }} className="space-y-6">
               <div className="space-y-2">
                 <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 ml-4">Title Vector</label>
                 <input 
                   required 
-                  name="title" 
+                  name="title"
+                  defaultValue={editingTask?.title || ""}
                   className={`w-full p-5 rounded-2xl outline-none font-bold text-lg ${theme === 'light' ? 'bg-gray-100' : 'bg-black/40 border border-white/5 focus:border-blue-500'}`} 
                   placeholder="e.g. Expand Secure Matrix" 
                 />
@@ -345,7 +441,8 @@ export default function TaskArchitect({ records = [], addItem, updateItem, delet
               <div className="space-y-2">
                 <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 ml-4">Objective Details</label>
                 <textarea 
-                  name="description" 
+                  name="description"
+                  defaultValue={editingTask?.item_metadata?.description || ""}
                   className={`w-full p-5 rounded-2xl outline-none font-bold text-sm min-h-[100px] ${theme === 'light' ? 'bg-gray-100' : 'bg-black/40 border border-white/5 focus:border-blue-500'}`} 
                   placeholder="Strategic implementation details..." 
                 />
@@ -355,11 +452,12 @@ export default function TaskArchitect({ records = [], addItem, updateItem, delet
                 <div className="space-y-2">
                   <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 ml-4">Priority Class</label>
                   <select 
-                    name="priority" 
+                    name="priority"
+                    defaultValue={editingTask?.item_metadata?.priority || "medium"}
                     className={`w-full p-5 rounded-2xl outline-none font-black uppercase tracking-widest text-[11px] ${theme === 'light' ? 'bg-gray-100' : 'bg-black/40 border border-white/5 focus:border-blue-500'}`}
                   >
                     <option value="low">Low Priority</option>
-                    <option value="medium" selected>Medium Priority</option>
+                    <option value="medium">Medium Priority</option>
                     <option value="high">High Priority</option>
                     <option value="urgent">Urgent / Critical</option>
                   </select>
@@ -367,7 +465,8 @@ export default function TaskArchitect({ records = [], addItem, updateItem, delet
                 <div className="space-y-2">
                   <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 ml-4">Sector</label>
                   <input 
-                    name="category" 
+                    name="category"
+                    defaultValue={editingTask?.item_metadata?.category || ""}
                     className={`w-full p-5 rounded-2xl outline-none font-bold text-sm ${theme === 'light' ? 'bg-gray-100' : 'bg-black/40 border border-white/5 focus:border-blue-500'}`} 
                     placeholder="e.g. Work, Core, Ops" 
                   />
@@ -378,24 +477,32 @@ export default function TaskArchitect({ records = [], addItem, updateItem, delet
                 <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 ml-4">Deadline Matrix</label>
                 <input 
                   type="date" 
-                  name="dueDate" 
-                  className={`w-full p-5 rounded-2xl outline-none font-bold text-sm ${theme === 'light' ? 'bg-gray-100' : 'bg-black/40 border border-white/5 focus:border-blue-500'}`} 
+                  name="dueDate"
+                  defaultValue={editingTask?.item_metadata?.dueDate || ""}
+                  className={`w-full p-5 rounded-2xl outline-none font-bold text-sm ${theme === 'light' ? 'bg-gray-100' : 'bg-black/40 border border-white/5 focus:border-blue-500'}`}
+                  style={{ colorScheme: "dark" }}
                 />
               </div>
 
               <div className="flex gap-4 pt-4">
                 <button 
                   type="button" 
-                  onClick={() => setShowAddModal(false)} 
+                  disabled={savingTask}
+                  onClick={() => {
+                    setShowAddModal(false)
+                    setEditingTask(null)
+                    setTaskError(null)
+                  }} 
                   className="flex-1 py-5 rounded-2xl font-black uppercase tracking-widest text-[11px] bg-white/5 hover:bg-white/10 transition-all"
                 >
                   Abort
                 </button>
                 <button 
-                  type="submit" 
-                  className="flex-3 py-5 bg-blue-600 hover:bg-blue-500 text-white rounded-2xl font-black uppercase italic tracking-tighter shadow-2xl shadow-blue-900/40 active:scale-95 transition-all text-sm"
+                  type="submit"
+                  disabled={savingTask}
+                  className="flex-3 py-5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-2xl font-black uppercase italic tracking-tighter shadow-2xl shadow-blue-900/40 active:scale-95 transition-all text-sm"
                 >
-                  Commit Objective
+                  {savingTask ? "Saving..." : editingTask ? "Save Changes" : "Commit Objective"}
                 </button>
               </div>
             </form>

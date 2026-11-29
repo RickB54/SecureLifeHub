@@ -1,4 +1,4 @@
-import { Activity, Calendar, ChevronsDown, ChevronsUp, Home, Key, Wand2, CreditCard, User, Settings, ChevronDown, ChevronRight, FileText, Shield, Star, Car, Wrench, Briefcase, Users, Box, Globe, Smartphone, Book, Plane, Target, Image, Trash, Pill, PieChart as PieChartIcon, Sparkles, Database, Zap, CheckCircle2, StickyNote, BookOpen, Hospital, Mail, Share2, HelpCircle, FileCheck2 } from "lucide-react"
+import { Activity, Calendar, ChevronsDown, ChevronsUp, Home, Key, Wand2, CreditCard, User, Settings, ChevronDown, ChevronRight, FileText, Shield, Star, Car, Wrench, Briefcase, Users, Box, Globe, Smartphone, Book, Plane, Target, Image, Trash, Pill, PieChart as PieChartIcon, Sparkles, Database, Zap, CheckCircle2, StickyNote, BookOpen, Hospital, Mail, Share2, HelpCircle, FileCheck2, FlaskConical, BarChart3 } from "lucide-react"
 
 export const sidebarSections = [
     {
@@ -26,8 +26,10 @@ export const sidebarSections = [
         id: "app-dev-journal",
         title: "App Dev Journal",
         color: "violet",
-        items: [{ id: "type-app-dev-journal", label: "App Dev Journal", icon: <BookOpen className="h-5 w-5" /> }],
-        isTopLevel: true,
+        items: [
+            { id: "type-app-dev-journal", label: "App Dev Journal", icon: <BookOpen className="h-5 w-5" /> },
+            { id: "type-ag-tracker", label: "AG Account Tracker", icon: <BarChart3 className="h-4 w-4" /> },
+        ],
     },
     {
         id: "vault",
@@ -55,6 +57,7 @@ export const sidebarSections = [
             { id: "type-medications", label: "Medications", icon: <Pill className="h-4 w-4" /> },
             { id: "type-health-ai", label: "Dr. AI", icon: <Sparkles className="h-4 w-4" /> },
             { id: "type-vitals", label: "Vitals", icon: <FileText className="h-4 w-4" /> },
+            { id: "type-lab-results", label: "Lab Results", icon: <FlaskConical className="h-4 w-4" /> },
             { id: "type-health-diary", label: "Health Diary", icon: <FileText className="h-4 w-4" /> },
             { id: "type-energy-mood", label: "Energy & Mood", icon: <Zap className="h-4 w-4" /> },
             { id: "type-health-portals", label: "Health Portals", icon: <Globe className="h-4 w-4" /> },
@@ -71,6 +74,7 @@ export const sidebarSections = [
             { id: "type-vehicles", label: "Vehicle Profiles", icon: <Car className="h-4 w-4" /> },
             { id: "type-vehicle-docs", label: "Registration & Docs", icon: <FileText className="h-4 w-4" /> },
             { id: "type-maintenance", label: "Maintenance Logs", icon: <Wrench className="h-4 w-4" /> },
+            { id: "type-travel", label: "Travel Hub", icon: <Plane className="h-4 w-4" /> },
         ]
     },
     {

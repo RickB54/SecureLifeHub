@@ -906,6 +906,14 @@ const HELP_PAGES: HelpPage[] = [
                         <strong className="text-white block mb-1 uppercase tracking-tighter tracking-widest">Security Protocols</strong>
                         2FA, Biometrics, and Master Password management.
                     </div>
+                    <div className="p-3 bg-black/20 rounded-xl border border-white/5 text-[10px] text-gray-400">
+                        <strong className="text-white block mb-1 uppercase tracking-tighter tracking-widest">Unified Module Registry</strong>
+                        Startup View, Module Access (grouped with Select all &amp; mock toggles only where supported), and Export Vault (per-module checkboxes, never exporting OAuth tokens or API keys) all stay in sync with the sidebar automatically.
+                    </div>
+                    <div className="p-3 bg-black/20 rounded-xl border border-white/5 text-[10px] text-gray-400">
+                        <strong className="text-white block mb-1 uppercase tracking-tighter tracking-widest">Scroll-to-Top &amp; A–Z Ruler</strong>
+                        Toggle &ldquo;Show scroll-to-top button&rdquo; in Appearance (default ON). The Back to top button appears after scrolling ~300px, hides over modals or pages with their own button, and shifts left of the Vault&apos;s touch/drag # A–Z ruler.
+                    </div>
                 </div>
                 <div className="p-4 bg-blue-500/5 border border-blue-500/10 rounded-2xl text-[11px] text-gray-400 italic">
                     Tip: Most settings are saved automatically. Look for the "Saved" toast notification at the bottom of your screen.
