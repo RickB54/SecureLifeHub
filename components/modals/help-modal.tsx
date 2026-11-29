@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useMemo } from "react"
-import { X, ChevronLeft, ChevronRight, BookOpen, Shield, Heart, Activity, Briefcase, Car, Plane, Target, Settings, HelpCircle, LayoutDashboard, Database, Key, CreditCard, User, Globe, FileText, Smartphone, AlertCircle, Image, Pill, Clock, Sun, RotateCcw, Trash, Lock, DollarSign, Sparkles, Maximize2, Printer, Archive, LayoutGrid, ListTodo, TrendingUp, CheckCircle2, Zap, StickyNote, Pin, Tag, Folder, ChevronDown, ChevronUp, ChevronsDownUp, ChevronsUpDown, Search, RefreshCw, Palette } from "lucide-react"
+import { X, ChevronLeft, ChevronRight, BookOpen, Shield, Heart, Activity, Briefcase, Car, Plane, Target, Settings, HelpCircle, LayoutDashboard, Database, Key, CreditCard, User, Globe, FileText, Smartphone, AlertCircle, Image, Pill, Clock, Sun, RotateCcw, Trash, Lock, DollarSign, Sparkles, Maximize2, Printer, Archive, LayoutGrid, ListTodo, TrendingUp, CheckCircle2, Zap, StickyNote, Pin, Tag, Folder, ChevronDown, ChevronUp, ChevronsDownUp, ChevronsUpDown, Search, RefreshCw, Palette, Calendar } from "lucide-react"
 import Logo from "../logo"
 import { HEALTH_HUB_GUIDE_INTRO, HEALTH_HUB_HELP_SECTIONS } from "@/lib/helpContent"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
@@ -174,6 +174,7 @@ interface HelpPage {
 // Map page IDs to help indices or IDs
 export const HELP_MAP: Record<string, string> = {
     "dashboard": "intro",
+    "calendar": "calendar",
     "pulse-personalizer": "pulse-personalizer",
     // Vault / Passwords
     "passwords": "passwords",
@@ -850,6 +851,32 @@ const HELP_PAGES: HelpPage[] = [
                         <Plane className="h-6 w-6 text-purple-400 mb-2" />
                         <h5 className="font-bold text-sm">Travel Documents</h5>
                         <p className="text-xs text-gray-400">Passports, Visas, Frequent Flyer numbers, and Trip itineraries.</p>
+                    </div>
+                </div>
+            </div>
+        )
+    },
+    {
+        id: "calendar",
+        title: "Central Calendar & Section Shortcuts",
+        icon: Calendar,
+        content: (
+            <div className="space-y-4">
+                <p className="text-gray-300">
+                    The central Calendar brings your Google Calendar events and dated Secure Life Hub items together without adding extra background fetches.
+                </p>
+                <div className="space-y-2 text-xs text-gray-300">
+                    <div className="p-3 rounded-xl bg-white/5 border border-white/10">
+                        <strong className="text-white block mb-1">Calendar Shortcuts</strong>
+                        Tap the Calendar button in the header of Health Hub, Doctor Visit Hub, Vehicles, Bills, Budget, Goals, Tasks, Subscriptions, Business, Travel, or Gym Day Fit Tracker to jump straight to <code className="text-cyan-300">/calendar?section=...</code> with that section&apos;s mapped calendar(s) preselected. Use Back or &ldquo;Back to ...&rdquo; to return, or tap &ldquo;Show all calendars&rdquo; to view everything.
+                    </div>
+                    <div className="p-3 rounded-xl bg-white/5 border border-white/10">
+                        <strong className="text-white block mb-1">Section Mapping &amp; Privacy</strong>
+                        Open Calendar Settings (from the Calendar header or global Settings) to map specific Google calendars to each section. Unmapped sections default to Primary, and business calendars are never shown in other sections unless explicitly mapped.
+                    </div>
+                    <div className="p-3 rounded-xl bg-white/5 border border-white/10">
+                        <strong className="text-white block mb-1">Dashboard Card (Zero Auto-Fetch)</strong>
+                        On the Dashboard, the Calendar card shows a &ldquo;Next 7 days&rdquo; mini list only when the shared calendar cache is already loaded; otherwise tap &ldquo;Load upcoming&rdquo; to fetch on demand.
                     </div>
                 </div>
             </div>

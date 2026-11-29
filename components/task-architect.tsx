@@ -1,5 +1,7 @@
 "use client"
 
+import { CalendarShortcut } from "./calendar-shortcut"
+
 import { useState, useMemo } from "react"
 import { 
   CheckCircle2, 
@@ -152,13 +154,16 @@ export default function TaskArchitect({ records = [], addItem, updateItem, delet
             </h1>
             <p className="text-gray-500 mt-2 font-black uppercase tracking-[0.2em] text-[10px]">Strategic execution engine</p>
           </div>
-          <button 
-            onClick={() => setShowAddModal(true)}
-            className="group relative px-8 py-4 bg-blue-600 hover:bg-blue-500 text-white rounded-2xl font-black uppercase italic tracking-tighter shadow-2xl shadow-blue-900/40 transition-all active:scale-95 flex items-center gap-3 overflow-hidden"
-          >
-            <div className="absolute inset-0 bg-gradient-to-r from-white/0 via-white/10 to-white/0 translate-x-[-100%] group-hover:translate-x-[100%] transition-transform duration-700" />
-            <Plus className="h-5 w-5" /> Initialize Task
-          </button>
+          <div className="flex items-center gap-3">
+            <CalendarShortcut section="tasks" fromLabel="Task Architect" />
+            <button 
+              onClick={() => setShowAddModal(true)}
+              className="group relative px-8 py-4 bg-blue-600 hover:bg-blue-500 text-white rounded-2xl font-black uppercase italic tracking-tighter shadow-2xl shadow-blue-900/40 transition-all active:scale-95 flex items-center gap-3 overflow-hidden"
+            >
+              <div className="absolute inset-0 bg-gradient-to-r from-white/0 via-white/10 to-white/0 translate-x-[-100%] group-hover:translate-x-[100%] transition-transform duration-700" />
+              <Plus className="h-5 w-5" /> Initialize Task
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-4 gap-6">

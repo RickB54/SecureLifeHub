@@ -12,6 +12,7 @@ import { useVault } from "@/hooks/use-vault"
 import Header from "@/components/header"
 import Sidebar from "@/components/sidebar"
 import Dashboard from "@/components/dashboard"
+import CentralCalendarPage from "@/components/central-calendar-page"
 import Passwords from "@/components/passwords"
 import PersonalInfo from "@/components/personal-info"
 import FinancialCards from "@/components/financial-cards"
@@ -560,6 +561,8 @@ function HomeContent() {
     switch (activePage) {
       case "dashboard":
         return <Dashboard {...commonProps} securitySettings={securitySettings} />
+      case "calendar":
+        return <CentralCalendarPage records={records} theme={theme} onBack={() => handleBack()} />
       case "passwords":
         return <Passwords {...commonProps} />
       case "personal-info":

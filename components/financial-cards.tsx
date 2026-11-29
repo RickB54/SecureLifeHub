@@ -1,5 +1,7 @@
 "use client"
 
+import { CalendarShortcut } from "./calendar-shortcut"
+
 import { useState, useRef, useEffect } from "react"
 import {
   Plus,
@@ -718,7 +720,8 @@ export default function FinancialCards({ records, addItem, updateItem, deleteIte
           <p className="text-gray-400">Manage your credit and debit cards</p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <CalendarShortcut section="bills" fromLabel="Payment Cards" />
           <button
             onClick={() => setAddModalOpen(true)}
             className="flex items-center bg-[#007bff] hover:bg-blue-600 text-white px-4 py-2 rounded-md transition duration-200"

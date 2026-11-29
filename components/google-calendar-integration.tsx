@@ -19,6 +19,7 @@ import {
 import { useAuth } from "@/components/auth-provider"
 import { toast } from "sonner"
 import { GoogleCalendarItem, GoogleCalendarEventItem } from "@/lib/google-calendar"
+import { setSharedCalendarCache } from "@/lib/calendar-section-config"
 import { HealthTooltip } from "./health-ui/health-tooltip"
 
 interface GoogleCalendarIntegrationProps {
@@ -158,6 +159,11 @@ export default function GoogleCalendarIntegration({
         const loadedEvents: GoogleCalendarEventItem[] = data.events || []
         setEvents(loadedEvents)
         if (data.cachedAt) setCachedAt(data.cachedAt)
+        setSharedCalendarCache({
+          events: loadedEvents,
+          calendars,
+          cachedAt: data.cachedAt || Date.now(),
+        })
         onEventsLoaded?.(loadedEvents)
 
         if (forceRefresh) {

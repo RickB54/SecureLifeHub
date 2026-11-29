@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react"
 import {
-  Plus, Folder, Shield, AlertTriangle, Clock, ChevronRight,
+  Plus, Folder, Shield, AlertTriangle, Clock, ChevronRight, Calendar as CalendarIcon, RefreshCw,
   Heart, Car, Briefcase, Box, Smartphone,
   CheckCircle2,
   Book,
@@ -18,6 +18,10 @@ import {
     AreaChart, Area, XAxis, YAxis 
 } from 'recharts'
 import { toast } from "sonner"
+import { useRouter } from "next/navigation"
+import { useAuth } from "@/components/auth-provider"
+import { getSharedCalendarCache, setSharedCalendarCache } from "@/lib/calendar-section-config"
+import type { GoogleCalendarEventItem } from "@/lib/google-calendar"
 import AddPasswordModal from "./modals/add-password-modal"
 import AddFolderModal from "./modals/add-folder-modal"
 import {
@@ -81,6 +85,73 @@ export default function Dashboard({
   const [viewMode, setViewMode] = useState<'grid' | 'wheel'>('grid')
   const [localScores, setLocalScores] = useState<Record<string, number>>({})
   const [configOpen, setConfigOpen] = useState(false)
+  const router = useRouter()
+  const { session } = useAuth()
+  // Calendar cache: read ONLY from already-loaded shared cache (NO auto fetch on dashboard load)
+  const [calendarCacheLoaded, setCalendarCacheLoaded] = useState(false)
+  const [cachedCalEvents, setCachedCalEvents] = useState<GoogleCalendarEventItem[]>([])
+  const [loadingCalUpcoming, setLoadingCalUpcoming] = useState(false)
+
+  useEffect(() => {
+    const cached = getSharedCalendarCache()
+    if (cached) {
+      setCachedCalEvents(cached.events || [])
+      setCalendarCacheLoaded(true)
+    }
+  }, [])
+
+  const next7DaysEvents = useMemo(() => {
+    if (!calendarCacheLoaded) return []
+    const now = Date.now()
+    const in7Days = now + 7 * 24 * 60 * 60 * 1000
+    return cachedCalEvents
+      .filter((ev) => {
+        const raw = ev.start?.dateTime || ev.start?.date
+        if (!raw) return false
+        const ts = new Date(raw).getTime()
+        return !isNaN(ts) && ts >= now - 60 * 60 * 1000 && ts <= in7Days
+      })
+      .slice(0, 3)
+  }, [calendarCacheLoaded, cachedCalEvents])
+
+  const handleLoadUpcomingCalendar = async (e: React.MouseEvent) => {
+    e.stopPropagation()
+    const token = session?.access_token
+    if (!token) {
+      router.push("/calendar")
+      return
+    }
+    setLoadingCalUpcoming(true)
+    try {
+      const calRes = await fetch("/api/google-calendar/calendars", {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      const calData = await calRes.json().catch(() => ({}))
+      if (!calRes.ok || calData.expired) {
+        router.push("/calendar")
+        return
+      }
+      const calList = calData.calendars || []
+      const primary = calList.find((c: any) => c.primary) || calList[0]
+      if (!primary) {
+        setCalendarCacheLoaded(true)
+        setCachedCalEvents([])
+        return
+      }
+      const evRes = await fetch(`/api/google-calendar/events?calendarIds=${encodeURIComponent(primary.id)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      const evData = await evRes.json().catch(() => ({}))
+      const evList: GoogleCalendarEventItem[] = evData.events || []
+      setSharedCalendarCache({ events: evList, calendars: calList, cachedAt: evData.cachedAt || Date.now() })
+      setCachedCalEvents(evList)
+      setCalendarCacheLoaded(true)
+    } catch {
+      toast.error("Could not load upcoming calendar events")
+    } finally {
+      setLoadingCalUpcoming(false)
+    }
+  }
 
   const isDark = theme !== "light"
 
@@ -298,6 +369,44 @@ export default function Dashboard({
 
       {viewMode === 'grid' ? (
         <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 md:gap-6 animate-in slide-in-from-bottom-4 duration-700">
+            <ModuleCard
+                title="Calendar"
+                count={calendarCacheLoaded ? next7DaysEvents.length : 0}
+                countLabel={calendarCacheLoaded ? `${next7DaysEvents.length} Next 7d` : "Schedule"}
+                description="Schedule & dates"
+                icon={<CalendarIcon />}
+                color="cyan"
+                onClick={() => router.push('/calendar')}
+                onHelp={() => onOpenHelp?.('calendar')}
+                extraContent={
+                    calendarCacheLoaded ? (
+                        <div className="mt-3 space-y-1 text-left">
+                            <div className="text-[9px] font-black uppercase tracking-widest text-cyan-400">Next 7 days</div>
+                            {next7DaysEvents.length === 0 ? (
+                                <p className="text-[10px] text-gray-500">No upcoming events</p>
+                            ) : (
+                                next7DaysEvents.map((ev) => (
+                                    <div key={ev.id} className="text-[10px] text-gray-300 truncate">
+                                        • {ev.summary || "(No Title)"}
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    ) : (
+                        <div className="mt-3">
+                            <button
+                                type="button"
+                                onClick={handleLoadUpcomingCalendar}
+                                disabled={loadingCalUpcoming}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-[10px] font-bold text-cyan-300 cursor-pointer disabled:opacity-50"
+                            >
+                                <RefreshCw className={`h-3 w-3 ${loadingCalUpcoming ? 'animate-spin' : ''}`} />
+                                <span>{loadingCalUpcoming ? 'Loading...' : 'Load upcoming'}</span>
+                            </button>
+                        </div>
+                    )
+                }
+            />
             <ModuleCard title="Vault" count={vaultCount} description="Secure credentials & sync" icon={<Key />} color="purple" onClick={() => setActivePage('passwords')} isLocked={securitySettings['passwords']?.isLocked} onHelp={() => onOpenHelp?.('passwords')} />
             <ModuleCard title="Health" count={healthCount} description="Vital signals & medical hub" icon={<Heart />} color="red" onClick={() => setActivePage('type-health-records')} isLocked={securitySettings['type-health-records']?.isLocked} onHelp={() => onOpenHelp?.('health')} />
             <ModuleCard title="Financial Cards" count={records.filter((r: any) => r.type === "financial-card").length} description="Manage credit & debit cards" icon={<CreditCard />} color="emerald" onClick={() => setActivePage('financial-cards')} isLocked={securitySettings['financial-cards']?.isLocked} onHelp={() => onOpenHelp?.('finance')} />
@@ -417,7 +526,7 @@ export default function Dashboard({
   )
 }
 
-function ModuleCard({ title, count, description, icon, color, onClick, isLocked, onHelp }: any) {
+function ModuleCard({ title, count, countLabel, description, icon, color, onClick, isLocked, onHelp, extraContent }: any) {
     const colors: any = {
         purple: "border-purple-500/30 hover:border-purple-500 text-purple-400 shadow-purple-900/10",
         red: "border-red-500/30 hover:border-red-500 text-red-500 shadow-red-900/10",
@@ -464,9 +573,10 @@ function ModuleCard({ title, count, description, icon, color, onClick, isLocked,
                     {isLocked && <Shield className="h-4 w-4 text-white opacity-40" />}
                 </div>
                 <div className="mb-4">
-                  <span className="bg-white/5 px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-tighter text-gray-400 border border-white/5">{count} Items</span>
+                  <span className="bg-white/5 px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-tighter text-gray-400 border border-white/5">{countLabel || `${count} Items`}</span>
                 </div>
                 <p className="text-[10px] font-bold text-gray-500 uppercase tracking-widest leading-relaxed">{description}</p>
+                {extraContent}
             </div>
             
             <div className="flex items-end justify-between relative z-10">

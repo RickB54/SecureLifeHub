@@ -50,6 +50,7 @@ import { VitalsPdfModal } from "./health-ui/vitals-pdf-modal"
 import { SmartSelect } from "./health-ui/smart-select"
 import { parseReminderTimes, formatReminderTime12h, getScheduledNextDose } from "@/lib/pill-count"
 import LabResultsPage from "./lab-results"
+import { CalendarShortcut } from "./calendar-shortcut"
 import { fetchLabOverviewSummary, fetchLabTimelineEvents } from "@/lib/lab-results-api"
 import type { LabOverviewSummary } from "@/lib/lab-results-types"
 
@@ -2584,6 +2585,9 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                     <ChevronDown className="h-4 w-4 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
 
+                {activeTab !== 'ai' && (
+                    <CalendarShortcut section="health" fromLabel="Health Hub" compact />
+                )}
                 <button
                     type="button"
                     onClick={() => router.push("/doctor-visit-hub")}
@@ -2611,6 +2615,9 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                 <Hospital className="h-4 w-4 text-rose-400" />
                                 Health Hub
                             </button>
+                        )}
+                        {activeTab !== 'ai' && (
+                            <CalendarShortcut section="health" fromLabel="Health Hub" />
                         )}
                         <button
                             onClick={() => router.push("/doctor-visit-hub")}

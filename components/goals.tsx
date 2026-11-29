@@ -1,5 +1,7 @@
 "use client"
 
+import { CalendarShortcut } from "./calendar-shortcut"
+
 import { useState, useEffect, useMemo } from "react"
 import { Plus, Target, Trash2, CheckCircle2, Circle, Trophy, History, LayoutDashboard, TrendingUp, Calendar, Medal, ImageIcon, Pencil, HelpCircle } from "lucide-react"
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RechartsTooltip, Legend } from "recharts"
@@ -151,6 +153,7 @@ export default function Goals({ records = [], addItem, updateItem, deleteItem, t
                             Track your life goals, milestones, and achievements.
                         </p>
                     </div>
+                    <CalendarShortcut section="goals" fromLabel={activeTab === "habits" ? "Habit Stack Builder" : "Goals & Timeline"} />
                 </div>
 
                 {/* Tabs */}

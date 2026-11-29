@@ -1,5 +1,7 @@
 "use client"
 
+import { CalendarShortcut } from "./calendar-shortcut"
+
 import { useState, useMemo } from "react"
 import { Search, Plus, Wrench, Calendar, Gauge, DollarSign, Filter, MoreVertical, Trash2, History, TrendingUp, AlertCircle, Clock, LayoutGrid, CheckCircle2, User, X } from "lucide-react"
 import { format } from "date-fns"
@@ -81,6 +83,7 @@ export default function MaintenanceLogs({ records, addItem, deleteItem, theme }:
                     </div>
 
                     <div className="flex items-center gap-4">
+                        <CalendarShortcut section="vehicles" fromLabel="Maintenance Logs" />
                         <div className="relative">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500" />
                             <input

@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect } from "react"
+import { useRouter } from "next/navigation"
 import { useAuth } from "@/components/auth-provider"
 import { ensurePinReset1234 } from "@/lib/pin-security"
 import {
@@ -37,7 +38,8 @@ import {
   Grid,
   HelpCircle,
   Target,
-  Plus
+  Plus,
+  Calendar as CalendarIcon
 } from "lucide-react"
 import { sidebarSections } from "@/lib/sidebar-config"
 import { toast } from "sonner"
@@ -165,6 +167,7 @@ export default function Settings({
 }) {
   const currentTheme = theme || "dark";
   const globalToggleTheme = toggleTheme || (() => {});
+  const router = useRouter()
   // Security audit data (Mock for now, needs real calculation later)
   const [securityAuditData, setSecurityAuditData] = useState({
     score: 36,
@@ -555,6 +558,23 @@ export default function Settings({
                   </div>
                 </div>
               </div>
+            </div>
+            <div className="p-4 rounded-xl bg-black/20 border border-white/5 flex items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-bold text-white flex items-center gap-2">
+                  <CalendarIcon className="h-4 w-4 text-cyan-400" /> Calendar Settings &amp; Section Mapping
+                </div>
+                <p className="text-[11px] text-gray-400 mt-0.5">
+                  Map Google calendars to each SLH section (Health, Vehicles, Business, Bills, Budget, Goals, Tasks, Subscriptions, Travel, Fitness).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => router.push("/calendar?settings=1")}
+                className="px-3.5 py-2 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/30 text-cyan-300 hover:text-white text-xs font-bold shrink-0 cursor-pointer transition-colors"
+              >
+                Calendar settings
+              </button>
             </div>
           </div>
         </SettingsCard>

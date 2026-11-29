@@ -1,5 +1,7 @@
 "use client"
 
+import { CalendarShortcut } from "./calendar-shortcut"
+
 import { useState, useEffect } from "react"
 import { Plus, Briefcase, Users, FileText, Trash2, TrendingUp, AlertCircle, DollarSign, Calendar } from "lucide-react"
 
@@ -45,6 +47,7 @@ export default function Business({ records, addItem, deleteItem, theme }: Props)
                         </h1>
                         <p className="text-gray-400 mt-1">Manage clients, taxes, and side-hustle finances.</p>
                     </div>
+                    <CalendarShortcut section="business" fromLabel="Business Hub" />
                 </div>
 
                 {/* Tabs */}

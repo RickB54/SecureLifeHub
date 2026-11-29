@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import { CalendarShortcut } from "./calendar-shortcut"
 import { CreditCard, Calendar, Plus, Trash2, CheckCircle2, Circle, AlertCircle, TrendingUp, DollarSign, Wallet, ArrowRight } from "lucide-react"
 import { toast } from "sonner"
 
@@ -31,7 +32,8 @@ export default function SmartBills({ records = [], addItem, updateItem, deleteIt
                     </h1>
                     <p className="text-gray-400 mt-2 font-bold uppercase tracking-widest text-[10px]">Secure your cashflow architecture</p>
                 </div>
-                <div className="flex gap-4">
+                <div className="flex items-center gap-4">
+                    <CalendarShortcut section="bills" fromLabel="Smart Bill Tracker" />
                     <div className={`p-6 rounded-3xl ${glassCardStyle} flex flex-col items-center justify-center text-center min-w-[140px]`}>
                         <div className="text-2xl font-black italic text-emerald-500">${totalMonthly.toFixed(2)}</div>
                         <div className="text-[10px] font-black uppercase text-gray-500">Monthly Projection</div>

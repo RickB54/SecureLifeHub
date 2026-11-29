@@ -4,6 +4,7 @@ import Index from "./pages/Index"
 import NotFound from "./pages/NotFound"
 
 import { ArrowLeft, Maximize2, Minimize2, Hospital } from "lucide-react"
+import { CalendarShortcut } from "@/components/calendar-shortcut"
 import { useState, useRef, useEffect } from "react"
 import Exercises from "./pages/Exercises"
 import Workout from "./pages/Workout"
@@ -153,6 +154,7 @@ export default function GdftShell({ setActivePage, theme }: any) {
                       </div>
 
                       <div className="flex items-center gap-2">
+                        <CalendarShortcut section="fitness" fromLabel="Gym Day Fit Tracker" compact />
                         <button
                           onClick={toggleFullscreen}
                           className="flex items-center gap-1.5 text-xs font-semibold text-gray-300 hover:text-white px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 transition-colors"

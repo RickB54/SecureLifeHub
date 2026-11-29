@@ -1,4 +1,4 @@
-import { Activity, ChevronsDown, ChevronsUp, Home, Key, Wand2, CreditCard, User, Settings, ChevronDown, ChevronRight, FileText, Shield, Star, Car, Wrench, Briefcase, Users, Box, Globe, Smartphone, Book, Plane, Target, Image, Trash, Pill, PieChart as PieChartIcon, Sparkles, Database, Zap, CheckCircle2, StickyNote, BookOpen, Hospital, Mail, Share2, HelpCircle, FileCheck2 } from "lucide-react"
+import { Activity, Calendar, ChevronsDown, ChevronsUp, Home, Key, Wand2, CreditCard, User, Settings, ChevronDown, ChevronRight, FileText, Shield, Star, Car, Wrench, Briefcase, Users, Box, Globe, Smartphone, Book, Plane, Target, Image, Trash, Pill, PieChart as PieChartIcon, Sparkles, Database, Zap, CheckCircle2, StickyNote, BookOpen, Hospital, Mail, Share2, HelpCircle, FileCheck2 } from "lucide-react"
 
 export const sidebarSections = [
     {
@@ -6,6 +6,13 @@ export const sidebarSections = [
         title: "Dashboard",
         color: "blue",
         items: [{ id: "dashboard", label: "Dashboard", icon: <Home className="h-5 w-5" /> }],
+        isTopLevel: true,
+    },
+    {
+        id: "calendar",
+        title: "Calendar",
+        color: "cyan",
+        items: [{ id: "calendar", label: "Calendar", icon: <Calendar className="h-5 w-5" /> }],
         isTopLevel: true,
     },
     {

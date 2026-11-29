@@ -1,5 +1,7 @@
 "use client"
 
+import { CalendarShortcut } from "./calendar-shortcut"
+
 import { useState, useEffect } from "react"
 import { Plus, Plane, Trash2, Calendar, MapPin, AlertTriangle, FileText, CreditCard, Edit } from "lucide-react"
 import EditTravelModal from "./modals/edit-travel-modal"
@@ -48,12 +50,15 @@ export default function Travel({ records, addItem, updateItem, deleteItem, theme
                         </h1>
                         <p className="text-gray-400 mt-1">Manage documents, flights, and itineraries.</p>
                     </div>
-                    <button
-                        onClick={() => setShowAddModal(true)}
-                        className="flex items-center px-5 py-2.5 bg-sky-600 hover:bg-sky-500 rounded-xl font-medium transition-all shadow-lg shadow-sky-500/20"
-                    >
-                        <Plus className="h-4 w-4 mr-2" /> Add Trip/Doc
-                    </button>
+                    <div className="flex items-center gap-2">
+                        <CalendarShortcut section="travel" fromLabel="Travel Hub" />
+                        <button
+                            onClick={() => setShowAddModal(true)}
+                            className="flex items-center px-5 py-2.5 bg-sky-600 hover:bg-sky-500 rounded-xl font-medium transition-all shadow-lg shadow-sky-500/20"
+                        >
+                            <Plus className="h-4 w-4 mr-2" /> Add Trip/Doc
+                        </button>
+                    </div>
                 </div>
             </div>
 

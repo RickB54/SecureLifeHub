@@ -1,5 +1,7 @@
 "use client"
 
+import { CalendarShortcut } from "./calendar-shortcut"
+
 import { useState, useRef, useMemo } from "react"
 import { Search, Plus, FileText, Upload, Trash2, Shield, Calendar, CreditCard, User, AlertCircle, X, Download, Filter, LayoutGrid } from "lucide-react"
 import { format } from "date-fns"
@@ -78,6 +80,7 @@ export default function VehicleDocs({ records, addItem, deleteItem, theme }: Veh
                     </div>
 
                     <div className="flex items-center gap-4">
+                        <CalendarShortcut section="vehicles" fromLabel="Registration & Docs" />
                         <div className="relative">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500" />
                             <input

@@ -1,5 +1,7 @@
 "use client"
 
+import { CalendarShortcut } from "./calendar-shortcut"
+
 import { useState, useMemo } from "react"
 import { 
     CreditCard, Plus, Search, Calendar, DollarSign, Trash2, Edit2, X, Check, 
@@ -226,6 +228,7 @@ export default function Subscriptions({ records = [], addItem, updateItem, delet
                         <p className={`text-xs font-black uppercase tracking-[0.3em] mt-1 ${isDark ? "text-gray-500" : "text-gray-400"}`}>Intelligent Recurring Expense Engine</p>
                     </div>
                     <div className="flex items-center gap-3">
+                        <CalendarShortcut section="subscriptions" fromLabel="Subscription Manager" />
                         <button onClick={openAdd}
                             className="flex items-center gap-2 px-6 py-3 bg-emerald-600 hover:bg-emerald-500 rounded-2xl font-black text-xs text-white shadow-2xl shadow-emerald-900/30 transition-all active:scale-95 uppercase tracking-widest">
                             <Plus className="h-4 w-4" /> Secure New Service

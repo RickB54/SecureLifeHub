@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect } from "react"
+import { CalendarShortcut } from "./calendar-shortcut"
 import { Plus, Car, Wrench, FileText, Trash2, Shield, Calendar, ChevronDown, ChevronUp, Edit } from "lucide-react"
 import EditVehicleModal from "./modals/edit-vehicle-modal"
 
@@ -72,12 +73,15 @@ export default function Vehicles({ records, addItem, updateItem, deleteItem, the
                         </h1>
                         <p className="text-gray-400 mt-1">Manage vehicles, maintenance logs, and insurance.</p>
                     </div>
-                    <button
-                        onClick={() => setShowAddModal(true)}
-                        className="flex items-center px-5 py-2.5 bg-orange-600 hover:bg-orange-500 rounded-xl font-medium transition-all shadow-lg shadow-orange-500/20"
-                    >
-                        <Plus className="h-4 w-4 mr-2" /> Add Vehicle
-                    </button>
+                    <div className="flex items-center gap-2">
+                        <CalendarShortcut section="vehicles" fromLabel="Vehicle Profiles" />
+                        <button
+                            onClick={() => setShowAddModal(true)}
+                            className="flex items-center px-5 py-2.5 bg-orange-600 hover:bg-orange-500 rounded-xl font-medium transition-all shadow-lg shadow-orange-500/20"
+                        >
+                            <Plus className="h-4 w-4 mr-2" /> Add Vehicle
+                        </button>
+                    </div>
                 </div>
             </div>
 

@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { upsertSharedHealthRecord, removeSharedHealthRecord } from "@/lib/health-store"
 import { prepareHealthAttachment } from "@/lib/image-downsize"
 import { SmartSelect } from "./health-ui/smart-select"
+import { CalendarShortcut } from "./calendar-shortcut"
 
 interface Props {
     records: any[]
@@ -61,6 +62,7 @@ export default function HealthInsurance({ records, addItem, updateItem, deleteIt
                             <Hospital className="h-4 w-4 text-rose-400" />
                             Health Hub
                         </button>
+                        <CalendarShortcut section="health" fromLabel="Health Insurance" />
                         <button
                             onClick={() => { setEditingPolicy(null); setShowAddModal(true) }}
                             className="flex items-center px-5 py-2.5 bg-blue-600 hover:bg-blue-500 rounded-xl font-medium transition-all shadow-lg shadow-blue-500/20 cursor-pointer"

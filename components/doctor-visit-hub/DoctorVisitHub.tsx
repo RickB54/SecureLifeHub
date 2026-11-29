@@ -109,6 +109,7 @@ import {
   deleteHealthAttachment,
 } from "./doctor-visit-api"
 import DoctorVisitMode from "./DoctorVisitMode"
+import { CalendarShortcut } from "@/components/calendar-shortcut"
 import { fetchLabOverviewSummary } from "@/lib/lab-results-api"
 import type { LabOverviewSummary } from "@/lib/lab-results-types"
 
@@ -1625,6 +1626,7 @@ export default function DoctorVisitHub({
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2">
+          <CalendarShortcut section="health" fromLabel="Doctor Visit Hub" compact />
           {/* Global Expand All / Collapse All Toggle Icon */}
           <HealthTooltip content={allExpanded ? "Collapse all sections and item cards" : "Expand all sections and item cards"}>
             <button
