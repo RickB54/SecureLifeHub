@@ -64,6 +64,8 @@ import {
 import { toast } from "sonner"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import { SmartSelect } from "@/components/health-ui/smart-select"
+import { formatFriendlyEventRange } from "@/lib/calendar-format"
+import { VITAL_TONE_STYLES } from "@/lib/vitalsReference"
 import type { LabOverviewSummary } from "@/lib/lab-results-types"
 import {
   ALLERGY_SEVERITY_DEFAULTS,
@@ -152,7 +154,10 @@ export interface SnapshotVitalRow {
   id: string
   title: string
   value: string
+  unit?: string
   date?: string
+  friendlyDate?: string
+  verdict?: { chip: string; tone: string } | null
 }
 
 export interface SnapshotDataBundle {
@@ -382,24 +387,45 @@ export default function SnapshotProfileSection({
   const [blankIcon, setBlankIcon] = useState<SnapshotIconKey>("file")
   const [blankColor, setBlankColor] = useState<SnapshotColorKey>("blue")
 
-  // Filtered open items for data sections
+  // Open items matching Letters, Referrals, and Questions sections
   const openLetters = useMemo(
-    () => data.letters.filter((l) => !["received", "sent", "filed"].includes((l.status || "").trim().toLowerCase())),
+    () =>
+      data.letters.filter((l) => {
+        const s = (l.status || "needed").trim().toLowerCase()
+        return s === "needed" || s === "requested"
+      }),
     [data.letters]
   )
   const openReferrals = useMemo(
-    () => data.referrals.filter((r) => !["seen", "completed", "cancelled"].includes((r.status || "").trim().toLowerCase())),
+    () =>
+      data.referrals.filter((r) => {
+        const s = (r.status || "needed").trim().toLowerCase()
+        return s === "needed" || s === "requested" || s === "scheduled"
+      }),
     [data.referrals]
   )
   const openQuestions = useMemo(() => data.questions.filter((q) => !q.answered), [data.questions])
 
   const upcomingAppointments = useMemo(() => {
-    const now = Date.now() - 2 * 60 * 60 * 1000
-    return data.appointments.filter((a) => {
-      if (!a.date) return false
-      const t = new Date(a.date).getTime()
-      return !isNaN(t) && t >= now
-    })
+    const now = new Date()
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+    return data.appointments
+      .map((a) => {
+        if (!a.date) return null
+        const raw = String(a.date).trim()
+        const isAllDay = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+        const ts = isAllDay
+          ? (() => {
+              const [y, m, d] = raw.split("-").map(Number)
+              return new Date(y, (m || 1) - 1, d || 1).getTime()
+            })()
+          : new Date(raw).getTime()
+        if (isNaN(ts) || ts < startOfToday) return null
+        return { appt: a, ts, isAllDay }
+      })
+      .filter(Boolean)
+      .sort((a, b) => a!.ts - b!.ts)
+      .slice(0, 5) as Array<{ appt: VisitOption; ts: number; isAllDay: boolean }>
   }, [data.appointments])
 
   const allergiesList = useMemo(
@@ -1361,25 +1387,28 @@ export default function SnapshotProfileSection({
                       <p className="text-slate-500 italic">No upcoming appointments scheduled.</p>
                     ) : (
                       <div className="space-y-1.5">
-                        {upcomingAppointments.slice(0, 6).map((a) => (
-                          <div key={a.id} className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <span className="font-bold text-white block truncate">{a.title}</span>
-                              <span className="text-indigo-300 text-[11px] block">
-                                {formatDateOnly(a.date)}
-                                {a.doctor ? ` • ${a.doctor}` : ""}
-                              </span>
+                        {upcomingAppointments.map(({ appt: a, isAllDay }) => {
+                          const friendly = formatFriendlyEventRange(a.date, undefined, isAllDay).label
+                          return (
+                            <div key={a.id} className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <span className="font-bold text-white block truncate">{a.title}</span>
+                                <span className="text-indigo-300 text-[11px] block">
+                                  {friendly}
+                                  {a.doctor ? ` • ${a.doctor}` : ""}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => openDataTab("appointments", { editId: a.id })}
+                                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 shrink-0 cursor-pointer"
+                                title={`Edit ${a.title}`}
+                              >
+                                <Edit2 className="h-3.5 w-3.5" />
+                              </button>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => openDataTab("appointments", { editId: a.id })}
-                              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 shrink-0 cursor-pointer"
-                              title={`Edit ${a.title}`}
-                            >
-                              <Edit2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        ))}
+                          )
+                        })}
                       </div>
                     ))}
 
@@ -1387,24 +1416,42 @@ export default function SnapshotProfileSection({
                     (data.vitals.length === 0 ? (
                       <p className="text-slate-500 italic">No vitals recorded yet.</p>
                     ) : (
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                        {data.vitals.map((v) => (
-                          <div key={v.id} className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <span className="text-[11px] text-slate-400 block truncate">{v.title}</span>
-                              <span className="font-bold text-white text-sm block">{v.value}</span>
-                              {v.date && <span className="text-[10px] text-slate-500">{formatDateOnly(v.date)}</span>}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                        {data.vitals.map((v) => {
+                          const toneCls = v.verdict
+                            ? (VITAL_TONE_STYLES as Record<string, { badge?: string }>)[v.verdict.tone]?.badge ||
+                              "bg-slate-800 text-slate-300 border-slate-700"
+                            : ""
+                          return (
+                            <div key={v.id} className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 flex items-start justify-between gap-2">
+                              <div className="min-w-0 space-y-1">
+                                <span className="text-[11px] font-semibold text-slate-400 block truncate">{v.title}</span>
+                                <div className="flex flex-wrap items-baseline gap-1">
+                                  <span className="font-black font-mono text-white text-sm">{v.value}</span>
+                                  {v.unit && <span className="text-[10px] text-slate-400 uppercase">{v.unit}</span>}
+                                  {(v.friendlyDate || v.date) && (
+                                    <span className="text-[10px] text-slate-500">
+                                      &bull; {v.friendlyDate || formatDateOnly(v.date)}
+                                    </span>
+                                  )}
+                                </div>
+                                {v.verdict && (
+                                  <span className={`inline-block px-2 py-0.5 rounded-full border text-[10px] font-bold ${toneCls}`}>
+                                    {v.verdict.chip}
+                                  </span>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => openDataTab("vitals", { editId: v.id })}
+                                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 shrink-0 cursor-pointer"
+                                title={`Edit ${v.title}`}
+                              >
+                                <Edit2 className="h-3.5 w-3.5" />
+                              </button>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => openDataTab("vitals", { editId: v.id })}
-                              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 shrink-0 cursor-pointer"
-                              title={`Edit ${v.title}`}
-                            >
-                              <Edit2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        ))}
+                          )
+                        })}
                       </div>
                     ))}
 

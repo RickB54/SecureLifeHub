@@ -110,7 +110,11 @@ import {
 } from "./doctor-visit-api"
 import DoctorVisitMode from "./DoctorVisitMode"
 import SnapshotProfileSection, { type SnapshotVitalRow } from "./SnapshotProfileSection"
-import { getCachedHealthRecords } from "@/lib/health-store"
+import { getCachedHealthRecords, loadSharedHealthRecords } from "@/lib/health-store"
+import { useVitalsProfile, useGlucoseContextOverrides } from "@/lib/vitalsProfile"
+import { evaluateVital } from "@/lib/vitalsEvaluate"
+import { getBpCardVerdict } from "@/lib/vitalsPdfExport"
+import { formatVitalDateNoShift } from "@/lib/vitalsLayoutPrefs"
 import { CalendarShortcut } from "@/components/calendar-shortcut"
 import { fetchLabOverviewSummary } from "@/lib/lab-results-api"
 import type { LabOverviewSummary } from "@/lib/lab-results-types"
@@ -460,30 +464,101 @@ export default function DoctorVisitHub({
   const [isEditingProfile, setIsEditingProfile] = useState(false)
   const [profileForm, setProfileForm] = useState<HealthProfile>(profile)
   const [profileLoaded, setProfileLoaded] = useState(false)
+  const [sharedHealthRecords, setSharedHealthRecords] = useState<any[]>(() => getCachedHealthRecords() || [])
+  const vitalsProfile = useVitalsProfile()
+  const { overrides: glucoseCtxOverrides } = useGlucoseContextOverrides()
 
-  // Latest vitals derived from already-loaded shared Health Hub store (zero extra queries)
+  // Reuse the shared deduplicated Health Hub cache (0 extra queries if already loaded)
+  useEffect(() => {
+    const unsub = subscribeHealthStore((rows) => setSharedHealthRecords(rows))
+    loadSharedHealthRecords(userId)
+    return unsub
+  }, [userId])
+
+  // Most recent entry per vital type with value, unit, friendly date & verdict chip (Blood Pressure first)
   const latestVitals = useMemo<SnapshotVitalRow[]>(() => {
-    const cached = getCachedHealthRecords() || []
-    const byType = new Map<string, SnapshotVitalRow>()
-    for (const r of cached) {
-      if (r.category !== "Vitals" && !r.item_metadata?.is_vital) continue
-      if (r.item_metadata?.is_archived) continue
-      const title = r.title || r.item_metadata?.type || "Vital"
-      const val =
-        r.item_metadata?.systolic && r.item_metadata?.diastolic
-          ? `${r.item_metadata.systolic}/${r.item_metadata.diastolic} mmHg`
-          : r.item_metadata?.value
-            ? `${r.item_metadata.value}${r.item_metadata?.unit ? ` ${r.item_metadata.unit}` : ""}`
-            : r.notes || ""
-      if (!val) continue
-      const dateStr = r.item_metadata?.date || r.created_at || ""
-      const existing = byType.get(title)
-      if (!existing || new Date(dateStr).getTime() > new Date(existing.date || 0).getTime()) {
-        byType.set(title, { id: r.id, title, value: String(val), date: dateStr })
-      }
+    const activeVitals = (sharedHealthRecords || []).filter(
+      (r) => (r.category === "Vitals" || r.item_metadata?.is_vital) && !r.item_metadata?.is_archived
+    )
+    if (activeVitals.length === 0) return []
+
+    const vitalIdByTitle: Record<string, string> = {
+      "Blood Pressure": "bp",
+      Weight: "weight",
+      Temperature: "temp",
+      "Blood Oxygen": "spo2",
+      "Heart Rate": "hr",
+      Glucose: "glucose",
+      "Sleep Duration": "sleep_duration",
+      "Sleep Score": "sleep_score",
+      "Water Intake": "water",
+      "Calorie Intake": "calories",
+      Steps: "steps",
+      "Activity (Mins)": "activity",
     }
-    return Array.from(byType.values()).slice(0, 6)
-  }, [profileLoaded])
+    const evalCtx = {
+      age: vitalsProfile.parsedAge,
+      infantAgeDetail: vitalsProfile.profile.infantAgeDetail,
+      sex: vitalsProfile.profile.sex,
+      heightInches: vitalsProfile.heightInches,
+      calorieActivity: vitalsProfile.profile.calorieActivity,
+      glucoseOverrides: glucoseCtxOverrides,
+    }
+
+    const byTitle = new Map<string, any[]>()
+    for (const v of activeVitals) {
+      const key = v.title || v.item_metadata?.type || "Vital"
+      const arr = byTitle.get(key) || []
+      arr.push(v)
+      byTitle.set(key, arr)
+    }
+
+    const rows: Array<SnapshotVitalRow & { latestTs: number; isBp: boolean }> = []
+    for (const [title, entries] of byTitle.entries()) {
+      const sorted = [...entries].sort(
+        (a, b) =>
+          new Date(a.item_metadata?.date || a.created_at || 0).getTime() -
+          new Date(b.item_metadata?.date || b.created_at || 0).getTime()
+      )
+      const latest = sorted[sorted.length - 1]
+      const meta = latest?.item_metadata || {}
+      const rawVal =
+        meta.value !== undefined && meta.value !== null && String(meta.value).trim() !== ""
+          ? String(meta.value).trim()
+          : meta.systolic && meta.diastolic
+            ? `${meta.systolic}/${meta.diastolic}`
+            : latest?.notes || ""
+      if (!rawVal) continue
+
+      const vitalId = vitalIdByTitle[title]
+      const bpVerdict = vitalId === "bp" ? getBpCardVerdict(latest, vitalsProfile.parsedAge) : null
+      const evalRes = vitalId && vitalId !== "bp" ? evaluateVital(vitalId, sorted, evalCtx) : null
+      const verdict = bpVerdict
+        ? { chip: bpVerdict.chip, tone: bpVerdict.tone }
+        : evalRes?.verdict
+          ? { chip: evalRes.verdict.chip, tone: evalRes.verdict.tone }
+          : null
+
+      const dateStr = meta.date || latest.created_at || ""
+      rows.push({
+        id: latest.id,
+        title,
+        value: rawVal,
+        unit: meta.unit || (vitalId === "bp" ? "mmHg" : ""),
+        date: dateStr,
+        friendlyDate: dateStr ? formatVitalDateNoShift(dateStr) : "",
+        verdict,
+        latestTs: new Date(dateStr || 0).getTime(),
+        isBp: vitalId === "bp" || title.toLowerCase() === "blood pressure",
+      })
+    }
+
+    rows.sort((a, b) => {
+      if (a.isBp !== b.isBp) return a.isBp ? -1 : 1
+      return b.latestTs - a.latestTs
+    })
+    return rows
+  }, [sharedHealthRecords, vitalsProfile, glucoseCtxOverrides])
 
   const [existingDoctors, setExistingDoctors] = useState<DoctorOption[]>([])
   const [existingFacilities, setExistingFacilities] = useState<FacilityOption[]>([])
@@ -1129,7 +1204,7 @@ export default function DoctorVisitHub({
   }, [selectedSections, nextAppt?.id, userId, prepItems.length])
 
   useEffect(() => {
-    if (selectedSections.includes("questions") && questions.length === 0) {
+    if ((selectedSections.includes("questions") || selectedSections.includes("snapshot")) && questions.length === 0) {
       fetchQuestions(userId).then(setQuestions)
     }
   }, [selectedSections, userId, questions.length])
@@ -1141,13 +1216,13 @@ export default function DoctorVisitHub({
   }, [selectedSections, userId, notes.length])
 
   useEffect(() => {
-    if (selectedSections.includes("letters") && letters.length === 0) {
+    if ((selectedSections.includes("letters") || selectedSections.includes("snapshot")) && letters.length === 0) {
       fetchHealthLetters(userId).then(setLetters)
     }
   }, [selectedSections, userId, letters.length])
 
   useEffect(() => {
-    if (selectedSections.includes("referrals") && referrals.length === 0) {
+    if ((selectedSections.includes("referrals") || selectedSections.includes("snapshot")) && referrals.length === 0) {
       fetchHealthReferrals(userId).then(setReferrals)
     }
   }, [selectedSections, userId, referrals.length])
