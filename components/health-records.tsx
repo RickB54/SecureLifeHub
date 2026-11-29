@@ -34,6 +34,7 @@ import {
     resolveDoctorInfo,
     resolveFacilityInfo,
 } from "@/lib/health-store"
+import { buildHealthAppointmentPayload, createHealthAppointment } from "@/lib/health-appointments"
 import { prepareHealthAttachment } from "@/lib/image-downsize"
 import { HealthTooltip } from "./health-ui/health-tooltip"
 import { BloodPressureReference } from "./health-ui/blood-pressure-reference"
@@ -287,6 +288,9 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     const [showPastAppts, setShowPastAppts] = useState(false)
     const [savingAppt, setSavingAppt] = useState(false)
     const [cancellingOldReminders, setCancellingOldReminders] = useState(false)
+    const [deleteApptTarget, setDeleteApptTarget] = useState<any>(null)
+    const [alsoDeleteGoogleEvent, setAlsoDeleteGoogleEvent] = useState(false)
+    const [deletingAppt, setDeletingAppt] = useState(false)
 
     // Check for scheduling conflict with Google Calendar events
     const schedulingConflict = useMemo(() => {
@@ -2335,6 +2339,12 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                             <button
                                 type="button"
                                 onClick={async () => {
+                                    const linkedGoogleId = apt.item_metadata?.google_event_id || apt.item_metadata?.googleEventId
+                                    if (linkedGoogleId) {
+                                        setDeleteApptTarget(apt)
+                                        setAlsoDeleteGoogleEvent(false)
+                                        return
+                                    }
                                     if (confirm("Delete this appointment?")) {
                                         await deleteItem(apt.id)
                                         removeSharedHealthRecord(apt.id)
@@ -2981,34 +2991,52 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                     setSavingAppt(true)
                                     try {
                                         const apptDateVal = apptFormData.date || formatForDateTimeInput(new Date())
-                                        const payload = {
-                                            type: "note",
+                                        const apptInput = {
                                             title: apptFormData.title.trim(),
-                                            category: "Health Records",
-                                            item_metadata: {
-                                                ...(editingVital?.item_metadata || {}),
-                                                is_health_record: true,
-                                                type: "Appointment",
-                                                date: apptDateVal,
-                                                doctor: apptFormData.doctor || "",
-                                                doctor_id: apptFormData.doctor_id || null,
-                                                facility_id: apptFormData.facility_id || null,
-                                                facility_name: apptFormData.facility_name || "",
-                                                location: apptFormData.location || "",
-                                                specialty: apptFormData.specialty || "",
-                                                notes: apptFormData.notes || "",
-                                            }
+                                            date: apptDateVal,
+                                            doctor: apptFormData.doctor || "",
+                                            doctor_id: apptFormData.doctor_id || null,
+                                            facility_id: apptFormData.facility_id || null,
+                                            facility_name: apptFormData.facility_name || "",
+                                            location: apptFormData.location || "",
+                                            specialty: apptFormData.specialty || "",
+                                            notes: apptFormData.notes || "",
+                                            existingMetadata: editingVital?.item_metadata || {},
                                         }
 
                                         if (editingVital && !editingVital._isDummy) {
+                                            const payload = buildHealthAppointmentPayload(apptInput)
                                             const res = await updateItem(editingVital.id, payload)
                                             if (res === false) throw new Error("Failed to update appointment")
                                             upsertSharedHealthRecord({ ...editingVital, ...payload })
+
+                                            // If linked to a Google Calendar event, sync the updated date/time to Google
+                                            const linkedEventId = editingVital.item_metadata?.google_event_id || editingVital.item_metadata?.googleEventId
+                                            if (linkedEventId) {
+                                                try {
+                                                    const session = (await supabase.auth.getSession()).data.session
+                                                    if (session?.access_token) {
+                                                        await fetch("/api/google-calendar/update-event", {
+                                                            method: "PATCH",
+                                                            headers: {
+                                                                Authorization: `Bearer ${session.access_token}`,
+                                                                "Content-Type": "application/json",
+                                                            },
+                                                            body: JSON.stringify({
+                                                                eventId: linkedEventId,
+                                                                calendarId: editingVital.item_metadata?.google_calendar_id || "primary",
+                                                                start: apptDateVal,
+                                                                allDay: !apptDateVal.includes("T"),
+                                                            }),
+                                                        })
+                                                    }
+                                                } catch (err) {
+                                                    console.warn("Failed to sync edited appointment to Google Calendar:", err)
+                                                }
+                                            }
                                             toast.success("Appointment updated successfully")
                                         } else {
-                                            const created = await addItem(payload)
-                                            if (!created) throw new Error("Failed to schedule appointment")
-                                            upsertSharedHealthRecord(created)
+                                            const created = await createHealthAppointment(apptInput, { addItem })
                                             toast.success("Appointment scheduled successfully")
 
                                             // If user opted to add to Google Calendar and connected
@@ -3028,6 +3056,15 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                                         })
                                                         const gcalData = await gcalRes.json()
                                                         if (gcalData.success) {
+                                                            if (gcalData.event?.id && created?.id) {
+                                                                const linkedMeta = {
+                                                                    ...(created.item_metadata || {}),
+                                                                    google_event_id: gcalData.event.id,
+                                                                    google_calendar_id: gcalData.calendarId || "primary",
+                                                                }
+                                                                await updateItem(created.id, { item_metadata: linkedMeta })
+                                                                upsertSharedHealthRecord({ ...created, item_metadata: linkedMeta })
+                                                            }
                                                             toast.success("Added to Google Calendar as 'Doctor appointment'")
                                                         }
                                                     }
@@ -3321,6 +3358,107 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                     </button>
                                 </form>
                             )}
+                        </div>
+                    </div>
+                )}
+
+                {/* Linked Appointment Delete Confirmation (default: do NOT delete Google event) */}
+                {deleteApptTarget && (
+                    <div
+                        className="fixed inset-0 z-[100080] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+                        onClick={() => !deletingAppt && setDeleteApptTarget(null)}
+                    >
+                        <div
+                            className="w-full max-w-md rounded-3xl bg-[#151820] border border-white/15 p-5 space-y-4 shadow-2xl"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <div className="flex items-start justify-between gap-3">
+                                <div className="space-y-1">
+                                    <h3 className="text-base font-black text-white">Delete linked appointment?</h3>
+                                    <p className="text-xs text-gray-400">
+                                        &ldquo;{deleteApptTarget.title}&rdquo; is linked to a Google Calendar event.
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    disabled={deletingAppt}
+                                    onClick={() => setDeleteApptTarget(null)}
+                                    className="p-1.5 rounded-xl hover:bg-white/10 text-gray-400 hover:text-white cursor-pointer"
+                                >
+                                    <X className="h-4 w-4" />
+                                </button>
+                            </div>
+
+                            <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-black/40 border border-white/10 text-xs text-gray-200 cursor-pointer select-none">
+                                <input
+                                    type="checkbox"
+                                    checked={alsoDeleteGoogleEvent}
+                                    onChange={(e) => setAlsoDeleteGoogleEvent(e.target.checked)}
+                                    className="mt-0.5"
+                                />
+                                <span>
+                                    <strong className="text-white block">Also delete the linked Google Calendar event</strong>
+                                    <span className="text-[11px] text-gray-400">
+                                        Default is off — leave unchecked to keep the event in Google Calendar.
+                                    </span>
+                                </span>
+                            </label>
+
+                            <div className="flex justify-end gap-2 pt-1">
+                                <button
+                                    type="button"
+                                    disabled={deletingAppt}
+                                    onClick={() => setDeleteApptTarget(null)}
+                                    className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-bold text-gray-300 cursor-pointer"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={deletingAppt}
+                                    onClick={async () => {
+                                        setDeletingAppt(true)
+                                        try {
+                                            const eventId =
+                                                deleteApptTarget.item_metadata?.google_event_id ||
+                                                deleteApptTarget.item_metadata?.googleEventId
+                                            const calendarId =
+                                                deleteApptTarget.item_metadata?.google_calendar_id ||
+                                                deleteApptTarget.item_metadata?.googleCalendarId ||
+                                                "primary"
+                                            if (alsoDeleteGoogleEvent && eventId) {
+                                                const session = (await supabase.auth.getSession()).data.session
+                                                if (session?.access_token) {
+                                                    const res = await fetch("/api/google-calendar/delete-event", {
+                                                        method: "DELETE",
+                                                        headers: {
+                                                            Authorization: `Bearer ${session.access_token}`,
+                                                            "Content-Type": "application/json",
+                                                        },
+                                                        body: JSON.stringify({ eventId, calendarId }),
+                                                    })
+                                                    if (!res.ok) {
+                                                        toast.error("Could not delete Google Calendar event; removing SLH appointment only.")
+                                                    }
+                                                }
+                                            }
+                                            await deleteItem(deleteApptTarget.id)
+                                            removeSharedHealthRecord(deleteApptTarget.id)
+                                            toast.success(
+                                                alsoDeleteGoogleEvent
+                                                    ? "Appointment and linked Google event removed."
+                                                    : "Appointment removed (Google Calendar event kept)."
+                                            )
+                                            setDeleteApptTarget(null)
+                                        } finally {
+                                            setDeletingAppt(false)
+                                        }
+                                    }}
+                                    className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-50 text-xs font-bold text-white cursor-pointer"
+                                >
+                                    {deletingAppt ? "Deleting..." : "Delete Appointment"}
+                                </button>
+                            </div>
                         </div>
                     </div>
                 )}

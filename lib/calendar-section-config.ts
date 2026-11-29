@@ -1,6 +1,7 @@
 "use client"
 
 import { supabase } from "@/lib/supabase"
+import { loadSharedHealthRecords } from "@/lib/health-store"
 import type { GoogleCalendarEventItem, GoogleCalendarItem } from "./google-calendar"
 
 export type CalendarSectionKey =
@@ -342,23 +343,25 @@ export async function fetchSlhAppointmentsLightweight(userId?: string): Promise<
     return cachedSlhAppointments.rows
   }
   try {
+    // Reuse the shared deduplicated Health Hub store (properly quoted PostgREST filter,
+    // loads Appointments + My Doctors + Medical Facilities in one cached query).
+    const allHealth = await loadSharedHealthRecords(userId)
+    if (Array.isArray(allHealth) && allHealth.length > 0) {
+      cachedSlhAppointments = { userId, rows: allHealth }
+      return allHealth
+    }
+
+    // Fallback direct query with properly quoted category names if shared store returned empty
     const { data, error } = await supabase
       .from("vault_items")
       .select("id, title, type, category, item_metadata")
       .eq("user_id", userId)
-      .or("category.eq.Appointments,type.eq.appointment,category.eq.Health Records")
-      .limit(200)
+      .or('category.in.("Appointments","Health Records","Doctors","My Doctors","Medical Facilities"),type.in.(appointment,health-record,doctor,doctor-record,facility-record)')
+      .limit(300)
 
     if (!error && Array.isArray(data)) {
-      const appts = data.filter(
-        (r: any) =>
-          r.type === "appointment" ||
-          r.category === "Appointments" ||
-          r.item_metadata?.type === "Appointment" ||
-          r.item_metadata?.is_appointment === true
-      )
-      cachedSlhAppointments = { userId, rows: appts }
-      return appts
+      cachedSlhAppointments = { userId, rows: data }
+      return data
     }
   } catch {
     // ignore
@@ -387,7 +390,16 @@ export function extractSlhItemsForSection(records: any[], section: CalendarSecti
     let subtitle = ""
     let isAppointment = false
 
-    if (meta.type === "Appointment" || type === "appointment" || cat === "appointments" || meta.is_appointment) {
+    if (
+      meta.type === "Appointment" ||
+      String(meta.type || "").toLowerCase() === "appointment" ||
+      type === "appointment" ||
+      cat === "appointments" ||
+      meta.is_appointment ||
+      ((cat === "health records" || meta.is_health_record) &&
+        meta.date &&
+        String(r.title || "").toLowerCase().includes("appointment"))
+    ) {
       itemSection = "health"
       dateStr = meta.date || null
       subtitle = meta.doctor || "Appointment"

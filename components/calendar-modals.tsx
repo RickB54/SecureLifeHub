@@ -4,11 +4,13 @@ import React, { useState, useEffect } from "react"
 import {
   X,
   Calendar as CalendarIcon,
+  CalendarPlus,
   Clock,
   MapPin,
   ExternalLink,
   Stethoscope,
   Link2,
+  Unlink,
   Plus,
   Edit3,
   AlertTriangle,
@@ -47,6 +49,13 @@ import {
   isGmailCreatedEvent,
   sanitizeEventDescriptionHtml,
 } from "@/lib/calendar-format"
+import {
+  findMatchingSlhAppointment,
+  sortAppointmentsByProximity,
+  suggestDoctorAndFacility,
+  toDateTimeLocalValue,
+} from "@/lib/health-appointments"
+import type { DoctorOption, FacilityOption } from "@/components/health-ui/health-field-helpers"
 import { SmartSelect } from "@/components/health-ui/smart-select"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import { exportCalendarAgendaPdf, PrintableCalendarRow } from "@/lib/calendar-pdf-export"
@@ -55,14 +64,30 @@ import { exportCalendarAgendaPdf, PrintableCalendarRow } from "@/lib/calendar-pd
 // 1. EVENT DETAIL / ACTION SHEET
 // ==============================================================================
 
+export interface QuickAddAppointmentPayload {
+  title: string
+  date: string
+  location: string
+  doctor: string
+  doctor_id: string | null
+  facility_name: string
+  facility_id: string | null
+  specialty: string
+  copyDetails: boolean
+}
+
 interface EventActionSheetProps {
   event: UnifiedCalendarEvent | null
   onClose: () => void
   slhAppointments: SlhCalendarItem[]
+  savedDoctors: DoctorOption[]
+  savedFacilities: FacilityOption[]
   calendars: GoogleCalendarItem[]
   selectedCalendarIds: string[]
-  onImportAsAppointment: (ev: UnifiedCalendarEvent, copyDetails: boolean) => Promise<void>
+  onQuickAddAppointment: (ev: UnifiedCalendarEvent, data: QuickAddAppointmentPayload) => Promise<void>
   onLinkToAppointment: (ev: UnifiedCalendarEvent, slhApptId: string, copyDetails: boolean) => Promise<void>
+  onUnlinkAppointment: (ev: UnifiedCalendarEvent) => Promise<void>
+  onOpenAppointment: (slhApptId: string) => void
   onUpdateLinkedAppointment: (params: {
     slhItem: SlhCalendarItem
     title: string
@@ -79,15 +104,29 @@ export function EventActionSheet({
   event,
   onClose,
   slhAppointments,
+  savedDoctors,
+  savedFacilities,
   calendars,
-  onImportAsAppointment,
+  onQuickAddAppointment,
   onLinkToAppointment,
+  onUnlinkAppointment,
+  onOpenAppointment,
   onUpdateLinkedAppointment,
   onUseGoogleTime,
   onRecreateInGoogle,
 }: EventActionSheetProps) {
   const [linkingMode, setLinkingMode] = useState(false)
   const [selectedApptId, setSelectedApptId] = useState("")
+  const [quickAddStep, setQuickAddStep] = useState<"idle" | "smart-check" | "form">("idle")
+  const [smartMatch, setSmartMatch] = useState<SlhCalendarItem | null>(null)
+  const [qaTitle, setQaTitle] = useState("")
+  const [qaDate, setQaDate] = useState("")
+  const [qaLocation, setQaLocation] = useState("")
+  const [qaDoctor, setQaDoctor] = useState("")
+  const [qaDoctorId, setQaDoctorId] = useState<string | null>(null)
+  const [qaFacility, setQaFacility] = useState("")
+  const [qaFacilityId, setQaFacilityId] = useState<string | null>(null)
+  const [qaSpecialty, setQaSpecialty] = useState("")
   const [editingSlh, setEditingSlh] = useState(false)
   const [editTitle, setEditTitle] = useState("")
   const [editDate, setEditDate] = useState("")
@@ -103,11 +142,32 @@ export function EventActionSheet({
     if (!event) return
     setLinkingMode(false)
     setSelectedApptId("")
+    setQuickAddStep("idle")
+    setSmartMatch(null)
     setEditingSlh(false)
     setMissingInGoogleCalId(null)
     setShowFullDetails(false)
     setGmailHintOpen(false)
     setCopyDetailsToAppt(true)
+
+    const suggested = suggestDoctorAndFacility(
+      {
+        title: event.title,
+        location: event.location,
+        description: descriptionToPlainText(event.description),
+      },
+      savedDoctors,
+      savedFacilities
+    )
+    setQaTitle(event.title || "")
+    setQaDate(toDateTimeLocalValue(event.startRaw, event.allDay))
+    setQaLocation(event.location || suggested.facility?.address || "")
+    setQaDoctor(suggested.doctor?.name || "")
+    setQaDoctorId(suggested.doctor?.id || null)
+    setQaFacility(suggested.facility?.name || "")
+    setQaFacilityId(suggested.facility?.id || null)
+    setQaSpecialty(suggested.doctor?.specialty || "")
+
     if (event.slhItem) {
       setEditTitle(event.slhItem.title || "")
       const raw = event.slhItem.date || ""
@@ -115,7 +175,7 @@ export function EventActionSheet({
       setEditLocation(event.slhItem.location || "")
       setEditNotes(event.slhItem.notes || "")
     }
-  }, [event])
+  }, [event, savedDoctors, savedFacilities])
 
   if (!event) return null
 
@@ -125,10 +185,36 @@ export function EventActionSheet({
     writableCals.find((c) => c.primary) ||
     writableCals[0]
 
-  const apptOptions = slhAppointments.map((a) => ({
-    value: a.id,
-    label: `${a.title}${a.date ? ` (${a.date.slice(0, 10)})` : ""}`,
+  // Sort SLH appointments soonest-to-the-event first
+  const sortedAppts = sortAppointmentsByProximity(slhAppointments, event.startTs)
+  const apptOptions = sortedAppts.map((a) => {
+    const labelRange = formatFriendlyEventRange(a.date, undefined, !!a.allDay).label
+    return {
+      value: a.id,
+      label: `${a.title}${labelRange ? ` — ${labelRange}` : ""}`,
+    }
+  })
+
+  const doctorOptions = savedDoctors.map((d) => ({
+    value: d.name,
+    label: d.specialty ? `${d.name} (${d.specialty})` : d.name,
   }))
+  const facilityOptions = savedFacilities.map((f) => ({
+    value: f.name,
+    label: f.address ? `${f.name} — ${f.address}` : f.name,
+  }))
+
+  const handleStartAddToHealth = () => {
+    setLinkingMode(false)
+    const match = findMatchingSlhAppointment(event, slhAppointments)
+    if (match) {
+      setSmartMatch(match)
+      setQuickAddStep("smart-check")
+    } else {
+      setSmartMatch(null)
+      setQuickAddStep("form")
+    }
+  }
 
   const friendlyRange = formatFriendlyEventRange(event.startRaw, event.endRaw, event.allDay)
   const remindersLabel = formatGoogleReminders(event.googleEvent?.reminders)
@@ -168,7 +254,7 @@ export function EventActionSheet({
               </span>
               {event.isAppointment && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-bold text-emerald-300">
-                  <Stethoscope className="h-3 w-3" /> SLH Appointment
+                  <Stethoscope className="h-3 w-3" /> In Health Appointments
                 </span>
               )}
               {eventStatus && (
@@ -327,18 +413,6 @@ export function EventActionSheet({
           </div>
         )}
 
-        {/* Copy event details checkbox for Import / Link */}
-        {event.source === "google" && plainDetails && (
-          <label className="flex items-center gap-2 text-xs text-gray-300 px-1 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={copyDetailsToAppt}
-              onChange={(e) => setCopyDetailsToAppt(e.target.checked)}
-            />
-            <span>Copy event details into the appointment notes</span>
-          </label>
-        )}
-
         {/* Time Difference Warning for Linked Appointment */}
         {event.source === "linked" && event.timeDiffers && event.slhItem && (
           <div className="p-3 rounded-2xl bg-amber-500/15 border border-amber-500/35 space-y-2 text-xs">
@@ -423,18 +497,218 @@ export function EventActionSheet({
           </div>
         )}
 
+        {/* Smart Check before adding to Health Appointments */}
+        {quickAddStep === "smart-check" && smartMatch && event.source === "google" && (
+          <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/35 space-y-2.5 text-xs">
+            <div className="font-bold text-amber-200 flex items-center gap-1.5">
+              <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+              <span>Looks like &ldquo;{smartMatch.title}&rdquo;</span>
+            </div>
+            <p className="text-[11px] text-amber-100/80">
+              {formatFriendlyEventRange(smartMatch.date, undefined, !!smartMatch.allDay).label}
+              {smartMatch.location ? ` • ${smartMatch.location}` : ""}
+            </p>
+            <div className="flex items-center gap-2 flex-wrap pt-1">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true)
+                  try {
+                    await onLinkToAppointment(event, smartMatch.id, copyDetailsToAppt)
+                    onClose()
+                  } finally {
+                    setBusy(false)
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+              >
+                Link to it (Recommended)
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setQuickAddStep("form")}
+                className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-gray-200 text-xs font-semibold cursor-pointer"
+              >
+                Add as new anyway
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuickAddStep("idle")}
+                className="px-2.5 py-1.5 rounded-lg text-gray-400 hover:text-white text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Quick Add to Health Appointments Form (one screen, prefilled, editable) */}
+        {quickAddStep === "form" && event.source === "google" && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault()
+              if (!qaTitle.trim()) {
+                toast.error("Please enter a title.")
+                return
+              }
+              setBusy(true)
+              try {
+                await onQuickAddAppointment(event, {
+                  title: qaTitle.trim(),
+                  date: qaDate || toDateTimeLocalValue(event.startRaw, event.allDay),
+                  location: qaLocation.trim(),
+                  doctor: qaDoctor.trim(),
+                  doctor_id: qaDoctorId,
+                  facility_name: qaFacility.trim(),
+                  facility_id: qaFacilityId,
+                  specialty: qaSpecialty.trim(),
+                  copyDetails: copyDetailsToAppt,
+                })
+                onClose()
+              } finally {
+                setBusy(false)
+              }
+            }}
+            className="p-3.5 rounded-2xl bg-blue-500/[0.06] border border-blue-500/25 space-y-2.5 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-black uppercase tracking-wider text-blue-300 flex items-center gap-1.5">
+                <CalendarPlus className="h-3.5 w-3.5" /> Quick Add to Health Appointments
+              </span>
+              <span className="text-[10px] text-gray-400">Links to this Google event (no duplicate)</span>
+            </div>
+
+            <div>
+              <label className="text-[10px] font-bold uppercase text-gray-400 block mb-1">Title</label>
+              <input
+                required
+                value={qaTitle}
+                onChange={(e) => setQaTitle(e.target.value)}
+                className="w-full px-3 py-1.5 rounded-xl bg-black border border-white/10 text-white"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label className="text-[10px] font-bold uppercase text-gray-400 block mb-1">Date &amp; Time</label>
+                <input
+                  type="datetime-local"
+                  value={qaDate}
+                  onChange={(e) => setQaDate(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-xl bg-black border border-white/10 text-white"
+                  style={{ colorScheme: "dark" }}
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-gray-400 block mb-1">Location</label>
+                <input
+                  value={qaLocation}
+                  onChange={(e) => setQaLocation(e.target.value)}
+                  placeholder="Address or clinic..."
+                  className="w-full px-3 py-1.5 rounded-xl bg-black border border-white/10 text-white"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <SmartSelect
+                compact
+                fieldKey="doctor_name"
+                label="Doctor"
+                value={qaDoctor}
+                onChange={(val) => {
+                  setQaDoctor(val)
+                  const doc = savedDoctors.find((d) => d.name === val)
+                  setQaDoctorId(doc?.id || null)
+                  if (doc?.specialty && !qaSpecialty) setQaSpecialty(doc.specialty)
+                  if (doc?.facility && !qaFacility) {
+                    const fac = savedFacilities.find((f) => f.name === doc.facility)
+                    setQaFacility(doc.facility)
+                    setQaFacilityId(fac?.id || null)
+                  }
+                }}
+                defaults={doctorOptions}
+                placeholder="Select or add doctor..."
+              />
+              <SmartSelect
+                compact
+                fieldKey="facility_name"
+                label="Facility"
+                value={qaFacility}
+                onChange={(val) => {
+                  setQaFacility(val)
+                  const fac = savedFacilities.find((f) => f.name === val)
+                  setQaFacilityId(fac?.id || null)
+                  if (fac?.address && !qaLocation) setQaLocation(fac.address)
+                }}
+                defaults={facilityOptions}
+                placeholder="Select or add facility..."
+              />
+            </div>
+
+            <SmartSelect
+              compact
+              fieldKey="specialty"
+              label="Specialty"
+              value={qaSpecialty}
+              onChange={setQaSpecialty}
+              placeholder="Select or add specialty..."
+            />
+
+            {plainDetails && (
+              <label className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer select-none pt-0.5">
+                <input
+                  type="checkbox"
+                  checked={copyDetailsToAppt}
+                  onChange={(e) => setCopyDetailsToAppt(e.target.checked)}
+                />
+                <span>Copy event details into notes</span>
+              </label>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setQuickAddStep("idle")}
+                className="px-3 py-1.5 rounded-lg bg-white/5 text-gray-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold cursor-pointer"
+              >
+                {busy ? "Saving..." : "Save to Health Appointments"}
+              </button>
+            </div>
+          </form>
+        )}
+
         {/* Link Google Event to Existing SLH Appointment */}
         {linkingMode && event.source === "google" && (
           <div className="p-3 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2.5">
             <SmartSelect
               compact
               fieldKey="calendar_link_appointment"
-              label="Select existing SLH appointment"
+              label="Select existing SLH appointment (closest first)"
               value={selectedApptId}
               onChange={setSelectedApptId}
               defaults={apptOptions}
-              placeholder="Choose SLH appointment..."
+              placeholder={apptOptions.length > 0 ? "Choose SLH appointment..." : "No SLH appointments found"}
             />
+            {plainDetails && (
+              <label className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={copyDetailsToAppt}
+                  onChange={(e) => setCopyDetailsToAppt(e.target.checked)}
+                />
+                <span>Copy event details into appointment notes</span>
+              </label>
+            )}
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -533,55 +807,102 @@ export function EventActionSheet({
 
         </div>
 
-        {/* Sticky Footer Action Buttons */}
+        {/* Sticky Footer Action Buttons (always visible even when Link or Quick Add form is open) */}
         <div className="sticky bottom-0 px-5 py-3.5 bg-[#151820]/95 backdrop-blur-md border-t border-white/10 flex flex-wrap items-center gap-2 shrink-0">
-          {event.googleEvent?.htmlLink && (
-            <a
-              href={event.googleEvent.htmlLink}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200"
-            >
-              <ExternalLink className="h-3.5 w-3.5 text-blue-400" /> Open in Google Calendar
-            </a>
-          )}
-
-          {event.slhItem && !editingSlh && (
-            <button
-              type="button"
-              onClick={() => setEditingSlh(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-xs font-bold text-emerald-300 cursor-pointer"
-            >
-              <Edit3 className="h-3.5 w-3.5" /> Edit SLH Item
-            </button>
-          )}
-
-          {event.source === "google" && !linkingMode && (
+          {event.source === "google" && (
             <>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true)
-                  try {
-                    await onImportAsAppointment(event, copyDetailsToAppt)
-                    onClose()
-                  } finally {
-                    setBusy(false)
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/30 text-xs font-bold text-blue-300 cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" /> Import as appointment
-              </button>
-              <button
-                type="button"
-                onClick={() => setLinkingMode(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-purple-600/20 hover:bg-purple-600/30 border border-purple-500/30 text-xs font-bold text-purple-300 cursor-pointer"
-              >
-                <Link2 className="h-3.5 w-3.5" /> Link to existing appointment
-              </button>
+              <HealthTooltip content="Add this event to Health Appointments (checks for matching appointments first)">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleStartAddToHealth}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                    quickAddStep !== "idle"
+                      ? "bg-blue-600 text-white border-blue-500"
+                      : "bg-blue-600/20 hover:bg-blue-600/30 border-blue-500/30 text-blue-300"
+                  }`}
+                >
+                  <CalendarPlus className="h-3.5 w-3.5" /> Add to Health Appointments
+                </button>
+              </HealthTooltip>
+              <HealthTooltip content="Link this Google event to an existing Health Appointment">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickAddStep("idle")
+                    setLinkingMode((v) => !v)
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                    linkingMode
+                      ? "bg-purple-600 text-white border-purple-500"
+                      : "bg-purple-600/20 hover:bg-purple-600/30 border-purple-500/30 text-purple-300"
+                  }`}
+                >
+                  <Link2 className="h-3.5 w-3.5" /> Link to an existing appointment
+                </button>
+              </HealthTooltip>
             </>
+          )}
+
+          {event.slhItem && (
+            <>
+              <HealthTooltip content="Open this appointment in Health Hub">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenAppointment(event.slhItem!.id)
+                    onClose()
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white cursor-pointer"
+                >
+                  <Stethoscope className="h-3.5 w-3.5" /> Open appointment
+                </button>
+              </HealthTooltip>
+              {!editingSlh && (
+                <HealthTooltip content="Edit appointment details inline">
+                  <button
+                    type="button"
+                    onClick={() => setEditingSlh(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-xs font-bold text-emerald-300 cursor-pointer"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" /> Edit
+                  </button>
+                </HealthTooltip>
+              )}
+              {event.source === "linked" && (
+                <HealthTooltip content="Remove link to Google event (deletes nothing)">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true)
+                      try {
+                        await onUnlinkAppointment(event)
+                        onClose()
+                      } finally {
+                        setBusy(false)
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-xs font-bold text-amber-300 cursor-pointer"
+                  >
+                    <Unlink className="h-3.5 w-3.5" /> Unlink
+                  </button>
+                </HealthTooltip>
+              )}
+            </>
+          )}
+
+          {event.googleEvent?.htmlLink && (
+            <HealthTooltip content="Open this event in Google Calendar">
+              <a
+                href={event.googleEvent.htmlLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200"
+              >
+                <ExternalLink className="h-3.5 w-3.5 text-blue-400" /> Open in Google Calendar
+              </a>
+            </HealthTooltip>
           )}
         </div>
       </div>

@@ -50,6 +50,17 @@ import {
 } from "@/lib/calendar-section-config"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import {
+  extractDoctorsFromRecords,
+  extractFacilitiesFromRecords,
+} from "@/components/health-ui/health-field-helpers"
+import {
+  getCachedHealthRecords,
+  loadSharedHealthRecords,
+  subscribeHealthStore,
+  upsertSharedHealthRecord,
+} from "@/lib/health-store"
+import { createHealthAppointment } from "@/lib/health-appointments"
+import {
   descriptionToPlainText,
   formatFriendlyDayHeading,
   formatFriendlyEventRange,
@@ -59,6 +70,7 @@ import {
   CalendarPdfModal,
   CalendarSettingsDrawer,
   EventActionSheet,
+  type QuickAddAppointmentPayload,
 } from "./calendar-modals"
 
 type CalendarViewMode = "month" | "week" | "year" | "upcoming"
@@ -141,8 +153,8 @@ export default function CentralCalendarPage({
     () => getSharedCalendarCache()?.cachedAt || null
   )
 
-  // Lightweight SLH appointments (reuses loaded records, or ONE small cached query if empty)
-  const [extraSlhRecords, setExtraSlhRecords] = useState<any[]>([])
+  // Lightweight SLH appointments + doctors + facilities (reuses shared Health Hub cache, zero extra queries)
+  const [extraSlhRecords, setExtraSlhRecords] = useState<any[]>(() => getCachedHealthRecords() || [])
 
   // Modals
   const [activeEvent, setActiveEvent] = useState<UnifiedCalendarEvent | null>(null)
@@ -195,34 +207,36 @@ export default function CentralCalendarPage({
     }
   }, [userId])
 
-  // Ensure SLH appointments are available even when /calendar loads standalone
+  // Ensure SLH appointments, My Doctors & Facilities are available (reuses shared Health Hub store)
   useEffect(() => {
     if (!userId) return
-    const hasApptsInProps = (records || []).some(
-      (r) =>
-        r.type === "appointment" ||
-        r.category === "Appointments" ||
-        r.item_metadata?.type === "Appointment" ||
-        r.item_metadata?.is_appointment
-    )
-    if (hasApptsInProps) {
-      setExtraSlhRecords([])
-      return
-    }
+    const unsub = subscribeHealthStore((data) => {
+      if (Array.isArray(data) && data.length > 0) setExtraSlhRecords(data)
+    })
     let mounted = true
-    fetchSlhAppointmentsLightweight(userId).then((rows) => {
-      if (mounted) setExtraSlhRecords(rows)
+    loadSharedHealthRecords(userId).then((rows) => {
+      if (mounted && Array.isArray(rows) && rows.length > 0) {
+        setExtraSlhRecords(rows)
+      } else if (mounted) {
+        fetchSlhAppointmentsLightweight(userId).then((fallback) => {
+          if (mounted && fallback.length > 0) setExtraSlhRecords(fallback)
+        })
+      }
     })
     return () => {
       mounted = false
+      unsub()
     }
-  }, [userId, records])
+  }, [userId])
 
   const combinedRecords = useMemo(() => {
     if (extraSlhRecords.length === 0) return records
     const ids = new Set((records || []).map((r) => r.id))
     return [...(records || []), ...extraSlhRecords.filter((r) => !ids.has(r.id))]
   }, [records, extraSlhRecords])
+
+  const savedDoctors = useMemo(() => extractDoctorsFromRecords(combinedRecords), [combinedRecords])
+  const savedFacilities = useMemo(() => extractFacilitiesFromRecords(combinedRecords), [combinedRecords])
 
   // Compute fetch range = union of visible period + Upcoming range (no prefetching)
   const fetchRange = useMemo(() => {
@@ -523,32 +537,76 @@ export default function CentralCalendarPage({
     }
   }
 
-  const handleImportAsAppointment = async (ev: UnifiedCalendarEvent, copyDetails = true) => {
+  const handleOpenAppointment = (slhApptId: string) => {
+    router.push(`/?page=type-health-records&tab=appointments&highlight=${encodeURIComponent(slhApptId)}`)
+  }
+
+  const handleQuickAddAppointment = async (
+    ev: UnifiedCalendarEvent,
+    data: QuickAddAppointmentPayload
+  ) => {
     if (!userId) return
-    const plain = copyDetails && ev.description ? descriptionToPlainText(ev.description) : ""
+    const plain = data.copyDetails && ev.description ? descriptionToPlainText(ev.description) : ""
     const dateLabel = formatFriendlyDayHeading(ev.dateKey)
     const notesText = plain ? `--- From Google Calendar ${dateLabel} ---\n${plain}` : ""
-    const { error: insErr } = await supabase.from("vault_items").insert({
-      user_id: userId,
-      type: "appointment",
-      category: "Appointments",
-      title: ev.title,
-      item_metadata: {
-        type: "Appointment",
-        is_appointment: true,
-        date: ev.startRaw,
-        location: ev.location || "",
-        notes: notesText,
-        google_event_id: ev.googleEvent?.id || null,
-        google_calendar_id: ev.googleEvent?.calendarId || null,
-      },
-    })
-    if (insErr) {
-      toast.error(insErr.message)
+
+    try {
+      const created = await createHealthAppointment(
+        {
+          title: data.title,
+          date: data.date,
+          location: data.location,
+          doctor: data.doctor,
+          doctor_id: data.doctor_id,
+          facility_name: data.facility_name,
+          facility_id: data.facility_id,
+          specialty: data.specialty,
+          notes: notesText,
+          google_event_id: ev.googleEvent?.id || null,
+          google_calendar_id: ev.googleEvent?.calendarId || "primary",
+          linked_to_existing_google_event: true,
+        },
+        { userId }
+      )
+      await refreshSlhAppts()
+      toast.success("Added to Health Appointments (linked to Google event).", {
+        action: created?.id
+          ? {
+              label: "Open appointment",
+              onClick: () => handleOpenAppointment(created.id),
+            }
+          : undefined,
+      })
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to add appointment")
+    }
+  }
+
+  const handleUnlinkAppointment = async (ev: UnifiedCalendarEvent) => {
+    if (!userId || !ev.slhItem) return
+    const cleanedMeta = { ...(ev.slhItem.rawRecord?.item_metadata || {}) }
+    delete cleanedMeta.google_event_id
+    delete cleanedMeta.google_calendar_id
+    delete cleanedMeta.googleEventId
+    delete cleanedMeta.googleCalendarId
+    delete cleanedMeta.linked_to_existing_google_event
+
+    const { error: updErr } = await supabase
+      .from("vault_items")
+      .update({ item_metadata: cleanedMeta })
+      .eq("id", ev.slhItem.id)
+      .eq("user_id", userId)
+
+    if (updErr) {
+      toast.error(updErr.message)
       return
     }
+    upsertSharedHealthRecord({
+      ...(ev.slhItem.rawRecord || { id: ev.slhItem.id }),
+      item_metadata: cleanedMeta,
+    })
     await refreshSlhAppts()
-    toast.success("Imported as SLH appointment.")
+    toast.success("Unlinked from Google Calendar (neither item was deleted).")
   }
 
   const handleLinkToAppointment = async (
@@ -574,6 +632,7 @@ export default function CentralCalendarPage({
       notes: nextNotes,
       google_event_id: ev.googleEvent.id,
       google_calendar_id: ev.googleEvent.calendarId,
+      linked_to_existing_google_event: true,
     }
     const { error: updErr } = await supabase
       .from("vault_items")
@@ -584,8 +643,17 @@ export default function CentralCalendarPage({
       toast.error(updErr.message)
       return
     }
+    upsertSharedHealthRecord({
+      ...(target?.rawRecord || { id: slhApptId }),
+      item_metadata: meta,
+    })
     await refreshSlhAppts()
-    toast.success("Linked Google event to SLH appointment.")
+    toast.success("Linked Google event to Health Appointment.", {
+      action: {
+        label: "Open appointment",
+        onClick: () => handleOpenAppointment(slhApptId),
+      },
+    })
   }
 
   const handleUpdateLinkedAppointment = async (params: {
@@ -827,6 +895,11 @@ export default function CentralCalendarPage({
                     </div>
                     <div className="flex items-center justify-between gap-2 text-[11px] text-gray-400 pl-4">
                       <span className="truncate">{friendlyRange.label}</span>
+                      {ev.isAppointment && (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[9px] font-bold shrink-0">
+                          In Health Appointments
+                        </span>
+                      )}
                     </div>
                   </button>
                 )
@@ -1297,6 +1370,11 @@ export default function CentralCalendarPage({
                                 </span>
                               </HealthTooltip>
                               <span className="text-xs font-bold text-white truncate">{ev.title}</span>
+                              {ev.isAppointment && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[9px] font-bold shrink-0">
+                                  In Health Appointments
+                                </span>
+                              )}
                               {ev.hasConflict && (
                                 <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 text-[9px] font-black uppercase">
                                   Conflict
@@ -1439,10 +1517,14 @@ export default function CentralCalendarPage({
         event={activeEvent}
         onClose={() => setActiveEvent(null)}
         slhAppointments={slhAppointments}
+        savedDoctors={savedDoctors}
+        savedFacilities={savedFacilities}
         calendars={calendars}
         selectedCalendarIds={selectedCalendarIds}
-        onImportAsAppointment={handleImportAsAppointment}
+        onQuickAddAppointment={handleQuickAddAppointment}
         onLinkToAppointment={handleLinkToAppointment}
+        onUnlinkAppointment={handleUnlinkAppointment}
+        onOpenAppointment={handleOpenAppointment}
         onUpdateLinkedAppointment={handleUpdateLinkedAppointment}
         onUseGoogleTime={handleUseGoogleTime}
         onRecreateInGoogle={handleRecreateInGoogle}
