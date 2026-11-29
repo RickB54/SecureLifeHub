@@ -50,6 +50,11 @@ import {
 } from "@/lib/calendar-section-config"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import {
+  descriptionToPlainText,
+  formatFriendlyDayHeading,
+  formatFriendlyEventRange,
+} from "@/lib/calendar-format"
+import {
   AddEventModal,
   CalendarPdfModal,
   CalendarSettingsDrawer,
@@ -518,8 +523,11 @@ export default function CentralCalendarPage({
     }
   }
 
-  const handleImportAsAppointment = async (ev: UnifiedCalendarEvent) => {
+  const handleImportAsAppointment = async (ev: UnifiedCalendarEvent, copyDetails = true) => {
     if (!userId) return
+    const plain = copyDetails && ev.description ? descriptionToPlainText(ev.description) : ""
+    const dateLabel = formatFriendlyDayHeading(ev.dateKey)
+    const notesText = plain ? `--- From Google Calendar ${dateLabel} ---\n${plain}` : ""
     const { error: insErr } = await supabase.from("vault_items").insert({
       user_id: userId,
       type: "appointment",
@@ -530,7 +538,7 @@ export default function CentralCalendarPage({
         is_appointment: true,
         date: ev.startRaw,
         location: ev.location || "",
-        notes: ev.description || "",
+        notes: notesText,
         google_event_id: ev.googleEvent?.id || null,
         google_calendar_id: ev.googleEvent?.calendarId || null,
       },
@@ -543,11 +551,27 @@ export default function CentralCalendarPage({
     toast.success("Imported as SLH appointment.")
   }
 
-  const handleLinkToAppointment = async (ev: UnifiedCalendarEvent, slhApptId: string) => {
+  const handleLinkToAppointment = async (
+    ev: UnifiedCalendarEvent,
+    slhApptId: string,
+    copyDetails = true
+  ) => {
     if (!userId || !ev.googleEvent) return
     const target = slhAppointments.find((a) => a.id === slhApptId)
+    const existingMeta = target?.rawRecord?.item_metadata || {}
+    const existingNotes = String(existingMeta.notes || "").trim()
+    const plain = copyDetails && ev.description ? descriptionToPlainText(ev.description) : ""
+    const dateLabel = formatFriendlyDayHeading(ev.dateKey)
+    const appendedBlock = plain ? `--- From Google Calendar ${dateLabel} ---\n${plain}` : ""
+    const nextNotes = appendedBlock
+      ? existingNotes
+        ? `${existingNotes}\n\n${appendedBlock}`
+        : appendedBlock
+      : existingMeta.notes || ""
+
     const meta = {
-      ...(target?.rawRecord?.item_metadata || {}),
+      ...existingMeta,
+      notes: nextNotes,
       google_event_id: ev.googleEvent.id,
       google_calendar_id: ev.googleEvent.calendarId,
     }
@@ -761,48 +785,52 @@ export default function CentralCalendarPage({
               {grp.label}
             </div>
             <div className={fullWidth ? "grid grid-cols-1 md:grid-cols-2 gap-2" : "space-y-1.5"}>
-              {grp.items.map((ev) => (
-                <button
-                  key={ev.uid}
-                  type="button"
-                  onClick={() => setActiveEvent(ev)}
-                  className="w-full text-left p-2.5 rounded-xl bg-black/40 hover:bg-white/[0.06] border border-white/10 transition-colors cursor-pointer space-y-1"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      {ev.isAppointment ? (
-                        <Stethoscope className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                      ) : (
-                        <span
-                          className="h-2.5 w-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: ev.calendarColor }}
-                        />
-                      )}
-                      <span className="text-xs font-bold text-white truncate">{ev.title}</span>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      {ev.hasConflict && (
-                        <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/35 text-[9px] font-black uppercase">
-                          Conflict
+              {grp.items.map((ev) => {
+                const friendlyRange = formatFriendlyEventRange(ev.startRaw, ev.endRaw, ev.allDay)
+                return (
+                  <button
+                    key={ev.uid}
+                    type="button"
+                    onClick={() => setActiveEvent(ev)}
+                    className="w-full text-left p-2.5 rounded-xl bg-black/40 hover:bg-white/[0.06] border border-white/10 transition-colors cursor-pointer space-y-1"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-1.5 min-w-0">
+                        <HealthTooltip content={ev.calendarName}>
+                          <span className="mt-0.5 shrink-0 inline-flex items-center">
+                            {ev.isAppointment ? (
+                              <Stethoscope className="h-3.5 w-3.5 text-emerald-400" />
+                            ) : (
+                              <span
+                                className="h-2.5 w-2.5 rounded-full inline-block"
+                                style={{ backgroundColor: ev.calendarColor }}
+                              />
+                            )}
+                          </span>
+                        </HealthTooltip>
+                        <span className="text-xs font-bold text-white leading-snug line-clamp-2">
+                          {ev.title}
                         </span>
-                      )}
-                      {ev.daysAway > 1 && (
-                        <span className="px-1.5 py-0.5 rounded bg-white/5 text-gray-400 text-[9px] font-bold">
-                          in {ev.daysAway}d
-                        </span>
-                      )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {ev.hasConflict && (
+                          <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/35 text-[9px] font-black uppercase">
+                            Conflict
+                          </span>
+                        )}
+                        {ev.daysAway > 1 && (
+                          <span className="px-1.5 py-0.5 rounded bg-white/5 text-gray-400 text-[9px] font-bold">
+                            in {ev.daysAway}d
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-gray-400">
-                    <span className="truncate">
-                      {ev.dateKey} &bull; {formatShortTime(ev.startRaw, ev.allDay)}
-                    </span>
-                    <span className="text-[10px] text-gray-500 truncate max-w-[110px]">
-                      {ev.calendarName}
-                    </span>
-                  </div>
-                </button>
-              ))}
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-gray-400 pl-4">
+                      <span className="truncate">{friendlyRange.label}</span>
+                    </div>
+                  </button>
+                )
+              })}
             </div>
           </div>
         ))
@@ -1220,8 +1248,11 @@ export default function CentralCalendarPage({
               {viewMode === "month" && (
                 <div className="rounded-2xl bg-[#1a1a1a] border border-white/10 p-4 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-black uppercase tracking-wider text-white">
-                      {selectedDayKey} ({selectedDayEvents.length} {selectedDayEvents.length === 1 ? "item" : "items"})
+                    <h3 className="text-sm font-bold text-white">
+                      {formatFriendlyDayHeading(selectedDayKey)}{" "}
+                      <span className="text-xs font-semibold text-gray-400">
+                        ({selectedDayEvents.length} {selectedDayEvents.length === 1 ? "item" : "items"})
+                      </span>
                     </h3>
                     <button
                       type="button"
@@ -1235,34 +1266,47 @@ export default function CentralCalendarPage({
                     </button>
                   </div>
                   {selectedDayEvents.length === 0 ? (
-                    <p className="text-xs text-gray-500">No events on {selectedDayKey}.</p>
+                    <p className="text-xs text-gray-500">No events</p>
                   ) : (
                     <div className="space-y-1.5">
-                      {selectedDayEvents.map((ev) => (
-                        <button
-                          key={ev.uid}
-                          type="button"
-                          onClick={() => setActiveEvent(ev)}
-                          className="w-full text-left p-2.5 rounded-xl bg-black/40 hover:bg-white/[0.06] border border-white/10 flex items-center justify-between gap-2 cursor-pointer"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            {ev.isAppointment ? (
-                              <Stethoscope className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                            ) : (
-                              <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: ev.calendarColor }} />
-                            )}
-                            <span className="text-xs font-bold text-white truncate">{ev.title}</span>
-                            {ev.hasConflict && (
-                              <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 text-[9px] font-black uppercase">
-                                Conflict
-                              </span>
-                            )}
-                          </div>
-                          <span className="text-[11px] text-gray-400 shrink-0">
-                            {formatShortTime(ev.startRaw, ev.allDay)}
-                          </span>
-                        </button>
-                      ))}
+                      {selectedDayEvents.map((ev) => {
+                        const range = formatFriendlyEventRange(ev.startRaw, ev.endRaw, ev.allDay)
+                        const timePart = ev.allDay
+                          ? "All day"
+                          : range.label.includes(" - ")
+                            ? range.label.split(" - ").slice(1).join(" - ")
+                            : formatShortTime(ev.startRaw, false)
+                        return (
+                          <button
+                            key={ev.uid}
+                            type="button"
+                            onClick={() => setActiveEvent(ev)}
+                            className="w-full text-left p-2.5 rounded-xl bg-black/40 hover:bg-white/[0.06] border border-white/10 flex items-center justify-between gap-2 cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <HealthTooltip content={ev.calendarName}>
+                                <span className="shrink-0 inline-flex items-center">
+                                  {ev.isAppointment ? (
+                                    <Stethoscope className="h-3.5 w-3.5 text-emerald-400" />
+                                  ) : (
+                                    <span
+                                      className="h-2.5 w-2.5 rounded-full inline-block"
+                                      style={{ backgroundColor: ev.calendarColor }}
+                                    />
+                                  )}
+                                </span>
+                              </HealthTooltip>
+                              <span className="text-xs font-bold text-white truncate">{ev.title}</span>
+                              {ev.hasConflict && (
+                                <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 text-[9px] font-black uppercase">
+                                  Conflict
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[11px] text-gray-400 shrink-0">{timePart}</span>
+                          </button>
+                        )
+                      })}
                     </div>
                   )}
                 </div>

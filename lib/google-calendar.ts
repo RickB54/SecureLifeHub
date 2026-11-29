@@ -23,6 +23,13 @@ export interface GoogleCalendarEventItem {
   description?: string
   colorId?: string
   htmlLink?: string
+  status?: string
+  organizer?: { displayName?: string; email?: string; self?: boolean }
+  attendeesCount?: number
+  reminders?: { useDefault?: boolean; overrides?: Array<{ method: string; minutes: number }> }
+  eventType?: string
+  sourceTitle?: string
+  sourceUrl?: string
   calendarId: string
   calendarName: string
   calendarColor: string

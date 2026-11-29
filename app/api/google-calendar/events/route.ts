@@ -86,7 +86,7 @@ export async function GET(req: Request) {
           timeMin,
           timeMax,
           maxResults: "250",
-          fields: "items(id,summary,start,end,location,description,colorId,status,htmlLink)",
+          fields: "items(id,summary,start,end,location,description,colorId,status,htmlLink,organizer,attendees(email),reminders,eventType,source)",
         })
 
         const evRes = await fetch(
@@ -113,6 +113,13 @@ export async function GET(req: Request) {
             description: e.description,
             colorId: e.colorId,
             htmlLink: e.htmlLink,
+            status: e.status,
+            organizer: e.organizer,
+            attendeesCount: Array.isArray(e.attendees) ? e.attendees.length : 0,
+            reminders: e.reminders,
+            eventType: e.eventType,
+            sourceTitle: e.source?.title,
+            sourceUrl: e.source?.url,
             calendarId: calId,
             calendarName: calInfo.summary,
             calendarColor: calInfo.backgroundColor,

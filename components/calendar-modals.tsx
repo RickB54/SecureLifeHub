@@ -21,6 +21,12 @@ import {
   SlidersHorizontal,
   User,
   Building2,
+  Copy,
+  Bell,
+  Users,
+  Mail,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react"
 import { toast } from "sonner"
 import type { GoogleCalendarItem } from "@/lib/google-calendar"
@@ -34,6 +40,13 @@ import {
   isLikelyBusinessCalendar,
   isWritableCalendar,
 } from "@/lib/calendar-section-config"
+import {
+  descriptionToPlainText,
+  formatFriendlyEventRange,
+  formatGoogleReminders,
+  isGmailCreatedEvent,
+  sanitizeEventDescriptionHtml,
+} from "@/lib/calendar-format"
 import { SmartSelect } from "@/components/health-ui/smart-select"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import { exportCalendarAgendaPdf, PrintableCalendarRow } from "@/lib/calendar-pdf-export"
@@ -48,8 +61,8 @@ interface EventActionSheetProps {
   slhAppointments: SlhCalendarItem[]
   calendars: GoogleCalendarItem[]
   selectedCalendarIds: string[]
-  onImportAsAppointment: (ev: UnifiedCalendarEvent) => Promise<void>
-  onLinkToAppointment: (ev: UnifiedCalendarEvent, slhApptId: string) => Promise<void>
+  onImportAsAppointment: (ev: UnifiedCalendarEvent, copyDetails: boolean) => Promise<void>
+  onLinkToAppointment: (ev: UnifiedCalendarEvent, slhApptId: string, copyDetails: boolean) => Promise<void>
   onUpdateLinkedAppointment: (params: {
     slhItem: SlhCalendarItem
     title: string
@@ -82,6 +95,9 @@ export function EventActionSheet({
   const [editNotes, setEditNotes] = useState("")
   const [busy, setBusy] = useState(false)
   const [missingInGoogleCalId, setMissingInGoogleCalId] = useState<string | null>(null)
+  const [showFullDetails, setShowFullDetails] = useState(false)
+  const [gmailHintOpen, setGmailHintOpen] = useState(false)
+  const [copyDetailsToAppt, setCopyDetailsToAppt] = useState(true)
 
   useEffect(() => {
     if (!event) return
@@ -89,6 +105,9 @@ export function EventActionSheet({
     setSelectedApptId("")
     setEditingSlh(false)
     setMissingInGoogleCalId(null)
+    setShowFullDetails(false)
+    setGmailHintOpen(false)
+    setCopyDetailsToAppt(true)
     if (event.slhItem) {
       setEditTitle(event.slhItem.title || "")
       const raw = event.slhItem.date || ""
@@ -111,15 +130,31 @@ export function EventActionSheet({
     label: `${a.title}${a.date ? ` (${a.date.slice(0, 10)})` : ""}`,
   }))
 
+  const friendlyRange = formatFriendlyEventRange(event.startRaw, event.endRaw, event.allDay)
+  const remindersLabel = formatGoogleReminders(event.googleEvent?.reminders)
+  const organizerLabel =
+    event.googleEvent?.organizer?.displayName || event.googleEvent?.organizer?.email || null
+  const guestCount = event.googleEvent?.attendeesCount || 0
+  const eventStatus = event.googleEvent?.status || null
+  const fromGmail = isGmailCreatedEvent(event.googleEvent)
+
+  const plainDetails = descriptionToPlainText(event.description)
+  const isLongDetails = plainDetails.length > 600
+  const displayHtml = sanitizeEventDescriptionHtml(
+    isLongDetails && !showFullDetails ? `${plainDetails.slice(0, 600)}…` : event.description
+  )
+
   return (
     <div
       className="fixed inset-0 z-[100070] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl bg-[#151820] border border-white/15 p-5 space-y-4 max-h-[90vh] overflow-y-auto shadow-2xl"
+        className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl bg-[#151820] border border-white/15 flex flex-col max-h-[90vh] overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Scrollable Body */}
+        <div className="p-5 space-y-4 overflow-y-auto flex-1">
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1 min-w-0">
@@ -128,12 +163,17 @@ export function EventActionSheet({
                 className="h-2.5 w-2.5 rounded-full shrink-0"
                 style={{ backgroundColor: event.calendarColor }}
               />
-              <span className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-gray-300">
                 {event.calendarName}
               </span>
               {event.isAppointment && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-bold text-emerald-300">
                   <Stethoscope className="h-3 w-3" /> SLH Appointment
+                </span>
+              )}
+              {eventStatus && (
+                <span className="px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-semibold uppercase text-gray-400">
+                  {eventStatus}
                 </span>
               )}
               {event.hasConflict && (
@@ -153,20 +193,69 @@ export function EventActionSheet({
           </button>
         </div>
 
-        {/* Date, Time, Location, Doctor/Facility Chips */}
-        <div className="space-y-2 text-xs text-gray-300 bg-black/40 border border-white/10 rounded-2xl p-3.5">
-          <div className="flex items-center gap-2">
+        {/* Date/Time + Duration, Location w/ Maps & Copy, Reminders, Guests/Organizer, Doctor/Facility Chips */}
+        <div className="space-y-2.5 text-xs text-gray-300 bg-black/40 border border-white/10 rounded-2xl p-3.5">
+          <div className="flex items-center gap-2 flex-wrap">
             <Clock className="h-3.5 w-3.5 text-blue-400 shrink-0" />
-            <span>
-              {event.dateKey} &bull; {formatShortTime(event.startRaw, event.allDay)}
-            </span>
+            <span className="font-semibold text-white">{friendlyRange.label}</span>
+            {friendlyRange.duration && (
+              <span className="px-1.5 py-0.5 rounded bg-white/5 text-[10px] text-gray-400 font-semibold">
+                {friendlyRange.duration}
+              </span>
+            )}
           </div>
+
           {event.location && (
-            <div className="flex items-center gap-2">
-              <MapPin className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-              <span>{event.location}</span>
+            <div className="space-y-1.5">
+              <div className="flex items-start gap-2">
+                <MapPin className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
+                <span className="break-words">{event.location}</span>
+              </div>
+              <div className="flex items-center gap-1.5 pl-5 flex-wrap">
+                <a
+                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(event.location)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-[10px] font-bold text-blue-300"
+                >
+                  <ExternalLink className="h-2.5 w-2.5" /> Open in Maps
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(event.location || "")
+                    toast.success("Address copied")
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-gray-300 cursor-pointer"
+                >
+                  <Copy className="h-2.5 w-2.5" /> Copy address
+                </button>
+              </div>
             </div>
           )}
+
+          {remindersLabel && (
+            <div className="flex items-center gap-2">
+              <Bell className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+              <span className="text-gray-300">{remindersLabel}</span>
+            </div>
+          )}
+
+          {(organizerLabel || guestCount > 0) && (
+            <div className="flex items-center gap-3 flex-wrap text-[11px] text-gray-400">
+              {organizerLabel && (
+                <span className="inline-flex items-center gap-1">
+                  <User className="h-3 w-3 text-gray-400" /> Organizer: <strong className="text-gray-200">{organizerLabel}</strong>
+                </span>
+              )}
+              {guestCount > 0 && (
+                <span className="inline-flex items-center gap-1">
+                  <Users className="h-3 w-3 text-gray-400" /> {guestCount} {guestCount === 1 ? "guest" : "guests"}
+                </span>
+              )}
+            </div>
+          )}
+
           {(event.slhItem?.doctor || event.slhItem?.facility) && (
             <div className="flex items-center gap-1.5 flex-wrap pt-1">
               {event.slhItem.doctor && (
@@ -181,12 +270,74 @@ export function EventActionSheet({
               )}
             </div>
           )}
-          {event.description && (
-            <p className="text-[11px] text-gray-400 pt-1 border-t border-white/10 whitespace-pre-wrap">
-              {event.description}
-            </p>
-          )}
         </div>
+
+        {/* Collapsed "Created from an email" note */}
+        {fromGmail && (
+          <div className="rounded-2xl bg-blue-500/10 border border-blue-500/25 overflow-hidden text-xs">
+            <button
+              type="button"
+              onClick={() => setGmailHintOpen((v) => !v)}
+              className="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-blue-200 font-semibold cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Mail className="h-3.5 w-3.5 text-blue-400" /> Created from an email
+              </span>
+              {gmailHintOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            </button>
+            {gmailHintOpen && (
+              <div className="px-3.5 pb-2.5 text-[11px] text-blue-100/80">
+                Limited details from Gmail: open in Google Calendar for more.
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Sanitized Details Section (~600 chars + Show more/less + Copy details + own scroll area) */}
+        {plainDetails && (
+          <div className="rounded-2xl bg-black/40 border border-white/10 p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-black uppercase tracking-wider text-gray-400">Details</span>
+              <HealthTooltip content="Copy plain-text event details">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(plainDetails)
+                    toast.success("Details copied")
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-gray-300 cursor-pointer"
+                >
+                  <Copy className="h-2.5 w-2.5" /> Copy details
+                </button>
+              </HealthTooltip>
+            </div>
+            <div
+              className="max-h-56 overflow-y-auto pr-1 text-xs text-gray-200 leading-relaxed space-y-1.5 [&_a]:text-blue-400 [&_a]:underline [&_h1]:text-sm [&_h1]:font-bold [&_h2]:text-xs [&_h2]:font-bold [&_h3]:text-xs [&_h3]:font-bold [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4"
+              dangerouslySetInnerHTML={{ __html: displayHtml }}
+            />
+            {isLongDetails && (
+              <button
+                type="button"
+                onClick={() => setShowFullDetails((v) => !v)}
+                className="text-[11px] font-bold text-blue-400 hover:text-blue-300 cursor-pointer"
+              >
+                {showFullDetails ? "Show less" : "Show more"}
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Copy event details checkbox for Import / Link */}
+        {event.source === "google" && plainDetails && (
+          <label className="flex items-center gap-2 text-xs text-gray-300 px-1 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={copyDetailsToAppt}
+              onChange={(e) => setCopyDetailsToAppt(e.target.checked)}
+            />
+            <span>Copy event details into the appointment notes</span>
+          </label>
+        )}
 
         {/* Time Difference Warning for Linked Appointment */}
         {event.source === "linked" && event.timeDiffers && event.slhItem && (
@@ -298,7 +449,7 @@ export function EventActionSheet({
                 onClick={async () => {
                   setBusy(true)
                   try {
-                    await onLinkToAppointment(event, selectedApptId)
+                    await onLinkToAppointment(event, selectedApptId, copyDetailsToAppt)
                     onClose()
                   } finally {
                     setBusy(false)
@@ -380,8 +531,10 @@ export function EventActionSheet({
           </div>
         )}
 
-        {/* Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
+        </div>
+
+        {/* Sticky Footer Action Buttons */}
+        <div className="sticky bottom-0 px-5 py-3.5 bg-[#151820]/95 backdrop-blur-md border-t border-white/10 flex flex-wrap items-center gap-2 shrink-0">
           {event.googleEvent?.htmlLink && (
             <a
               href={event.googleEvent.htmlLink}
@@ -411,7 +564,7 @@ export function EventActionSheet({
                 onClick={async () => {
                   setBusy(true)
                   try {
-                    await onImportAsAppointment(event)
+                    await onImportAsAppointment(event, copyDetailsToAppt)
                     onClose()
                   } finally {
                     setBusy(false)
