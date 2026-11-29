@@ -89,6 +89,10 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
         body: "Expand any Note, Letter, Referral, or Visit Summary and check Given to doctor. Choose how you shared it (At visit or Via portal) and the date. Collapsed cards turn green with a Given badge so you never hand the same item twice.",
       },
       {
+        heading: "Customizable Snapshot & Profile",
+        body: "Every Snapshot section (Allergies, Conditions, Insurance, Emergency contact, Meds, Doctors, Facilities, Appointments, Vitals, Lab results, Letters, Referrals, Questions) is a collapsible card expanded by default with device-local open/closed memory and an Expand/Collapse all toggle. Edit profile items inline (multiple entries per section), jump to edit/add data rows, click + Add section for ready-made medical presets or custom sections (free text, checklist, label/value, dated list), or open Customize to drag-and-drop reorder, show/hide, sort (My order, A–Z, Content first), and toggle Visit Mode & PDF visibility. Layout and custom sections sync via health_profile.",
+      },
+      {
         heading: "Visit Mode & Copy as Text",
         body: "Tap the green Visit Mode button in the top-right to switch into a high-contrast, large-print read-only screen built to hand to your doctor or print. Use Print / PDF to print cleanly on white paper, or Copy as text to copy the summary into a patient portal message.",
       },

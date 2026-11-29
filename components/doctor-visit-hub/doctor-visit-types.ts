@@ -84,6 +84,8 @@ export const VISIT_HUB_SECTIONS: VisitHubSectionConfig[] = [
   },
 ]
 
+import type { SnapshotCustomSection, SnapshotLayoutConfig } from "./snapshot-config"
+
 export interface HealthProfile {
   id?: string
   user_id?: string
@@ -94,6 +96,8 @@ export interface HealthProfile {
   emergency_contact_name: string
   emergency_contact_phone: string
   emergency_contact_relation: string
+  snapshot_layout?: SnapshotLayoutConfig | null
+  custom_sections?: SnapshotCustomSection[]
   created_at?: string
   updated_at?: string
 }

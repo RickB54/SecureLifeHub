@@ -183,24 +183,55 @@ export async function fetchHealthProfile(userId?: string): Promise<HealthProfile
     emergency_contact_name: "",
     emergency_contact_phone: "",
     emergency_contact_relation: "",
+    snapshot_layout: null,
+    custom_sections: [],
   }
 
   const cached = getCachedItem<HealthProfile>("profile", defaultProfile)
 
-  if (!userId || typeof window !== "undefined" && !navigator.onLine) {
+  if (!userId || (typeof window !== "undefined" && !navigator.onLine)) {
     return cached
   }
 
   try {
     const { data, error } = await supabase
       .from("health_profile")
-      .select("id, user_id, allergies, conditions, insurance_provider, insurance_id, emergency_contact_name, emergency_contact_phone, emergency_contact_relation")
+      .select(
+        "id, user_id, allergies, conditions, insurance_provider, insurance_id, emergency_contact_name, emergency_contact_phone, emergency_contact_relation, snapshot_layout, custom_sections"
+      )
       .eq("user_id", userId)
       .maybeSingle()
 
     if (!error && data) {
-      setCachedItem("profile", data)
-      return data
+      const normalized: HealthProfile = {
+        ...defaultProfile,
+        ...data,
+        custom_sections: Array.isArray((data as any).custom_sections) ? (data as any).custom_sections : [],
+      }
+      setCachedItem("profile", normalized)
+      return normalized
+    }
+
+    // Graceful fallback if snapshot_layout/custom_sections columns have not been migrated yet
+    if (error && (error.code === "42703" || /snapshot_layout|custom_sections/i.test(error.message || ""))) {
+      const { data: legacyData, error: legacyErr } = await supabase
+        .from("health_profile")
+        .select(
+          "id, user_id, allergies, conditions, insurance_provider, insurance_id, emergency_contact_name, emergency_contact_phone, emergency_contact_relation"
+        )
+        .eq("user_id", userId)
+        .maybeSingle()
+
+      if (!legacyErr && legacyData) {
+        const mergedLegacy: HealthProfile = {
+          ...defaultProfile,
+          ...legacyData,
+          snapshot_layout: cached.snapshot_layout ?? null,
+          custom_sections: Array.isArray(cached.custom_sections) ? cached.custom_sections : [],
+        }
+        setCachedItem("profile", mergedLegacy)
+        return mergedLegacy
+      }
     }
   } catch (err) {
     console.warn("Supabase fetchHealthProfile error, falling back to cache:", err)
@@ -221,42 +252,73 @@ export async function saveHealthProfile(
     emergency_contact_name: "",
     emergency_contact_phone: "",
     emergency_contact_relation: "",
+    snapshot_layout: null,
+    custom_sections: [],
   })
 
+  // Never overwrite existing non-empty fields with undefined
   const merged: HealthProfile = {
     ...current,
-    ...profile,
+    ...Object.fromEntries(Object.entries(profile).filter(([, v]) => v !== undefined)),
     updated_at: new Date().toISOString(),
-  }
+  } as HealthProfile
 
   setCachedItem("profile", merged)
 
   if (userId && navigator.onLine) {
+    const upsertPayload: Record<string, any> = {
+      user_id: userId,
+      updated_at: merged.updated_at,
+    }
+    // Write only what changed (plus core fields when creating a row)
+    const allowedKeys: Array<keyof HealthProfile> = [
+      "allergies",
+      "conditions",
+      "insurance_provider",
+      "insurance_id",
+      "emergency_contact_name",
+      "emergency_contact_phone",
+      "emergency_contact_relation",
+      "snapshot_layout",
+      "custom_sections",
+    ]
+    for (const k of allowedKeys) {
+      if (k in profile && profile[k] !== undefined) {
+        upsertPayload[k] = profile[k]
+      } else if (!current.id && merged[k] !== undefined) {
+        upsertPayload[k] = merged[k]
+      }
+    }
+
     const { data, error } = await supabase
       .from("health_profile")
-      .upsert(
-        {
-          user_id: userId,
-          allergies: merged.allergies,
-          conditions: merged.conditions,
-          insurance_provider: merged.insurance_provider,
-          insurance_id: merged.insurance_id,
-          emergency_contact_name: merged.emergency_contact_name,
-          emergency_contact_phone: merged.emergency_contact_phone,
-          emergency_contact_relation: merged.emergency_contact_relation,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "user_id" }
-      )
+      .upsert(upsertPayload, { onConflict: "user_id" })
       .select()
-      .maybeSingle()
+      .single()
 
     if (error) {
-      throw new Error(error.message || "Failed to save health profile")
+      // Graceful fallback if new JSONB columns aren't migrated yet
+      if (error.code === "42703" || /snapshot_layout|custom_sections/i.test(error.message || "")) {
+        const legacyPayload = { ...upsertPayload }
+        delete legacyPayload.snapshot_layout
+        delete legacyPayload.custom_sections
+        if (Object.keys(legacyPayload).length > 2) {
+          await supabase.from("health_profile").upsert(legacyPayload, { onConflict: "user_id" })
+        }
+        return merged
+      }
+      throw new Error(error.message)
     }
     if (data) {
-      setCachedItem("profile", data)
-      return data
+      const saved: HealthProfile = {
+        ...merged,
+        ...data,
+        custom_sections: Array.isArray((data as any).custom_sections)
+          ? (data as any).custom_sections
+          : merged.custom_sections || [],
+      }
+      setCachedItem("profile", saved)
+      return saved
     }
   }
 

@@ -21,6 +21,7 @@ import {
 import { toast } from "sonner"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import { LAB_DISCLAIMER, type LabOverviewSummary } from "@/lib/lab-results-types"
+import { SnapshotVisitModeCustomSections } from "./SnapshotProfileSection"
 import {
   HealthProfile,
   HealthQuestion,
@@ -532,6 +533,9 @@ export default function DoctorVisitMode({
             <p className="text-[11px] text-gray-400 italic">{LAB_DISCLAIMER}</p>
           </section>
         )}
+
+        {/* CUSTOM SNAPSHOT SECTIONS (Show in Visit Mode & PDF, all expanded read-only) */}
+        <SnapshotVisitModeCustomSections profile={profile} />
 
         {/* 8. VISIT SUMMARIES (Read-Only) */}
         {visitSummaries.length > 0 && (

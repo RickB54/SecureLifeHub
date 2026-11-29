@@ -109,6 +109,8 @@ import {
   deleteHealthAttachment,
 } from "./doctor-visit-api"
 import DoctorVisitMode from "./DoctorVisitMode"
+import SnapshotProfileSection, { type SnapshotVitalRow } from "./SnapshotProfileSection"
+import { getCachedHealthRecords } from "@/lib/health-store"
 import { CalendarShortcut } from "@/components/calendar-shortcut"
 import { fetchLabOverviewSummary } from "@/lib/lab-results-api"
 import type { LabOverviewSummary } from "@/lib/lab-results-types"
@@ -457,6 +459,31 @@ export default function DoctorVisitHub({
   })
   const [isEditingProfile, setIsEditingProfile] = useState(false)
   const [profileForm, setProfileForm] = useState<HealthProfile>(profile)
+  const [profileLoaded, setProfileLoaded] = useState(false)
+
+  // Latest vitals derived from already-loaded shared Health Hub store (zero extra queries)
+  const latestVitals = useMemo<SnapshotVitalRow[]>(() => {
+    const cached = getCachedHealthRecords() || []
+    const byType = new Map<string, SnapshotVitalRow>()
+    for (const r of cached) {
+      if (r.category !== "Vitals" && !r.item_metadata?.is_vital) continue
+      if (r.item_metadata?.is_archived) continue
+      const title = r.title || r.item_metadata?.type || "Vital"
+      const val =
+        r.item_metadata?.systolic && r.item_metadata?.diastolic
+          ? `${r.item_metadata.systolic}/${r.item_metadata.diastolic} mmHg`
+          : r.item_metadata?.value
+            ? `${r.item_metadata.value}${r.item_metadata?.unit ? ` ${r.item_metadata.unit}` : ""}`
+            : r.notes || ""
+      if (!val) continue
+      const dateStr = r.item_metadata?.date || r.created_at || ""
+      const existing = byType.get(title)
+      if (!existing || new Date(dateStr).getTime() > new Date(existing.date || 0).getTime()) {
+        byType.set(title, { id: r.id, title, value: String(val), date: dateStr })
+      }
+    }
+    return Array.from(byType.values()).slice(0, 6)
+  }, [profileLoaded])
 
   const [existingDoctors, setExistingDoctors] = useState<DoctorOption[]>([])
   const [existingFacilities, setExistingFacilities] = useState<FacilityOption[]>([])
@@ -1054,6 +1081,7 @@ export default function DoctorVisitHub({
         if (isMounted) {
           setProfile(prof)
           setProfileForm(prof)
+          setProfileLoaded(true)
           setExistingDoctors(docs)
           setExistingFacilities(facs)
           setExistingVisits(vsts)
@@ -2157,216 +2185,54 @@ export default function DoctorVisitHub({
 
               {isSectionOpen("snapshot") && (
                 <>
-                  {/* Editable Profile Block */}
-              <div className="p-4 md:p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-black uppercase tracking-wider text-slate-300">
-                    Medical Profile Block
-                  </span>
-                  {!isEditingProfile ? (
+                  <SnapshotProfileSection
+                    profile={profile}
+                    profileLoaded={profileLoaded}
+                    onSaveProfilePatch={async (patch) => {
+                      const saved = await saveHealthProfile(patch, userId)
+                      setProfile(saved)
+                      setProfileForm(saved)
+                    }}
+                    data={{
+                      medications,
+                      doctors: existingDoctors,
+                      facilities: existingFacilities,
+                      appointments: existingVisits,
+                      vitals: latestVitals,
+                      labSummary,
+                      letters,
+                      referrals,
+                      questions,
+                    }}
+                    onOpenTab={(tab, opts) => {
+                      if (typeof window !== "undefined") {
+                        const params = new URLSearchParams({ page: "type-health-records", tab })
+                        if (opts?.editId) params.set("edit", opts.editId)
+                        if (opts?.addNew) params.set("add", "1")
+                        localStorage.setItem("slh-health-target-tab", tab)
+                        window.location.href = `/?${params.toString()}`
+                        return
+                      }
+                      handleNavigateToFullTab(tab)
+                    }}
+                    onOpenVisitSection={(sec) => {
+                      setSelectedSections([sec])
+                    }}
+                  />
+
+                  {/* Bottom Next Section Button */}
+                  <div className="pt-2 border-t border-slate-800 flex justify-end">
                     <button
                       type="button"
-                      onClick={() => setIsEditingProfile(true)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
+                      onClick={() => handleGoToNextSection("snapshot")}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition-all cursor-pointer"
                     >
-                      <Edit2 className="h-3.5 w-3.5" />
-                      <span>Edit</span>
+                      <span>Next: Questions for Doctor</span>
+                      <ChevronRight className="h-4 w-4 text-slate-400" />
                     </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setIsEditingProfile(false)}
-                      className="text-xs text-slate-400 hover:text-white"
-                    >
-                      Cancel
-                    </button>
-                  )}
-                </div>
-
-                {!isEditingProfile ? (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                    <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
-                      <span className="text-rose-400 font-bold block mb-0.5">Allergies:</span>
-                      <p className="text-slate-200 font-medium">{profile.allergies || "None reported"}</p>
-                    </div>
-                    <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
-                      <span className="text-amber-400 font-bold block mb-0.5">Conditions:</span>
-                      <p className="text-slate-200 font-medium">{profile.conditions || "None listed"}</p>
-                    </div>
-                    <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
-                      <span className="text-teal-400 font-bold block mb-0.5">Insurance Provider / ID:</span>
-                      <p className="text-slate-200 font-medium">
-                        {profile.insurance_provider || "No provider specified"}
-                        {profile.insurance_id && ` • ID: ${profile.insurance_id}`}
-                      </p>
-                    </div>
-                    <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
-                      <span className="text-blue-400 font-bold block mb-0.5">Emergency Contact:</span>
-                      <p className="text-slate-200 font-medium">
-                        {profile.emergency_contact_name || "None listed"}
-                        {profile.emergency_contact_phone && ` (${profile.emergency_contact_phone})`}
-                        {profile.emergency_contact_relation && ` • ${profile.emergency_contact_relation}`}
-                      </p>
-                    </div>
                   </div>
-                ) : (
-                  <form onSubmit={handleSaveProfile} className="space-y-3 text-xs">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      <div>
-                        <label className="text-slate-400 font-semibold block mb-1">Allergies</label>
-                        <input
-                          type="text"
-                          value={profileForm.allergies}
-                          onChange={(e) => setProfileForm({ ...profileForm, allergies: e.target.value })}
-                          placeholder="e.g. Penicillin, Latex, Peanuts"
-                          className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-slate-400 font-semibold block mb-1">Medical Conditions</label>
-                        <input
-                          type="text"
-                          value={profileForm.conditions}
-                          onChange={(e) => setProfileForm({ ...profileForm, conditions: e.target.value })}
-                          placeholder="e.g. Hypertension, Asthma"
-                          className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-slate-400 font-semibold block mb-1">Insurance Provider</label>
-                        <input
-                          type="text"
-                          value={profileForm.insurance_provider}
-                          onChange={(e) => setProfileForm({ ...profileForm, insurance_provider: e.target.value })}
-                          placeholder="e.g. Blue Cross Blue Shield"
-                          className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-slate-400 font-semibold block mb-1">Insurance Policy / Member ID</label>
-                        <input
-                          type="text"
-                          value={profileForm.insurance_id}
-                          onChange={(e) => setProfileForm({ ...profileForm, insurance_id: e.target.value })}
-                          placeholder="e.g. XYZ12345678"
-                          className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-slate-400 font-semibold block mb-1">Emergency Contact Name</label>
-                        <input
-                          type="text"
-                          value={profileForm.emergency_contact_name}
-                          onChange={(e) => setProfileForm({ ...profileForm, emergency_contact_name: e.target.value })}
-                          placeholder="e.g. Jane Doe"
-                          className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="text-slate-400 font-semibold block mb-1">Phone</label>
-                          <input
-                            type="text"
-                            value={profileForm.emergency_contact_phone}
-                            onChange={(e) => setProfileForm({ ...profileForm, emergency_contact_phone: e.target.value })}
-                            placeholder="555-0199"
-                            className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-slate-400 font-semibold block mb-1">Relation</label>
-                          <input
-                            type="text"
-                            value={profileForm.emergency_contact_relation}
-                            onChange={(e) => setProfileForm({ ...profileForm, emergency_contact_relation: e.target.value })}
-                            placeholder="Spouse"
-                            className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex justify-end gap-2 pt-2">
-                      <button
-                        type="button"
-                        onClick={() => setIsEditingProfile(false)}
-                        className="px-3 py-1.5 rounded-xl bg-slate-800 text-slate-300 font-semibold"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        className="px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold"
-                      >
-                        Save Profile
-                      </button>
-                    </div>
-                  </form>
-                )}
-              </div>
-
-              {/* Current Medications Read-Only Summary */}
-              <div className="space-y-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-400 block">
-                  Current Medications ({medications.length})
-                </span>
-                {medications.length === 0 ? (
-                  <p className="text-xs text-slate-500 italic">No medications recorded in Meds tab.</p>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
-                    {medications.map((m) => (
-                      <div key={m.id} className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs">
-                        <span className="font-bold text-white block truncate">{m.name}</span>
-                        {m.dose && <span className="text-purple-300 font-medium block">{m.dose}</span>}
-                        {m.frequency && <span className="text-slate-400 text-[11px] block">{m.frequency}</span>}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Doctors Read-Only Summary */}
-              <div className="space-y-2 pt-2 border-t border-slate-800">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-400 block">
-                  My Doctors ({existingDoctors.length})
-                </span>
-                {existingDoctors.length === 0 ? (
-                  <p className="text-xs text-slate-500 italic">No doctors found in My Doctors tab.</p>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
-                    {existingDoctors.map((d) => (
-                      <div key={d.id} className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs flex justify-between items-start gap-2">
-                        <div>
-                          <span className="font-bold text-white block">{d.name}</span>
-                          <span className="text-blue-300 text-[11px] block">{d.specialty || "General Care"}</span>
-                          {d.phone && <span className="text-slate-400 text-[11px] block">{d.phone}</span>}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleNavigateToFullTab("doctors")}
-                          className="p-1 text-slate-500 hover:text-blue-400 transition-colors"
-                          title="View doctor in My Doctors"
-                        >
-                          <ExternalLink className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Bottom Next Section Button */}
-              <div className="pt-2 border-t border-slate-800 flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => handleGoToNextSection("snapshot")}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition-all cursor-pointer"
-                >
-                  <span>Next: Questions for Doctor</span>
-                  <ChevronRight className="h-4 w-4 text-slate-400" />
-                </button>
-              </div>
-            </>
-          )}
+                </>
+              )}
         </section>
           )}
 
