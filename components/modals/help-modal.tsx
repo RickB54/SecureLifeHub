@@ -204,6 +204,9 @@ export const HELP_MAP: Record<string, string> = {
     // Health
     "type-health-records": "health",
     "health-records": "health",
+    "type-medical-snapshot": "health",
+    "lab-results": "health",
+    "type-lab-results": "health",
     "doctor-visit-hub": "health",
     "type-doctor-visit-hub": "health",
     "type-visit-hub-notes": "health",
@@ -1495,18 +1498,38 @@ export default function HelpModal({ isOpen, onClose, theme, initialPageId }: { i
         if (!isFirstPage) setCurrentPageIndex(prev => prev - 1)
     }
 
+    // Keyboard Left/Right arrow navigation while Help modal is open
+    useEffect(() => {
+        if (!isOpen) return
+        const onKeyDown = (e: KeyboardEvent) => {
+            const tag = (e.target as HTMLElement | null)?.tagName
+            if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return
+            if (e.key === "ArrowRight") {
+                e.preventDefault()
+                setCurrentPageIndex((prev) => Math.min(HELP_PAGES.length - 1, prev + 1))
+            } else if (e.key === "ArrowLeft") {
+                e.preventDefault()
+                setCurrentPageIndex((prev) => Math.max(0, prev - 1))
+            } else if (e.key === "Escape") {
+                onClose()
+            }
+        }
+        window.addEventListener("keydown", onKeyDown)
+        return () => window.removeEventListener("keydown", onKeyDown)
+    }, [isOpen, onClose])
+
     return (
         <div 
-            className="fixed inset-0 z-[150] flex items-center justify-center p-4 md:p-10 animate-in fade-in duration-300 backdrop-blur-md bg-black/60"
+            className="fixed inset-0 z-[150] flex items-center justify-center p-2 sm:p-4 md:p-8 animate-in fade-in duration-300 backdrop-blur-md bg-black/60"
             onClick={onClose}
         >
             <div 
                 onClick={(e) => e.stopPropagation()}
-                className={`w-full max-w-5xl h-[95vh] md:h-full md:max-h-[800px] flex flex-col md:flex-row rounded-[1.5rem] md:rounded-[2.5rem] overflow-hidden shadow-2xl border ${theme === 'light' ? 'bg-white border-gray-200' : 'bg-[#121212] border-white/10'}`}
+                className={`w-full max-w-5xl h-[92dvh] max-h-[92dvh] md:h-[min(86dvh,800px)] flex flex-col md:flex-row rounded-[1.5rem] md:rounded-[2.5rem] overflow-hidden shadow-2xl border ${theme === 'light' ? 'bg-white border-gray-200' : 'bg-[#121212] border-white/10'}`}
             >
 
                 {/* TOC Sidebar - Collapsible on mobile */}
-                <div className={`w-full md:w-80 flex-shrink-0 border-b md:border-b-0 md:border-r ${theme === 'light' ? 'bg-gray-50 border-gray-200' : 'bg-black/90 md:bg-black/40 border-white/10'} ${showMobileTOC ? 'flex h-full fixed inset-0 z-[200] md:relative md:inset-auto animate-in slide-in-from-left duration-300' : 'hidden md:flex'} flex-col`}>
+                <div className={`w-full md:w-80 flex-shrink-0 min-h-0 border-b md:border-b-0 md:border-r ${theme === 'light' ? 'bg-gray-50 border-gray-200' : 'bg-black/90 md:bg-black/40 border-white/10'} ${showMobileTOC ? 'flex h-full fixed inset-0 z-[200] md:relative md:inset-auto animate-in slide-in-from-left duration-300' : 'hidden md:flex'} flex-col`}>
 
                     <div className="p-8 border-b border-white/5 flex items-center gap-3">
                         <Logo size="sm" />
@@ -1549,70 +1572,76 @@ export default function HelpModal({ isOpen, onClose, theme, initialPageId }: { i
 
 
                 {/* Main Content Area */}
-                <div className="flex-1 flex flex-col min-w-0 relative h-full">
+                <div className="flex-1 flex flex-col min-w-0 min-h-0 relative h-full">
                     {/* Top Bar */}
-                    <div className="flex justify-between items-center p-4 md:p-8 pb-4 shrink-0">
-                        <div className="flex items-center gap-3 md:gap-4">
+                    <div className="flex justify-between items-center p-4 md:p-6 pb-3 shrink-0 border-b border-white/5">
+                        <div className="flex items-center gap-3 md:gap-4 min-w-0">
                             <button
                                 onClick={() => setShowMobileTOC(true)}
-                                className="md:hidden p-3 rounded-xl bg-blue-500/10 text-blue-400"
+                                className="md:hidden p-2.5 rounded-xl bg-blue-500/10 text-blue-400 shrink-0"
+                                aria-label="Open Table of Contents"
                             >
                                 <LayoutDashboard className="h-5 w-5" />
                             </button>
-                            <div className="hidden md:block p-4 rounded-[1.5rem] bg-blue-500/10 text-blue-400">
-                                <currentPage.icon className="h-10 w-10" />
+                            <div className="hidden md:block p-3.5 rounded-[1.25rem] bg-blue-500/10 text-blue-400 shrink-0">
+                                <currentPage.icon className="h-8 w-8" />
                             </div>
-                            <div>
-                                <h1 className="text-lg md:text-3xl font-black uppercase italic tracking-tighter text-white leading-tight">{currentPage.title}</h1>
-                                <p className="text-[10px] md:text-sm text-gray-500 font-bold uppercase tracking-widest flex items-center gap-2">
+                            <div className="min-w-0">
+                                <h1 className="text-base sm:text-lg md:text-2xl font-black uppercase italic tracking-tighter text-white leading-tight truncate">{currentPage.title}</h1>
+                                <p className="text-[10px] md:text-xs text-gray-500 font-bold uppercase tracking-widest flex items-center gap-2">
                                     Section {currentPageIndex + 1} of {HELP_PAGES.length}
                                 </p>
                             </div>
                         </div>
                         <button
                             onClick={onClose}
-                            className="p-2 md:p-3 rounded-full hover:bg-white/5 transition-all group"
+                            className="p-2 rounded-full hover:bg-white/5 transition-all group shrink-0 cursor-pointer"
+                            aria-label="Close Help"
                         >
-                            <X className="h-6 w-6 md:h-8 md:w-8 text-gray-500 group-hover:text-white transition-colors" />
+                            <X className="h-6 w-6 text-gray-400 group-hover:text-white transition-colors" />
                         </button>
                     </div>
 
                     {/* Content */}
-                    <div className="flex-1 overflow-y-auto p-4 md:p-8 pt-4 custom-scrollbar">
-                        <div className={`p-6 md:p-8 rounded-[1.5rem] md:rounded-[2rem] border min-h-[300px] md:min-h-[400px] ${theme === 'light' ? 'bg-white border-gray-100' : 'bg-black/20 border-white/5 shadow-inner'}`}>
+                    <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-6 custom-scrollbar">
+                        <div className={`p-5 md:p-7 rounded-[1.5rem] md:rounded-[2rem] border min-h-[260px] ${theme === 'light' ? 'bg-white border-gray-100' : 'bg-black/20 border-white/5 shadow-inner'}`}>
                             {currentPage.content}
                         </div>
                     </div>
 
-                    {/* Navigation Footer */}
-                    <div className="p-4 md:p-8 border-t border-white/5 flex justify-between items-center bg-black/20 shrink-0">
+                    {/* Sticky Navigation Footer (always visible on desktop & phone with safe-area padding) */}
+                    <div
+                        className="sticky bottom-0 z-20 px-4 md:px-6 pt-3 border-t border-white/10 flex justify-between items-center gap-2 bg-[#121212]/95 backdrop-blur-md shrink-0"
+                        style={{ paddingBottom: "max(0.85rem, env(safe-area-inset-bottom, 0px))" }}
+                    >
                         <button
+                            type="button"
                             onClick={handlePrev}
                             disabled={isFirstPage}
-                            className={`flex items-center gap-2 md:gap-3 px-4 md:px-6 py-3 md:py-4 rounded-2xl font-black uppercase text-[10px] md:text-xs tracking-widest transition-all ${isFirstPage ? 'opacity-20 cursor-not-allowed' : 'hover:bg-white/5 text-gray-400 hover:text-white'}`}
+                            className={`shrink-0 flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-black uppercase text-xs tracking-wider border transition-all ${isFirstPage ? 'opacity-30 border-white/5 cursor-not-allowed text-gray-500' : 'bg-white/5 hover:bg-white/10 border-white/10 text-gray-200 hover:text-white cursor-pointer'}`}
                         >
-                            <ChevronLeft className="h-4 w-4 md:h-5 md:w-5" /> Prev
+                            <ChevronLeft className="h-4 w-4" /> Previous
                         </button>
 
-                        <div className="flex gap-1 md:gap-2">
-                            {HELP_PAGES.map((_, idx) => (
-                                <div key={idx} className={`h-1 md:h-1.5 rounded-full transition-all ${currentPageIndex === idx ? 'w-4 md:w-8 bg-blue-500' : 'w-1 md:w-2 bg-white/10'}`} />
-                            ))}
-                        </div>
+                        <span className="text-[11px] font-bold text-gray-400 tabular-nums shrink-0">
+                            {currentPageIndex + 1} / {HELP_PAGES.length}
+                        </span>
 
                         {isLastPage ? (
                             <button
+                                type="button"
                                 onClick={onClose}
-                                className="px-6 md:px-10 py-3 md:py-4 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white font-black uppercase text-[10px] md:text-xs tracking-widest shadow-lg shadow-blue-500/20 active:scale-95 transition-all text-center"
+                                className="shrink-0 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black uppercase text-xs tracking-wider shadow-lg shadow-blue-500/20 active:scale-95 transition-all cursor-pointer"
                             >
                                 Done
                             </button>
                         ) : (
                             <button
+                                type="button"
                                 onClick={handleNext}
-                                className="flex items-center gap-2 md:gap-3 px-6 md:px-10 py-3 md:py-4 rounded-2xl bg-white/5 hover:bg-white/10 text-white font-black uppercase text-[10px] md:text-xs tracking-widest active:scale-95 transition-all"
+                                className="shrink-0 flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black uppercase text-xs tracking-wider shadow-lg shadow-blue-500/20 active:scale-95 transition-all cursor-pointer"
                             >
-                                Next <ChevronRight className="h-4 w-4 md:h-5 md:w-5" />
+                                Next <ChevronRight className="h-4 w-4" />
                             </button>
                         )}
                     </div>

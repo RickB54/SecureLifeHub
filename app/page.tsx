@@ -613,12 +613,18 @@ function HomeContent() {
           </div>
         )
       case "type-app-dev-journal":
+        return (
+          <div data-disable-scroll-to-top="true" className="h-full">
+            <AppDevJournalShell key="journal" setActivePage={handleNavigate} theme={theme} initialOpenTracker={false} />
+          </div>
+        )
       case "type-ag-tracker":
         return (
           <div data-disable-scroll-to-top="true" className="h-full">
-            <AppDevJournalShell setActivePage={handleNavigate} theme={theme} />
+            <AppDevJournalShell key="ag-tracker" setActivePage={handleNavigate} theme={theme} initialOpenTracker={true} />
           </div>
         )
+      case "type-medical-snapshot":
       case "doctor-visit-hub":
       case "type-doctor-visit-hub":
       case "type-visit-hub-notes":
@@ -627,6 +633,7 @@ function HomeContent() {
       case "type-visit-hub-questions":
       case "type-visit-hub-summary": {
         const sectionMap: Record<string, any> = {
+          "type-medical-snapshot": "snapshot",
           "type-visit-hub-notes": "notes",
           "type-visit-hub-letters": "letters",
           "type-visit-hub-referrals": "referrals",
@@ -790,8 +797,8 @@ function HomeContent() {
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
       >
-        {/* Header is hidden inside GDFT, App Dev Journal, and Doctor Visit Hub for a full-screen experience */}
-        {activePage !== "type-gdft" && activePage !== "type-app-dev-journal" && !activePage.includes("doctor-visit-hub") && !activePage.startsWith("type-visit-hub-") && (
+        {/* Header is hidden inside GDFT, App Dev Journal, AG Tracker, and Doctor Visit Hub for a full-screen experience */}
+        {activePage !== "type-gdft" && activePage !== "type-app-dev-journal" && activePage !== "type-ag-tracker" && activePage !== "type-medical-snapshot" && !activePage.includes("doctor-visit-hub") && !activePage.startsWith("type-visit-hub-") && (
           <Header
             onLogout={handleLogout}
             onLock={() => setIsLocked(true)}
@@ -806,7 +813,7 @@ function HomeContent() {
             setIsFullscreen={setIsFullscreen}
           />
         )}
-        <div className={`flex flex-1 overflow-hidden ${activePage === "type-gdft" || activePage === "type-app-dev-journal" || activePage.includes("doctor-visit-hub") || activePage.startsWith("type-visit-hub-") ? "pt-0" : "pt-16"}`}>
+        <div className={`flex flex-1 overflow-hidden ${activePage === "type-gdft" || activePage === "type-app-dev-journal" || activePage === "type-ag-tracker" || activePage === "type-medical-snapshot" || activePage.includes("doctor-visit-hub") || activePage.startsWith("type-visit-hub-") ? "pt-0" : "pt-16"}`}>
           {/* Sidebar always rendered so hamburger menu works in fullscreen mode too */}
           <Sidebar
             activePage={activePage}
@@ -816,7 +823,7 @@ function HomeContent() {
             theme={theme}
             onOpenHelp={commonProps.onOpenHelp}
           />
-          <main id="main-scroll-container" className={`flex-1 overflow-y-auto custom-scrollbar h-full ${activePage === "type-gdft" || activePage === "type-app-dev-journal" || activePage.includes("doctor-visit-hub") || activePage.startsWith("type-visit-hub-") || isFullscreen ? 'p-0 overscroll-contain' : 'p-4 md:p-6'}`}>
+          <main id="main-scroll-container" className={`flex-1 overflow-y-auto custom-scrollbar h-full ${activePage === "type-gdft" || activePage === "type-app-dev-journal" || activePage === "type-ag-tracker" || activePage === "type-medical-snapshot" || activePage.includes("doctor-visit-hub") || activePage.startsWith("type-visit-hub-") || isFullscreen ? 'p-0 overscroll-contain' : 'p-4 md:p-6'}`}>
             {renderActivePage()}
           </main>
         </div>

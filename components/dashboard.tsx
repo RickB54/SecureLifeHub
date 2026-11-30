@@ -420,6 +420,7 @@ export default function Dashboard({
             <ModuleCard title="Media" count={mediaCount} description="High-fidelity visual vault" icon={<Image />} color="cyan" onClick={() => setActivePage('type-media')} onHelp={() => onOpenHelp?.('media')} />
             <ModuleCard title="Travel" count={travelCount} description="Itinerary & mobility hub" icon={<Plane />} color="indigo" onClick={() => setActivePage('type-travel')} onHelp={() => onOpenHelp?.('mobility')} />
             <ModuleCard title="App Dev Journal" count={journalCount} description="App project dev tracker" icon={<BookOpen />} color="violet" onClick={() => setActivePage('type-app-dev-journal')} onHelp={() => onOpenHelp?.('app-dev-journal')} />
+            <ModuleCard title="AG Account Tracker" count={0} description="Direct AG usage & account tracker" icon={<Activity />} color="cyan" onClick={() => setActivePage('type-ag-tracker')} onHelp={() => onOpenHelp?.('app-dev-journal')} />
         </div>
       ) : (
         <div className={`p-10 rounded-[3rem] ${glassPanel} animate-in zoom-in-95 duration-700`}>

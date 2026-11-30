@@ -234,6 +234,7 @@ export default function Sidebar({ activePage, setActivePage, isOpen, setIsOpen, 
       }
     }
     const sectionMap: Record<string, string> = {
+      "type-medical-snapshot": "snapshot",
       "type-visit-hub-notes": "notes",
       "type-visit-hub-letters": "letters",
       "type-visit-hub-referrals": "referrals",

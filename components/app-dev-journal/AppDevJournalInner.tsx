@@ -28,10 +28,19 @@ import "./ag-tracker.css"
 // Google OAuth client ID — left exactly as-is per integration requirements
 const GOOGLE_CLIENT_ID = "15diamondbilliards.apps.googleusercontent.com"
 
-export default function AppDevJournalInner() {
+export default function AppDevJournalInner({ initialOpenTracker = false }: { initialOpenTracker?: boolean } = {}) {
   const rootRef = useRef<HTMLDivElement>(null)
-  const [isTrackerOpen, setIsTrackerOpen] = useState(false)
+  const [isTrackerOpen, setIsTrackerOpen] = useState(Boolean(initialOpenTracker))
   const [mountKey, setMountKey] = useState(0)
+
+  useEffect(() => {
+    if (initialOpenTracker) {
+      setIsTrackerOpen(true)
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("slh_tracker_state_changed", { detail: { isOpen: true } }))
+      }
+    }
+  }, [initialOpenTracker])
 
   // Current theme synchronized with journal-settings in localStorage
   const [theme, setTheme] = useState<string>(() => {

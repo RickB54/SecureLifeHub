@@ -18,11 +18,18 @@ const AppDevJournalInner = dynamic(
 interface AppDevJournalShellProps {
   setActivePage?: (page: string) => void
   theme?: string
+  initialOpenTracker?: boolean
 }
 
-export default function AppDevJournalShell({ setActivePage, theme }: AppDevJournalShellProps) {
+export default function AppDevJournalShell({ setActivePage, theme, initialOpenTracker = false }: AppDevJournalShellProps) {
   const [showExitDialog, setShowExitDialog] = useState(false)
-  const [isTrackerOpen, setIsTrackerOpen] = useState(false)
+  const [isTrackerOpen, setIsTrackerOpen] = useState(Boolean(initialOpenTracker))
+
+  useEffect(() => {
+    if (initialOpenTracker) {
+      setIsTrackerOpen(true)
+    }
+  }, [initialOpenTracker])
 
   useEffect(() => {
     if (typeof window === "undefined") return
@@ -47,9 +54,11 @@ export default function AppDevJournalShell({ setActivePage, theme }: AppDevJourn
   }, [])
 
   const handleExitClick = () => {
-    if (isTrackerOpen) {
+    if (isTrackerOpen && !initialOpenTracker) {
       window.dispatchEvent(new CustomEvent("slh_close_ag_tracker"))
       setIsTrackerOpen(false)
+    } else if (isTrackerOpen && initialOpenTracker) {
+      setActivePage?.("dashboard")
     } else {
       setShowExitDialog(true)
     }
@@ -91,7 +100,7 @@ export default function AppDevJournalShell({ setActivePage, theme }: AppDevJourn
 
         {/* Journal app — ssr:false dynamic import */}
         <div className="flex-1">
-          <AppDevJournalInner />
+          <AppDevJournalInner initialOpenTracker={initialOpenTracker} />
         </div>
       </div>
 
