@@ -15,6 +15,7 @@ import {
   type HealthIssueEntry,
 } from "@/lib/health-issues-api"
 import { HEALTH_LABELS } from "@/lib/health-labels"
+import { formatAppointmentDateFriendly, getAppointmentStatus, isAppointmentDateInPast } from "@/lib/health-appointments"
 import {
   DndContext,
   PointerSensor,
@@ -347,6 +348,14 @@ export default function SnapshotProfileSection({
     () => allHealthIssues.filter((i) => i.status !== "Resolved"),
     [allHealthIssues]
   )
+  const recentPastVisits = useMemo(
+    () =>
+      [...(data.appointments || [])]
+        .filter((v) => isAppointmentDateInPast(v.date))
+        .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))
+        .slice(0, 5),
+    [data.appointments]
+  )
 
   const [layout, setLayout] = useState<SnapshotLayoutConfig>(() =>
     normalizeSnapshotLayout(profile.snapshot_layout, profile.custom_sections || [])
@@ -517,6 +526,8 @@ export default function SnapshotProfileSection({
         return familyHistory.length
       case "conditions_watch":
         return conditionsWatchList.length
+      case "recent_visits":
+        return recentPastVisits.length
       case "allergies":
         return allergiesList.length
       case "conditions":
@@ -1694,6 +1705,28 @@ export default function SnapshotProfileSection({
                             >
                               Explore →
                             </button>
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  )}
+
+                  {sec.id === "recent_visits" && (
+                    recentPastVisits.length === 0 ? (
+                      <p className="text-slate-500 italic">No past visits logged yet.</p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {recentPastVisits.map((v) => (
+                          <div key={v.id} className="p-2 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between gap-2 text-xs">
+                            <div className="min-w-0">
+                              <span className="font-bold text-white truncate block">{v.doctor || v.title || "Doctor visit"}</span>
+                              <span className="text-[11px] text-slate-400">
+                                {formatAppointmentDateFriendly(v.date)}
+                              </span>
+                            </div>
+                            <span className="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-[10px] font-semibold text-slate-300 shrink-0">
+                              {getAppointmentStatus(v)}
+                            </span>
                           </div>
                         ))}
                       </div>

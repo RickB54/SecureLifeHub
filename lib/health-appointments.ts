@@ -10,9 +10,75 @@ import {
 } from "@/lib/calendar-section-config"
 import type { DoctorOption, FacilityOption } from "@/components/health-ui/health-field-helpers"
 
+export const APPOINTMENT_STATUS_OPTIONS = [
+  "Completed",
+  "Cancelled",
+  "No-show",
+  "Rescheduled",
+  "Scheduled",
+] as const
+
+export type AppointmentStatus = (typeof APPOINTMENT_STATUS_OPTIONS)[number]
+
+const APPT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/**
+ * Splits YYYY-MM-DD (or YYYY-MM-DDTHH:mm) safely without timezone shift.
+ */
+export function isAppointmentDateInPast(dateStr?: string | null): boolean {
+  if (!dateStr) return false
+  const clean = String(dateStr).trim()
+  const dayPart = clean.slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dayPart)) return false
+  const now = new Date()
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`
+  if (dayPart < todayIso) return true
+  if (dayPart > todayIso) return false
+  // Same day: check time if present
+  if (clean.includes("T")) {
+    const timePart = clean.split("T")[1]?.slice(0, 5) || ""
+    const [hh, mm] = timePart.split(":").map(Number)
+    if (Number.isFinite(hh) && Number.isFinite(mm)) {
+      return hh * 60 + mm < now.getHours() * 60 + now.getMinutes()
+    }
+  }
+  return false
+}
+
+export function formatAppointmentDateFriendly(dateStr?: string | null, dateApprox = false): string {
+  if (!dateStr) return "No date"
+  const clean = String(dateStr).trim()
+  const dayPart = clean.slice(0, 10)
+  const parts = dayPart.split("-").map(Number)
+  if (parts.length === 3 && parts[0] && parts[1] >= 1 && parts[1] <= 12 && parts[2]) {
+    if (dateApprox) {
+      return `~${APPT_MONTHS[parts[1] - 1]} ${parts[0]}`
+    }
+    const base = `${APPT_MONTHS[parts[1] - 1]} ${parts[2]}, ${parts[0]}`
+    if (clean.includes("T")) {
+      const [hh, mm] = (clean.split("T")[1] || "").slice(0, 5).split(":").map(Number)
+      if (Number.isFinite(hh) && Number.isFinite(mm)) {
+        const ampm = hh >= 12 ? "PM" : "AM"
+        const h12 = hh % 12 === 0 ? 12 : hh % 12
+        return `${base} • ${h12}:${String(mm).padStart(2, "0")} ${ampm}`
+      }
+    }
+    return base
+  }
+  return dateStr
+}
+
+export function getAppointmentStatus(item: any): string {
+  const raw = item?.item_metadata?.status || item?.status
+  return raw && String(raw).trim() ? String(raw).trim() : "Scheduled"
+}
+
 export interface CreateHealthAppointmentInput {
   title: string
   date: string
+  date_approx?: boolean
+  status?: string
+  reason?: string
   doctor?: string
   doctor_id?: string | null
   facility_id?: string | null
@@ -36,6 +102,9 @@ export function buildHealthAppointmentPayload(input: CreateHealthAppointmentInpu
       is_health_record: true,
       type: "Appointment",
       date: input.date,
+      date_approx: Boolean(input.date_approx),
+      status: input.status || (isAppointmentDateInPast(input.date) ? "Completed" : "Scheduled"),
+      reason: input.reason || input.title.trim(),
       doctor: input.doctor || "",
       doctor_id: input.doctor_id || null,
       facility_id: input.facility_id || null,

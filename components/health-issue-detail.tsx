@@ -11,6 +11,8 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ChevronsDownUp,
+  ChevronsUpDown,
   ClipboardList,
   ExternalLink,
   Eye,
@@ -174,7 +176,37 @@ export function HealthIssueDetail({
     }
   }, [])
 
+  const ALL_DETAIL_SECTION_KEYS = [
+    "summary",
+    "symptoms",
+    "visitLog",
+    "timeline",
+    "diary",
+    "treatments",
+    "tests",
+    "specialists",
+    "conditionsWatch",
+    "familyHistory",
+    "lettersNotes",
+    "questions",
+    "photos",
+    "documents",
+  ]
   const isSectionOpen = (key: string) => (key in openSections ? openSections[key] : true)
+  const allDetailSectionsOpen = ALL_DETAIL_SECTION_KEYS.every((k) => isSectionOpen(k))
+  const toggleAllDetailSections = () => {
+    const nextVal = !allDetailSectionsOpen
+    const next: Record<string, boolean> = {}
+    ALL_DETAIL_SECTION_KEYS.forEach((k) => {
+      next[k] = nextVal
+    })
+    setOpenSections(next)
+    try {
+      localStorage.setItem(DETAIL_SECTIONS_STORAGE_KEY, JSON.stringify(next))
+    } catch {
+      // ignore
+    }
+  }
   const toggleSection = (key: string) => {
     const next = { ...openSections, [key]: !isSectionOpen(key) }
     setOpenSections(next)
@@ -1200,6 +1232,17 @@ export function HealthIssueDetail({
         </button>
 
         <div className="flex flex-wrap items-center gap-2">
+          <HealthTooltip content={allDetailSectionsOpen ? "Collapse all case sections" : "Expand all case sections"}>
+            <button
+              type="button"
+              onClick={toggleAllDetailSections}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 cursor-pointer"
+            >
+              {allDetailSectionsOpen ? <ChevronsDownUp className="h-3.5 w-3.5" /> : <ChevronsUpDown className="h-3.5 w-3.5" />}
+              <span>{allDetailSectionsOpen ? "Collapse all" : "Expand all"}</span>
+            </button>
+          </HealthTooltip>
+
           <HealthTooltip content="Search already-loaded notes, appointments, labs, referrals, and meds for matches with this issue">
             <button
               type="button"
@@ -1629,11 +1672,20 @@ export function HealthIssueDetail({
                 <button
                   type="button"
                   onClick={() => {
+                    window.location.href = `/?page=type-health-records&tab=appointments&mode=past&issue=${encodeURIComponent(issue.id)}`
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-gray-100 font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5 text-cyan-400" /> Log past visit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     window.location.href = `/doctor-visit-hub?section=summary&issue=${encodeURIComponent(issue.id)}`
                   }}
                   className="px-3 py-1.5 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/35 text-blue-200 font-bold inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Plus className="h-3.5 w-3.5" /> Log a visit
+                  <Plus className="h-3.5 w-3.5" /> Add visit summary
                 </button>
                 <SmartSelect
                   fieldKey="health_issue_link_appt"

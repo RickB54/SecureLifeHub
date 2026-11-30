@@ -5,6 +5,8 @@ import {
   Activity,
   ChevronDown,
   ChevronUp,
+  ChevronsDownUp,
+  ChevronsUpDown,
   HelpCircle,
   Loader2,
   Lock,
@@ -367,13 +369,39 @@ export default function HealthIssuesPage({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowNewModal(true)}
-          className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-md shadow-rose-600/20"
-        >
-          <Plus className="h-3.5 w-3.5" /> New Issue
-        </button>
+        <div className="flex items-center gap-2">
+          {filteredSortedIssues.length > 0 && (() => {
+            const allCardsOpen = filteredSortedIssues.every((i) => isCardOpen(i.id))
+            return (
+              <HealthTooltip content={allCardsOpen ? "Collapse all issue cards" : "Expand all issue cards"}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next: Record<string, boolean> = { ...cardOpenMap }
+                    for (const iss of filteredSortedIssues) next[iss.id] = !allCardsOpen
+                    setCardOpenMap(next)
+                    try {
+                      localStorage.setItem(ISSUE_CARDS_OPEN_KEY, JSON.stringify(next))
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {allCardsOpen ? <ChevronsDownUp className="h-3.5 w-3.5" /> : <ChevronsUpDown className="h-3.5 w-3.5" />}
+                  <span>{allCardsOpen ? "Collapse all" : "Expand all"}</span>
+                </button>
+              </HealthTooltip>
+            )
+          })()}
+          <button
+            type="button"
+            onClick={() => setShowNewModal(true)}
+            className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-md shadow-rose-600/20"
+          >
+            <Plus className="h-3.5 w-3.5" /> New Issue
+          </button>
+        </div>
       </div>
 
       {/* Search, Filter, Sort toolbar */}

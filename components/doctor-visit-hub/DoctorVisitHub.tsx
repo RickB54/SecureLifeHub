@@ -122,6 +122,7 @@ import HealthIssuesPage from "@/components/health-issues"
 import { useHealthIssuesCache, HealthIssueChips, HealthIssueMultiSelect } from "@/components/health-ui/health-issue-picker"
 import { syncItemIssueLinks } from "@/lib/health-issues-api"
 import { HEALTH_LABELS } from "@/lib/health-labels"
+import { isAppointmentDateInPast } from "@/lib/health-appointments"
 
 interface SectionToolbarProps {
   search: string
@@ -324,6 +325,7 @@ export default function DoctorVisitHub({
   const userId = user?.id
   const { issues: healthIssuesList, links: healthIssueLinks } = useHealthIssuesCache(userId)
   const [visitsIssueFilter, setVisitsIssueFilter] = useState<string>(initialIssueId || "all")
+  const [visitsTimeFilter, setVisitsTimeFilter] = useState<"all" | "upcoming" | "past">("all")
   const [summariesIssueFilter, setSummariesIssueFilter] = useState<string>(initialIssueId || "all")
   const [modalIssueIds, setModalIssueIds] = useState<string[]>(initialIssueId ? [initialIssueId] : [])
 
@@ -1094,6 +1096,11 @@ export default function DoctorVisitHub({
           (v.notes && v.notes.toLowerCase().includes(qLower))
       )
     }
+    if (visitsTimeFilter === "upcoming") {
+      list = list.filter((v) => !isAppointmentDateInPast(v.date))
+    } else if (visitsTimeFilter === "past") {
+      list = list.filter((v) => isAppointmentDateInPast(v.date))
+    }
     if (visitsIssueFilter !== "all") {
       const linkedIds = new Set(
         healthIssueLinks
@@ -1114,7 +1121,7 @@ export default function DoctorVisitHub({
       }
     })
     return list
-  }, [existingVisits, visitsDoctorFilter, visitsSearch, visitsSort, existingDoctors, visitsIssueFilter, healthIssueLinks])
+  }, [existingVisits, visitsDoctorFilter, visitsSearch, visitsSort, existingDoctors, visitsIssueFilter, visitsTimeFilter, healthIssueLinks])
 
   // Filtered & Sorted Visit Summaries
   const filteredVisitSummaries = useMemo(() => {
@@ -1175,6 +1182,31 @@ export default function DoctorVisitHub({
     else if (editingQuestion) setModalIssueIds(getLinkedIssueIdsFor("question", editingQuestion.id))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [noteModalOpen, editingNote?.id, letterModalOpen, editingLetter?.id, referralModalOpen, editingReferral?.id, summaryModalOpen, editingSummary?.id, editingQuestion?.id])
+
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    const sp = new URLSearchParams(window.location.search)
+    const prefillDoctor = sp.get("prefillDoctor")
+    const prefillFacility = sp.get("prefillFacility")
+    const prefillDate = sp.get("prefillDate")
+    const prefillVisitId = sp.get("prefillVisitId")
+    if (initialSection === "summary" && (prefillDoctor || prefillDate || prefillVisitId)) {
+      setEditingSummary(null)
+      setSummaryForm({
+        title: prefillDoctor ? `Visit with ${prefillDoctor}` : "Past Visit Summary",
+        summary_text: "",
+        date: prefillDate || "",
+        date_type: "Visit date",
+        doctor_id: "",
+        doctor_name: prefillDoctor || "",
+        facility_id: "",
+        facility_name: prefillFacility || "",
+        visit_id: prefillVisitId || "",
+      })
+      setSummaryModalOpen(true)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialSection])
 
   useEffect(() => {
     let isMounted = true
@@ -2050,7 +2082,7 @@ export default function DoctorVisitHub({
       </nav>
 
       {/* 3. SCROLLABLE SECTIONS CONTAINER */}
-      <main className="flex-1 overflow-y-auto custom-scrollbar p-3 md:p-6 space-y-6">
+      <main data-scroll-container="true" className="flex-1 overflow-y-auto custom-scrollbar p-3 md:p-6 space-y-6">
         <div className="max-w-4xl mx-auto space-y-8 pb-20">
           {/* ============================================================== */}
           {/* SECTION 1: NEXT APPOINTMENT                                    */}
@@ -2089,6 +2121,33 @@ export default function DoctorVisitHub({
                     ) : (
                       <ChevronsUpDown className="h-4 w-4" />
                     )}
+                  </button>
+                  <div className="inline-flex items-center rounded-xl bg-slate-800 border border-slate-700 p-0.5 text-[11px]">
+                    {(["all", "upcoming", "past"] as const).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setVisitsTimeFilter(t)}
+                        className={`px-2 py-1 rounded-lg font-bold capitalize cursor-pointer ${
+                          visitsTimeFilter === t ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const qs = new URLSearchParams({ page: "type-health-records", tab: "appointments", mode: "past" })
+                      if (visitsIssueFilter !== "all") qs.set("issue", visitsIssueFilter)
+                      window.location.href = `/?${qs.toString()}`
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-bold transition-all cursor-pointer"
+                    title="Log a past doctor visit"
+                  >
+                    <Clock className="h-3.5 w-3.5 text-cyan-400" />
+                    <span>Log past visit</span>
                   </button>
                   <button
                     type="button"
@@ -2156,6 +2215,33 @@ export default function DoctorVisitHub({
                 <div className="p-6 text-center rounded-2xl bg-slate-950/60 border border-dashed border-slate-800 space-y-2">
                   <Calendar className="h-8 w-8 text-slate-600 mx-auto" />
                   <p className="text-sm text-slate-400">No upcoming appointment scheduled.</p>
+                  <div className="inline-flex items-center rounded-xl bg-slate-800 border border-slate-700 p-0.5 text-[11px]">
+                    {(["all", "upcoming", "past"] as const).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setVisitsTimeFilter(t)}
+                        className={`px-2 py-1 rounded-lg font-bold capitalize cursor-pointer ${
+                          visitsTimeFilter === t ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const qs = new URLSearchParams({ page: "type-health-records", tab: "appointments", mode: "past" })
+                      if (visitsIssueFilter !== "all") qs.set("issue", visitsIssueFilter)
+                      window.location.href = `/?${qs.toString()}`
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-bold transition-all cursor-pointer"
+                    title="Log a past doctor visit"
+                  >
+                    <Clock className="h-3.5 w-3.5 text-cyan-400" />
+                    <span>Log past visit</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleNavigateToFullTab("appointments")}
@@ -4050,6 +4136,33 @@ export default function DoctorVisitHub({
                       <ChevronsUpDown className="h-4 w-4" />
                     )}
                   </button>
+                  <div className="inline-flex items-center rounded-xl bg-slate-800 border border-slate-700 p-0.5 text-[11px]">
+                    {(["all", "upcoming", "past"] as const).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setVisitsTimeFilter(t)}
+                        className={`px-2 py-1 rounded-lg font-bold capitalize cursor-pointer ${
+                          visitsTimeFilter === t ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const qs = new URLSearchParams({ page: "type-health-records", tab: "appointments", mode: "past" })
+                      if (visitsIssueFilter !== "all") qs.set("issue", visitsIssueFilter)
+                      window.location.href = `/?${qs.toString()}`
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-bold transition-all cursor-pointer"
+                    title="Log a past doctor visit"
+                  >
+                    <Clock className="h-3.5 w-3.5 text-cyan-400" />
+                    <span>Log past visit</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleNavigateToFullTab("appointments")}
@@ -4058,6 +4171,33 @@ export default function DoctorVisitHub({
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>Schedule Visit</span>
+                  </button>
+                  <div className="inline-flex items-center rounded-xl bg-slate-800 border border-slate-700 p-0.5 text-[11px]">
+                    {(["all", "upcoming", "past"] as const).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setVisitsTimeFilter(t)}
+                        className={`px-2 py-1 rounded-lg font-bold capitalize cursor-pointer ${
+                          visitsTimeFilter === t ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const qs = new URLSearchParams({ page: "type-health-records", tab: "appointments", mode: "past" })
+                      if (visitsIssueFilter !== "all") qs.set("issue", visitsIssueFilter)
+                      window.location.href = `/?${qs.toString()}`
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-bold transition-all cursor-pointer"
+                    title="Log a past doctor visit"
+                  >
+                    <Clock className="h-3.5 w-3.5 text-cyan-400" />
+                    <span>Log past visit</span>
                   </button>
                   <button
                     type="button"

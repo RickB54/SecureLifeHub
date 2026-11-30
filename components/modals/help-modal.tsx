@@ -4,13 +4,24 @@ import { useState, useEffect, useMemo } from "react"
 import { X, ChevronLeft, ChevronRight, BookOpen, Shield, Heart, Activity, Briefcase, Car, Plane, Target, Settings, HelpCircle, LayoutDashboard, Database, Key, CreditCard, User, Globe, FileText, Smartphone, AlertCircle, Image, Pill, Clock, Sun, RotateCcw, Trash, Lock, DollarSign, Sparkles, Maximize2, Printer, Archive, LayoutGrid, ListTodo, TrendingUp, CheckCircle2, Zap, StickyNote, Pin, Tag, Folder, ChevronDown, ChevronUp, ChevronsDownUp, ChevronsUpDown, Search, RefreshCw, Palette, Calendar } from "lucide-react"
 import Logo from "../logo"
 import { HEALTH_HUB_GUIDE_INTRO, HEALTH_HUB_HELP_SECTIONS } from "@/lib/helpContent"
+import { resolveHelpTarget, MODULE_HELP_SECTIONS, EXTRA_HELP_ALIASES } from "@/lib/module-registry"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 
-function HealthHubHelpGuide() {
+function HealthHubHelpGuide({ initialSectionId }: { initialSectionId?: string | null }) {
     const [searchQuery, setSearchQuery] = useState("")
     const [openIds, setOpenIds] = useState<Record<string, boolean>>(() => ({
-        [HEALTH_HUB_HELP_SECTIONS[0]?.id || "overview-tabs"]: true,
+        [initialSectionId || HEALTH_HUB_HELP_SECTIONS[0]?.id || "overview-tabs"]: true,
     }))
+
+    useEffect(() => {
+        if (!initialSectionId) return
+        setOpenIds({ [initialSectionId]: true })
+        const timer = window.setTimeout(() => {
+            const el = document.getElementById(`help-${initialSectionId}`)
+            if (el) el.scrollIntoView({ behavior: "smooth", block: "start" })
+        }, 120)
+        return () => window.clearTimeout(timer)
+    }, [initialSectionId])
 
     const trimmedQuery = searchQuery.trim().toLowerCase()
 
@@ -171,108 +182,10 @@ interface HelpPage {
     content: React.ReactNode
 }
 
-// Map page IDs to help indices or IDs
+// Derived from the authoritative module registry + aliases (kept as export for backwards compatibility)
 export const HELP_MAP: Record<string, string> = {
-    "dashboard": "intro",
-    "calendar": "calendar",
-    "pulse-personalizer": "pulse-personalizer",
-    // Vault / Passwords
-    "passwords": "passwords",
-    "all-items": "passwords",
-    "all": "passwords",
-    "type-logins": "passwords",
-    "favorites": "passwords",
-    "type-secure-notes": "passwords",
-    "type-wifi": "passwords",
-    "type-servers": "passwords",
-    "type-software-licenses": "passwords",
-    "secure-notes": "passwords",
-    "security-audit": "passwords",
-    "trash": "passwords",
-    "generate-password": "passwords",
-    "section-vault": "passwords",
-    // Finance
-    "financial-cards": "finance",
-    "type-payment-cards": "finance",
-    "type-business": "finance",
-    "type-clients": "finance",
-    "type-assets": "finance",
-    "type-budget": "budget",
-    "budget": "budget",
-    "section-business": "finance",
-    "section-assets": "finance",
-    // Health
-    "type-health-records": "health",
-    "health-records": "health",
-    "type-medical-snapshot": "health",
-    "lab-results": "health",
-    "type-lab-results": "health",
-    "doctor-visit-hub": "health",
-    "type-doctor-visit-hub": "health",
-    "type-visit-hub-notes": "health",
-    "type-visit-hub-letters": "health",
-    "type-visit-hub-referrals": "health",
-    "type-visit-hub-questions": "health",
-    "type-visit-hub-summary": "health",
-    "type-vitals": "health",
-    "vitals": "health",
-    "type-medications": "health",
-    "medications": "health",
-    "type-health-diary": "health",
-    "health-diary": "health",
-    "type-health-portals": "health",
-    "health-portals": "health",
-    "type-doctors": "health",
-    "doctors": "health",
-    "type-medical": "health",
-    "medical": "health",
-    "type-health-ai": "dr-ai",
-    "section-healthFitness": "health",
-    // Vehicle / Mobility
-    "type-vehicles": "mobility",
-    "type-vehicle-docs": "mobility",
-    "type-maintenance": "mobility",
-    "type-travel": "mobility",
-    "section-vehicles": "mobility",
-    // Social / Life
-    "type-digital-life": "social",
-    "type-social": "social",
-    "type-diary": "social",
-    "diary": "social",
-    "type-subscriptions": "social",
-    "section-digitalLife": "social",
-    // Goals / Media
-    "type-goals": "goals",
-    "goals": "goals",
-    "section-goals": "goals",
-    "type-media": "media",
-    "media-vault": "media",
-    "media": "media",
-    "section-media": "media",
-    "type-knowledge": "knowledge",
-    "knowledge": "knowledge",
-    // Settings
-    "settings": "settings",
-    "settings-account": "settings-account",
-    "settings-security": "settings-security",
-    "settings-automation": "settings-automation",
-    "settings-appearance": "settings-appearance",
-    "settings-recents": "settings-recents",
-    "settings-access": "settings-access",
-    "settings-test-data": "settings-test-data",
-    "settings-data": "settings-data",
-    "settings-danger-zone": "settings-danger-zone",
-    "settings-mock-data": "settings-mock-data",
-    "user-settings": "settings",
-    "dr-ai": "dr-ai",
-    "secure-database": "secure-database",
-    "database-actions": "secure-database",
-    "data-insights": "secure-database",
-    "reporting-engine": "reporting-engine-details",
-    "type-tasks": "task-architect",
-    "task-architect": "task-architect",
-    "type-sticky-notes": "sticky-notes",
-    "extension-guide": "extension-guide",
+    ...MODULE_HELP_SECTIONS,
+    ...EXTRA_HELP_ALIASES,
 }
 
 const HELP_PAGES: HelpPage[] = [
@@ -1455,32 +1368,50 @@ const HELP_PAGES: HelpPage[] = [
     }
 ]
 
+export const HELP_PAGE_IDS: string[] = HELP_PAGES.map((p) => p.id)
+
 export default function HelpModal({ isOpen, onClose, theme, initialPageId }: { isOpen: boolean, onClose: () => void, theme: string, initialPageId?: string }) {
     const [currentPageIndex, setCurrentPageIndex] = useState(0)
+    const [showTocLanding, setShowTocLanding] = useState(false)
+    const [activeSubSectionId, setActiveSubSectionId] = useState<string | null>(null)
     const [showMobileTOC, setShowMobileTOC] = useState(false)
 
-    // Handle initial page jump on open
+    // Handle initial page jump on open using authoritative module-registry helpSection
     useEffect(() => {
-        if (isOpen) {
-            const currentId = initialPageId || "intro"
-            const helpId = HELP_MAP[currentId] || currentId
-            const idx = HELP_PAGES.findIndex(p => p.id === helpId)
-            
-            if (idx !== -1) {
-                setCurrentPageIndex(idx)
-                
-                // If the ID represents a sub-section (like database-actions), scroll to it
-                if (currentId !== helpId) {
-                    setTimeout(() => {
-                        const element = document.getElementById(`help-${currentId}`)
-                        if (element) {
-                            element.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                        }
-                    }, 500)
-                }
-            } else {
-                setCurrentPageIndex(0)
+        if (!isOpen) return
+        const requested = (initialPageId || "").trim()
+        if (!requested) {
+            setShowTocLanding(true)
+            setActiveSubSectionId(null)
+            return
+        }
+
+        const resolved = resolveHelpTarget(requested)
+        const targetPageId = resolved?.pageId || requested
+        const targetSubId = resolved?.subSectionId || null
+        const idx = HELP_PAGES.findIndex((p) => p.id === targetPageId)
+
+        if (idx !== -1) {
+            setShowTocLanding(false)
+            setCurrentPageIndex(idx)
+            setActiveSubSectionId(targetSubId)
+
+            const scrollTargetId = targetSubId || (requested !== targetPageId ? requested : null)
+            if (scrollTargetId) {
+                setTimeout(() => {
+                    const element = document.getElementById(`help-${scrollTargetId}`)
+                    if (element) {
+                        element.scrollIntoView({ behavior: "smooth", block: "start" })
+                    }
+                }, 250)
             }
+        } else {
+            // NEVER fall back to index 0 (Sticky Notes) — open the Table of Contents instead
+            if (process.env.NODE_ENV !== "production") {
+                console.warn(`[HelpModal] Unknown help target "${requested}" — opening Table of Contents.`)
+            }
+            setShowTocLanding(true)
+            setActiveSubSectionId(null)
         }
     }, [isOpen, initialPageId])
 
@@ -1519,7 +1450,9 @@ export default function HelpModal({ isOpen, onClose, theme, initialPageId }: { i
     }
 
     return (
-        <div 
+        <div
+            role="dialog"
+            aria-modal="true"
             className="fixed inset-0 z-[150] flex items-center justify-center p-2 sm:p-4 md:p-8 animate-in fade-in duration-300 backdrop-blur-md bg-black/60"
             onClick={onClose}
         >
@@ -1544,6 +1477,8 @@ export default function HelpModal({ isOpen, onClose, theme, initialPageId }: { i
                             <button
                                 key={page.id}
                                 onClick={() => {
+                                    setShowTocLanding(false)
+                                    setActiveSubSectionId(null)
                                     setCurrentPageIndex(idx)
                                     setShowMobileTOC(false)
                                 }}
@@ -1605,7 +1540,34 @@ export default function HelpModal({ isOpen, onClose, theme, initialPageId }: { i
                     {/* Content */}
                     <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-6 custom-scrollbar">
                         <div className={`p-5 md:p-7 rounded-[1.5rem] md:rounded-[2rem] border min-h-[260px] ${theme === 'light' ? 'bg-white border-gray-100' : 'bg-black/20 border-white/5 shadow-inner'}`}>
-                            {currentPage.content}
+                            {showTocLanding ? (
+                                <div className="space-y-4">
+                                    <div>
+                                        <h2 className="text-lg font-black text-white">Help Table of Contents</h2>
+                                        <p className="text-xs text-gray-400">Choose any module or guide section below.</p>
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                        {HELP_PAGES.map((page, idx) => (
+                                            <button
+                                                key={page.id}
+                                                type="button"
+                                                onClick={() => {
+                                                    setShowTocLanding(false)
+                                                    setCurrentPageIndex(idx)
+                                                }}
+                                                className="flex items-center gap-3 p-3 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/10 text-left cursor-pointer"
+                                            >
+                                                <page.icon className="h-4 w-4 text-blue-400 shrink-0" />
+                                                <span className="text-xs font-bold text-white">{page.title}</span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            ) : currentPage.id === "health" ? (
+                                <HealthHubHelpGuide initialSectionId={activeSubSectionId} />
+                            ) : (
+                                currentPage.content
+                            )}
                         </div>
                     </div>
 

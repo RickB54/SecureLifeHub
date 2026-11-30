@@ -4,10 +4,14 @@ import React, { useEffect, useMemo, useState } from "react"
 import {
   Activity,
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   Bookmark,
   Check,
   ChevronDown,
   ChevronUp,
+  ChevronsDownUp,
+  ChevronsUpDown,
   ExternalLink,
   GitCompare,
   HelpCircle,
@@ -69,6 +73,18 @@ interface BasketSymptom {
   hpo_id: string | null
   severity: number
 }
+
+const CE_SECTIONS_STORAGE_KEY = "slh_condition_explorer_sections_v1"
+const CE_ALL_SECTION_KEYS = [
+  "basket",
+  "searchResults",
+  "linkedIssues",
+  "medlineplus",
+  "symptoms",
+  "matcher",
+  "compare",
+  "watchlist",
+] as const
 
 export interface ConditionExplorerProps {
   initialConditionId?: string | null
@@ -134,17 +150,57 @@ export default function ConditionExplorerPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId])
 
+  // Per-section collapse state remembered on device (read in useEffect — zero hydration mismatch)
+  const [sectionOpenMap, setSectionOpenMap] = useState<Record<string, boolean>>({})
+  const [symptomGroupOpenMap, setSymptomGroupOpenMap] = useState<Record<string, boolean>>({})
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(CE_SECTIONS_STORAGE_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (parsed && typeof parsed === "object") setSectionOpenMap(parsed)
+      }
+    } catch {
+      // ignore
+    }
+  }, [])
+  const isSecOpen = (k: string) => (k in sectionOpenMap ? sectionOpenMap[k] : true)
+  const toggleSec = (k: string) => {
+    const next = { ...sectionOpenMap, [k]: !isSecOpen(k) }
+    setSectionOpenMap(next)
+    try {
+      localStorage.setItem(CE_SECTIONS_STORAGE_KEY, JSON.stringify(next))
+    } catch {
+      // ignore
+    }
+  }
+  const allSectionsOpen = CE_ALL_SECTION_KEYS.every((k) => isSecOpen(k))
+  const toggleAllSections = () => {
+    const nextVal = !allSectionsOpen
+    const next: Record<string, boolean> = {}
+    CE_ALL_SECTION_KEYS.forEach((k) => {
+      next[k] = nextVal
+    })
+    setSectionOpenMap(next)
+    try {
+      localStorage.setItem(CE_SECTIONS_STORAGE_KEY, JSON.stringify(next))
+    } catch {
+      // ignore
+    }
+  }
+
   // Search & Autocomplete state
   const [searchQuery, setSearchQuery] = useState("")
   const [searchHits, setSearchHits] = useState<ConditionSearchHit[]>([])
   const [searching, setSearching] = useState(false)
   const [activeCondition, setActiveCondition] = useState<ConditionDetailData | null>(null)
   const [loadingCondition, setLoadingCondition] = useState(false)
-  const [groupBy, setGroupBy] = useState<"frequency" | "system">("frequency")
+  const [symptomSort, setSymptomSort] = useState<"frequency" | "system" | "az" | "checked">("frequency")
+  const [symptomFilterSearch, setSymptomFilterSearch] = useState("")
+  const [showOnlyCheckedSymptoms, setShowOnlyCheckedSymptoms] = useState(false)
 
   // My Symptoms Basket (user explicitly ticks symptoms; never marked present without tick)
   const [basket, setBasket] = useState<BasketSymptom[]>([])
-  const [basketOpen, setBasketOpen] = useState(true)
   const [addingBasketToIssue, setAddingBasketToIssue] = useState(false)
 
   // Symptom Matcher state
@@ -155,6 +211,12 @@ export default function ConditionExplorerPage({
   const [matcherRetrievedAt, setMatcherRetrievedAt] = useState<string>("")
   const [matcherError, setMatcherError] = useState<string | null>(null)
   const [expandedMatchId, setExpandedMatchId] = useState<string | null>(null)
+  const [matcherSort, setMatcherSort] = useState<"overlap" | "az">("overlap")
+  const [matcherMinOverlap, setMatcherMinOverlap] = useState<number>(1)
+
+  // Watchlist sort & filter
+  const [watchlistSort, setWatchlistSort] = useState<"status" | "name" | "date">("status")
+  const [watchlistStatusFilter, setWatchlistStatusFilter] = useState<string>("all")
 
   // Compare state (2 to 4 conditions)
   const [compareItems, setCompareItems] = useState<ConditionDetailData[]>([])
@@ -384,13 +446,34 @@ export default function ConditionExplorerPage({
     setMode("compare")
   }
 
-  // Group active condition phenotypes by frequency tier or body system
+  const basketNameSet = useMemo(() => new Set(basket.map((b) => b.name.toLowerCase())), [basket])
+
+  // Group, sort & filter active condition phenotypes (frequency, system, A-Z, Checked first + search + Show only checked)
   const groupedPhenotypes = useMemo(() => {
     if (!activeCondition) return []
+    const q = symptomFilterSearch.trim().toLowerCase()
+    const filtered = activeCondition.phenotypes.filter((p) => {
+      if (showOnlyCheckedSymptoms && !basketNameSet.has(p.name.toLowerCase())) return false
+      if (q && !p.name.toLowerCase().includes(q) && !p.body_system.toLowerCase().includes(q)) return false
+      return true
+    })
+
+    if (symptomSort === "az" || symptomSort === "checked") {
+      const sorted = [...filtered].sort((a, b) => {
+        if (symptomSort === "checked") {
+          const ca = basketNameSet.has(a.name.toLowerCase()) ? 0 : 1
+          const cb = basketNameSet.has(b.name.toLowerCase()) ? 0 : 1
+          if (ca !== cb) return ca - cb
+        }
+        return a.name.localeCompare(b.name)
+      })
+      return [[symptomSort === "checked" ? "Checked first" : "All symptoms (A–Z)", sorted] as [string, ConditionPhenotypeItem[]]]
+    }
+
     const groups = new Map<string, ConditionPhenotypeItem[]>()
-    for (const p of activeCondition.phenotypes) {
+    for (const p of filtered) {
       const key =
-        groupBy === "frequency"
+        symptomSort === "frequency"
           ? FREQUENCY_TIER_META[p.frequency_tier]?.label +
             (FREQUENCY_TIER_META[p.frequency_tier]?.range ? ` (${FREQUENCY_TIER_META[p.frequency_tier].range})` : "")
           : p.body_system
@@ -399,7 +482,7 @@ export default function ConditionExplorerPage({
       groups.set(key, arr)
     }
     const entries = Array.from(groups.entries())
-    if (groupBy === "frequency") {
+    if (symptomSort === "frequency") {
       const tierOrder = new Map(
         Object.values(FREQUENCY_TIER_META).map((m) => [m.label + (m.range ? ` (${m.range})` : ""), m.order])
       )
@@ -408,7 +491,33 @@ export default function ConditionExplorerPage({
       entries.sort((a, b) => a[0].localeCompare(b[0]))
     }
     return entries
-  }, [activeCondition, groupBy])
+  }, [activeCondition, symptomSort, symptomFilterSearch, showOnlyCheckedSymptoms, basketNameSet])
+
+  const filteredSortedMatcherResults = useMemo(() => {
+    if (!matcherResults) return null
+    const list = matcherResults.filter((c) => c.matched_count >= matcherMinOverlap)
+    return [...list].sort((a, b) =>
+      matcherSort === "az" ? a.name.localeCompare(b.name) : b.matched_count - a.matched_count
+    )
+  }, [matcherResults, matcherMinOverlap, matcherSort])
+
+  const filteredSortedWatchlist = useMemo(() => {
+    const list = watchlist.filter((w) => watchlistStatusFilter === "all" || w.status === watchlistStatusFilter)
+    return [...list].sort((a, b) => {
+      if (watchlistSort === "name") return a.condition_name.localeCompare(b.condition_name)
+      if (watchlistSort === "date") return (b.created_at || "").localeCompare(a.created_at || "")
+      return a.status.localeCompare(b.status) || a.condition_name.localeCompare(b.condition_name)
+    })
+  }, [watchlist, watchlistStatusFilter, watchlistSort])
+
+  const moveCompareCol = (index: number, delta: -1 | 1) => {
+    const target = index + delta
+    if (target < 0 || target >= compareItems.length) return
+    const next = [...compareItems]
+    const [moved] = next.splice(index, 1)
+    next.splice(target, 0, moved)
+    setCompareItems(next)
+  }
 
   // Compare matrix
   const compareMatrix = useMemo(() => {
@@ -436,7 +545,6 @@ export default function ConditionExplorerPage({
     return rows.slice(0, 80)
   }, [compareItems, basket])
 
-  const basketNameSet = useMemo(() => new Set(basket.map((b) => b.name.toLowerCase())), [basket])
   const selectedIssueObj = issues.find((i) => i.id === selectedIssueId) || null
 
   return (
@@ -463,8 +571,18 @@ export default function ConditionExplorerPage({
           <p className="text-xs text-gray-400">Look up conditions and compare symptoms</p>
         </div>
 
-        {/* Mode Tabs */}
+        {/* Mode Tabs + Expand/Collapse all */}
         <div className="flex flex-wrap items-center gap-1.5">
+          <HealthTooltip content={allSectionsOpen ? "Collapse all sections" : "Expand all sections"}>
+            <button
+              type="button"
+              onClick={toggleAllSections}
+              className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 inline-flex items-center gap-1 cursor-pointer"
+            >
+              {allSectionsOpen ? <ChevronsDownUp className="h-3.5 w-3.5" /> : <ChevronsUpDown className="h-3.5 w-3.5" />}
+              <span className="hidden sm:inline">{allSectionsOpen ? "Collapse all" : "Expand all"}</span>
+            </button>
+          </HealthTooltip>
           {(
             [
               { id: "search", label: "Lookup", icon: Search },
@@ -494,8 +612,8 @@ export default function ConditionExplorerPage({
       <div className="rounded-2xl bg-black border border-white/15 overflow-hidden">
         <button
           type="button"
-          onClick={() => setBasketOpen((v) => !v)}
-          aria-expanded={basketOpen}
+          onClick={() => toggleSec("basket")}
+          aria-expanded={isSecOpen("basket")}
           className="w-full px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-white/[0.03] cursor-pointer text-left"
         >
           <div className="flex items-center gap-2">
@@ -504,10 +622,10 @@ export default function ConditionExplorerPage({
               My Symptoms Basket ({basket.length} ticked)
             </span>
           </div>
-          {basketOpen ? <ChevronUp className="h-4 w-4 text-gray-400" /> : <ChevronDown className="h-4 w-4 text-gray-400" />}
+          {isSecOpen("basket") ? <ChevronUp className="h-4 w-4 text-gray-400" /> : <ChevronDown className="h-4 w-4 text-gray-400" />}
         </button>
 
-        {basketOpen && (
+        {isSecOpen("basket") && (
           <div className="p-3.5 border-t border-white/10 space-y-2.5 text-xs">
             <div className="flex flex-wrap items-center gap-2">
               {issues.length > 0 && (
@@ -769,7 +887,7 @@ export default function ConditionExplorerPage({
                 </div>
               </div>
 
-              {/* Linked Health Issues */}
+              {/* Linked Health Issues (collapsible) */}
               {(() => {
                 const linkedWatch = watchlist.filter(
                   (w) =>
@@ -779,51 +897,73 @@ export default function ConditionExplorerPage({
                 )
                 if (linkedWatch.length === 0) return null
                 return (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[10px] font-bold uppercase text-gray-400">Linked issues:</span>
-                    {linkedWatch.map((w) => {
-                      const iss = issues.find((i) => i.id === w.issue_id)
-                      if (!iss) return null
-                      return (
-                        <button
-                          key={w.id}
-                          type="button"
-                          onClick={() => onOpenIssue?.(iss.id)}
-                          className="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-200 text-[10px] font-bold cursor-pointer"
-                        >
-                          {iss.title} ({w.status})
-                        </button>
-                      )
-                    })}
+                  <div className="rounded-xl bg-white/[0.02] border border-white/10 overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => toggleSec("linkedIssues")}
+                      aria-expanded={isSecOpen("linkedIssues")}
+                      className="w-full px-3 py-2 flex items-center justify-between text-left cursor-pointer hover:bg-white/[0.03]"
+                    >
+                      <span className="text-[10px] font-black uppercase text-rose-300">Linked issues ({linkedWatch.length})</span>
+                      {isSecOpen("linkedIssues") ? <ChevronUp className="h-3.5 w-3.5 text-gray-400" /> : <ChevronDown className="h-3.5 w-3.5 text-gray-400" />}
+                    </button>
+                    {isSecOpen("linkedIssues") && (
+                      <div className="px-3 pb-2.5 flex flex-wrap items-center gap-1.5">
+                        {linkedWatch.map((w) => {
+                          const iss = issues.find((i) => i.id === w.issue_id)
+                          if (!iss) return null
+                          return (
+                            <button
+                              key={w.id}
+                              type="button"
+                              onClick={() => onOpenIssue?.(iss.id)}
+                              className="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-200 text-[10px] font-bold cursor-pointer"
+                            >
+                              {iss.title} ({w.status})
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
                   </div>
                 )
               })()}
 
-              {/* MedlinePlus Plain-Language Summary */}
-              <div className="p-3.5 rounded-xl bg-white/[0.02] border border-white/10 space-y-2">
-                <div className="flex items-center justify-between gap-2">
+              {/* MedlinePlus Plain-Language Summary (collapsible) */}
+              <div className="rounded-xl bg-white/[0.02] border border-white/10 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => toggleSec("medlineplus")}
+                  aria-expanded={isSecOpen("medlineplus")}
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 hover:bg-white/[0.03] cursor-pointer text-left"
+                >
                   <span className="text-[11px] font-black uppercase tracking-wider text-cyan-300">
                     MedlinePlus Summary (NLM/NIH)
                   </span>
-                  {activeCondition.medlineplus?.url && (
-                    <a
-                      href={activeCondition.medlineplus.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-cyan-300 hover:text-cyan-200 font-bold"
-                    >
-                      Full MedlinePlus page <ExternalLink className="h-3 w-3" />
-                    </a>
-                  )}
-                </div>
-                {activeCondition.medlineplus?.summary ? (
-                  <p className="text-gray-200 leading-relaxed">{activeCondition.medlineplus.summary}</p>
-                ) : (
-                  <p className="text-gray-500 italic">MedlinePlus did not return a Health Topics summary for this exact term.</p>
-                )}
-                {activeCondition.medlineplus?.specialistNote && (
-                  <div className="p-2 rounded-lg bg-cyan-500/5 border border-cyan-500/20 text-cyan-200">
-                    <strong>Specialist note from MedlinePlus:</strong> {activeCondition.medlineplus.specialistNote}
+                  {isSecOpen("medlineplus") ? <ChevronUp className="h-3.5 w-3.5 text-gray-400" /> : <ChevronDown className="h-3.5 w-3.5 text-gray-400" />}
+                </button>
+                {isSecOpen("medlineplus") && (
+                  <div className="px-3.5 pb-3.5 pt-1 border-t border-white/5 space-y-2">
+                    {activeCondition.medlineplus?.url && (
+                      <a
+                        href={activeCondition.medlineplus.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-cyan-300 hover:text-cyan-200 font-bold"
+                      >
+                        Full MedlinePlus page <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                    {activeCondition.medlineplus?.summary ? (
+                      <p className="text-gray-200 leading-relaxed">{activeCondition.medlineplus.summary}</p>
+                    ) : (
+                      <p className="text-gray-500 italic">MedlinePlus did not return a Health Topics summary for this exact term.</p>
+                    )}
+                    {activeCondition.medlineplus?.specialistNote && (
+                      <div className="p-2 rounded-lg bg-cyan-500/5 border border-cyan-500/20 text-cyan-200">
+                        <strong>Specialist note from MedlinePlus:</strong> {activeCondition.medlineplus.specialistNote}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -851,72 +991,124 @@ export default function ConditionExplorerPage({
                 </div>
               </div>
 
-              {/* Monarch / HPO Symptoms as Checkboxes */}
-              <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+              {/* Monarch / HPO Symptoms as Checkboxes (collapsible section + collapsible groups + sort/filter) */}
+              <div className="rounded-xl bg-white/[0.02] border border-white/10 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => toggleSec("symptoms")}
+                  aria-expanded={isSecOpen("symptoms")}
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 hover:bg-white/[0.03] cursor-pointer text-left"
+                >
                   <span className="text-[11px] font-black uppercase tracking-wider text-white">
                     Listed Symptoms &amp; Features (Monarch / HPO: {activeCondition.phenotypes.length})
                   </span>
-                  {activeCondition.phenotypes.length > 0 && (
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setGroupBy("frequency")}
-                        className={`px-2 py-0.5 rounded-lg text-[10px] font-bold cursor-pointer ${
-                          groupBy === "frequency" ? "bg-indigo-600 text-white" : "bg-white/5 text-gray-400"
-                        }`}
-                      >
-                        Group by frequency
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setGroupBy("system")}
-                        className={`px-2 py-0.5 rounded-lg text-[10px] font-bold cursor-pointer ${
-                          groupBy === "system" ? "bg-indigo-600 text-white" : "bg-white/5 text-gray-400"
-                        }`}
-                      >
-                        Group by body system
-                      </button>
-                    </div>
-                  )}
-                </div>
+                  {isSecOpen("symptoms") ? <ChevronUp className="h-3.5 w-3.5 text-gray-400" /> : <ChevronDown className="h-3.5 w-3.5 text-gray-400" />}
+                </button>
 
-                {activeCondition.phenotypes.length === 0 ? (
-                  <p className="text-gray-500 italic">
-                    Monarch Initiative / HPO has no structured symptom list for this condition. Showing MedlinePlus summary above.
-                  </p>
-                ) : (
-                  <div className="space-y-3">
-                    {groupedPhenotypes.map(([grpName, items]) => (
-                      <div key={grpName} className="p-3 rounded-xl bg-white/[0.02] border border-white/10 space-y-1.5">
-                        <div className="text-[10px] font-black uppercase tracking-wider text-indigo-300">
-                          {grpName} ({items.length})
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
-                          {items.map((p) => {
-                            const checked = basketNameSet.has(p.name.toLowerCase())
+                {isSecOpen("symptoms") && (
+                  <div className="p-3.5 border-t border-white/5 space-y-2.5">
+                    {activeCondition.phenotypes.length === 0 ? (
+                      <p className="text-gray-500 italic">
+                        Monarch Initiative / HPO has no structured symptom list for this condition. Showing MedlinePlus summary above.
+                      </p>
+                    ) : (
+                      <>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="relative flex-1 min-w-[160px]">
+                            <Search className="h-3.5 w-3.5 text-gray-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                            <input
+                              value={symptomFilterSearch}
+                              onChange={(e) => setSymptomFilterSearch(e.target.value)}
+                              placeholder="Search listed symptoms..."
+                              className="w-full pl-8 pr-2.5 py-1 rounded-lg bg-black border border-white/15 text-xs text-white"
+                            />
+                          </div>
+                          <select
+                            value={symptomSort}
+                            onChange={(e) => setSymptomSort(e.target.value as any)}
+                            className="px-2.5 py-1 rounded-lg bg-black border border-white/15 text-xs text-white"
+                          >
+                            <option value="frequency">Sort: Frequency tier</option>
+                            <option value="system">Sort: Body system</option>
+                            <option value="az">Sort: A–Z</option>
+                            <option value="checked">Sort: Checked first</option>
+                          </select>
+                          <label className="inline-flex items-center gap-1.5 text-[11px] text-gray-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={showOnlyCheckedSymptoms}
+                              onChange={(e) => setShowOnlyCheckedSymptoms(e.target.checked)}
+                              className="rounded accent-amber-500"
+                            />
+                            <span>Show only checked</span>
+                          </label>
+                          {groupedPhenotypes.length > 1 && (() => {
+                            const allGrpOpen = groupedPhenotypes.every(([g]) => symptomGroupOpenMap[g] !== false)
                             return (
-                              <label
-                                key={p.hpo_id}
-                                className={`flex items-center gap-2 px-2 py-1 rounded-lg border cursor-pointer ${
-                                  checked
-                                    ? "bg-amber-500/15 border-amber-500/40 text-amber-100"
-                                    : "bg-black/40 border-white/10 text-gray-300 hover:border-white/25"
-                                }`}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next: Record<string, boolean> = {}
+                                  groupedPhenotypes.forEach(([g]) => {
+                                    next[g] = !allGrpOpen
+                                  })
+                                  setSymptomGroupOpenMap(next)
+                                }}
+                                className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-gray-200 cursor-pointer"
                               >
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={() => toggleBasketSymptom(p.name, p.hpo_id)}
-                                  className="rounded accent-amber-500"
-                                />
-                                <span className="truncate">{p.name}</span>
-                              </label>
+                                {allGrpOpen ? "Collapse groups" : "Expand groups"}
+                              </button>
+                            )
+                          })()}
+                        </div>
+
+                        <div className="space-y-2">
+                          {groupedPhenotypes.map(([grpName, items]) => {
+                            const grpOpen = symptomGroupOpenMap[grpName] !== false
+                            return (
+                              <div key={grpName} className="rounded-xl bg-black/40 border border-white/10 overflow-hidden">
+                                <button
+                                  type="button"
+                                  onClick={() => setSymptomGroupOpenMap((prev) => ({ ...prev, [grpName]: !grpOpen }))}
+                                  aria-expanded={grpOpen}
+                                  className="w-full px-3 py-2 flex items-center justify-between text-left hover:bg-white/[0.03] cursor-pointer"
+                                >
+                                  <span className="text-[10px] font-black uppercase tracking-wider text-indigo-300">
+                                    {grpName} ({items.length})
+                                  </span>
+                                  {grpOpen ? <ChevronUp className="h-3.5 w-3.5 text-gray-400" /> : <ChevronDown className="h-3.5 w-3.5 text-gray-400" />}
+                                </button>
+                                {grpOpen && (
+                                  <div className="p-2.5 border-t border-white/5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                                    {items.map((p) => {
+                                      const checked = basketNameSet.has(p.name.toLowerCase())
+                                      return (
+                                        <label
+                                          key={p.hpo_id}
+                                          className={`flex items-center gap-2 px-2 py-1 rounded-lg border cursor-pointer ${
+                                            checked
+                                              ? "bg-amber-500/15 border-amber-500/40 text-amber-100"
+                                              : "bg-black/40 border-white/10 text-gray-300 hover:border-white/25"
+                                          }`}
+                                        >
+                                          <input
+                                            type="checkbox"
+                                            checked={checked}
+                                            onChange={() => toggleBasketSymptom(p.name, p.hpo_id)}
+                                            className="rounded accent-amber-500"
+                                          />
+                                          <span className="truncate">{p.name}</span>
+                                        </label>
+                                      )
+                                    })}
+                                  </div>
+                                )}
+                              </div>
                             )
                           })}
                         </div>
-                      </div>
-                    ))}
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -1019,19 +1211,52 @@ export default function ConditionExplorerPage({
             <div className="p-3 rounded-xl bg-slate-900 border border-slate-700 text-slate-300">{matcherError}</div>
           )}
 
-          {matcherResults && matcherResults.length > 0 && (
-            <div className="rounded-2xl bg-black border border-white/15 p-4 space-y-3">
-              <div>
-                <h4 className="text-sm font-black text-white">
-                  Conditions whose listed features overlap your symptoms (Top {matcherResults.length})
-                </h4>
-                <p className="text-[11px] text-gray-400">
-                  Source: MedlinePlus (NLM/NIH) and Monarch Initiative / Human Phenotype Ontology, retrieved {matcherRetrievedAt}
-                </p>
+          {filteredSortedMatcherResults && filteredSortedMatcherResults.length > 0 && (
+            <div className="rounded-2xl bg-black border border-white/15 overflow-hidden">
+              <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 bg-white/[0.02]">
+                <button
+                  type="button"
+                  onClick={() => toggleSec("matcher")}
+                  aria-expanded={isSecOpen("matcher")}
+                  className="text-left flex items-center gap-2 cursor-pointer"
+                >
+                  {isSecOpen("matcher") ? <ChevronUp className="h-4 w-4 text-gray-400" /> : <ChevronDown className="h-4 w-4 text-gray-400" />}
+                  <div>
+                    <h4 className="text-sm font-black text-white">
+                      Conditions whose listed features overlap your symptoms ({filteredSortedMatcherResults.length})
+                    </h4>
+                    <p className="text-[11px] text-gray-400">
+                      Source: MedlinePlus (NLM/NIH) and Monarch Initiative / Human Phenotype Ontology, retrieved {matcherRetrievedAt}
+                    </p>
+                  </div>
+                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={matcherSort}
+                    onChange={(e) => setMatcherSort(e.target.value as any)}
+                    className="px-2 py-1 rounded-lg bg-black border border-white/15 text-xs text-white"
+                  >
+                    <option value="overlap">Sort: Best overlap</option>
+                    <option value="az">Sort: A–Z</option>
+                  </select>
+                  <label className="inline-flex items-center gap-1 text-[11px] text-gray-300">
+                    <span>Matches ≥</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={Math.max(1, basket.length)}
+                      value={matcherMinOverlap}
+                      onChange={(e) => setMatcherMinOverlap(Math.max(1, Number(e.target.value) || 1))}
+                      className="w-12 px-1.5 py-0.5 rounded bg-black border border-white/15 text-center text-white"
+                    />
+                  </label>
+                </div>
               </div>
 
+              {isSecOpen("matcher") && (
+              <div className="p-4 border-t border-white/10">
               <div className="divide-y divide-white/10 rounded-xl border border-white/10">
-                {matcherResults.map((cand) => {
+                {filteredSortedMatcherResults.map((cand) => {
                   const open = expandedMatchId === cand.mondo_id
                   return (
                     <div key={cand.mondo_id} className="p-3 space-y-2">
@@ -1097,6 +1322,8 @@ export default function ConditionExplorerPage({
                   )
                 })}
               </div>
+              </div>
+              )}
             </div>
           )}
         </div>
@@ -1137,14 +1364,24 @@ export default function ConditionExplorerPage({
 
             {compareItems.length > 0 && (
               <div className="flex flex-wrap gap-2">
-                {compareItems.map((c) => {
+                {compareItems.map((c, idx) => {
                   const loggedCount = c.phenotypes.filter((p) => basketNameSet.has(p.name.toLowerCase())).length
                   return (
-                    <div key={c.name} className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-indigo-500/15 border border-indigo-500/35 text-indigo-200 font-bold">
+                    <div key={c.name} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-indigo-500/15 border border-indigo-500/35 text-indigo-200 font-bold">
+                      {idx > 0 && (
+                        <button type="button" onClick={() => moveCompareCol(idx, -1)} title="Move column left" className="text-indigo-300 hover:text-white cursor-pointer">
+                          <ArrowLeft className="h-3 w-3" />
+                        </button>
+                      )}
                       <span>{c.name}</span>
                       <span className="text-[10px] text-indigo-300">
                         You have {loggedCount} of {c.phenotypes.length} listed
                       </span>
+                      {idx < compareItems.length - 1 && (
+                        <button type="button" onClick={() => moveCompareCol(idx, 1)} title="Move column right" className="text-indigo-300 hover:text-white cursor-pointer">
+                          <ArrowRight className="h-3 w-3" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setCompareItems((prev) => prev.filter((x) => x.name !== c.name))}
@@ -1218,15 +1455,48 @@ export default function ConditionExplorerPage({
       {/* MODE 4: WATCHLIST                                                     */}
       {/* ===================================================================== */}
       {mode === "watchlist" && (
-        <div className="rounded-2xl bg-black border border-white/15 p-4 space-y-3 text-xs">
-          <h3 className="text-sm font-black text-white">My Conditions Watchlist ({watchlist.length})</h3>
-          {watchlist.length === 0 ? (
+        <div className="rounded-2xl bg-black border border-white/15 overflow-hidden text-xs">
+          <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 bg-white/[0.02]">
+            <button
+              type="button"
+              onClick={() => toggleSec("watchlist")}
+              aria-expanded={isSecOpen("watchlist")}
+              className="flex items-center gap-2 cursor-pointer text-left"
+            >
+              {isSecOpen("watchlist") ? <ChevronUp className="h-4 w-4 text-gray-400" /> : <ChevronDown className="h-4 w-4 text-gray-400" />}
+              <h3 className="text-sm font-black text-white">My Conditions Watchlist ({filteredSortedWatchlist.length})</h3>
+            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={watchlistStatusFilter}
+                onChange={(e) => setWatchlistStatusFilter(e.target.value)}
+                className="px-2 py-1 rounded-lg bg-black border border-white/15 text-xs text-white"
+              >
+                <option value="all">Status: All</option>
+                {CONDITION_WATCH_STATUS_OPTIONS.map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+              <select
+                value={watchlistSort}
+                onChange={(e) => setWatchlistSort(e.target.value as any)}
+                className="px-2 py-1 rounded-lg bg-black border border-white/15 text-xs text-white"
+              >
+                <option value="status">Sort: Status</option>
+                <option value="name">Sort: Name A–Z</option>
+                <option value="date">Sort: Date added</option>
+              </select>
+            </div>
+          </div>
+          {isSecOpen("watchlist") && (
+          <div className="p-4 border-t border-white/10 space-y-3">
+          {filteredSortedWatchlist.length === 0 ? (
             <p className="text-gray-500 italic">
               No conditions saved yet. Look up a condition and click &ldquo;Add to my watchlist&rdquo; or link it to a Health Issue.
             </p>
           ) : (
             <div className="divide-y divide-white/10 rounded-xl border border-white/10">
-              {watchlist.map((w) => {
+              {filteredSortedWatchlist.map((w) => {
                 const linkedIss = w.issue_id ? issues.find((i) => i.id === w.issue_id) : null
                 return (
                   <div key={w.id} className="p-3 space-y-2">
@@ -1290,6 +1560,8 @@ export default function ConditionExplorerPage({
                 )
               })}
             </div>
+          )}
+          </div>
           )}
         </div>
       )}

@@ -138,7 +138,7 @@ export default function DoctorVisitMode({
     : null
 
   return (
-    <div className="fixed inset-0 z-[100040] bg-black text-white overflow-y-auto overscroll-contain">
+    <div data-scroll-container="true" className="fixed inset-0 z-[100040] bg-black text-white overflow-y-auto overscroll-contain">
       {/* PRINT-ONLY STYLES */}
       <style jsx global>{`
         @media print {

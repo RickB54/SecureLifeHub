@@ -11,6 +11,7 @@ export interface RegistryModule {
   sectionId: string
   sectionTitle: string
   sectionColor: string
+  helpSection: string
   lockable: boolean
   supportsMockData: boolean
   exportable: boolean
@@ -51,10 +52,142 @@ const NON_EXPORTABLE_IDS = new Set<string>([
 ])
 
 /**
+ * Authoritative Help section target for every module in the sidebar/registry.
+ * Format: "<helpPageId>" or "health:<healthSubSectionId>".
+ */
+export const MODULE_HELP_SECTIONS: Record<string, string> = {
+  dashboard: "intro",
+  calendar: "calendar",
+  "secure-database": "secure-database",
+  "type-app-dev-journal": "knowledge",
+  "type-ag-tracker": "knowledge",
+  passwords: "passwords",
+  "security-audit": "passwords",
+  favorites: "passwords",
+  trash: "passwords",
+  "generate-password": "passwords",
+  "type-health-records": "health:overview-tabs",
+  "type-health-issues": "health:health-issues",
+  "type-condition-explorer": "health:condition-explorer",
+  "type-medical-snapshot": "health:snapshot",
+  "type-visit-hub-notes": "health:notes-letters-referrals-questions-summary",
+  "type-visit-hub-letters": "health:notes-letters-referrals-questions-summary",
+  "type-visit-hub-referrals": "health:notes-letters-referrals-questions-summary",
+  "type-visit-hub-questions": "health:notes-letters-referrals-questions-summary",
+  "type-visit-hub-summary": "health:notes-letters-referrals-questions-summary",
+  "type-medications": "health:medications",
+  "type-health-ai": "dr-ai",
+  "type-vitals": "health:vitals-bp-reference",
+  "type-lab-results": "health:lab-results",
+  "type-health-diary": "health:health-insurance-portals-diary",
+  "type-energy-mood": "health:health-insurance-portals-diary",
+  "type-health-portals": "health:health-insurance-portals-diary",
+  "type-doctors": "health:doctors-and-facilities",
+  "type-medical": "health:health-insurance-portals-diary",
+  "type-gdft": "health:health-insurance-portals-diary",
+  "type-vehicles": "mobility",
+  "type-vehicle-docs": "mobility",
+  "type-maintenance": "mobility",
+  "type-travel": "mobility",
+  "type-business": "finance",
+  "type-clients": "finance",
+  "type-payment-cards": "finance",
+  "type-assets": "finance",
+  "type-bills": "finance",
+  "type-budget": "budget",
+  "type-media": "media",
+  "type-goals": "goals",
+  "type-habits": "goals",
+  "type-tasks": "task-architect",
+  "type-secure-notes": "passwords",
+  "type-sticky-notes": "sticky-notes",
+  "type-digital-life": "social",
+  "type-diary": "social",
+  "type-subscriptions": "social",
+  "type-social": "social",
+  "type-social-audit": "social",
+  settings: "settings",
+}
+
+/**
+ * Additional non-sidebar page/tab aliases -> Help section target.
+ */
+export const EXTRA_HELP_ALIASES: Record<string, string> = {
+  "condition-explorer": "health:condition-explorer",
+  conditions: "health:condition-explorer",
+  "health-issues": "health:health-issues",
+  issues: "health:health-issues",
+  "lab-results": "health:lab-results",
+  labs: "health:lab-results",
+  snapshot: "health:snapshot",
+  "visit-mode": "health:snapshot",
+  "doctor-visit-hub": "health:doctor-visit-hub",
+  "type-doctor-visit-hub": "health:doctor-visit-hub",
+  appointments: "health:appointments",
+  "past-visits": "health:appointments",
+  vitals: "health:vitals-bp-reference",
+  medications: "health:medications",
+  meds: "health:medications",
+  "medication-detail": "health:medications",
+  doctors: "health:doctors-and-facilities",
+  facilities: "health:doctors-and-facilities",
+  letters: "health:notes-letters-referrals-questions-summary",
+  referrals: "health:notes-letters-referrals-questions-summary",
+  questions: "health:notes-letters-referrals-questions-summary",
+  "visit-summary": "health:notes-letters-referrals-questions-summary",
+  "health-notes": "health:notes-letters-referrals-questions-summary",
+  "health-insurance": "health:health-insurance-portals-diary",
+  medical: "health:health-insurance-portals-diary",
+  "medical-history": "health:health-insurance-portals-diary",
+  "health-diary": "health:health-insurance-portals-diary",
+  "energy-mood": "health:health-insurance-portals-diary",
+  "health-portals": "health:health-insurance-portals-diary",
+  timeline: "health:health-insurance-portals-diary",
+  checkin: "health:health-insurance-portals-diary",
+  "dr-ai": "dr-ai",
+  health: "health:overview-tabs",
+  "health-records": "health:overview-tabs",
+  "task-architect": "task-architect",
+  "habit-stack": "goals",
+  goals: "goals",
+  budget: "budget",
+  media: "media",
+  "media-vault": "media",
+  knowledge: "knowledge",
+  diary: "social",
+  "pulse-personalizer": "pulse-personalizer",
+  "settings-account": "settings-account",
+  "settings-security": "settings-security",
+  "settings-automation": "settings-automation",
+  "settings-appearance": "settings-appearance",
+  "settings-recents": "settings-recents",
+  "settings-access": "settings-access",
+  "settings-test-data": "settings-test-data",
+  "settings-data": "settings-data",
+  "settings-danger-zone": "settings-danger-zone",
+  "settings-mock-data": "settings-mock-data",
+  "user-settings": "settings",
+  "database-actions": "secure-database",
+  "data-insights": "secure-database",
+  "reporting-engine": "reporting-engine-details",
+  "extension-guide": "extension-guide",
+}
+
+export function resolveHelpTarget(pageId?: string | null): { pageId: string; subSectionId: string | null } | null {
+  if (!pageId) return null
+  const clean = pageId.trim()
+  const raw = MODULE_HELP_SECTIONS[clean] || EXTRA_HELP_ALIASES[clean] || null
+  if (!raw) return null
+  const [page, sub] = raw.split(":")
+  return { pageId: page, subSectionId: sub || null }
+}
+
+/**
  * Single source of truth derived from sidebarSections for:
  * 1. Startup View Configuration
  * 2. Module Access (lock + mock toggles)
  * 3. Export Vault (per-module checkboxes)
+ * 4. Help modal target routing (helpSection)
  */
 export const MODULE_REGISTRY_GROUPS: RegistryGroup[] = sidebarSections.map((sec) => ({
   id: sec.id,
@@ -67,6 +200,7 @@ export const MODULE_REGISTRY_GROUPS: RegistryGroup[] = sidebarSections.map((sec)
     sectionId: sec.id,
     sectionTitle: sec.title,
     sectionColor: sec.color,
+    helpSection: MODULE_HELP_SECTIONS[item.id] || "",
     lockable: !NON_LOCKABLE_IDS.has(item.id),
     supportsMockData: MODULES_WITH_MOCK_DATA.has(item.id),
     exportable: !NON_EXPORTABLE_IDS.has(item.id),

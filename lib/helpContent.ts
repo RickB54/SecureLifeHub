@@ -20,6 +20,91 @@ export const HEALTH_HUB_GUIDE_INTRO =
 
 export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
   {
+    id: "condition-explorer",
+    title: "Condition Explorer (Conditions)",
+    subtitle: "Look up conditions via MedlinePlus & Monarch/HPO, match symptoms, compare, and manage your watchlist.",
+    badgeColor: "indigo",
+    keywords: ["conditions", "condition explorer", "medlineplus", "monarch", "hpo", "symptom matcher", "compare", "watchlist", "basket"],
+    steps: [
+      {
+        heading: "Lookup, Popular Chips & Collapsible Sections",
+        body: "Search any disease or condition with autocomplete or tap editable Popular chips. Every section (MedlinePlus summary, Linked issues, Symptoms, My Symptoms Basket, Symptom Matcher, Compare, Watchlist) has its own collapse chevron plus an Expand all / Collapse all header button remembered on this device. Zero AI-generated medical claims — every fact shows its MedlinePlus (NLM/NIH) and Monarch/HPO source and retrieval date, cached 30 days locally.",
+      },
+      {
+        heading: "Symptoms Sort/Filter, Basket, Matcher & Compare",
+        body: "Sort listed symptoms by Frequency tier, Body system, A–Z, or Checked first, search them, toggle 'Show only checked', or expand/collapse groups. Tick symptoms to build My Symptoms Basket and copy only ticked ones to a Health Issue. Use Symptom Matcher (with 'matches ≥ N' filter and sort) to find overlapping listed features, Compare 2–4 conditions with reorderable columns, and manage your Watchlist (sort by status/name/date + status filter).",
+      },
+    ],
+  },
+  {
+    id: "health-issues",
+    title: "Health Issues (Case Tracker)",
+    subtitle: "One organized case file per medical issue with 14 collapsible sections and Case Summary PDF.",
+    badgeColor: "rose",
+    keywords: ["health issues", "case tracker", "symptoms", "symptom diary", "treatments", "family history", "case summary pdf", "medical history"],
+    steps: [
+      {
+        heading: "Issue List, Templates & Medical History Hand-off",
+        body: "Create an issue from 7 starter templates or blank. Filter by status, search, sort (Status, Newest, Oldest, A–Z, Most severe), and use the header Expand all / Collapse all button. When an issue is marked Diagnosed or Resolved, use 'Add to Medical History' to copy and link it without duplicates.",
+      },
+      {
+        heading: "14-Section Case Detail & Case Summary PDF",
+        body: "Every case opens with 14 collapsible sections (Summary, Symptoms with 270+ library + NLM HPO search, Visit log with '+ Log past visit', Timeline, Symptom diary with severity/flare chart, Treatments tried, Tests & flagged real Lab Results, Specialists & referrals, Conditions under consideration, Family history, Letters & notes, Questions with Suggested Question chips, blurred Private Photos, Documents), plus 'Find related items', Calendar follow-up sync, and Letter-size Case Summary PDF.",
+      },
+    ],
+  },
+  {
+    id: "lab-results",
+    title: "Lab Results",
+    subtitle: "Per-report accordions, Reports Index, allowlist data quality, Trends, and Print/PDF.",
+    badgeColor: "cyan",
+    keywords: ["lab results", "labs", "reports index", "trends", "allowlist", "needs review", "pdf"],
+    steps: [
+      {
+        heading: "Sticky Toolbar, Reports Index & Per-Report Accordions",
+        body: "Search by test name, lab, or doctor; sort (Newest, Oldest, Lab A–Z, Doctor A–Z, Most flagged); filter (Flagged only, Lab, Year); toggle 'Hide non-tests' (default ON); Expand/Collapse all; or Print/PDF checked reports (patient details OFF by default). Each report accordion contains its own Summary, Big Picture, Needs Attention, Panels, and Report details.",
+      },
+      {
+        heading: "Allowlist Data Quality & Lab Trends",
+        body: "A 600+ analyte allowlist keeps real lab tests in counts, panels, and Trends while moving header/address/ID lines into Report details (and uncertain rows into collapsed 'Needs review') with 'Treat as test / Treat as info' remembered by name. Lab Trends at the bottom lists only real tests using each report's collected date.",
+      },
+    ],
+  },
+  {
+    id: "snapshot",
+    title: "Snapshot, Profile & Visit Mode",
+    subtitle: "Customizable medical snapshot cards, Active health issues, Family history, Recent visits, and Visit Mode.",
+    badgeColor: "teal",
+    keywords: ["snapshot", "profile", "visit mode", "active health issues", "family history", "recent visits", "conditions being considered"],
+    steps: [
+      {
+        heading: "Collapsible Built-In & Custom Sections",
+        body: "All Snapshot sections (Active health issues, Family history, Conditions being considered, Recent visits, Allergies, Conditions, Insurance, Emergency contact, Meds, Doctors, Facilities, Upcoming appointments, Latest vitals, Lab results, Open letters/referrals/questions) are collapsible with Expand/Collapse all, drag-and-drop reorder, show/hide, and per-section 'Show in Visit Mode' toggles.",
+      },
+      {
+        heading: "Read-Only Visit Mode",
+        body: "Tap Visit Mode in the Doctor Visit Hub for a clean, read-only doctor summary. Private health issues stay masked until you tap 'Reveal private details'.",
+      },
+    ],
+  },
+  {
+    id: "health-insurance-portals-diary",
+    title: "Medical History, Insurance, Diary, Energy & Mood, Portals & Check-in",
+    subtitle: "Supporting Health Hub modules for medical history, coverage, daily tracking, and patient portals.",
+    badgeColor: "slate",
+    keywords: ["medical history", "insurance", "health diary", "energy", "mood", "portals", "check-in", "timeline"],
+    steps: [
+      {
+        heading: "Medical History, Timeline & Check-in",
+        body: "Medical History stores conditions, surgeries, and handed-off Health Issues. Timeline merges appointments (upcoming and past), labs, and records chronologically. Check-in lets you log quick daily wellness snapshots.",
+      },
+      {
+        heading: "Health Insurance, Health Diary, Energy & Mood, Health Portals & GDFT",
+        body: "Store insurance plan/member details in Health Insurance, free-form entries in Health Diary, daily mood/energy logs in Energy & Mood, portal links in Health Portals, and workouts/metrics in Gym Day Fit Tracker (GDFT).",
+      },
+    ],
+  },
+  {
     id: "overview-tabs",
     title: "1. Health Hub Overview & Tabs",
     subtitle: "How the Health Hub is organized and what each tab does",

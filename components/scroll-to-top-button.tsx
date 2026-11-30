@@ -1,11 +1,28 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type RefObject } from "react"
 import { ArrowUp } from "lucide-react"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 
 const STORAGE_KEY = "slh_show_scroll_to_top"
 const SHOW_THRESHOLD_PX = 300
+
+const registeredContainers = new Set<HTMLElement>()
+
+/**
+ * Optional hook for any full-screen page to explicitly register its scroll container.
+ * Pages can also simply add `data-scroll-container="true"` to their scrollable element.
+ */
+export function useRegisterScrollContainer(ref: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    registeredContainers.add(el)
+    return () => {
+      registeredContainers.delete(el)
+    }
+  }, [ref])
+}
 
 function isScrollableElement(el: Element | null): el is HTMLElement {
   if (!el || !(el instanceof HTMLElement)) return false
@@ -15,33 +32,60 @@ function isScrollableElement(el: Element | null): el is HTMLElement {
   return allowsScroll && el.scrollHeight - el.clientHeight > 40
 }
 
-function hasFullScreenModalOpen(): boolean {
+/**
+ * Only treat true dialogs (role="dialog" or aria-modal="true") as modals.
+ * Never treat full-screen pages with .fixed.inset-0 as modals.
+ */
+function hasModalDialogOpen(): boolean {
   if (typeof document === "undefined") return false
-  const candidates = document.querySelectorAll<HTMLElement>(
-    '[role="dialog"], [aria-modal="true"], .fixed.inset-0'
-  )
+  const candidates = document.querySelectorAll<HTMLElement>('[role="dialog"], [aria-modal="true"]')
   for (const el of candidates) {
     if (el.dataset.scrollTopIgnore === "true") continue
     const style = window.getComputedStyle(el)
     if (style.display === "none" || style.visibility === "hidden" || style.pointerEvents === "none") {
       continue
     }
-    const z = parseInt(style.zIndex || "0", 10)
-    // Treat high-z fixed full-viewport backdrops/dialogs as modals
-    if (z >= 45 || el.getAttribute("role") === "dialog" || el.getAttribute("aria-modal") === "true") {
-      const rect = el.getBoundingClientRect()
-      if (rect.width >= window.innerWidth * 0.7 && rect.height >= window.innerHeight * 0.6) {
-        return true
-      }
+    const rect = el.getBoundingClientRect()
+    if (rect.width >= window.innerWidth * 0.5 && rect.height >= window.innerHeight * 0.4) {
+      return true
     }
   }
   return false
 }
 
+function findActiveScrollContainer(preferred?: Window | HTMLElement | null): {
+  el: Window | HTMLElement
+  scrollTop: number
+} {
+  let bestEl: Window | HTMLElement = window
+  let bestTop = window.scrollY || document.documentElement.scrollTop || 0
+
+  const checkEl = (el: HTMLElement | null | undefined) => {
+    if (!el || !document.contains(el)) return
+    if (el.scrollTop > bestTop) {
+      bestTop = el.scrollTop
+      bestEl = el
+    }
+  }
+
+  if (preferred && preferred !== window && preferred instanceof HTMLElement) {
+    checkEl(preferred)
+  }
+
+  registeredContainers.forEach((el) => checkEl(el))
+
+  document.querySelectorAll<HTMLElement>('[data-scroll-container="true"]').forEach((el) => checkEl(el))
+
+  checkEl(document.getElementById("main-scroll-container"))
+
+  return { el: bestEl, scrollTop: bestTop }
+}
+
 export default function ScrollToTopButton() {
   const [enabled, setEnabled] = useState<boolean>(true)
   const [visible, setVisible] = useState<boolean>(false)
-  const [shiftForRuler, setShiftForRuler] = useState<boolean>(false)
+  const [shiftLeft, setShiftLeft] = useState<boolean>(false)
+  const [shiftUp, setShiftUp] = useState<boolean>(false)
   const scrollTargetRef = useRef<Window | HTMLElement | null>(null)
 
   // Read & react to Settings > Appearance preference (default ON)
@@ -69,7 +113,7 @@ export default function ScrollToTopButton() {
     }
   }, [])
 
-  // Track both window scroll and inner scroll containers via capture-phase scroll listener
+  // Track window, #main-scroll-container, [data-scroll-container], registered containers, and any large scrollable element
   useEffect(() => {
     if (!enabled) {
       setVisible(false)
@@ -77,7 +121,7 @@ export default function ScrollToTopButton() {
     }
 
     const evaluateVisibility = (activeEl?: Window | HTMLElement | null) => {
-      // Respect page-level opt-out (e.g. GDFT, App Dev Journal)
+      // Respect explicit opt-out ONLY for pages that already have their own button (GDFT, App Dev Journal)
       if (
         document.body?.dataset?.disableGlobalScrollTop === "true" ||
         document.querySelector('[data-disable-scroll-to-top="true"]')
@@ -86,25 +130,17 @@ export default function ScrollToTopButton() {
         return
       }
 
-      // Never show over full-screen modals
-      if (hasFullScreenModalOpen()) {
+      if (hasModalDialogOpen()) {
         setVisible(false)
         return
       }
 
-      // Detect Vault A-Z ruler so we shift left of it
-      setShiftForRuler(Boolean(document.querySelector('[data-vault-az-ruler="true"]')))
+      // Shift left for Vault A-Z ruler, shift up for other bottom-right floating action buttons
+      setShiftLeft(Boolean(document.querySelector('[data-vault-az-ruler="true"]')))
+      setShiftUp(Boolean(document.querySelector('[data-floating-fab="true"]')))
 
-      const target = activeEl || scrollTargetRef.current
-      let scrollTop = window.scrollY || document.documentElement.scrollTop || 0
-
-      if (target && target !== window && target instanceof HTMLElement && document.contains(target)) {
-        scrollTop = Math.max(scrollTop, target.scrollTop)
-      } else {
-        const main = document.getElementById("main-scroll-container")
-        if (main) scrollTop = Math.max(scrollTop, main.scrollTop)
-      }
-
+      const { el, scrollTop } = findActiveScrollContainer(activeEl || scrollTargetRef.current)
+      if (scrollTop > 0) scrollTargetRef.current = el
       setVisible(scrollTop >= SHOW_THRESHOLD_PX)
     }
 
@@ -114,9 +150,13 @@ export default function ScrollToTopButton() {
         scrollTargetRef.current = window
         evaluateVisibility(window)
       } else if (target instanceof HTMLElement && isScrollableElement(target)) {
-        // Ignore tiny dropdowns/popovers; track main content scroll containers
+        const isRegistered =
+          target.dataset.scrollContainer === "true" ||
+          target.id === "main-scroll-container" ||
+          registeredContainers.has(target)
         const rect = target.getBoundingClientRect()
-        if (rect.height >= window.innerHeight * 0.4 && rect.width >= window.innerWidth * 0.4) {
+        const isLargeContainer = rect.height >= window.innerHeight * 0.35 && rect.width >= window.innerWidth * 0.35
+        if (isRegistered || isLargeContainer) {
           scrollTargetRef.current = target
           evaluateVisibility(target)
         }
@@ -128,12 +168,14 @@ export default function ScrollToTopButton() {
     }
 
     window.addEventListener("scroll", onScrollCapture, { capture: true, passive: true })
+    document.addEventListener("scroll", onScrollCapture, { capture: true, passive: true })
     const observer = new MutationObserver(onMutation)
     observer.observe(document.body, { childList: true, subtree: false })
     evaluateVisibility()
 
     return () => {
       window.removeEventListener("scroll", onScrollCapture, { capture: true })
+      document.removeEventListener("scroll", onScrollCapture, { capture: true })
       observer.disconnect()
     }
   }, [enabled])
@@ -142,9 +184,15 @@ export default function ScrollToTopButton() {
 
   const handleScrollToTop = () => {
     const target = scrollTargetRef.current
-    if (target && target !== window && target instanceof HTMLElement && document.contains(target)) {
+    if (target && target !== window && target instanceof HTMLElement && document.contains(target) && target.scrollTop > 0) {
       target.scrollTo({ top: 0, behavior: "smooth" })
     }
+    registeredContainers.forEach((el) => {
+      if (document.contains(el) && el.scrollTop > 0) el.scrollTo({ top: 0, behavior: "smooth" })
+    })
+    document.querySelectorAll<HTMLElement>('[data-scroll-container="true"]').forEach((el) => {
+      if (el.scrollTop > 0) el.scrollTo({ top: 0, behavior: "smooth" })
+    })
     const main = document.getElementById("main-scroll-container")
     if (main && main.scrollTop > 0) {
       main.scrollTo({ top: 0, behavior: "smooth" })
@@ -156,10 +204,12 @@ export default function ScrollToTopButton() {
 
   return (
     <div
-      className="fixed z-40 transition-all duration-200"
+      className="fixed z-[100045] transition-all duration-200 print:hidden"
       style={{
-        bottom: "max(1.25rem, calc(env(safe-area-inset-bottom, 0px) + 0.75rem))",
-        right: shiftForRuler
+        bottom: shiftUp
+          ? "max(5rem, calc(env(safe-area-inset-bottom, 0px) + 4.5rem))"
+          : "max(1.25rem, calc(env(safe-area-inset-bottom, 0px) + 0.75rem))",
+        right: shiftLeft
           ? "max(3.5rem, calc(env(safe-area-inset-right, 0px) + 3.25rem))"
           : "max(1.25rem, calc(env(safe-area-inset-right, 0px) + 0.75rem))",
       }}

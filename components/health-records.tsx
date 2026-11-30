@@ -34,7 +34,15 @@ import {
     resolveDoctorInfo,
     resolveFacilityInfo,
 } from "@/lib/health-store"
-import { buildHealthAppointmentPayload, createHealthAppointment } from "@/lib/health-appointments"
+import {
+    APPOINTMENT_STATUS_OPTIONS,
+    buildHealthAppointmentPayload,
+    createHealthAppointment,
+    formatAppointmentDateFriendly,
+    getAppointmentStatus,
+    isAppointmentDateInPast,
+} from "@/lib/health-appointments"
+import { fetchVisitSummaries } from "./doctor-visit-hub/doctor-visit-api"
 import { prepareHealthAttachment } from "@/lib/image-downsize"
 import { HealthTooltip } from "./health-ui/health-tooltip"
 import { BloodPressureReference } from "./health-ui/blood-pressure-reference"
@@ -259,7 +267,9 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
         facility_name: "",
         location: "",
         specialty: "",
-        date: formatForDateTimeInput(new Date())
+        date: formatForDateTimeInput(new Date()),
+        status: "Scheduled",
+        date_approx: false,
     })
     const [manualRecordForm, setManualRecordForm] = useState({
         title: "",
@@ -275,6 +285,8 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
         doctor_id: "" as string | null,
         facility_id: "" as string | null,
         facility_name: "",
+        status: "Scheduled",
+        date_approx: false,
     })
     const [vitalContextVal, setVitalContextVal] = useState("At Rest")
     const [vitalMoodVal, setVitalMoodVal] = useState("")
@@ -291,15 +303,83 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     const [isGCalConnected, setIsGCalConnected] = useState(false)
     const [addToGoogleCalendar, setAddToGoogleCalendar] = useState(true)
 
-    // Appointments UI state (compact search/filter/sort/expand + one-time old reminder cleanup)
+    // Appointments UI state (compact search/filter/sort/expand + past visit mode)
     const [apptSearch, setApptSearch] = useState("")
-    const [apptFilter, setApptFilter] = useState<"all" | "upcoming" | "past">("upcoming")
-    const [apptSort, setApptSort] = useState<"soonest" | "latest" | "doctor">("soonest")
+    const [apptFilter, setApptFilter] = useState<"all" | "upcoming" | "past">("all")
+    const [apptSort, setApptSort] = useState<"soonest" | "latest" | "doctor" | "status">("soonest")
+    const [apptYearFilter, setApptYearFilter] = useState("all")
+    const [apptDoctorFilter, setApptDoctorFilter] = useState("all")
+    const [apptFacilityFilter, setApptFacilityFilter] = useState("all")
+    const [apptStatusFilter, setApptStatusFilter] = useState("all")
+    const [apptIssueFilter, setApptIssueFilter] = useState("all")
+    const [apptPastMode, setApptPastMode] = useState(false)
+    const [lastSavedPastVisit, setLastSavedPastVisit] = useState<{
+        id: string
+        doctor: string
+        facility: string
+        date: string
+        issueId?: string
+    } | null>(null)
+    const [linkedSummaryVisitIds, setLinkedSummaryVisitIds] = useState<Set<string>>(new Set())
     const [expandedApptIds, setExpandedApptIds] = useState<Record<string, boolean>>({})
     const [showPastAppts, setShowPastAppts] = useState(false)
     const [savingAppt, setSavingAppt] = useState(false)
     const [apptIssueIds, setApptIssueIds] = useState<string[]>([])
-    const { links: healthIssueLinks } = useHealthIssuesCache(user?.id)
+    const { issues: healthIssuesForFilter, links: healthIssueLinks } = useHealthIssuesCache(user?.id)
+
+    useEffect(() => {
+        if (activeTab === "appointments" && user?.id) {
+            fetchVisitSummaries(user.id)
+                .then((list) => {
+                    setLinkedSummaryVisitIds(new Set(list.map((s) => s.visit_id).filter(Boolean) as string[]))
+                })
+                .catch(() => {})
+        }
+    }, [activeTab, user?.id])
+
+    // Auto-open Past Visit modal when navigated with ?tab=appointments&mode=past
+    useEffect(() => {
+        if (activeTab === "appointments" && searchParams?.get("mode") === "past") {
+            const prefillIssue = searchParams?.get("issue") || ""
+            setEditingVital(null)
+            setAddModalType("appointment")
+            setApptPastMode(true)
+            setAddToGoogleCalendar(false)
+            setApptFormData({
+                title: "",
+                date: format(subDays(new Date(), 1), "yyyy-MM-dd'T'09:00"),
+                doctor: "",
+                location: "",
+                specialty: "",
+                notes: "",
+                doctor_id: null,
+                facility_id: null,
+                facility_name: "",
+                status: "Completed",
+                date_approx: false,
+            })
+            setApptIssueIds(prefillIssue ? [prefillIssue] : [])
+            setShowAddModal(true)
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTab, searchParams])
+
+    // Auto-switch to past mode whenever chosen date is in the past
+    useEffect(() => {
+        if (!showAddModal || addModalType !== "appointment") return
+        const isPast = isAppointmentDateInPast(apptFormData.date)
+        if (isPast && !apptPastMode) {
+            setApptPastMode(true)
+            setAddToGoogleCalendar(false)
+            setApptFormData((prev) => ({
+                ...prev,
+                status: prev.status === "Scheduled" ? "Completed" : prev.status,
+            }))
+        } else if (!isPast && apptPastMode && !editingVital) {
+            setApptPastMode(false)
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [apptFormData.date, showAddModal, addModalType])
     useEffect(() => {
         if (showAddModal && activeTab === "appointments") {
             if (editingVital?.id) {
@@ -696,14 +776,18 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
             facility_name: "",
             location: "",
             specialty: "",
-            date: defaultDate
+            date: defaultDate,
+            status: "Scheduled",
+            date_approx: false,
         })
+        setApptPastMode(false)
         setAddModalType('appointment')
         setShowAddModal(true)
     }
 
     const openEditAppointment = (apt: any) => {
         setEditingVital(apt)
+        setApptPastMode(isAppointmentDateInPast(apt.item_metadata?.date))
         setApptFormData({
             title: apt.title || "",
             notes: apt.item_metadata?.notes || "",
@@ -713,7 +797,9 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
             facility_name: resolveFacilityInfo(apt.item_metadata?.facility_id, { name: apt.item_metadata?.facility_name }, savedFacilities).name,
             location: apt.item_metadata?.location || "",
             specialty: apt.item_metadata?.specialty || "",
-            date: formatForDateTimeInput(apt.item_metadata?.date)
+            date: formatForDateTimeInput(apt.item_metadata?.date),
+            status: getAppointmentStatus(apt),
+            date_approx: Boolean(apt.item_metadata?.date_approx),
         })
         setAddModalType('appointment')
         setShowAddModal(true)
@@ -2191,18 +2277,39 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
             return d && !isNaN(d.getTime()) && d <= weekEnd
         }).length
 
+        const allApptsCombined = [...upcomingAppts, ...pastAppts]
+        const distinctApptYears = Array.from(
+            new Set(
+                allApptsCombined
+                    .map((a) => String(a.item_metadata?.date || "").slice(0, 4))
+                    .filter((y) => /^\d{4}$/.test(y))
+            )
+        ).sort((a, b) => b.localeCompare(a))
+
         const q = apptSearch.trim().toLowerCase()
         const matchesSearch = (apt: any) => {
-            if (!q) return true
             const docInfo = resolveDoctorInfo(apt.item_metadata?.doctor_id, { name: apt.item_metadata?.doctor }, savedDoctors)
             const facInfo = resolveFacilityInfo(apt.item_metadata?.facility_id, { name: apt.item_metadata?.facility_name }, savedFacilities)
+            const st = getAppointmentStatus(apt)
+            if (apptYearFilter !== "all" && !String(apt.item_metadata?.date || "").startsWith(apptYearFilter)) return false
+            if (apptDoctorFilter !== "all" && (docInfo.id || docInfo.name) !== apptDoctorFilter) return false
+            if (apptFacilityFilter !== "all" && (facInfo.id || facInfo.name) !== apptFacilityFilter) return false
+            if (apptStatusFilter !== "all" && st !== apptStatusFilter) return false
+            if (apptIssueFilter !== "all") {
+                const isLinked = healthIssueLinks.some(
+                    (l) => l.item_type === "appointment" && l.item_id === apt.id && l.issue_id === apptIssueFilter
+                )
+                if (!isLinked) return false
+            }
+            if (!q) return true
             return (
                 (apt.title || "").toLowerCase().includes(q) ||
                 (docInfo.name || "").toLowerCase().includes(q) ||
                 (facInfo.name || "").toLowerCase().includes(q) ||
                 (apt.item_metadata?.specialty || "").toLowerCase().includes(q) ||
                 (apt.item_metadata?.location || "").toLowerCase().includes(q) ||
-                (apt.item_metadata?.notes || "").toLowerCase().includes(q)
+                (apt.item_metadata?.notes || "").toLowerCase().includes(q) ||
+                st.toLowerCase().includes(q)
             )
         }
 
@@ -2213,10 +2320,35 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                     const db = resolveDoctorInfo(b.item_metadata?.doctor_id, { name: b.item_metadata?.doctor }, savedDoctors).name || ""
                     return da.localeCompare(db)
                 }
+                if (apptSort === "status") {
+                    return getAppointmentStatus(a).localeCompare(getAppointmentStatus(b))
+                }
                 const ta = new Date(a.item_metadata?.date || 0).getTime()
                 const tb = new Date(b.item_metadata?.date || 0).getTime()
                 return apptSort === "latest" ? tb - ta : ta - tb
             })
+        }
+
+        const openLogPastVisitModal = () => {
+            setEditingVital(null)
+            setAddModalType("appointment")
+            setApptPastMode(true)
+            setAddToGoogleCalendar(false)
+            setApptFormData({
+                title: "",
+                date: format(subDays(new Date(), 1), "yyyy-MM-dd'T'09:00"),
+                doctor: "",
+                location: "",
+                specialty: "",
+                notes: "",
+                doctor_id: null,
+                facility_id: null,
+                facility_name: "",
+                status: "Completed",
+                date_approx: false,
+            })
+            setApptIssueIds([])
+            setShowAddModal(true)
         }
 
         const filteredUpcoming = sortAppts(upcomingAppts.filter(matchesSearch))
@@ -2226,7 +2358,18 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
             const docInfo = resolveDoctorInfo(apt.item_metadata?.doctor_id, { name: apt.item_metadata?.doctor }, savedDoctors)
             const facInfo = resolveFacilityInfo(apt.item_metadata?.facility_id, { name: apt.item_metadata?.facility_name }, savedFacilities)
             const badge = getAppointmentRelativeBadge(apt.item_metadata?.date)
+            const isPast = isAppointmentDateInPast(apt.item_metadata?.date) || badge?.tone === "past"
+            const statusLabel = getAppointmentStatus(apt)
+            const hasLinkedSummary = linkedSummaryVisitIds.has(apt.id)
             const isExpanded = Boolean(expandedApptIds[apt.id])
+            const statusCls =
+                statusLabel === "Completed"
+                    ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                    : statusLabel === "Cancelled" || statusLabel === "No-show"
+                    ? "bg-red-500/15 text-red-300 border-red-500/30"
+                    : statusLabel === "Rescheduled"
+                    ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                    : "bg-blue-500/15 text-blue-300 border-blue-500/30"
             const badgeCls =
                 badge?.tone === "today"
                     ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30"
@@ -2238,37 +2381,45 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
 
             const specialty = apt.item_metadata?.specialty || docInfo.specialty || ""
             const providerParts = [docInfo.name || "No provider specified", facInfo.name, specialty].filter(Boolean)
+            const linkedIssueId = healthIssueLinks.find((l) => l.item_type === "appointment" && l.item_id === apt.id)?.issue_id
 
             return (
                 <div
                     key={apt.id}
                     className={`p-3 rounded-xl border transition-colors space-y-1.5 flex flex-col justify-between ${
-                        theme === 'light'
-                            ? 'bg-white border-gray-200'
-                            : 'bg-blue-950/15 border-blue-500/20 hover:border-blue-500/35'
+                        isPast
+                            ? 'bg-white/[0.02] border-white/10 opacity-85 hover:opacity-100'
+                            : theme === 'light'
+                                ? 'bg-white border-gray-200'
+                                : 'bg-blue-950/15 border-blue-500/20 hover:border-blue-500/35'
                     }`}
                 >
                     <div className="space-y-1.5">
-                        {/* Line 1: Icon + Reason/Title + Relative Badge */}
+                        {/* Line 1: Icon + Reason/Title + Status & Relative Badge */}
                         <div className="flex items-center justify-between gap-2 min-w-0">
                             <div className="flex items-center gap-2 min-w-0">
-                                <CalendarIcon className="h-4 w-4 text-blue-400 shrink-0" />
+                                <CalendarIcon className={`h-4 w-4 shrink-0 ${isPast ? "text-gray-400" : "text-blue-400"}`} />
                                 <h3 className="text-sm font-bold text-white leading-tight truncate" title={apt.title}>
                                     {apt.title}
                                 </h3>
                             </div>
-                            {badge && (
-                                <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold border shrink-0 ${badgeCls}`}>
-                                    {badge.label}
+                            <div className="flex items-center gap-1 shrink-0">
+                                <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold border ${statusCls}`}>
+                                    {statusLabel}
                                 </span>
-                            )}
+                                {badge && !isPast && (
+                                    <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold border ${badgeCls}`}>
+                                        {badge.label}
+                                    </span>
+                                )}
+                            </div>
                         </div>
 
-                        {/* Line 2: Date & Time */}
-                        <div className="flex items-center gap-1.5 text-xs text-blue-300 font-medium">
-                            <Clock className="h-3.5 w-3.5 text-blue-400 shrink-0" />
+                        {/* Line 2: Date & Time (supports approximate dates like ~Mar 2025) */}
+                        <div className={`flex items-center gap-1.5 text-xs font-medium ${isPast ? "text-gray-400" : "text-blue-300"}`}>
+                            <Clock className={`h-3.5 w-3.5 shrink-0 ${isPast ? "text-gray-500" : "text-blue-400"}`} />
                             <span>
-                                {safeFormat(apt.item_metadata?.date, 'EEE, MMM d, yyyy')} &bull; {safeFormat(apt.item_metadata?.date, 'h:mm a')}
+                                {formatAppointmentDateFriendly(apt.item_metadata?.date, Boolean(apt.item_metadata?.date_approx))}
                             </span>
                         </div>
 
@@ -2279,6 +2430,30 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                 {providerParts.join(" • ")}
                             </span>
                         </div>
+
+                        <HealthIssueChips userId={user?.id} itemType="appointment" itemId={apt.id} />
+
+                        {isPast && !hasLinkedSummary && (
+                            <div className="pt-0.5">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const qs = new URLSearchParams({
+                                            section: "summary",
+                                            prefillVisitId: apt.id,
+                                            prefillDoctor: docInfo.name || "",
+                                            prefillFacility: facInfo.name || "",
+                                            prefillDate: String(apt.item_metadata?.date || "").slice(0, 10),
+                                        })
+                                        if (linkedIssueId) qs.set("issue", linkedIssueId)
+                                        router.push(`/doctor-visit-hub?${qs.toString()}`)
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 text-cyan-300 text-[10px] font-bold cursor-pointer"
+                                >
+                                    <FileCheck2 className="h-3 w-3" /> Add summary
+                                </button>
+                            </div>
+                        )}
 
                         {/* Line 4: Location (muted) */}
                         {apt.item_metadata?.location && (
@@ -2410,10 +2585,23 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                 </button>
                             </HealthTooltip>
                         )}
+                        <HealthTooltip content="Log a past doctor visit (default Completed, no reminders, optional approximate date)">
+                            <button
+                                type="button"
+                                onClick={openLogPastVisitModal}
+                                className="h-8 px-3 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-gray-100 text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                            >
+                                <Clock className="h-4 w-4 shrink-0 text-cyan-400" />
+                                <span>Log past visit</span>
+                            </button>
+                        </HealthTooltip>
                         <HealthTooltip content="Schedule a new medical appointment">
                             <button
                                 type="button"
-                                onClick={openNewAppointmentModal}
+                                onClick={() => {
+                                    setApptPastMode(false)
+                                    openNewAppointmentModal()
+                                }}
                                 className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                             >
                                 <Plus className="h-4 w-4 shrink-0" />
@@ -2422,6 +2610,42 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                         </HealthTooltip>
                     </div>
                 </div>
+
+                {/* Post-save banner for past visits: quick "Add visit summary" */}
+                {lastSavedPastVisit && (
+                    <div className="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-cyan-200">
+                            Past visit saved ({lastSavedPastVisit.doctor || "Doctor"} &bull; {formatAppointmentDateFriendly(lastSavedPastVisit.date)}). Want to record a Visit Summary?
+                        </span>
+                        <div className="flex items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const qs = new URLSearchParams({
+                                        section: "summary",
+                                        prefillVisitId: lastSavedPastVisit.id,
+                                        prefillDoctor: lastSavedPastVisit.doctor,
+                                        prefillFacility: lastSavedPastVisit.facility,
+                                        prefillDate: lastSavedPastVisit.date.slice(0, 10),
+                                    })
+                                    if (lastSavedPastVisit.issueId) qs.set("issue", lastSavedPastVisit.issueId)
+                                    setLastSavedPastVisit(null)
+                                    router.push(`/doctor-visit-hub?${qs.toString()}`)
+                                }}
+                                className="px-3 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold cursor-pointer"
+                            >
+                                Add visit summary
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setLastSavedPastVisit(null)}
+                                className="text-gray-400 hover:text-white cursor-pointer"
+                            >
+                                <X className="h-4 w-4" />
+                            </button>
+                        </div>
+                    </div>
+                )}
 
                 {/* Compact Google Calendar Bar */}
                 <GoogleCalendarIntegration
@@ -2482,19 +2706,76 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                 </HealthTooltip>
                             ))}
                         </div>
-                        <HealthTooltip content="Sort appointments by date or doctor name">
+                        <HealthTooltip content="Sort appointments by date, doctor, or status">
                             <select
                                 value={apptSort}
-                                onChange={(e) => setApptSort(e.target.value as "soonest" | "latest" | "doctor")}
+                                onChange={(e) => setApptSort(e.target.value as "soonest" | "latest" | "doctor" | "status")}
                                 className="h-8 px-2.5 bg-[#1e1e1e] border border-white/10 rounded-lg text-xs text-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
                                 aria-label="Sort appointments"
                             >
-                                <option value="soonest">Soonest first</option>
-                                <option value="latest">Latest first</option>
-                                <option value="doctor">Doctor A-Z</option>
+                                <option value="latest">Newest first</option>
+                                <option value="soonest">Oldest / Soonest</option>
+                                <option value="doctor">Doctor A–Z</option>
+                                <option value="status">Status</option>
                             </select>
                         </HealthTooltip>
                     </div>
+                </div>
+
+                {/* Secondary Filters Row: Year, Doctor, Facility, Status, Health Issue */}
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <select
+                        value={apptYearFilter}
+                        onChange={(e) => setApptYearFilter(e.target.value)}
+                        className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
+                    >
+                        <option value="all">Year: All</option>
+                        {distinctApptYears.map((y) => (
+                            <option key={y} value={y}>{y}</option>
+                        ))}
+                    </select>
+                    <select
+                        value={apptDoctorFilter}
+                        onChange={(e) => setApptDoctorFilter(e.target.value)}
+                        className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
+                    >
+                        <option value="all">Doctor: All</option>
+                        {savedDoctors.map((d) => (
+                            <option key={d.id} value={d.id}>{d.name}</option>
+                        ))}
+                    </select>
+                    <select
+                        value={apptFacilityFilter}
+                        onChange={(e) => setApptFacilityFilter(e.target.value)}
+                        className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
+                    >
+                        <option value="all">Facility: All</option>
+                        {savedFacilities.map((f) => (
+                            <option key={f.id} value={f.id}>{f.name}</option>
+                        ))}
+                    </select>
+                    <select
+                        value={apptStatusFilter}
+                        onChange={(e) => setApptStatusFilter(e.target.value)}
+                        className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
+                    >
+                        <option value="all">Status: All</option>
+                        {APPOINTMENT_STATUS_OPTIONS.map((s) => (
+                            <option key={s} value={s}>{s}</option>
+                        ))}
+                    </select>
+                    {healthIssuesForFilter.length > 0 && (
+                        <select
+                            value={apptIssueFilter}
+                            onChange={(e) => setApptIssueFilter(e.target.value)}
+                            className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
+                        >
+                            <option value="all">Issue: All</option>
+                            {healthIssuesForFilter.map((iss) => (
+                                <option key={iss.id} value={iss.id}>{iss.title}</option>
+                            ))}
+                        </select>
+                    )}
                 </div>
 
                 {/* Main Appointments Grid (Upcoming or Past depending on toggle) */}
@@ -3056,9 +3337,13 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                     setSavingAppt(true)
                                     try {
                                         const apptDateVal = apptFormData.date || formatForDateTimeInput(new Date())
+                                        const isPastDate = isAppointmentDateInPast(apptDateVal) || apptPastMode
                                         const apptInput = {
                                             title: apptFormData.title.trim(),
                                             date: apptDateVal,
+                                            date_approx: Boolean(apptFormData.date_approx),
+                                            status: apptFormData.status || (isPastDate ? "Completed" : "Scheduled"),
+                                            reason: apptFormData.title.trim(),
                                             doctor: apptFormData.doctor || "",
                                             doctor_id: apptFormData.doctor_id || null,
                                             facility_id: apptFormData.facility_id || null,
@@ -3108,7 +3393,16 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                             if (user?.id && created?.id && apptIssueIds.length > 0) {
                                                 await syncItemIssueLinks(user.id, "appointment", created.id, apptIssueIds).catch(() => {})
                                             }
-                                            toast.success("Appointment scheduled successfully")
+                                            toast.success(isPastDate ? "Past visit logged" : "Appointment scheduled successfully")
+                                            if (isPastDate && created?.id) {
+                                                setLastSavedPastVisit({
+                                                    id: created.id,
+                                                    doctor: apptFormData.doctor || "",
+                                                    facility: apptFormData.facility_name || "",
+                                                    date: apptDateVal,
+                                                    issueId: apptIssueIds[0],
+                                                })
+                                            }
 
                                             // If user opted to add to Google Calendar and connected
                                             if (isGCalConnected && addToGoogleCalendar && apptFormData.date) {
@@ -3177,7 +3471,22 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                     </div>
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                                         <div className="space-y-2">
-                                            <label className="text-[10px] font-black uppercase text-gray-500 tracking-widest pl-1">Date & Time</label>
+                                            <div className="flex items-center justify-between gap-2">
+                                                <label className="text-[10px] font-black uppercase text-gray-500 tracking-widest pl-1">
+                                                    {apptPastMode ? "Visit Date (Past Visit Mode)" : "Date & Time"}
+                                                </label>
+                                                <label className="inline-flex items-center gap-1.5 text-[11px] text-gray-300 cursor-pointer">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={Boolean(apptFormData.date_approx)}
+                                                        onChange={(e) => setApptFormData({ ...apptFormData, date_approx: e.target.checked })}
+                                                        className="rounded accent-cyan-500"
+                                                    />
+                                                    <span>
+                                                        Approximate{apptFormData.date_approx && apptFormData.date ? ` (${formatAppointmentDateFriendly(apptFormData.date, true)})` : ""}
+                                                    </span>
+                                                </label>
+                                            </div>
                                             <input
                                                 type="datetime-local"
                                                 name="date"
@@ -3275,6 +3584,15 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                         </div>
                                     )}
 
+                                    <SmartSelect
+                                        fieldKey="health_appointment_status"
+                                        label="Visit Status"
+                                        value={apptFormData.status || (apptPastMode ? "Completed" : "Scheduled")}
+                                        onChange={(val) => setApptFormData({ ...apptFormData, status: val })}
+                                        defaults={[...APPOINTMENT_STATUS_OPTIONS]}
+                                        compact
+                                    />
+
                                     {isGCalConnected && (
                                         <label className="flex items-center gap-3 p-3.5 rounded-2xl bg-white/5 border border-white/10 cursor-pointer hover:bg-white/10 transition-all">
                                             <input
@@ -3286,10 +3604,12 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                             <div className="flex-1">
                                                 <div className="text-xs font-bold text-white flex items-center gap-2">
                                                     <CalendarIcon className="h-3.5 w-3.5 text-blue-400" />
-                                                    Add to Google Calendar
+                                                    {apptPastMode ? "Also add to Google Calendar" : "Add to Google Calendar"}
                                                 </div>
                                                 <p className="text-[10px] text-gray-400 mt-0.5">
-                                                    Generic title: "Doctor appointment" (no medical details in Google)
+                                                    {apptPastMode
+                                                        ? "Off by default for past visits — tick only if you want it on Google Calendar"
+                                                        : 'Generic title: "Doctor appointment" (no medical details in Google)'}
                                                 </p>
                                             </div>
                                         </label>
