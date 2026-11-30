@@ -18,6 +18,7 @@ import {
   evaluateResultRules,
   validateAndNormalizeExtraction,
 } from "./lab-results-rules"
+import { isMetaLabRow } from "./lab-results-meta-classifier"
 
 const MAX_PDF_BYTES = 10 * 1024 * 1024 // 10 MB
 
@@ -619,14 +620,14 @@ export async function fetchLabOverviewSummary(userId: string, force = false): Pr
       .eq("report_id", latest.id)
       .eq("source_kind", "report")
       .in("flag_status", ["high", "low", "critical"])
-    latestFlaggedResults = (flagged || []) as any
+    latestFlaggedResults = ((flagged || []) as any[]).filter((r) => !isMetaLabRow(r))
   }
 
   const summary: LabOverviewSummary = {
     latestReportId: latest?.id || null,
     latestLabName: latest?.lab_name || null,
     latestDateCollected: latest?.date_collected || null,
-    latestFlaggedCount: latest?.flagged_count || 0,
+    latestFlaggedCount: latestFlaggedResults.length,
     latestCriticalCount: latest?.critical_count || 0,
     totalReports: count || 0,
     latestSummaryText: latest?.summary_text || null,
