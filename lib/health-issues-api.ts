@@ -793,6 +793,37 @@ export async function cleanupOrphanedLinks(userId: string, orphanIds: string[]):
 // CONDITIONS UNDER CONSIDERATION (health_condition_watch)
 // ============================================================================
 
+let allConditionWatchCache: { userId: string; data: HealthConditionWatch[] } | null = null
+
+export function getCachedAllConditionWatch(userId?: string | null): HealthConditionWatch[] | null {
+  if (!allConditionWatchCache || (userId && allConditionWatchCache.userId !== userId)) return null
+  return allConditionWatchCache.data
+}
+
+export async function fetchAllConditionWatch(
+  userId: string,
+  force = false
+): Promise<HealthConditionWatch[]> {
+  if (!force && allConditionWatchCache && allConditionWatchCache.userId === userId) {
+    return allConditionWatchCache.data
+  }
+  const { data, error } = await supabase
+    .from("health_condition_watch")
+    .select(
+      "id, user_id, condition_name, mondo_id, medlineplus_url, status, issue_id, doctor_id, notes, show_in_visit_mode, created_at, updated_at"
+    )
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+
+  if (error) {
+    console.warn("[health-issues] fetchAllConditionWatch:", error.message)
+    return allConditionWatchCache?.data || []
+  }
+  const rows = (data || []) as HealthConditionWatch[]
+  allConditionWatchCache = { userId, data: rows }
+  return rows
+}
+
 export async function fetchConditionWatchForIssue(
   userId: string,
   issueId: string,
@@ -833,6 +864,10 @@ export async function createConditionWatch(
   if (created.issue_id && watchByIssueCache.has(created.issue_id)) {
     watchByIssueCache.set(created.issue_id, [created, ...watchByIssueCache.get(created.issue_id)!])
   }
+  if (allConditionWatchCache && allConditionWatchCache.userId === userId) {
+    allConditionWatchCache = { userId, data: [created, ...allConditionWatchCache.data] }
+  }
+  notifyIssuesChanged()
   return created
 }
 
@@ -857,6 +892,13 @@ export async function updateConditionWatch(
       watchByIssueCache.get(issueId)!.map((c) => (c.id === id ? updated : c))
     )
   }
+  if (allConditionWatchCache && allConditionWatchCache.userId === userId) {
+    allConditionWatchCache = {
+      userId,
+      data: allConditionWatchCache.data.map((c) => (c.id === id ? updated : c)),
+    }
+  }
+  notifyIssuesChanged()
   return updated
 }
 
@@ -873,6 +915,13 @@ export async function deleteConditionWatch(
       watchByIssueCache.get(issueId)!.filter((c) => c.id !== id)
     )
   }
+  if (allConditionWatchCache && allConditionWatchCache.userId === userId) {
+    allConditionWatchCache = {
+      userId,
+      data: allConditionWatchCache.data.filter((c) => c.id !== id),
+    }
+  }
+  notifyIssuesChanged()
 }
 
 // ============================================================================

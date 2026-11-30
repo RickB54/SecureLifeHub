@@ -52,6 +52,7 @@ import { SmartSelect } from "./health-ui/smart-select"
 import { parseReminderTimes, formatReminderTime12h, getScheduledNextDose } from "@/lib/pill-count"
 import LabResultsPage from "./lab-results"
 import HealthIssuesPage from "./health-issues"
+import ConditionExplorerPage from "./condition-explorer"
 import { HEALTH_LABELS } from "@/lib/health-labels"
 import { HealthIssueMultiSelect, HealthIssueChips, useHealthIssuesCache } from "./health-ui/health-issue-picker"
 import { syncItemIssueLinks } from "@/lib/health-issues-api"
@@ -80,7 +81,7 @@ interface HealthDashboardProps {
     setRecords?: any
     onOpenHelp?: (targetId?: string) => void
     setActivePage?: (page: string) => void
-    initialTab?: "dashboard" | "issues" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors"
+    initialTab?: "dashboard" | "issues" | "conditions" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors"
     mockSettings?: Record<string, boolean>
 }
 
@@ -117,9 +118,12 @@ export const normalizeHealthTab = (tabStr?: string | null): any => {
         "issues": "issues",
         "health-issues": "issues",
         "health_issues": "issues",
+        "conditions": "conditions",
+        "condition-explorer": "conditions",
+        "condition_explorer": "conditions",
     }
     const target = map[lower] || lower
-    const valid = ["dashboard", "issues", "records", "meds", "vitals", "labs", "calendar", "appointments", "ai", "checkin", "doctors"]
+    const valid = ["dashboard", "issues", "conditions", "records", "meds", "vitals", "labs", "calendar", "appointments", "ai", "checkin", "doctors"]
     return valid.includes(target) ? target : null
 }
 
@@ -157,7 +161,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     const router = useRouter()
     const searchParams = useSearchParams()
     const tabParam = searchParams.get("tab")
-    const [activeTab, setActiveTab] = useState<"dashboard" | "issues" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors">(() => {
+    const [activeTab, setActiveTab] = useState<"dashboard" | "issues" | "conditions" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors">(() => {
         const fromParam = normalizeHealthTab(tabParam)
         if (fromParam) return fromParam
         return (normalizeHealthTab(initialTab) || "dashboard") as any
@@ -2666,6 +2670,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                         { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
                         { id: 'visit-hub', label: 'Visit Hub', icon: Stethoscope },
                         { id: 'issues', label: HEALTH_LABELS.HEALTH_ISSUES, icon: Activity },
+                        { id: 'conditions', label: HEALTH_LABELS.CONDITION_EXPLORER_TAB, icon: Stethoscope },
                         { id: 'visit-hub-notes', label: 'Notes', icon: FileText, section: 'notes' },
                         { id: 'visit-hub-letters', label: 'Letters', icon: Mail, section: 'letters' },
                         { id: 'visit-hub-referrals', label: 'Referrals', icon: Share2, section: 'referrals' },
@@ -2733,6 +2738,18 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                     },
                                 })
                                 return created?.id || null
+                            }}
+                        />
+                    </div>
+                )}
+                {activeTab === 'conditions' && (
+                    <div className="px-4 md:px-8 pb-8">
+                        <ConditionExplorerPage
+                            initialConditionId={searchParams?.get("condition") || null}
+                            initialIssueId={searchParams?.get("issue") || null}
+                            onOpenHelp={onOpenHelp}
+                            onOpenIssue={(issueId) => {
+                                router.push(`/?page=type-health-records&tab=issues&issue=${encodeURIComponent(issueId)}`, { scroll: false })
                             }}
                         />
                     </div>

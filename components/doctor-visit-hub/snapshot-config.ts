@@ -5,6 +5,7 @@ import { HEALTH_LABELS } from "@/lib/health-labels"
 export type SnapshotBuiltInId =
   | "active_issues"
   | "family_history"
+  | "conditions_watch"
   | "allergies"
   | "conditions"
   | "insurance"
@@ -146,11 +147,13 @@ export interface BuiltInSectionMeta {
   color: SnapshotColorKey
   tabTarget?: string
   tabLabel?: string
+  defaultShowInVisitMode?: boolean
 }
 
 export const BUILTIN_SNAPSHOT_SECTIONS: BuiltInSectionMeta[] = [
   { id: "active_issues", title: HEALTH_LABELS.SNAPSHOT_ACTIVE_ISSUES, category: "data", icon: "activity", color: "rose", tabTarget: "issues", tabLabel: HEALTH_LABELS.HEALTH_ISSUES },
   { id: "family_history", title: HEALTH_LABELS.SNAPSHOT_FAMILY_HISTORY, category: "data", icon: "users", color: "teal", tabTarget: "issues", tabLabel: HEALTH_LABELS.HEALTH_ISSUES },
+  { id: "conditions_watch", title: HEALTH_LABELS.SNAPSHOT_CONDITIONS_WATCH, category: "data", icon: "sparkles", color: "indigo", tabTarget: "conditions", tabLabel: HEALTH_LABELS.CONDITION_EXPLORER_TAB, defaultShowInVisitMode: false },
   { id: "allergies", title: "Allergies", category: "profile", icon: "alert", color: "rose" },
   { id: "conditions", title: "Conditions", category: "profile", icon: "heart", color: "amber" },
   { id: "insurance", title: "Insurance provider / ID", category: "profile", icon: "shield", color: "teal" },
@@ -221,7 +224,7 @@ export function createDefaultSnapshotLayout(): SnapshotLayoutConfig {
       kind: "builtin",
       title: s.title,
       visible: true,
-      showInVisitMode: true,
+      showInVisitMode: s.defaultShowInVisitMode !== false,
       icon: s.icon,
       color: s.color,
     })),
@@ -293,7 +296,7 @@ export function normalizeSnapshotLayout(
         kind: "builtin",
         title: b.title,
         visible: true,
-        showInVisitMode: true,
+        showInVisitMode: b.defaultShowInVisitMode !== false,
         icon: b.icon,
         color: b.color,
       })

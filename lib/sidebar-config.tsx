@@ -1,4 +1,4 @@
-import { Activity, Calendar, ChevronsDown, ChevronsUp, Home, Key, Wand2, CreditCard, User, Settings, ChevronDown, ChevronRight, FileText, Shield, Star, Car, Wrench, Briefcase, Users, Box, Globe, Smartphone, Book, Plane, Target, Image, Trash, Pill, PieChart as PieChartIcon, Sparkles, Database, Zap, CheckCircle2, StickyNote, BookOpen, Hospital, Mail, Share2, HelpCircle, FileCheck2, FlaskConical, BarChart3, ClipboardList } from "lucide-react"
+import { Activity, Calendar, ChevronsDown, ChevronsUp, Home, Key, Wand2, CreditCard, User, Settings, ChevronDown, ChevronRight, FileText, Shield, Star, Car, Wrench, Briefcase, Users, Box, Globe, Smartphone, Book, Plane, Target, Image, Trash, Pill, PieChart as PieChartIcon, Sparkles, Database, Zap, CheckCircle2, StickyNote, BookOpen, Hospital, Mail, Share2, HelpCircle, FileCheck2, FlaskConical, BarChart3, ClipboardList, Stethoscope } from "lucide-react"
 import { HEALTH_LABELS } from "./health-labels"
 
 export const sidebarSections = [
@@ -51,6 +51,7 @@ export const sidebarSections = [
         items: [
             { id: "type-health-records", label: "Health Hub", icon: <Hospital className="h-4 w-4" /> },
             { id: "type-health-issues", label: HEALTH_LABELS.HEALTH_ISSUES, icon: <Activity className="h-4 w-4" /> },
+            { id: "type-condition-explorer", label: HEALTH_LABELS.CONDITION_EXPLORER, icon: <Stethoscope className="h-4 w-4" /> },
             { id: "type-medical-snapshot", label: "Medical Snapshot", icon: <ClipboardList className="h-4 w-4" /> },
             { id: "type-visit-hub-notes", label: "Health Notes", icon: <FileText className="h-4 w-4" /> },
             { id: "type-visit-hub-letters", label: "Letters", icon: <Mail className="h-4 w-4" /> },

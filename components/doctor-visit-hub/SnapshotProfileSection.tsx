@@ -5,10 +5,13 @@ import { useAuth } from "@/components/auth-provider"
 import { useHealthIssuesCache } from "@/components/health-ui/health-issue-picker"
 import {
   ISSUE_STATUS_STYLES,
+  fetchAllConditionWatch,
   fetchFamilyHistoryEntries,
   formatIsoDateFriendly,
   formatIssueSince,
+  getCachedAllConditionWatch,
   getCachedFamilyHistory,
+  type HealthConditionWatch,
   type HealthIssueEntry,
 } from "@/lib/health-issues-api"
 import { HEALTH_LABELS } from "@/lib/health-labels"
@@ -321,13 +324,19 @@ export default function SnapshotProfileSection({
   const effectiveUserId = profile.user_id || user?.id || ""
   const { issues: allHealthIssues, links: allIssueLinks } = useHealthIssuesCache(effectiveUserId)
   const [familyHistory, setFamilyHistory] = useState<HealthIssueEntry[]>(() => getCachedFamilyHistory(effectiveUserId) || [])
+  const [conditionsWatchList, setConditionsWatchList] = useState<HealthConditionWatch[]>(() => getCachedAllConditionWatch(effectiveUserId) || [])
   const [revealPrivateIssues, setRevealPrivateIssues] = useState(false)
 
   useEffect(() => {
     if (!effectiveUserId) return
     let mounted = true
-    fetchFamilyHistoryEntries(effectiveUserId).then((rows) => {
-      if (mounted) setFamilyHistory(rows)
+    Promise.all([
+      fetchFamilyHistoryEntries(effectiveUserId),
+      fetchAllConditionWatch(effectiveUserId),
+    ]).then(([famRows, watchRows]) => {
+      if (!mounted) return
+      setFamilyHistory(famRows)
+      setConditionsWatchList(watchRows)
     })
     return () => {
       mounted = false
@@ -506,6 +515,8 @@ export default function SnapshotProfileSection({
         return activeHealthIssues.length
       case "family_history":
         return familyHistory.length
+      case "conditions_watch":
+        return conditionsWatchList.length
       case "allergies":
         return allergiesList.length
       case "conditions":
@@ -1654,6 +1665,35 @@ export default function SnapshotProfileSection({
                             <span className="font-bold text-teal-300">{fh.data?.relative}:</span>{" "}
                             <span className="font-semibold text-white">{fh.data?.condition}</span>
                             {fh.data?.age_at_diagnosis && <span className="text-slate-400"> (age {fh.data.age_at_diagnosis})</span>}
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  )}
+
+                  {sec.id === "conditions_watch" && (
+                    conditionsWatchList.length === 0 ? (
+                      <p className="text-slate-500 italic">No conditions currently under consideration. Add from {HEALTH_LABELS.CONDITION_EXPLORER} or any Health Issue.</p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {conditionsWatchList.map((cw) => (
+                          <div key={cw.id} className="p-2 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between gap-2 text-xs">
+                            <div className="min-w-0">
+                              <span className="font-bold text-white">{cw.condition_name}</span>
+                              <span className="ml-2 px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px] font-semibold">
+                                {cw.status}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const target = cw.mondo_id || cw.condition_name
+                                window.location.href = `/?page=type-health-records&tab=conditions&condition=${encodeURIComponent(target)}`
+                              }}
+                              className="text-cyan-300 hover:text-cyan-200 text-[10px] font-bold shrink-0 cursor-pointer"
+                            >
+                              Explore →
+                            </button>
                           </div>
                         ))}
                       </div>

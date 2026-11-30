@@ -2202,8 +2202,10 @@ export function HealthIssueDetail({
               {CONDITION_EXPLORER_ENABLED && (
                 <button
                   type="button"
-                  onClick={() => onNavigateHealthTab?.("conditions")}
-                  className="px-3 py-1.5 rounded-xl bg-indigo-600/20 border border-indigo-500/35 text-indigo-200 font-bold cursor-pointer"
+                  onClick={() => {
+                    window.location.href = `/?page=type-health-records&tab=conditions&issue=${encodeURIComponent(issue.id)}`
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/35 text-indigo-200 font-bold cursor-pointer"
                 >
                   Explore conditions for these symptoms
                 </button>
@@ -2246,6 +2248,21 @@ export function HealthIssueDetail({
                         <div className="font-bold text-white flex items-center gap-2">
                           <span>{cw.condition_name}</span>
                           <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px]">{cw.status}</span>
+                          {CONDITION_EXPLORER_ENABLED && (
+                            <button
+                              type="button"
+                              title={`Open in ${HEALTH_LABELS.CONDITION_EXPLORER}`}
+                              onClick={() => {
+                                const target = cw.mondo_id || cw.condition_name
+                                window.location.href = `/?page=type-health-records&tab=conditions&condition=${encodeURIComponent(
+                                  target
+                                )}&issue=${encodeURIComponent(issue.id)}`
+                              }}
+                              className="text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                            >
+                              <ExternalLink className="h-3 w-3" />
+                            </button>
+                          )}
                         </div>
                         {cw.notes && <div className="text-gray-400">{cw.notes}</div>}
                       </div>

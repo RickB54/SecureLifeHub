@@ -12,6 +12,7 @@ export const HEALTH_LABELS = {
   // Snapshot built-in section names
   SNAPSHOT_ACTIVE_ISSUES: "Active health issues",
   SNAPSHOT_FAMILY_HISTORY: "Family history",
+  SNAPSHOT_CONDITIONS_WATCH: "Conditions being considered",
 
   // Health Issue Detail View section names
   SECTION_SUMMARY: "Summary",
@@ -34,4 +35,4 @@ export const HEALTH_LABELS = {
  * Flip to true once the Condition Explorer module is added so the
  * "Explore conditions for these symptoms" button and link icons become active.
  */
-export const CONDITION_EXPLORER_ENABLED = false
+export const CONDITION_EXPLORER_ENABLED = true

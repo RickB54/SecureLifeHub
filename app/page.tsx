@@ -146,6 +146,7 @@ function HomeContent() {
   const isHealthHubPage = (page: string) =>
     page === "type-health-records" ||
     page === "type-health-issues" ||
+    page === "type-condition-explorer" ||
     page === "type-lab-results" ||
     page === "type-medical-snapshot" ||
     page === "type-vitals" ||
@@ -604,6 +605,8 @@ function HomeContent() {
         return <HealthRecords key="type-health-records" {...commonProps} initialTab={(searchParams.get("tab") as any) || "dashboard"} />
       case "type-health-issues":
         return <HealthRecords key="type-health-issues" {...commonProps} initialTab="issues" />
+      case "type-condition-explorer":
+        return <HealthRecords key="type-condition-explorer" {...commonProps} initialTab="conditions" />
       case "type-vitals":
         return <HealthRecords key="type-vitals" {...commonProps} initialTab="vitals" />
       case "type-lab-results":
