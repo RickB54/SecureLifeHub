@@ -1,6 +1,9 @@
+import { HEALTH_LABELS } from "@/lib/health-labels"
+
 export type VisitHubSectionId =
   | "nextAppt"
   | "snapshot"
+  | "issues"
   | "questions"
   | "notes"
   | "letters"
@@ -32,6 +35,14 @@ export const VISIT_HUB_SECTIONS: VisitHubSectionConfig[] = [
     shortLabel: "Snapshot",
     fullTabTarget: "meds",
     fullTabName: "Meds & Doctors",
+    nextSectionId: "issues",
+  },
+  {
+    id: "issues",
+    label: HEALTH_LABELS.HEALTH_ISSUES,
+    shortLabel: HEALTH_LABELS.HEALTH_ISSUES,
+    fullTabTarget: "issues",
+    fullTabName: HEALTH_LABELS.HEALTH_ISSUES,
     nextSectionId: "questions",
   },
   {

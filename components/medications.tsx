@@ -18,6 +18,8 @@ import {
     findSingleLinkedFacility,
 } from './health-ui/health-field-helpers'
 import { SmartSelect } from './health-ui/smart-select'
+import { HealthIssueMultiSelect, HealthIssueChips, useHealthIssuesCache } from './health-ui/health-issue-picker'
+import { syncItemIssueLinks } from '@/lib/health-issues-api'
 import { upsertSharedHealthRecord, removeSharedHealthRecord, resolveDoctorInfo } from '@/lib/health-store'
 import MedicationDetailView from './health-ui/medication-detail-view'
 import { MedicationAiAssistantPanel } from './health-ui/medication-ai-assistant'
@@ -634,6 +636,9 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             if (!res) {
                 throw new Error("Unable to save medication to your vault. Please verify your connection.")
             }
+            if (user?.id && res?.id && Array.isArray(formData.relatedIssueIds) && formData.relatedIssueIds.length > 0) {
+                await syncItemIssueLinks(user.id, "medication", res.id, formData.relatedIssueIds).catch(() => {})
+            }
             upsertSharedHealthRecord(res)
             setShowAddModal(false)
             setPrefillTarget(null)
@@ -714,6 +719,9 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             })
             if (res === false) {
                 throw new Error("Unable to update medication in your vault. Please verify your connection.")
+            }
+            if (user?.id && selectedMed?.id && Array.isArray(formData.relatedIssueIds)) {
+                await syncItemIssueLinks(user.id, "medication", selectedMed.id, formData.relatedIssueIds).catch(() => {})
             }
             upsertSharedHealthRecord({
                 ...selectedMed,
@@ -2560,6 +2568,20 @@ function MedicationModal({
     onOpenManageCategories,
     onOpenExport,
 }: any) {
+    const { user } = useAuth()
+    const { links: medIssueLinks } = useHealthIssuesCache(user?.id)
+    const [relatedIssueIds, setRelatedIssueIds] = useState<string[]>(() =>
+        medication?.id
+            ? medIssueLinks.filter((l) => l.item_type === "medication" && l.item_id === medication.id).map((l) => l.issue_id)
+            : []
+    )
+    useEffect(() => {
+        if (medication?.id) {
+            setRelatedIssueIds(
+                medIssueLinks.filter((l) => l.item_type === "medication" && l.item_id === medication.id).map((l) => l.issue_id)
+            )
+        }
+    }, [medication?.id, medIssueLinks])
     const initialEstimate = medication ? calculatePillCountEstimate(medication.item_metadata) : null
     const [formData, setFormData] = useState({
         name: medication?.title || "",
@@ -2656,6 +2678,7 @@ function MedicationModal({
         try {
             const success = await onSave({
                 ...formData,
+                relatedIssueIds,
                 name: formData.name.trim(),
                 dosage: formData.dosage.trim() || "As directed",
                 pillShape: normalizePillShape(formData.pillShape)
@@ -3521,6 +3544,14 @@ function MedicationModal({
                             </div>
                         </div>
                     )}
+
+                    {/* Related Health Issues */}
+                    <HealthIssueMultiSelect
+                        userId={user?.id}
+                        selectedIssueIds={relatedIssueIds}
+                        onChange={setRelatedIssueIds}
+                        compact
+                    />
 
                     {/* Verification Note Banner */}
                     <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-300 text-xs flex items-center gap-2">

@@ -51,6 +51,10 @@ import { VitalsPdfModal } from "./health-ui/vitals-pdf-modal"
 import { SmartSelect } from "./health-ui/smart-select"
 import { parseReminderTimes, formatReminderTime12h, getScheduledNextDose } from "@/lib/pill-count"
 import LabResultsPage from "./lab-results"
+import HealthIssuesPage from "./health-issues"
+import { HEALTH_LABELS } from "@/lib/health-labels"
+import { HealthIssueMultiSelect, HealthIssueChips, useHealthIssuesCache } from "./health-ui/health-issue-picker"
+import { syncItemIssueLinks } from "@/lib/health-issues-api"
 import { CalendarShortcut } from "./calendar-shortcut"
 import { fetchLabOverviewSummary, fetchLabTimelineEvents } from "@/lib/lab-results-api"
 import type { LabOverviewSummary } from "@/lib/lab-results-types"
@@ -76,7 +80,7 @@ interface HealthDashboardProps {
     setRecords?: any
     onOpenHelp?: (targetId?: string) => void
     setActivePage?: (page: string) => void
-    initialTab?: "dashboard" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors"
+    initialTab?: "dashboard" | "issues" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors"
     mockSettings?: Record<string, boolean>
 }
 
@@ -110,9 +114,12 @@ export const normalizeHealthTab = (tabStr?: string | null): any => {
         "check-in": "checkin",
         "dashboard": "dashboard",
         "overview": "dashboard",
+        "issues": "issues",
+        "health-issues": "issues",
+        "health_issues": "issues",
     }
     const target = map[lower] || lower
-    const valid = ["dashboard", "records", "meds", "vitals", "labs", "calendar", "appointments", "ai", "checkin", "doctors"]
+    const valid = ["dashboard", "issues", "records", "meds", "vitals", "labs", "calendar", "appointments", "ai", "checkin", "doctors"]
     return valid.includes(target) ? target : null
 }
 
@@ -150,7 +157,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     const router = useRouter()
     const searchParams = useSearchParams()
     const tabParam = searchParams.get("tab")
-    const [activeTab, setActiveTab] = useState<"dashboard" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors">(() => {
+    const [activeTab, setActiveTab] = useState<"dashboard" | "issues" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors">(() => {
         const fromParam = normalizeHealthTab(tabParam)
         if (fromParam) return fromParam
         return (normalizeHealthTab(initialTab) || "dashboard") as any
@@ -287,6 +294,21 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     const [expandedApptIds, setExpandedApptIds] = useState<Record<string, boolean>>({})
     const [showPastAppts, setShowPastAppts] = useState(false)
     const [savingAppt, setSavingAppt] = useState(false)
+    const [apptIssueIds, setApptIssueIds] = useState<string[]>([])
+    const { links: healthIssueLinks } = useHealthIssuesCache(user?.id)
+    useEffect(() => {
+        if (showAddModal && activeTab === "appointments") {
+            if (editingVital?.id) {
+                setApptIssueIds(
+                    healthIssueLinks
+                        .filter((l) => l.item_type === "appointment" && l.item_id === editingVital.id)
+                        .map((l) => l.issue_id)
+                )
+            } else {
+                setApptIssueIds([])
+            }
+        }
+    }, [showAddModal, activeTab, editingVital?.id, healthIssueLinks])
     const [cancellingOldReminders, setCancellingOldReminders] = useState(false)
     const [deleteApptTarget, setDeleteApptTarget] = useState<any>(null)
     const [alsoDeleteGoogleEvent, setAlsoDeleteGoogleEvent] = useState(false)
@@ -2643,6 +2665,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                     {[
                         { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
                         { id: 'visit-hub', label: 'Visit Hub', icon: Stethoscope },
+                        { id: 'issues', label: HEALTH_LABELS.HEALTH_ISSUES, icon: Activity },
                         { id: 'visit-hub-notes', label: 'Notes', icon: FileText, section: 'notes' },
                         { id: 'visit-hub-letters', label: 'Letters', icon: Mail, section: 'letters' },
                         { id: 'visit-hub-referrals', label: 'Referrals', icon: Share2, section: 'referrals' },
@@ -2689,6 +2712,31 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
 
             <div className="flex-1 overflow-y-auto custom-scrollbar">
                 {activeTab === 'dashboard' && <div className="px-4 md:px-8 pb-8">{renderDashboard()}</div>}
+                {activeTab === 'issues' && (
+                    <div className="px-4 md:px-8 pb-8">
+                        <HealthIssuesPage
+                            initialIssueId={searchParams?.get("issue") || null}
+                            sharedHealthRecords={effectiveRecords}
+                            onOpenHelp={onOpenHelp}
+                            onNavigateHealthTab={(tab) => navigateToTab(tab as any)}
+                            onAddMedicalHistory={async (prefill) => {
+                                const created = await addItem({
+                                    type: "health-record",
+                                    category: "Health Records",
+                                    title: prefill.title,
+                                    notes: prefill.notes,
+                                    item_metadata: {
+                                        recordType: "Condition",
+                                        doctor: prefill.doctor,
+                                        date: prefill.date,
+                                        status: "Active",
+                                    },
+                                })
+                                return created?.id || null
+                            }}
+                        />
+                    </div>
+                )}
                 {activeTab === 'records' && <div className="px-4 md:px-8 pb-8">{renderRecords()}</div>}
                 {activeTab === 'meds' && (
                     <div className="px-3 md:px-6 pb-6">
@@ -3035,8 +3083,14 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                                 }
                                             }
                                             toast.success("Appointment updated successfully")
+                                            if (user?.id && editingVital?.id) {
+                                                await syncItemIssueLinks(user.id, "appointment", editingVital.id, apptIssueIds).catch(() => {})
+                                            }
                                         } else {
                                             const created = await createHealthAppointment(apptInput, { addItem })
+                                            if (user?.id && created?.id && apptIssueIds.length > 0) {
+                                                await syncItemIssueLinks(user.id, "appointment", created.id, apptIssueIds).catch(() => {})
+                                            }
                                             toast.success("Appointment scheduled successfully")
 
                                             // If user opted to add to Google Calendar and connected
@@ -3223,6 +3277,13 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                             </div>
                                         </label>
                                     )}
+
+                                    <HealthIssueMultiSelect
+                                        userId={user?.id}
+                                        selectedIssueIds={apptIssueIds}
+                                        onChange={setApptIssueIds}
+                                        compact
+                                    />
 
                                     <button
                                         disabled={savingAppt}

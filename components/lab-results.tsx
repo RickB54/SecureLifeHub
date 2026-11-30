@@ -79,6 +79,8 @@ import { VitalsSparkline } from "./health-ui/vitals-sparkline"
 import { VITAL_TONE_STYLES } from "@/lib/vitalsReference"
 import { LabUploadReview } from "./health-ui/lab-upload-review"
 import { HealthTooltip } from "./health-ui/health-tooltip"
+import { HealthIssueChips, HealthIssueMultiSelect, useHealthIssuesCache } from "./health-ui/health-issue-picker"
+import { syncItemIssueLinks } from "@/lib/health-issues-api"
 
 interface LabResultsPageProps {
   theme?: string
@@ -146,6 +148,7 @@ export default function LabResultsPage({
 }: LabResultsPageProps) {
   const { user } = useAuth()
   const userId = user?.id || ""
+  const { links: labIssueLinks } = useHealthIssuesCache(userId)
 
   const [loading, setLoading] = useState(true)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
@@ -1068,6 +1071,7 @@ export default function LabResultsPage({
                             </span>
                           )}
                         </div>
+                        <HealthIssueChips userId={userId} itemType="lab" itemId={rep.id} />
                         <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
                           {highCount > 0 && (
                             <span className={`px-1.5 py-0.5 rounded font-bold border ${VITAL_TONE_STYLES.orange.chip}`}>
@@ -1563,6 +1567,19 @@ export default function LabResultsPage({
                                       </button>
                                     </div>
                                   )}
+                                </div>
+
+                                <div className="pt-2 border-t border-white/10">
+                                  <HealthIssueMultiSelect
+                                    userId={userId}
+                                    selectedIssueIds={labIssueLinks
+                                      .filter((l) => l.item_type === "lab" && l.item_id === rep.id)
+                                      .map((l) => l.issue_id)}
+                                    onChange={(ids) => {
+                                      syncItemIssueLinks(userId, "lab", rep.id, ids)
+                                    }}
+                                    compact
+                                  />
                                 </div>
 
                                 {analysis.needsReviewRows.length > 0 && (

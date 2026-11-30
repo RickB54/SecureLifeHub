@@ -1,6 +1,10 @@
 "use client"
 
+import { HEALTH_LABELS } from "@/lib/health-labels"
+
 export type SnapshotBuiltInId =
+  | "active_issues"
+  | "family_history"
   | "allergies"
   | "conditions"
   | "insurance"
@@ -145,6 +149,8 @@ export interface BuiltInSectionMeta {
 }
 
 export const BUILTIN_SNAPSHOT_SECTIONS: BuiltInSectionMeta[] = [
+  { id: "active_issues", title: HEALTH_LABELS.SNAPSHOT_ACTIVE_ISSUES, category: "data", icon: "activity", color: "rose", tabTarget: "issues", tabLabel: HEALTH_LABELS.HEALTH_ISSUES },
+  { id: "family_history", title: HEALTH_LABELS.SNAPSHOT_FAMILY_HISTORY, category: "data", icon: "users", color: "teal", tabTarget: "issues", tabLabel: HEALTH_LABELS.HEALTH_ISSUES },
   { id: "allergies", title: "Allergies", category: "profile", icon: "alert", color: "rose" },
   { id: "conditions", title: "Conditions", category: "profile", icon: "heart", color: "amber" },
   { id: "insurance", title: "Insurance provider / ID", category: "profile", icon: "shield", color: "teal" },

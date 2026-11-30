@@ -118,6 +118,10 @@ import { formatVitalDateNoShift } from "@/lib/vitalsLayoutPrefs"
 import { CalendarShortcut } from "@/components/calendar-shortcut"
 import { fetchLabOverviewSummary } from "@/lib/lab-results-api"
 import type { LabOverviewSummary } from "@/lib/lab-results-types"
+import HealthIssuesPage from "@/components/health-issues"
+import { useHealthIssuesCache, HealthIssueChips, HealthIssueMultiSelect } from "@/components/health-ui/health-issue-picker"
+import { syncItemIssueLinks } from "@/lib/health-issues-api"
+import { HEALTH_LABELS } from "@/lib/health-labels"
 
 interface SectionToolbarProps {
   search: string
@@ -306,6 +310,7 @@ interface DoctorVisitHubProps {
   onNavigateTab?: (tab: string) => void
   theme?: string
   initialSection?: VisitHubSectionId
+  initialIssueId?: string
 }
 
 export default function DoctorVisitHub({
@@ -313,9 +318,19 @@ export default function DoctorVisitHub({
   onNavigateTab,
   theme = "dark",
   initialSection,
+  initialIssueId,
 }: DoctorVisitHubProps) {
   const { user } = useAuth()
   const userId = user?.id
+  const { issues: healthIssuesList, links: healthIssueLinks } = useHealthIssuesCache(userId)
+  const [visitsIssueFilter, setVisitsIssueFilter] = useState<string>(initialIssueId || "all")
+  const [summariesIssueFilter, setSummariesIssueFilter] = useState<string>(initialIssueId || "all")
+  const [modalIssueIds, setModalIssueIds] = useState<string[]>(initialIssueId ? [initialIssueId] : [])
+
+  const getLinkedIssueIdsFor = (itemType: "note" | "letter" | "referral" | "visit_summary" | "question", itemId?: string | null) => {
+    if (!itemId) return initialIssueId ? [initialIssueId] : []
+    return healthIssueLinks.filter((l) => l.item_type === itemType && l.item_id === itemId).map((l) => l.issue_id)
+  }
 
   // 1. Expand/Collapse State (allExpanded controls all sections & items, default true)
   const [allExpanded, setAllExpanded] = useState<boolean>(true)
@@ -1079,6 +1094,14 @@ export default function DoctorVisitHub({
           (v.notes && v.notes.toLowerCase().includes(qLower))
       )
     }
+    if (visitsIssueFilter !== "all") {
+      const linkedIds = new Set(
+        healthIssueLinks
+          .filter((l) => l.issue_id === visitsIssueFilter && l.item_type === "appointment")
+          .map((l) => l.item_id)
+      )
+      list = list.filter((v) => linkedIds.has(v.id))
+    }
     list.sort((a, b) => {
       if (visitsSort === "oldest") {
         return compareOptionalDates(a.date, b.date, "oldest")
@@ -1091,11 +1114,19 @@ export default function DoctorVisitHub({
       }
     })
     return list
-  }, [existingVisits, visitsDoctorFilter, visitsSearch, visitsSort, existingDoctors])
+  }, [existingVisits, visitsDoctorFilter, visitsSearch, visitsSort, existingDoctors, visitsIssueFilter, healthIssueLinks])
 
   // Filtered & Sorted Visit Summaries
   const filteredVisitSummaries = useMemo(() => {
     let list = [...visitSummaries]
+    if (summariesIssueFilter !== "all") {
+      const linkedIds = new Set(
+        healthIssueLinks
+          .filter((l) => l.issue_id === summariesIssueFilter && l.item_type === "visit_summary")
+          .map((l) => l.item_id)
+      )
+      list = list.filter((s) => linkedIds.has(s.id))
+    }
     if (summariesDoctorFilter !== "all") {
       const selectedDoc = existingDoctors.find((d) => d.id === summariesDoctorFilter)
       const docName = selectedDoc ? selectedDoc.name.toLowerCase() : ""
@@ -1133,9 +1164,18 @@ export default function DoctorVisitHub({
       }
     })
     return list
-  }, [visitSummaries, summariesDoctorFilter, summariesGivenFilter, summariesSearch, summariesSort, existingDoctors])
+  }, [visitSummaries, summariesDoctorFilter, summariesGivenFilter, summariesSearch, summariesSort, existingDoctors, summariesIssueFilter, healthIssueLinks])
 
   // 6. Summary Initial Fetch (Low Egress: only 1 consolidated initial fetch)
+  useEffect(() => {
+    if (noteModalOpen) setModalIssueIds(getLinkedIssueIdsFor("note", editingNote?.id))
+    else if (letterModalOpen) setModalIssueIds(getLinkedIssueIdsFor("letter", editingLetter?.id))
+    else if (referralModalOpen) setModalIssueIds(getLinkedIssueIdsFor("referral", editingReferral?.id))
+    else if (summaryModalOpen) setModalIssueIds(getLinkedIssueIdsFor("visit_summary", editingSummary?.id))
+    else if (editingQuestion) setModalIssueIds(getLinkedIssueIdsFor("question", editingQuestion.id))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noteModalOpen, editingNote?.id, letterModalOpen, editingLetter?.id, referralModalOpen, editingReferral?.id, summaryModalOpen, editingSummary?.id, editingQuestion?.id])
+
   useEffect(() => {
     let isMounted = true
 
@@ -1408,6 +1448,9 @@ export default function DoctorVisitHub({
         },
         userId
       )
+      if (userId && saved?.id) {
+        await syncItemIssueLinks(userId, "question", saved.id, modalIssueIds).catch(() => {})
+      }
       setQuestions((prev) => prev.map((item) => (item.id === saved.id ? saved : item)))
       setEditingQuestion(null)
       toast.success("Question updated")
@@ -1464,6 +1507,9 @@ export default function DoctorVisitHub({
         visit_id: noteForm.visit_id || null,
       }
       const saved = await saveHealthNote(payload, userId)
+      if (userId && saved?.id) {
+        await syncItemIssueLinks(userId, "note", saved.id, modalIssueIds).catch(() => {})
+      }
       if (editingNote) {
         setNotes((prev) => prev.map((n) => (n.id === saved.id ? saved : n)))
       } else {
@@ -1507,6 +1553,9 @@ export default function DoctorVisitHub({
         attachment_name: letterForm.attachment_name || null,
       }
       const saved = await saveHealthLetter(payload, userId)
+      if (userId && saved?.id) {
+        await syncItemIssueLinks(userId, "letter", saved.id, modalIssueIds).catch(() => {})
+      }
       if (
         editingLetter?.attachment_url &&
         editingLetter.attachment_url !== saved.attachment_url
@@ -1589,6 +1638,9 @@ export default function DoctorVisitHub({
         notes: referralForm.notes.trim(),
       }
       const saved = await saveHealthReferral(payload, userId)
+      if (userId && saved?.id) {
+        await syncItemIssueLinks(userId, "referral", saved.id, modalIssueIds).catch(() => {})
+      }
       if (editingReferral) {
         setReferrals((prev) => prev.map((r) => (r.id === saved.id ? saved : r)))
       } else {
@@ -1633,6 +1685,9 @@ export default function DoctorVisitHub({
         visit_id: summaryForm.visit_id || null,
       }
       const saved = await saveVisitSummary(payload, userId)
+      if (userId && saved?.id) {
+        await syncItemIssueLinks(userId, "visit_summary", saved.id, modalIssueIds).catch(() => {})
+      }
       if (editingSummary) {
         setVisitSummaries((prev) => prev.map((s) => (s.id === saved.id ? saved : s)))
       } else {
@@ -1925,6 +1980,13 @@ export default function DoctorVisitHub({
                 />
               </div>
 
+              <HealthIssueMultiSelect
+                userId={userId}
+                selectedIssueIds={modalIssueIds}
+                onChange={setModalIssueIds}
+                compact
+              />
+
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
                 <button
                   type="button"
@@ -2203,6 +2265,19 @@ export default function DoctorVisitHub({
 
           {/* ============================================================== */}
           {/* SECTION 2: SNAPSHOT                                            */}
+          {/* ============================================================== */}
+          {selectedSections.includes("issues") && (
+            <section
+              id="section-issues"
+              className="bg-slate-900 border border-slate-800 rounded-3xl p-3 sm:p-4 md:p-6 shadow-xl"
+            >
+              <HealthIssuesPage
+                initialIssueId={initialIssueId || null}
+                onNavigateHealthTab={onNavigateTab}
+              />
+            </section>
+          )}
+
           {/* ============================================================== */}
           {selectedSections.includes("snapshot") && (
             <section
@@ -3602,7 +3677,22 @@ export default function DoctorVisitHub({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  {healthIssuesList.length > 0 && (
+                    <select
+                      value={summariesIssueFilter}
+                      onChange={(e) => setSummariesIssueFilter(e.target.value)}
+                      aria-label="Filter Visit Summaries by Health Issue"
+                      className="px-2.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs text-slate-200"
+                    >
+                      <option value="all">Issue: All</option>
+                      {healthIssuesList.map((iss) => (
+                        <option key={iss.id} value={iss.id}>
+                          Issue: {iss.title}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <button
                     type="button"
                     onClick={() => toggleSection("summary")}
@@ -3931,7 +4021,22 @@ export default function DoctorVisitHub({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  {healthIssuesList.length > 0 && (
+                    <select
+                      value={visitsIssueFilter}
+                      onChange={(e) => setVisitsIssueFilter(e.target.value)}
+                      aria-label="Filter Appointments by Health Issue"
+                      className="px-2.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs text-slate-200"
+                    >
+                      <option value="all">Issue: All</option>
+                      {healthIssuesList.map((iss) => (
+                        <option key={iss.id} value={iss.id}>
+                          Issue: {iss.title}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <button
                     type="button"
                     onClick={() => toggleSection("visits")}
@@ -4250,6 +4355,13 @@ export default function DoctorVisitHub({
                 />
               </div>
 
+              <HealthIssueMultiSelect
+                userId={userId}
+                selectedIssueIds={modalIssueIds}
+                onChange={setModalIssueIds}
+                compact
+              />
+
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
                 <button
                   type="button"
@@ -4417,6 +4529,13 @@ export default function DoctorVisitHub({
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white leading-relaxed custom-scrollbar font-mono text-[11px]"
                 />
               </div>
+
+              <HealthIssueMultiSelect
+                userId={userId}
+                selectedIssueIds={modalIssueIds}
+                onChange={setModalIssueIds}
+                compact
+              />
 
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
                 <button
@@ -4602,6 +4721,13 @@ export default function DoctorVisitHub({
                 </p>
               </div>
 
+              <HealthIssueMultiSelect
+                userId={userId}
+                selectedIssueIds={modalIssueIds}
+                onChange={setModalIssueIds}
+                compact
+              />
+
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
                 <button
                   type="button"
@@ -4770,6 +4896,13 @@ export default function DoctorVisitHub({
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white leading-relaxed custom-scrollbar font-mono text-[11px]"
                 />
               </div>
+
+              <HealthIssueMultiSelect
+                userId={userId}
+                selectedIssueIds={modalIssueIds}
+                onChange={setModalIssueIds}
+                compact
+              />
 
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
                 <button
@@ -4980,6 +5113,13 @@ export default function DoctorVisitHub({
                 />
               </div>
 
+              <HealthIssueMultiSelect
+                userId={userId}
+                selectedIssueIds={modalIssueIds}
+                onChange={setModalIssueIds}
+                compact
+              />
+
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
                 <button
                   type="button"
@@ -5148,6 +5288,13 @@ export default function DoctorVisitHub({
                 />
               </div>
 
+              <HealthIssueMultiSelect
+                userId={userId}
+                selectedIssueIds={modalIssueIds}
+                onChange={setModalIssueIds}
+                compact
+              />
+
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
                 <button
                   type="button"
@@ -5260,6 +5407,13 @@ export default function DoctorVisitHub({
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white custom-scrollbar"
                 />
               </div>
+              <HealthIssueMultiSelect
+                userId={userId}
+                selectedIssueIds={modalIssueIds}
+                onChange={setModalIssueIds}
+                compact
+              />
+
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
                 <button
                   type="button"

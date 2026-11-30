@@ -1,6 +1,17 @@
 "use client"
 
 import React, { useEffect, useMemo, useRef, useState } from "react"
+import { useAuth } from "@/components/auth-provider"
+import { useHealthIssuesCache } from "@/components/health-ui/health-issue-picker"
+import {
+  ISSUE_STATUS_STYLES,
+  fetchFamilyHistoryEntries,
+  formatIsoDateFriendly,
+  formatIssueSince,
+  getCachedFamilyHistory,
+  type HealthIssueEntry,
+} from "@/lib/health-issues-api"
+import { HEALTH_LABELS } from "@/lib/health-labels"
 import {
   DndContext,
   PointerSensor,
@@ -306,6 +317,28 @@ export default function SnapshotProfileSection({
   onOpenTab,
   onOpenVisitSection,
 }: SnapshotProfileSectionProps) {
+  const { user } = useAuth()
+  const effectiveUserId = profile.user_id || user?.id || ""
+  const { issues: allHealthIssues, links: allIssueLinks } = useHealthIssuesCache(effectiveUserId)
+  const [familyHistory, setFamilyHistory] = useState<HealthIssueEntry[]>(() => getCachedFamilyHistory(effectiveUserId) || [])
+  const [revealPrivateIssues, setRevealPrivateIssues] = useState(false)
+
+  useEffect(() => {
+    if (!effectiveUserId) return
+    let mounted = true
+    fetchFamilyHistoryEntries(effectiveUserId).then((rows) => {
+      if (mounted) setFamilyHistory(rows)
+    })
+    return () => {
+      mounted = false
+    }
+  }, [effectiveUserId])
+
+  const activeHealthIssues = useMemo(
+    () => allHealthIssues.filter((i) => i.status !== "Resolved"),
+    [allHealthIssues]
+  )
+
   const [layout, setLayout] = useState<SnapshotLayoutConfig>(() =>
     normalizeSnapshotLayout(profile.snapshot_layout, profile.custom_sections || [])
   )
@@ -469,6 +502,10 @@ export default function SnapshotProfileSection({
       return 0
     }
     switch (item.id) {
+      case "active_issues":
+        return activeHealthIssues.length
+      case "family_history":
+        return familyHistory.length
       case "allergies":
         return allergiesList.length
       case "conditions":
@@ -1542,6 +1579,87 @@ export default function SnapshotProfileSection({
                       </div>
                     ))}
 
+                  {sec.id === "active_issues" && (
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        {activeHealthIssues.some((i) => i.private) && (
+                          <button
+                            type="button"
+                            onClick={() => setRevealPrivateIssues((v) => !v)}
+                            className="text-[11px] font-bold text-amber-300 hover:text-amber-200 cursor-pointer"
+                          >
+                            {revealPrivateIssues ? "Hide private details" : "Reveal private details"}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onOpenTab?.("issues")}
+                          className="ml-auto px-2.5 py-1 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/30 text-[11px] font-bold text-rose-200 cursor-pointer"
+                        >
+                          + Add
+                        </button>
+                      </div>
+                      {activeHealthIssues.length === 0 ? (
+                        <p className="text-slate-500 italic">No active health issues recorded.</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {activeHealthIssues.map((iss) => {
+                            const refCount = allIssueLinks.filter((l) => l.issue_id === iss.id && l.item_type === "referral").length
+                            const isHiddenPrivate = iss.private && !revealPrivateIssues
+                            return (
+                              <div key={iss.id} className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                                    <span className="font-bold text-white truncate">
+                                      {isHiddenPrivate ? "Private Health Issue" : iss.title}
+                                    </span>
+                                    <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold border ${ISSUE_STATUS_STYLES[iss.status] || "bg-white/10 text-gray-200 border-white/15"}`}>
+                                      {iss.status}
+                                    </span>
+                                    <span className="text-[10px] font-bold text-rose-300">{iss.severity}/10</span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      window.location.href = `/?page=type-health-records&tab=issues&issue=${encodeURIComponent(iss.id)}`
+                                    }}
+                                    className="px-2 py-0.5 rounded-lg bg-white/5 hover:bg-white/10 text-[10px] font-bold text-cyan-300 shrink-0 cursor-pointer"
+                                  >
+                                    Open issue
+                                  </button>
+                                </div>
+                                <div className="text-[11px] text-slate-400">
+                                  {formatIssueSince(iss)}
+                                  {refCount > 0 && ` • ${refCount} open referral${refCount === 1 ? "" : "s"}`}
+                                  {iss.follow_up_on && ` • Follow-up ${formatIsoDateFriendly(iss.follow_up_on)}`}
+                                </div>
+                                {!isHiddenPrivate && iss.next_step && (
+                                  <div className="text-[11px] text-cyan-300">Next: {iss.next_step}</div>
+                                )}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {sec.id === "family_history" && (
+                    familyHistory.length === 0 ? (
+                      <p className="text-slate-500 italic">No family history recorded yet. Add entries inside any Health Issue.</p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {familyHistory.map((fh) => (
+                          <div key={fh.id} className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-xs">
+                            <span className="font-bold text-teal-300">{fh.data?.relative}:</span>{" "}
+                            <span className="font-semibold text-white">{fh.data?.condition}</span>
+                            {fh.data?.age_at_diagnosis && <span className="text-slate-400"> (age {fh.data.age_at_diagnosis})</span>}
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  )}
+
                   {sec.id === "questions" &&
                     (openQuestions.length === 0 ? (
                       <p className="text-slate-500 italic">No open questions for your doctor.</p>
@@ -2197,6 +2315,98 @@ export function SnapshotVisitModeCustomSections({
           </section>
         )
       })}
+    </div>
+  )
+}
+
+export function SnapshotVisitModeHealthIssues({
+  profile,
+}: {
+  profile: HealthProfile
+}) {
+  const { user } = useAuth()
+  const effectiveUserId = profile.user_id || user?.id || ""
+  const { issues } = useHealthIssuesCache(effectiveUserId)
+  const [familyHistory, setFamilyHistory] = useState<HealthIssueEntry[]>(() => getCachedFamilyHistory(effectiveUserId) || [])
+  const [revealPrivate, setRevealPrivate] = useState(false)
+
+  useEffect(() => {
+    if (!effectiveUserId) return
+    let mounted = true
+    fetchFamilyHistoryEntries(effectiveUserId).then((rows) => {
+      if (mounted) setFamilyHistory(rows)
+    })
+    return () => {
+      mounted = false
+    }
+  }, [effectiveUserId])
+
+  const layout = normalizeSnapshotLayout(profile.snapshot_layout, profile.custom_sections || [])
+  const showIssues = layout.sections.some((s) => s.id === "active_issues" && s.visible && s.showInVisitMode)
+  const showFamily = layout.sections.some((s) => s.id === "family_history" && s.visible && s.showInVisitMode)
+  const activeIssues = issues.filter((i) => i.status !== "Resolved")
+
+  return (
+    <div className="space-y-4">
+      {showIssues && activeIssues.length > 0 && (
+        <section className="print-section rounded-2xl bg-slate-900 border border-slate-700 p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-lg font-black uppercase tracking-wider text-rose-300 flex items-center gap-2">
+              {renderSectionIcon("activity", "h-5 w-5 text-rose-400")}
+              <span>{HEALTH_LABELS.SNAPSHOT_ACTIVE_ISSUES}</span>
+            </h3>
+            {activeIssues.some((i) => i.private) && (
+              <button
+                type="button"
+                onClick={() => setRevealPrivate((v) => !v)}
+                className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-xs font-bold text-amber-300 cursor-pointer"
+              >
+                {revealPrivate ? "Hide private details" : "Reveal private details"}
+              </button>
+            )}
+          </div>
+          <div className="space-y-3">
+            {activeIssues.map((iss) => {
+              const hidden = iss.private && !revealPrivate
+              return (
+                <div key={iss.id} className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-base font-black text-white">{hidden ? "Private Health Issue" : iss.title}</span>
+                    <span className={`px-2 py-0.5 rounded-full text-xs font-bold border ${ISSUE_STATUS_STYLES[iss.status] || "bg-white/10 text-gray-200 border-white/15"}`}>
+                      {iss.status}
+                    </span>
+                    <span className="text-xs font-bold text-rose-300">Severity {iss.severity}/10</span>
+                    <span className="text-xs text-slate-400">{formatIssueSince(iss)}</span>
+                  </div>
+                  {!hidden && iss.summary && (
+                    <p className="text-sm text-slate-200 leading-relaxed whitespace-pre-wrap">{iss.summary}</p>
+                  )}
+                  {!hidden && iss.next_step && (
+                    <p className="text-xs text-cyan-300 font-semibold">Next step: {iss.next_step}</p>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      )}
+
+      {showFamily && familyHistory.length > 0 && (
+        <section className="print-section rounded-2xl bg-slate-900 border border-slate-700 p-5 space-y-2">
+          <h3 className="text-lg font-black uppercase tracking-wider text-teal-300 flex items-center gap-2">
+            {renderSectionIcon("users", "h-5 w-5 text-teal-400")}
+            <span>{HEALTH_LABELS.SNAPSHOT_FAMILY_HISTORY}</span>
+          </h3>
+          <ul className="space-y-1 text-sm text-slate-200">
+            {familyHistory.map((fh) => (
+              <li key={fh.id}>
+                <strong className="text-teal-300">{fh.data?.relative}:</strong> {fh.data?.condition}
+                {fh.data?.age_at_diagnosis ? ` (age ${fh.data.age_at_diagnosis})` : ""}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   )
 }

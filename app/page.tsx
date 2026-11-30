@@ -145,6 +145,9 @@ function HomeContent() {
 
   const isHealthHubPage = (page: string) =>
     page === "type-health-records" ||
+    page === "type-health-issues" ||
+    page === "type-lab-results" ||
+    page === "type-medical-snapshot" ||
     page === "type-vitals" ||
     page === "type-medications" ||
     page === "type-health-ai" ||
@@ -534,17 +537,26 @@ function HomeContent() {
 
   // Render active page based on state
   const renderActivePage = () => {
-    // Check lock status
-    const lockConfig = securitySettings[activePage]
-    if (lockConfig?.isLocked && !unlockedModules.includes(activePage)) {
+    // Check lock status (all Health Hub pages also respect the Health Records PIN lock)
+    const effectiveLockKey =
+      securitySettings[activePage]?.isLocked
+        ? activePage
+        : isHealthHubPage(activePage) && securitySettings["type-health-records"]?.isLocked
+          ? "type-health-records"
+          : activePage
+    const lockConfig = securitySettings[effectiveLockKey]
+    if (lockConfig?.isLocked && !unlockedModules.includes(effectiveLockKey)) {
       return (
         <PinAuthScreen
-          moduleName={activePage.replace('type-', '').replace(/-/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
+          moduleName={effectiveLockKey === "type-health-records" ? "Health Records" : activePage.replace('type-', '').replace(/-/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
           hashedPin={lockConfig.pin}
           theme={theme}
           onSuccess={() => {
-            setUnlockedModules(prev => [...prev, activePage])
-            try { sessionStorage.setItem("slh_unlocked_" + activePage, "true") } catch (e) {}
+            setUnlockedModules(prev => Array.from(new Set([...prev, effectiveLockKey, activePage])))
+            try {
+              sessionStorage.setItem("slh_unlocked_" + effectiveLockKey, "true")
+              sessionStorage.setItem("slh_unlocked_" + activePage, "true")
+            } catch (e) {}
           }}
           onCancel={() => {
             if (isHealthHubPage(activePage)) {
@@ -590,6 +602,8 @@ function HomeContent() {
       // New Record Types Routing
       case "type-health-records":
         return <HealthRecords key="type-health-records" {...commonProps} initialTab={(searchParams.get("tab") as any) || "dashboard"} />
+      case "type-health-issues":
+        return <HealthRecords key="type-health-issues" {...commonProps} initialTab="issues" />
       case "type-vitals":
         return <HealthRecords key="type-vitals" {...commonProps} initialTab="vitals" />
       case "type-lab-results":

@@ -12,6 +12,7 @@ function DoctorVisitHubContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const sectionParam = searchParams.get("section") as VisitHubSectionId | null
+  const issueParam = searchParams.get("issue") || undefined
   const { smartBack } = useSmartBack()
 
   const [isUnlocked, setIsUnlocked] = useState<boolean>(() => {
@@ -92,6 +93,7 @@ function DoctorVisitHubContent() {
     <main className="w-full h-screen bg-slate-950 overflow-hidden">
       <DoctorVisitHub
         initialSection={sectionParam || undefined}
+        initialIssueId={issueParam}
         onClose={() => smartBack("/?page=type-health-records&tab=dashboard")}
         onNavigateTab={(tab) => {
           router.push(`/?page=type-health-records&tab=${tab}`)
