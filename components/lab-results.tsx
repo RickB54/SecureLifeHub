@@ -64,11 +64,12 @@ import {
 import { parseComparatorAndNumber } from "@/lib/lab-results-rules"
 import {
   LAB_ROW_OVERRIDES_STORAGE_KEY,
+  buildLabTrendCards,
   buildReportAnalysis,
-  classifyLabRowKind,
   filterAndSortLabReports,
   getLabRowOverrideKey,
   isMetaLabRow,
+  isRealLabTest,
   type LabReportSortMode,
   type LabRowKindOverrides,
   type PerReportAnalysis,
@@ -97,6 +98,7 @@ const LAB_OPEN_STORAGE_KEY = "slh_lab_report_open_v1"
 const LAB_PARTS_STORAGE_KEY = "slh_lab_parts_open_v1"
 const LAB_INDEX_OPEN_KEY = "slh_lab_index_open_v1"
 const LAB_TRENDS_OPEN_KEY = "slh_lab_trends_open_v1"
+const LAB_HIDE_NON_TESTS_KEY = "slh_lab_hide_non_tests_v1"
 
 function getFlagBadgeStyle(status: LabFlagStatus, isBorderline: boolean) {
   if (status === "critical") return { label: "CRITICAL", className: VITAL_TONE_STYLES.red.chip }
@@ -181,8 +183,9 @@ export default function LabResultsPage({
   const [prefsHydrated, setPrefsHydrated] = useState(false)
   const hasStoredOpenPrefsRef = useRef(false)
 
-  // Per-row "Treat as test / Treat as info" non-destructive overrides
+  // Per-row "Treat as test / Treat as info" non-destructive overrides (remembered by row name)
   const [rowKindOverrides, setRowKindOverrides] = useState<LabRowKindOverrides>({})
+  const [hideNonTests, setHideNonTests] = useState<boolean>(true)
 
   // Toolbar filters, sort, search, print selection
   const [reportSearch, setReportSearch] = useState("")
@@ -226,6 +229,8 @@ export default function LabResultsPage({
         const parsed = JSON.parse(rawOverrides)
         if (parsed && typeof parsed === "object") setRowKindOverrides(parsed)
       }
+      const rawHideNonTests = localStorage.getItem(LAB_HIDE_NON_TESTS_KEY)
+      if (rawHideNonTests !== null) setHideNonTests(rawHideNonTests === "true")
     } catch {
       // ignore
     } finally {
@@ -280,6 +285,16 @@ export default function LabResultsPage({
     }
   }
 
+  const toggleHideNonTests = () => {
+    const next = !hideNonTests
+    setHideNonTests(next)
+    try {
+      localStorage.setItem(LAB_HIDE_NON_TESTS_KEY, String(next))
+    } catch {
+      // ignore
+    }
+  }
+
   const toggleRowKindOverride = (row: LabResultRow, nextKind: "test" | "meta") => {
     const key = getLabRowOverrideKey(row)
     const next: LabRowKindOverrides = { ...rowKindOverrides, [key]: nextKind }
@@ -289,7 +304,11 @@ export default function LabResultsPage({
     } catch {
       // ignore
     }
-    toast.success(nextKind === "meta" ? `Moved "${row.test_name}" to Report details` : `Treated "${row.test_name}" as a lab test`)
+    toast.success(
+      nextKind === "meta"
+        ? `Moved "${row.test_name}" to Report details (remembered for future uploads)`
+        : `Treated "${row.test_name}" as a lab test (remembered for future uploads)`
+    )
   }
 
   const ensureReportResultsLoaded = async (reportId: string): Promise<LabResultRow[]> => {
@@ -681,53 +700,34 @@ export default function LabResultsPage({
     win.document.close()
   }
 
-  // Group Lab Trends strictly from non-meta rows (never patient name, DOB, NPI, Rte)
-  const trendCards = useMemo(() => {
-    const groups = new Map<string, LabTrendPoint[]>()
-    for (const pt of trends) {
-      if (isMetaLabRow(pt, rowKindOverrides)) continue
-      const arr = groups.get(pt.normalized_test_key) || []
-      arr.push(pt)
-      groups.set(pt.normalized_test_key, arr)
-    }
-    const q = trendSearch.trim().toLowerCase()
-    return Array.from(groups.entries())
-      .map(([key, pts]) => {
-        const sorted = [...pts].sort((a, b) => (a.date_collected || "").localeCompare(b.date_collected || ""))
-        const latest = sorted[sorted.length - 1]
-        const distinctUnits = Array.from(new Set(sorted.map((p) => (p.unit || "").trim()).filter(Boolean)))
-        const isFlagged =
-          latest.flag_status === "high" || latest.flag_status === "low" || latest.flag_status === "critical"
-        return {
-          key,
-          testName: latest.test_name,
-          panelName: latest.panel_name,
-          latest,
-          points: sorted,
-          distinctUnits,
-          isFlagged,
-        }
-      })
-      .filter((c) => {
-        if (onlyFlaggedTrends && !c.isFlagged) return false
-        if (!q) return true
-        return (
-          c.testName.toLowerCase().includes(q) ||
-          c.panelName.toLowerCase().includes(q) ||
-          c.key.toLowerCase().includes(q)
-        )
-      })
-      .sort((a, b) => {
-        if (a.isFlagged !== b.isFlagged) return a.isFlagged ? -1 : 1
-        return a.testName.localeCompare(b.testName)
-      })
-  }, [trends, trendSearch, onlyFlaggedTrends, rowKindOverrides])
+  // Group Lab Trends strictly from real lab tests (kind === "test") using each report's collected date only
+  const trendCards = useMemo(
+    () =>
+      buildLabTrendCards(trends, reports, rowKindOverrides, {
+        search: trendSearch,
+        onlyFlagged: onlyFlaggedTrends,
+      }),
+    [trends, reports, trendSearch, onlyFlaggedTrends, rowKindOverrides]
+  )
 
-  // Trend modal data when tapping any test name
+  // Trend modal data when tapping any test name (report collected date only, real tests only)
   const selectedTrendData = useMemo(() => {
     if (!selectedTrendTestKey) return null
+    const reportDateById = new Map<string, string | null>(reports.map((r) => [r.id, r.date_collected || null]))
     const pts = trends
-      .filter((t) => t.normalized_test_key === selectedTrendTestKey && !isMetaLabRow(t, rowKindOverrides))
+      .filter(
+        (t) =>
+          t.source_kind !== "previous_column" &&
+          t.normalized_test_key === selectedTrendTestKey &&
+          isRealLabTest(t, rowKindOverrides)
+      )
+      .map((t) => ({
+        ...t,
+        date_collected:
+          t.report_id && reportDateById.has(t.report_id)
+            ? reportDateById.get(t.report_id) || null
+            : t.date_collected,
+      }))
       .sort((a, b) => (a.date_collected || "").localeCompare(b.date_collected || ""))
     if (pts.length === 0) return null
     const latest = pts[pts.length - 1]
@@ -747,7 +747,7 @@ export default function LabResultsPage({
       points: pts,
       chartPoints,
     }
-  }, [selectedTrendTestKey, trends, rowKindOverrides])
+  }, [selectedTrendTestKey, trends, reports, rowKindOverrides])
 
   if (!userId) {
     return (
@@ -926,6 +926,18 @@ export default function LabResultsPage({
               </HealthTooltip>
 
               <div className="flex flex-wrap items-center gap-2.5">
+                <HealthTooltip content="Hide non-test header, address, and info lines by default (they remain safely in Report details)">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-gray-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={hideNonTests}
+                      onChange={toggleHideNonTests}
+                      className="rounded accent-cyan-500 cursor-pointer"
+                    />
+                    <span>Hide non-tests</span>
+                  </label>
+                </HealthTooltip>
+
                 <label className="inline-flex items-center gap-1.5 text-[11px] text-gray-400 cursor-pointer select-none">
                   <input
                     type="checkbox"
@@ -1495,6 +1507,11 @@ export default function LabResultsPage({
                               <span className="text-xs font-black uppercase tracking-wider text-gray-300 flex items-center gap-1.5">
                                 <FileText className="h-3.5 w-3.5 text-gray-400" />
                                 Report Details
+                                {analysis.needsReviewRows.length > 0 && (
+                                  <span className="px-1.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-[10px] font-semibold text-amber-300">
+                                    {analysis.needsReviewRows.length} needs review
+                                  </span>
+                                )}
                                 {analysis.metaRows.length > 0 && (
                                   <span className="px-1.5 py-0.5 rounded-full bg-white/5 text-[10px] font-semibold text-gray-400">
                                     {analysis.metaRows.length} info {analysis.metaRows.length === 1 ? "line" : "lines"}
@@ -1548,33 +1565,103 @@ export default function LabResultsPage({
                                   )}
                                 </div>
 
+                                {analysis.needsReviewRows.length > 0 && (
+                                  <div className="pt-2 border-t border-white/10">
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleReportPart(rep.id, "needsReview", false)}
+                                      aria-expanded={isPartOpen(rep.id, "needsReview", false)}
+                                      className="w-full py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer"
+                                    >
+                                      <span className="text-[10px] font-black uppercase tracking-wider text-amber-300">
+                                        Needs Review ({analysis.needsReviewRows.length}) — uncertain rows excluded until confirmed
+                                      </span>
+                                      {isPartOpen(rep.id, "needsReview", false) ? (
+                                        <ChevronUp className="h-3.5 w-3.5 text-amber-300" />
+                                      ) : (
+                                        <ChevronDown className="h-3.5 w-3.5 text-amber-300" />
+                                      )}
+                                    </button>
+                                    {isPartOpen(rep.id, "needsReview", false) && (
+                                      <div className="mt-1.5 divide-y divide-white/5 rounded-xl bg-amber-500/5 border border-amber-500/20">
+                                        {analysis.needsReviewRows.map((uRow) => {
+                                          const uKey = uRow.id || `${rep.id}-nr-${uRow.test_name}`
+                                          return (
+                                            <div key={uKey} className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                                              <div className="min-w-0">
+                                                <span className="font-semibold text-amber-100">{uRow.test_name}: </span>
+                                                <span className="text-gray-300">
+                                                  {uRow.value_text || "—"} {uRow.unit || ""}
+                                                </span>
+                                              </div>
+                                              <div className="flex items-center gap-1.5 shrink-0">
+                                                <HealthTooltip content="Treat as a real lab test (remembered by name for future uploads)">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => toggleRowKindOverride(uRow, "test")}
+                                                    className="px-2 py-0.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/35 text-[10px] font-semibold text-cyan-200 cursor-pointer"
+                                                  >
+                                                    Treat as test
+                                                  </button>
+                                                </HealthTooltip>
+                                                <HealthTooltip content="Treat as non-test report info (remembered by name for future uploads)">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => toggleRowKindOverride(uRow, "meta")}
+                                                    className="px-2 py-0.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-semibold text-gray-300 cursor-pointer"
+                                                  >
+                                                    Treat as info
+                                                  </button>
+                                                </HealthTooltip>
+                                              </div>
+                                            </div>
+                                          )
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+
                                 {analysis.metaRows.length > 0 && (
                                   <div className="space-y-1.5 pt-2 border-t border-white/10">
-                                    <div className="text-[10px] font-black uppercase tracking-wider text-gray-400">
-                                      Non-Test Report Info (excluded from counts, summaries &amp; trends)
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[10px] font-black uppercase tracking-wider text-gray-400">
+                                        Non-Test Report Info ({analysis.metaRows.length} — excluded from counts, summaries &amp; trends)
+                                      </span>
+                                      {hideNonTests && (
+                                        <button
+                                          type="button"
+                                          onClick={toggleHideNonTests}
+                                          className="text-[10px] font-semibold text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                                        >
+                                          Show non-tests
+                                        </button>
+                                      )}
                                     </div>
-                                    <div className="divide-y divide-white/5 rounded-xl bg-black/40 border border-white/10">
-                                      {analysis.metaRows.map((mRow) => {
-                                        const mKey = mRow.id || `${rep.id}-${mRow.test_name}`
-                                        return (
-                                          <div key={mKey} className="px-3 py-2 flex items-center justify-between gap-2">
-                                            <div className="min-w-0">
-                                              <span className="font-semibold text-gray-300">{mRow.test_name}: </span>
-                                              <span className="text-gray-400">{mRow.value_text || "—"}</span>
+                                    {!hideNonTests && (
+                                      <div className="divide-y divide-white/5 rounded-xl bg-black/40 border border-white/10">
+                                        {analysis.metaRows.map((mRow) => {
+                                          const mKey = mRow.id || `${rep.id}-${mRow.test_name}`
+                                          return (
+                                            <div key={mKey} className="px-3 py-2 flex items-center justify-between gap-2">
+                                              <div className="min-w-0">
+                                                <span className="font-semibold text-gray-300">{mRow.test_name}: </span>
+                                                <span className="text-gray-400">{mRow.value_text || "—"}</span>
+                                              </div>
+                                              <HealthTooltip content="Reclassify this line as a real lab test (remembered by name for future uploads)">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => toggleRowKindOverride(mRow, "test")}
+                                                  className="px-2 py-0.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-semibold text-cyan-300 shrink-0 cursor-pointer"
+                                                >
+                                                  Treat as test
+                                                </button>
+                                              </HealthTooltip>
                                             </div>
-                                            <HealthTooltip content="Reclassify this line as a real lab test result">
-                                              <button
-                                                type="button"
-                                                onClick={() => toggleRowKindOverride(mRow, "test")}
-                                                className="px-2 py-0.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-semibold text-cyan-300 shrink-0 cursor-pointer"
-                                              >
-                                                Treat as test
-                                              </button>
-                                            </HealthTooltip>
-                                          </div>
-                                        )
-                                      })}
-                                    </div>
+                                          )
+                                        })}
+                                      </div>
+                                    )}
                                   </div>
                                 )}
                               </div>

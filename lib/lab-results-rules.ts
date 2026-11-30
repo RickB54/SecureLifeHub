@@ -9,7 +9,7 @@ import {
   LabTestAlias,
   LabUploadHints,
 } from "./lab-results-types"
-import { isMetaLabRow } from "./lab-results-meta-classifier"
+import { classifyLabRowKind, loadStoredRowKindOverrides } from "./lab-results-meta-classifier"
 
 export interface CanonicalTestDef {
   key: string
@@ -555,8 +555,14 @@ export function validateAndNormalizeExtraction(
   const dateCollected = normalizeIsoDate(rep.date_collected)
   const rawResults: any[] = Array.isArray(raw?.results) ? raw.results : []
 
+  const storedOverrides = loadStoredRowKindOverrides()
   const results: LabResultRow[] = rawResults
-    .filter((r) => r && (r.test_name || r.value_text || r.value_numeric != null) && !isMetaLabRow(r))
+    .filter(
+      (r) =>
+        r &&
+        (r.test_name || r.value_text || r.value_numeric != null) &&
+        classifyLabRowKind(r, storedOverrides) !== "meta"
+    )
     .map((r) => {
       const evaluated = evaluateResultRules({ ...r, date_collected: dateCollected }, userAliases)
       return evaluated
