@@ -1484,21 +1484,7 @@ export default function HelpModal({ isOpen, onClose, theme, initialPageId }: { i
         }
     }, [isOpen, initialPageId])
 
-    if (!isOpen) return null
-
-    const currentPage = HELP_PAGES[currentPageIndex]
-    const isFirstPage = currentPageIndex === 0
-    const isLastPage = currentPageIndex === HELP_PAGES.length - 1
-
-    const handleNext = () => {
-        if (!isLastPage) setCurrentPageIndex(prev => prev + 1)
-    }
-
-    const handlePrev = () => {
-        if (!isFirstPage) setCurrentPageIndex(prev => prev - 1)
-    }
-
-    // Keyboard Left/Right arrow navigation while Help modal is open
+    // Keyboard Left/Right arrow navigation while Help modal is open (must stay above early return!)
     useEffect(() => {
         if (!isOpen) return
         const onKeyDown = (e: KeyboardEvent) => {
@@ -1517,6 +1503,20 @@ export default function HelpModal({ isOpen, onClose, theme, initialPageId }: { i
         window.addEventListener("keydown", onKeyDown)
         return () => window.removeEventListener("keydown", onKeyDown)
     }, [isOpen, onClose])
+
+    if (!isOpen) return null
+
+    const currentPage = HELP_PAGES[currentPageIndex]
+    const isFirstPage = currentPageIndex === 0
+    const isLastPage = currentPageIndex === HELP_PAGES.length - 1
+
+    const handleNext = () => {
+        if (!isLastPage) setCurrentPageIndex(prev => prev + 1)
+    }
+
+    const handlePrev = () => {
+        if (!isFirstPage) setCurrentPageIndex(prev => prev - 1)
+    }
 
     return (
         <div 
