@@ -492,20 +492,6 @@ function ProjectCard({
           >
             <Trash2 size={20} />
           </button>
-          <button
-            type="button"
-            onClick={() => onToggleExpand(!isExpanded)}
-            aria-label={isExpanded ? 'Close record' : 'Open record'}
-            title={isExpanded ? 'Close record' : 'Open record'}
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-semibold border transition-colors cursor-pointer ${
-              isExpanded
-                ? 'bg-red-600 hover:bg-red-500 border-red-400/70 text-white'
-                : 'bg-blue-600/20 hover:bg-blue-600/35 border-blue-400/60 text-blue-200'
-            }`}
-          >
-            {isExpanded ? <X size={16} /> : <ChevronDown size={16} />}
-            <span>{isExpanded ? 'Close' : 'Open'}</span>
-          </button>
         </div>
       </div>
 
