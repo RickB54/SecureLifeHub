@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect, useMemo, useRef } from "react"
+import { createPortal } from "react-dom"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useAuth } from "@/components/auth-provider"
 import { supabase } from "@/lib/supabase"
@@ -173,11 +174,23 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
     const [showFullTimeline, setShowFullTimeline] = useState(false) // NEW: Toggle full timeline view
     const [selectedCategories, setSelectedCategories] = useState<string[]>([])
     const [categoryDropdownOpen, setCategoryDropdownOpen] = useState(false)
-    const categoryDropdownRef = useRef<HTMLDivElement | null>(null)
+    const categoryTriggerRef = useRef<HTMLButtonElement | null>(null)
+    const categoryPanelRef = useRef<HTMLDivElement | null>(null)
+    const myCurrentMedsCheckboxRef = useRef<HTMLInputElement | null>(null)
+    const allRxCheckboxRef = useRef<HTMLInputElement | null>(null)
+    const [dropdownGeom, setDropdownGeom] = useState<{
+        isMobile: boolean
+        top: number
+        left: number
+        width: number
+        maxHeight: number
+    }>({ isMobile: false, top: 0, left: 8, width: 320, maxHeight: 420 })
     const [usageCalendarMed, setUsageCalendarMed] = useState<any>(null)
     const [interactionResult, setInteractionResult] = useState<InteractionCheckResult | null>(null)
     const [checkingInteractions, setCheckingInteractions] = useState(false)
     const [interactionBannerDismissed, setInteractionBannerDismissed] = useState(false)
+    const interactionHasRunRef = useRef(false)
+    const lastCheckedMedsKeyRef = useRef("")
     const [customCategories, setCustomCategories] = useState<string[]>([])
     const [showManageCategories, setShowManageCategories] = useState(false)
     const [exportModalState, setExportModalState] = useState<{ open: boolean; singleMed: any | null }>({
@@ -218,17 +231,71 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
 
     useEffect(() => {
         if (!categoryDropdownOpen) return
-        const handleOutside = (e: MouseEvent) => {
-            if (categoryDropdownRef.current && !categoryDropdownRef.current.contains(e.target as Node)) {
-                setCategoryDropdownOpen(false)
+
+        const computePos = () => {
+            const vw = window.innerWidth
+            const vh = window.innerHeight
+            if (vw < 640) {
+                const next = { isMobile: true, top: 0, left: 0, width: vw, maxHeight: Math.floor(vh * 0.72) }
+                setDropdownGeom((prev) =>
+                    prev.isMobile === next.isMobile && prev.width === next.width && prev.maxHeight === next.maxHeight
+                        ? prev
+                        : next
+                )
+                return
             }
+            const rect = categoryTriggerRef.current?.getBoundingClientRect()
+            if (!rect) return
+            const margin = 8
+            const panelWidth = Math.min(360, vw - margin * 2)
+            const left = Math.max(margin, Math.min(rect.left, vw - panelWidth - margin))
+            const spaceBelow = vh - rect.bottom - margin
+            const spaceAbove = rect.top - margin
+            const flipUp = spaceBelow < 240 && spaceAbove > spaceBelow
+            const available = Math.max(160, (flipUp ? spaceAbove : spaceBelow) - 6)
+            const maxHeight = Math.min(Math.floor(vh * 0.7), available)
+            const top = flipUp ? Math.max(margin, rect.top - maxHeight - 6) : Math.min(vh - maxHeight - margin, rect.bottom + 6)
+            const next = {
+                isMobile: false,
+                top: Math.round(top),
+                left: Math.round(left),
+                width: Math.round(panelWidth),
+                maxHeight: Math.round(maxHeight),
+            }
+            setDropdownGeom((prev) =>
+                prev.isMobile === next.isMobile &&
+                prev.top === next.top &&
+                prev.left === next.left &&
+                prev.width === next.width &&
+                prev.maxHeight === next.maxHeight
+                    ? prev
+                    : next
+            )
+        }
+
+        computePos()
+        const handleOutside = (e: MouseEvent) => {
+            const target = e.target as Node
+            if (
+                categoryTriggerRef.current?.contains(target) ||
+                categoryPanelRef.current?.contains(target)
+            ) {
+                return
+            }
+            setCategoryDropdownOpen(false)
         }
         const handleKey = (e: KeyboardEvent) => {
             if (e.key === "Escape") setCategoryDropdownOpen(false)
         }
+        window.addEventListener("resize", computePos)
+        window.addEventListener("orientationchange", computePos)
+        window.addEventListener("scroll", computePos, true)
         document.addEventListener("mousedown", handleOutside)
         document.addEventListener("keydown", handleKey)
         return () => {
+            window.removeEventListener("resize", computePos)
+            window.removeEventListener("orientationchange", computePos)
+            window.removeEventListener("scroll", computePos, true)
             document.removeEventListener("mousedown", handleOutside)
             document.removeEventListener("keydown", handleKey)
         }
@@ -668,12 +735,20 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         () => rxImportKeys.filter((k) => activeSelectedCategories.includes(k)),
         [rxImportKeys, activeSelectedCategories]
     )
-    const allMyChecked = savedCategoryKeys.length > 0 && tickedSavedKeys.length === savedCategoryKeys.length
-    const allMyIndeterminate = tickedSavedKeys.length > 0 && !allMyChecked
+    const myCurrentMedsChecked = savedCategoryKeys.length > 0 && tickedSavedKeys.length === savedCategoryKeys.length
+    const myCurrentMedsIndeterminate = tickedSavedKeys.length > 0 && !myCurrentMedsChecked
     const allRxChecked = rxImportKeys.length > 0 && tickedRxKeys.length === rxImportKeys.length
     const allRxIndeterminate = tickedRxKeys.length > 0 && !allRxChecked
-    const selectAllChecked = allSelectableKeys.length > 0 && allSelectableKeys.every((k) => activeSelectedCategories.includes(k))
-    const selectAllIndeterminate = activeSelectedCategories.length > 0 && !selectAllChecked
+
+    // Sync native indeterminate state via stable refs (never inline ref callbacks)
+    useEffect(() => {
+        if (myCurrentMedsCheckboxRef.current) {
+            myCurrentMedsCheckboxRef.current.indeterminate = myCurrentMedsIndeterminate
+        }
+        if (allRxCheckboxRef.current) {
+            allRxCheckboxRef.current.indeterminate = allRxIndeterminate
+        }
+    }, [categoryDropdownOpen, myCurrentMedsIndeterminate, allRxIndeterminate])
 
     const toggleCategoryFilter = (cat: string) => {
         updateSelectedCategories((prev) => {
@@ -684,18 +759,10 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         })
     }
 
-    const toggleSelectAll = () => {
-        if (selectAllChecked) {
-            updateSelectedCategories([])
-        } else {
-            updateSelectedCategories(allSelectableKeys)
-        }
-    }
-
-    const toggleAllMyCategories = () => {
+    const toggleMyCurrentMeds = () => {
         updateSelectedCategories((prev) => {
             const validPrev = prev.filter((c) => availableCategorySet.has(c))
-            if (allMyChecked) {
+            if (myCurrentMedsChecked) {
                 const savedSet = new Set(savedCategoryKeys)
                 return validPrev.filter((c) => !savedSet.has(c))
             }
@@ -714,20 +781,22 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         })
     }
 
-    // Filter saved meds by search + multi-select categories
-    const filteredMeds = medRecords.filter(med => {
+    // Filter saved meds by search + multi-select categories (memoized for stable downstream refs)
+    const filteredMeds = useMemo(() => {
         const q = searchQuery.toLowerCase().trim()
-        const matchesSearch = !q ||
-            med.title?.toLowerCase().includes(q) ||
-            med.item_metadata?.dosage?.toLowerCase().includes(q) ||
-            med.item_metadata?.genericName?.toLowerCase().includes(q) ||
-            med.item_metadata?.purpose?.toLowerCase().includes(q) ||
-            getMedCategory(med).toLowerCase().includes(q)
+        return medRecords.filter(med => {
+            const matchesSearch = !q ||
+                med.title?.toLowerCase().includes(q) ||
+                med.item_metadata?.dosage?.toLowerCase().includes(q) ||
+                med.item_metadata?.genericName?.toLowerCase().includes(q) ||
+                med.item_metadata?.purpose?.toLowerCase().includes(q) ||
+                getMedCategory(med).toLowerCase().includes(q)
 
-        if (!matchesSearch) return false
-        if (activeSelectedCategories.length === 0) return true
-        return activeSelectedCategories.includes(getMedCategory(med))
-    })
+            if (!matchesSearch) return false
+            if (activeSelectedCategories.length === 0) return true
+            return activeSelectedCategories.includes(getMedCategory(med))
+        })
+    }, [medRecords, searchQuery, activeSelectedCategories])
 
     // Unsaved Rx Import preview meds for any ticked Rx Import preset groups (never counted in stats, never saved)
     const displayedPreviewMeds = useMemo(() => {
@@ -772,7 +841,7 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
     }, [activeSelectedCategories, medRecords, searchQuery])
 
     // Ordered sections when one or more categories (saved and/or Rx Import) are selected:
-    // 1. If "All my categories" is on -> ONE top section "My Current Meds" sorted by category.
+    // 1. If "My Current Meds" is on -> ONE top section "My Current Meds" sorted by category.
     //    Otherwise -> individual ticked saved categories sorted A-Z (Uncategorized last).
     // 2. Then each ticked Rx Import group in dropdown order.
     const groupedFilteredMeds = useMemo(() => {
@@ -781,7 +850,7 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         const shownSavedIds = new Set<string>()
         const rxLabelSet = new Set(rxImportKeys)
 
-        if (allMyChecked) {
+        if (myCurrentMedsChecked) {
             const sortedSaved = [...filteredMeds].sort((a, b) => {
                 const ca = getMedCategory(a)
                 const cb = getMedCategory(b)
@@ -854,7 +923,7 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         }
 
         return sections
-    }, [filteredMeds, displayedPreviewMeds, activeSelectedCategories, allMyChecked, rxImportKeys, medRecords, searchQuery])
+    }, [filteredMeds, displayedPreviewMeds, activeSelectedCategories, myCurrentMedsChecked, rxImportKeys, medRecords, searchQuery])
 
     // All meds currently displayed on screen (saved + previewed) for pairwise interaction checking
     const displayedMedsForInteractionCheck = useMemo<InteractionTargetMed[]>(() => {
@@ -879,9 +948,16 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         return targets
     }, [activeSelectedCategories, groupedFilteredMeds, filteredMeds])
 
-    // Auto-refresh interaction flags from 30-day local cache on selection change if user already ran check
+    const displayedMedsKey = useMemo(
+        () => displayedMedsForInteractionCheck.map((m) => m.id).join("|"),
+        [displayedMedsForInteractionCheck]
+    )
+
+    // Auto-refresh interaction flags from 30-day local cache ONLY when the displayed med set actually changes
     useEffect(() => {
-        if (!interactionResult?.hasRun) return
+        if (!interactionHasRunRef.current) return
+        if (displayedMedsKey === lastCheckedMedsKeyRef.current) return
+        lastCheckedMedsKeyRef.current = displayedMedsKey
         if (displayedMedsForInteractionCheck.length < 2) {
             setInteractionResult({
                 hasRun: true,
@@ -894,8 +970,7 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             return
         }
         setInteractionResult(runCachedInteractionCheck(displayedMedsForInteractionCheck))
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [displayedMedsForInteractionCheck])
+    }, [displayedMedsKey, displayedMedsForInteractionCheck])
 
     const handleCheckInteractions = async () => {
         if (displayedMedsForInteractionCheck.length < 2) {
@@ -904,6 +979,8 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         }
         setCheckingInteractions(true)
         setInteractionBannerDismissed(false)
+        interactionHasRunRef.current = true
+        lastCheckedMedsKeyRef.current = displayedMedsKey
         try {
             const res = await runFullInteractionCheck(displayedMedsForInteractionCheck)
             setInteractionResult(res)
@@ -1775,12 +1852,13 @@ ${selectedMed ? `
                         />
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                        <div className="relative" ref={categoryDropdownRef}>
-                            <HealthTooltip content="Filter and group medications by one or more categories (for doctor visits or surgery prep)">
+                        <div className="relative">
+                            <HealthTooltip content="Filter and group medications by My Current Meds, individual categories, and/or Rx Import preset groups">
                                 <button
+                                    ref={categoryTriggerRef}
                                     type="button"
                                     aria-label="Filter by category"
-                                    aria-haspopup="menu"
+                                    aria-haspopup="dialog"
                                     aria-expanded={categoryDropdownOpen}
                                     onClick={() => setCategoryDropdownOpen((v) => !v)}
                                     className={`h-9 px-2.5 bg-[#1e1e1e] border rounded-lg text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500 ${
@@ -1793,174 +1871,194 @@ ${selectedMed ? `
                                     <span className="max-w-[165px] truncate">
                                         {activeSelectedCategories.length === 0
                                             ? "All Categories"
-                                            : selectAllChecked
-                                                ? "All Selected"
-                                                : allMyChecked && tickedRxKeys.length > 0
-                                                    ? `My Meds + ${tickedRxKeys.length} Import`
-                                                    : allMyChecked
-                                                        ? "All my categories"
-                                                        : activeSelectedCategories.length === 1
-                                                            ? activeSelectedCategories[0]
-                                                            : `${activeSelectedCategories.length} Categories`}
+                                            : myCurrentMedsChecked && tickedRxKeys.length > 0
+                                                ? `My Current Meds + ${tickedRxKeys.length}`
+                                                : myCurrentMedsChecked
+                                                    ? "My Current Meds"
+                                                    : activeSelectedCategories.length === 1
+                                                        ? activeSelectedCategories[0]
+                                                        : `${activeSelectedCategories.length} Categories`}
                                     </span>
                                     <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${categoryDropdownOpen ? "rotate-180" : ""}`} />
                                 </button>
                             </HealthTooltip>
-                            {categoryDropdownOpen && (
-                                <div
-                                    role="menu"
-                                    aria-label="Select medication categories"
-                                    className="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-72 max-w-[90vw] z-[90] rounded-xl bg-[#1a1a1f] border border-white/15 shadow-2xl p-2 space-y-1"
-                                >
-                                    {/* Top master: Select all + Clear */}
-                                    <div className="flex items-center justify-between gap-2 px-2 py-1.5 border-b border-white/10">
-                                        <HealthTooltip content="Tick or untick all of your saved categories and every Rx Import preset group together">
-                                            <label className="flex items-center gap-2 text-xs font-semibold text-gray-100 cursor-pointer select-none">
-                                                <input
-                                                    type="checkbox"
-                                                    checked={selectAllChecked}
-                                                    ref={(el) => {
-                                                        if (el) el.indeterminate = selectAllIndeterminate
-                                                    }}
-                                                    onChange={toggleSelectAll}
-                                                    aria-label="Select all categories and Rx Import groups"
-                                                    className="h-3.5 w-3.5 rounded accent-purple-500 cursor-pointer shrink-0"
-                                                />
-                                                <span>Select all</span>
-                                                <span className="text-[11px] text-gray-500">
-                                                    ({medRecords.length + rxImportPresetOptions.reduce((s, g) => s + g.count, 0)})
-                                                </span>
-                                            </label>
-                                        </HealthTooltip>
-                                        {activeSelectedCategories.length > 0 && (
-                                            <HealthTooltip content="Reset to the default unfiltered view of your saved medications">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => updateSelectedCategories([])}
-                                                    className="text-[11px] font-semibold text-purple-300 hover:text-purple-200 cursor-pointer"
+                            {categoryDropdownOpen && typeof document !== "undefined" && createPortal(
+                                <>
+                                    {dropdownGeom.isMobile && (
+                                        <div
+                                            className="fixed inset-0 z-[99998] bg-black/65 backdrop-blur-[2px]"
+                                            onClick={() => setCategoryDropdownOpen(false)}
+                                            aria-hidden="true"
+                                        />
+                                    )}
+                                    <div
+                                        ref={categoryPanelRef}
+                                        role="dialog"
+                                        aria-modal={dropdownGeom.isMobile ? "true" : undefined}
+                                        aria-label="Filter medication categories"
+                                        style={
+                                            dropdownGeom.isMobile
+                                                ? { maxHeight: `${dropdownGeom.maxHeight}px` }
+                                                : {
+                                                    position: "fixed",
+                                                    top: `${dropdownGeom.top}px`,
+                                                    left: `${dropdownGeom.left}px`,
+                                                    width: `min(360px, calc(100vw - 16px))`,
+                                                    maxHeight: `${dropdownGeom.maxHeight}px`,
+                                                }
+                                        }
+                                        className={
+                                            dropdownGeom.isMobile
+                                                ? "fixed inset-x-0 bottom-0 z-[99999] w-full rounded-t-2xl bg-[#1a1a1f] border-t border-white/15 shadow-2xl p-3 flex flex-col overflow-hidden"
+                                                : "z-[99999] rounded-xl bg-[#1a1a1f] border border-white/15 shadow-2xl p-2 flex flex-col overflow-hidden"
+                                        }
+                                    >
+                                        {/* Header bar: Clear + Done (mobile) */}
+                                        <div className="flex items-center justify-between gap-2 px-2 py-1.5 border-b border-white/10 shrink-0">
+                                            <span className="text-xs font-bold text-gray-200">Filter Categories</span>
+                                            <div className="flex items-center gap-2">
+                                                {activeSelectedCategories.length > 0 && (
+                                                    <HealthTooltip content="Reset to the default unfiltered view of your saved medications">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => updateSelectedCategories([])}
+                                                            className="text-xs font-semibold text-purple-300 hover:text-purple-200 cursor-pointer"
+                                                        >
+                                                            Clear
+                                                        </button>
+                                                    </HealthTooltip>
+                                                )}
+                                                {dropdownGeom.isMobile && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setCategoryDropdownOpen(false)}
+                                                        aria-label="Close category filter"
+                                                        className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold cursor-pointer"
+                                                    >
+                                                        Done
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        {/* Scrollable list: zero horizontal overflow */}
+                                        <div className="overflow-y-auto overflow-x-hidden custom-scrollbar space-y-0.5 pt-1 pr-0.5 min-h-0">
+                                            {categoryOptionsWithCounts.length > 0 && (
+                                                <>
+                                                    <div className="px-2 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                                                        My Categories
+                                                    </div>
+                                                    <HealthTooltip content="Tick or untick all of your saved medications (My Current Meds) — combines freely with Rx Import groups">
+                                                        <label
+                                                            className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                                                                myCurrentMedsChecked
+                                                                    ? "bg-purple-500/20 text-purple-100"
+                                                                    : "text-gray-200 hover:bg-white/5"
+                                                            }`}
+                                                        >
+                                                            <span className="flex items-center gap-2 min-w-0">
+                                                                <input
+                                                                    ref={myCurrentMedsCheckboxRef}
+                                                                    type="checkbox"
+                                                                    checked={myCurrentMedsChecked}
+                                                                    onChange={toggleMyCurrentMeds}
+                                                                    aria-label="My Current Meds"
+                                                                    className="h-3.5 w-3.5 rounded accent-purple-500 cursor-pointer shrink-0"
+                                                                />
+                                                                <span className="truncate">My Current Meds</span>
+                                                            </span>
+                                                            <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-[10px] font-semibold text-purple-200 shrink-0">
+                                                                {medRecords.length}
+                                                            </span>
+                                                        </label>
+                                                    </HealthTooltip>
+                                                    {categoryOptionsWithCounts.map(([cat, count]) => {
+                                                        const checked = activeSelectedCategories.includes(cat)
+                                                        return (
+                                                            <label
+                                                                key={`saved-${cat}`}
+                                                                title={cat}
+                                                                className={`flex items-center justify-between gap-2 pl-5 pr-2 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                                                                    checked
+                                                                        ? "bg-purple-500/15 text-white"
+                                                                        : "text-gray-300 hover:bg-white/5"
+                                                                }`}
+                                                            >
+                                                                <span className="flex items-center gap-2 min-w-0">
+                                                                    <input
+                                                                        type="checkbox"
+                                                                        checked={checked}
+                                                                        onChange={() => toggleCategoryFilter(cat)}
+                                                                        className="h-3.5 w-3.5 rounded accent-purple-500 cursor-pointer shrink-0"
+                                                                    />
+                                                                    <span className="truncate">{cat}</span>
+                                                                </span>
+                                                                <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-semibold text-gray-300 shrink-0">
+                                                                    {count}
+                                                                </span>
+                                                            </label>
+                                                        )
+                                                    })}
+                                                </>
+                                            )}
+                                            <div className="px-2 pt-2 pb-0.5 mt-1 border-t border-white/10 text-[10px] font-bold uppercase tracking-wider text-amber-400/90">
+                                                From Rx Import
+                                            </div>
+                                            <HealthTooltip content="Tick or untick all Rx Quick Import preview groups — combines freely with My Current Meds">
+                                                <label
+                                                    className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                                                        allRxChecked
+                                                            ? "bg-amber-500/20 text-amber-100"
+                                                            : "text-gray-200 hover:bg-white/5"
+                                                    }`}
                                                 >
-                                                    Clear
-                                                </button>
+                                                    <span className="flex items-center gap-2 min-w-0">
+                                                        <input
+                                                            ref={allRxCheckboxRef}
+                                                            type="checkbox"
+                                                            checked={allRxChecked}
+                                                            onChange={toggleAllRxImport}
+                                                            aria-label="All Rx Import groups"
+                                                            className="h-3.5 w-3.5 rounded accent-amber-500 cursor-pointer shrink-0"
+                                                        />
+                                                        <span className="truncate">All Rx Import groups</span>
+                                                    </span>
+                                                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[10px] font-semibold text-amber-200 shrink-0">
+                                                        {rxImportPresetOptions.reduce((s, g) => s + g.count, 0)}
+                                                    </span>
+                                                </label>
                                             </HealthTooltip>
-                                        )}
-                                    </div>
-                                    <div className="max-h-80 overflow-y-auto custom-scrollbar space-y-0.5 pt-0.5">
-                                        {categoryOptionsWithCounts.length > 0 && (
-                                            <>
-                                                <div className="px-2 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-gray-500">
-                                                    My Categories
-                                                </div>
-                                                <HealthTooltip content="Tick or untick all of your saved medication categories (combines freely with Rx Import groups)">
+                                            {rxImportPresetOptions.map((g) => {
+                                                const checked = activeSelectedCategories.includes(g.label)
+                                                return (
                                                     <label
-                                                        className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
-                                                            allMyChecked
-                                                                ? "bg-purple-500/20 text-purple-100"
-                                                                : "text-gray-200 hover:bg-white/5"
+                                                        key={`rx-${g.id}`}
+                                                        title={g.label}
+                                                        className={`flex items-center justify-between gap-2 pl-5 pr-2 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                                                            checked
+                                                                ? "bg-amber-500/15 text-amber-100"
+                                                                : "text-gray-300 hover:bg-white/5"
                                                         }`}
                                                     >
                                                         <span className="flex items-center gap-2 min-w-0">
                                                             <input
                                                                 type="checkbox"
-                                                                checked={allMyChecked}
-                                                                ref={(el) => {
-                                                                    if (el) el.indeterminate = allMyIndeterminate
-                                                                }}
-                                                                onChange={toggleAllMyCategories}
-                                                                aria-label="All my categories"
-                                                                className="h-3.5 w-3.5 rounded accent-purple-500 cursor-pointer shrink-0"
+                                                                checked={checked}
+                                                                onChange={() => toggleCategoryFilter(g.label)}
+                                                                className="h-3.5 w-3.5 rounded accent-amber-500 cursor-pointer shrink-0"
                                                             />
-                                                            <span className="truncate">All my categories</span>
+                                                            <span className="truncate">{g.label}</span>
                                                         </span>
-                                                        <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-[10px] font-semibold text-purple-200 shrink-0">
-                                                            {medRecords.length}
+                                                        <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[10px] font-semibold text-amber-200 shrink-0">
+                                                            {g.count}
                                                         </span>
                                                     </label>
-                                                </HealthTooltip>
-                                                {categoryOptionsWithCounts.map(([cat, count]) => {
-                                                    const checked = activeSelectedCategories.includes(cat)
-                                                    return (
-                                                        <label
-                                                            key={`saved-${cat}`}
-                                                            className={`flex items-center justify-between gap-2 pl-5 pr-2 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
-                                                                checked
-                                                                    ? "bg-purple-500/15 text-white"
-                                                                    : "text-gray-300 hover:bg-white/5"
-                                                            }`}
-                                                        >
-                                                            <span className="flex items-center gap-2 min-w-0">
-                                                                <input
-                                                                    type="checkbox"
-                                                                    checked={checked}
-                                                                    onChange={() => toggleCategoryFilter(cat)}
-                                                                    className="h-3.5 w-3.5 rounded accent-purple-500 cursor-pointer shrink-0"
-                                                                />
-                                                                <span className="truncate">{cat}</span>
-                                                            </span>
-                                                            <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-semibold text-gray-300 shrink-0">
-                                                                {count}
-                                                            </span>
-                                                        </label>
-                                                    )
-                                                })}
-                                            </>
-                                        )}
-                                        <div className="px-2 pt-2 pb-0.5 mt-1 border-t border-white/10 text-[10px] font-bold uppercase tracking-wider text-amber-400/90">
-                                            From Rx Import
+                                                )
+                                            })}
                                         </div>
-                                        <HealthTooltip content="Tick or untick all Rx Quick Import preview groups (combines freely with your saved categories)">
-                                            <label
-                                                className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
-                                                    allRxChecked
-                                                        ? "bg-amber-500/20 text-amber-100"
-                                                        : "text-gray-200 hover:bg-white/5"
-                                                }`}
-                                            >
-                                                <span className="flex items-center gap-2 min-w-0">
-                                                    <input
-                                                        type="checkbox"
-                                                        checked={allRxChecked}
-                                                        ref={(el) => {
-                                                            if (el) el.indeterminate = allRxIndeterminate
-                                                        }}
-                                                        onChange={toggleAllRxImport}
-                                                        aria-label="All Rx Import groups"
-                                                        className="h-3.5 w-3.5 rounded accent-amber-500 cursor-pointer shrink-0"
-                                                    />
-                                                    <span className="truncate">All Rx Import groups</span>
-                                                </span>
-                                                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[10px] font-semibold text-amber-200 shrink-0">
-                                                    {rxImportPresetOptions.reduce((s, g) => s + g.count, 0)}
-                                                </span>
-                                            </label>
-                                        </HealthTooltip>
-                                        {rxImportPresetOptions.map((g) => {
-                                            const checked = activeSelectedCategories.includes(g.label)
-                                            return (
-                                                <label
-                                                    key={`rx-${g.id}`}
-                                                    className={`flex items-center justify-between gap-2 pl-5 pr-2 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
-                                                        checked
-                                                            ? "bg-amber-500/15 text-amber-100"
-                                                            : "text-gray-300 hover:bg-white/5"
-                                                    }`}
-                                                >
-                                                    <span className="flex items-center gap-2 min-w-0">
-                                                        <input
-                                                            type="checkbox"
-                                                            checked={checked}
-                                                            onChange={() => toggleCategoryFilter(g.label)}
-                                                            className="h-3.5 w-3.5 rounded accent-amber-500 cursor-pointer shrink-0"
-                                                        />
-                                                        <span className="truncate">{g.label}</span>
-                                                    </span>
-                                                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[10px] font-semibold text-amber-200 shrink-0">
-                                                        {g.count}
-                                                    </span>
-                                                </label>
-                                            )
-                                        })}
                                     </div>
-                                </div>
+                                </>,
+                                document.body
                             )}
                         </div>
                         <HealthTooltip content="Compare all currently displayed medications (saved + previewed) pairwise for interactions or contradictions using official FDA / DailyMed labels">
@@ -2039,14 +2137,14 @@ ${selectedMed ? `
                             Showing {displayedMedsForInteractionCheck.length} med{displayedMedsForInteractionCheck.length === 1 ? "" : "s"}
                             {displayedPreviewMeds.length > 0 ? ` (${displayedPreviewMeds.length} preview)` : ""} in:
                         </span>
-                        {allMyChecked ? (
+                        {myCurrentMedsChecked ? (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border bg-purple-500/20 border-purple-500/40 text-purple-200">
-                                <span>All my categories</span>
+                                <span>My Current Meds</span>
                                 <span className="text-[10px] opacity-80">({medRecords.length})</span>
                                 <button
                                     type="button"
-                                    onClick={toggleAllMyCategories}
-                                    aria-label="Remove All my categories filter"
+                                    onClick={toggleMyCurrentMeds}
+                                    aria-label="Remove My Current Meds filter"
                                     className="ml-0.5 hover:text-white cursor-pointer"
                                 >
                                     <X className="h-3 w-3" />
@@ -2075,7 +2173,7 @@ ${selectedMed ? `
                             })
                         )}
                         {tickedRxKeys
-                            .filter((cat) => allMyChecked || !tickedSavedKeys.includes(cat))
+                            .filter((cat) => myCurrentMedsChecked || !tickedSavedKeys.includes(cat))
                             .map((cat) => {
                                 const rxGroup = rxImportPresetOptions.find((g) => g.label === cat)
                                 const count = rxGroup?.count ?? 0
