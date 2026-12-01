@@ -358,9 +358,28 @@ function ProjectCard({
             )}
           </div>
           <div className="space-y-2 divide-y divide-gray-700">
-            <div className="text-sm" {...coverEvents('Last Request Date')}>
-              <span className="text-yellow-400 font-medium">Last Request Date: </span>
-              <span className="text-gray-400">{formatDate(editedProject.currentRequestDate)}</span>
+            <div className="text-sm flex items-center justify-between gap-2" {...coverEvents('Last Request Date')}>
+              <span className="min-w-0 truncate">
+                <span className="text-yellow-400 font-medium">Last Request Date: </span>
+                <span className="text-gray-400">{formatDate(editedProject.currentRequestDate)}</span>
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleExpand(!isExpanded);
+                }}
+                aria-label={isExpanded ? 'Close record' : 'Open record'}
+                title={isExpanded ? 'Close record' : 'Open record'}
+                className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold leading-none border transition-colors cursor-pointer ${
+                  isExpanded
+                    ? 'bg-red-600 hover:bg-red-500 border-red-400/70 text-white'
+                    : 'bg-blue-600/20 hover:bg-blue-600/35 border-blue-400/60 text-blue-200'
+                }`}
+              >
+                {isExpanded ? <X size={13} /> : <ChevronDown size={13} />}
+                <span>{isExpanded ? 'Close' : 'Open'}</span>
+              </button>
             </div>
             <div className="pt-2">
               <div className="text-sm" {...coverEvents('Project Dir')}>
@@ -473,13 +492,20 @@ function ProjectCard({
           >
             <Trash2 size={20} />
           </button>
-          <Button variant="ghost" size="icon"
+          <button
+            type="button"
             onClick={() => onToggleExpand(!isExpanded)}
             aria-label={isExpanded ? 'Close record' : 'Open record'}
             title={isExpanded ? 'Close record' : 'Open record'}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-semibold border transition-colors cursor-pointer ${
+              isExpanded
+                ? 'bg-red-600 hover:bg-red-500 border-red-400/70 text-white'
+                : 'bg-blue-600/20 hover:bg-blue-600/35 border-blue-400/60 text-blue-200'
+            }`}
           >
-            {isExpanded ? <X size={20} /> : <ChevronDown size={20} />}
-          </Button>
+            {isExpanded ? <X size={16} /> : <ChevronDown size={16} />}
+            <span>{isExpanded ? 'Close' : 'Open'}</span>
+          </button>
         </div>
       </div>
 
