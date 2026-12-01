@@ -502,6 +502,10 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       "surgery",
       "print",
       "interaction",
+      "specific drugs",
+      "custom check",
+      "pick drugs",
+      "timeline",
       "red flag",
       "preview",
       "import",
@@ -551,7 +555,7 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       },
       {
         heading: "Filter and group meds by category, Rx Import previews & Check interactions",
-        body: "Use the multi-select All Categories dropdown on the Meds page to combine any selections freely: tick 'My Current Meds' (shows one top 'My Current Meds' section sorted by category), individual saved categories (e.g. Cholesterol, Sleep, Surgery, Uncategorized), 'All Rx Import groups', or individual preset groups under 'From Rx Import' (Severe Rash, Cold Medicine, Pain Relief, Antihistamines). Master checkboxes automatically show checked, unchecked, or partial (indeterminate) state, and no tick clears another unless you untick it or tap Clear. Unsaved presets display a 'Preview — not in my med list' badge, never affect Total Meds / Due Today / Low Stock / Doses Taken or reminders, and offer an 'Add to my meds' button. Tap 'Check interactions' to compare all displayed meds (saved + previewed) pairwise using official FDA / DailyMed labels (30-day browser cache, zero AI claims), showing each red-flag pair with source and retrieval date (or 'No interaction data found. Ask your pharmacist or doctor.'). Print and Export/PDF automatically list 'Currently taking' first and 'Preview / under consideration' second (in dropdown order) plus any interaction flags.",
+        body: "Use the multi-select All Categories dropdown on the Meds page to combine any selections freely: tick 'My Current Meds' (shows one top 'My Current Meds' section sorted by category), individual saved categories (e.g. Cholesterol, Sleep, Surgery, Uncategorized), 'All Rx Import groups', or individual preset groups under 'From Rx Import' (Severe Rash, Cold Medicine, Pain Relief, Antihistamines). Or tap 'Pick drugs' next to the dropdown to pick any exact set of saved, preset, or typed/dictated drugs (with NLM RxNorm suggestions); while active, both List and Timeline (Day/Week/Month) follow that exact selection and show preview/as-needed meds in the 'Unscheduled / As Needed & Preview' panel without affecting Total Meds, Due Today, Low Stock, or Doses Taken. Tap 'Check interactions' to compare all displayed meds pairwise using official FDA / DailyMed labels (30-day browser cache, zero AI claims), or switch to the 'Check specific drugs' tab inside the panel to compare any 2+ saved, preset, or typed/dictated drugs independently of your page filter. Print and Export/PDF list 'Currently taking' first, then 'Preview / under consideration' (in dropdown order), plus displayed interaction flags and a separate 'Specific drug check' block when run.",
       },
       {
         heading: "Categories & Manage Categories",

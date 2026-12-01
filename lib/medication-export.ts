@@ -531,6 +531,7 @@ export interface MedicationExportOptions {
   includeAdherence: boolean
   includeMedInfo: boolean
   interactionReport?: InteractionCheckResult | null
+  customInteractionReport?: InteractionCheckResult | null
 }
 
 function groupSingleBucket(
@@ -596,10 +597,14 @@ function groupAndSortMedications(
   return out
 }
 
-function appendInteractionLinesPlainText(lines: string[], report?: InteractionCheckResult | null) {
+function appendInteractionLinesPlainText(
+  lines: string[],
+  report?: InteractionCheckResult | null,
+  heading = "INTERACTION & RED-FLAG CHECK"
+) {
   if (!report?.hasRun) return
-  lines.push("\n=== INTERACTION & RED-FLAG CHECK ===")
-  lines.push(`Checked ${report.medCount} displayed medication(s) on ${report.checkedAt}`)
+  lines.push(`\n=== ${heading} ===`)
+  lines.push(`Checked ${report.medCount} medication(s) on ${report.checkedAt}`)
   if (report.flags.length === 0) {
     lines.push("No interaction data found. Ask your pharmacist or doctor.")
   } else {
@@ -610,10 +615,16 @@ function appendInteractionLinesPlainText(lines: string[], report?: InteractionCh
       lines.push(`  Source: ${f.source} (${f.sourceDrug}) — Retrieved ${f.retrievedDate}`)
     }
   }
-  lines.push("Note: Not complete or medical advice. Confirm with your pharmacist or doctor.")
+  if (report.unverifiedMeds.length > 0) {
+    lines.push(`No label found for: ${report.unverifiedMeds.join(", ")}. Ask your pharmacist or doctor.`)
+  }
+  lines.push("Note: Not complete or medical advice. Confirm with your pharmacist or doctor. A missing flag doesn't mean the drugs are safe together.")
 }
 
-function buildInteractionHtmlSection(report?: InteractionCheckResult | null): string {
+function buildInteractionHtmlSection(
+  report?: InteractionCheckResult | null,
+  title = "Interaction & Red-Flag Check"
+): string {
   if (!report?.hasRun) return ""
   const rows =
     report.flags.length === 0
@@ -628,11 +639,17 @@ function buildInteractionHtmlSection(report?: InteractionCheckResult | null): st
           })
           .join("")
 
+  const unverifiedRow =
+    report.unverifiedMeds.length > 0
+      ? `<div class="kv"><div class="kv-v" style="font-size:9.5pt;color:#92400e;">No label found for: ${escapeHtml(report.unverifiedMeds.join(", "))}. Ask your pharmacist or doctor.</div></div>`
+      : ""
+
   return `
     <div class="sec" style="border-color:#fca5a5;margin-top:14px;">
-      <div class="sec-h" style="background:#fef2f2;color:#991b1b;">Interaction &amp; Red-Flag Check (${report.flags.length} flag${report.flags.length === 1 ? "" : "s"} • Checked ${escapeHtml(report.checkedAt)})</div>
+      <div class="sec-h" style="background:#fef2f2;color:#991b1b;">${escapeHtml(title)} (${report.flags.length} flag${report.flags.length === 1 ? "" : "s"} • Checked ${escapeHtml(report.checkedAt)})</div>
       ${rows}
-      <div class="kv" style="background:#fffbeb;"><div class="kv-v" style="font-size:9.5pt;color:#78350f;"><strong>Note:</strong> Not complete or medical advice. Confirm with your pharmacist or doctor.</div></div>
+      ${unverifiedRow}
+      <div class="kv" style="background:#fffbeb;"><div class="kv-v" style="font-size:9.5pt;color:#78350f;"><strong>Note:</strong> Not complete or medical advice. Confirm with your pharmacist or doctor. A missing flag doesn't mean the drugs are safe together.</div></div>
     </div>
   `
 }
@@ -641,7 +658,8 @@ function appendInteractionSectionPdf(
   doc: jsPDF,
   marginX: number,
   contentWidth: number,
-  report?: InteractionCheckResult | null
+  report?: InteractionCheckResult | null,
+  title = "Interaction & Red-Flag Check"
 ) {
   if (!report?.hasRun) return
   const lastY = (doc as any).lastAutoTable?.finalY
@@ -660,9 +678,9 @@ function appendInteractionSectionPdf(
   autoTable(doc, {
     startY,
     margin: { left: marginX, right: marginX, bottom: 44 },
-    head: [[`Interaction & Red-Flag Check (${report.flags.length})`, "Official Label Excerpt", "Source & Date"]],
+    head: [[`${title} (${report.flags.length})`, "Official Label Excerpt", "Source & Date"]],
     body,
-    foot: [["Not complete or medical advice. Confirm with your pharmacist or doctor.", "", ""]],
+    foot: [["Not complete or medical advice. Confirm with your pharmacist or doctor. A missing flag doesn't mean the drugs are safe together.", "", ""]],
     theme: "grid",
     styles: { fontSize: 9, cellPadding: 4.5, textColor: [17, 24, 39], lineColor: [252, 165, 165], lineWidth: 0.5 },
     headStyles: { fillColor: [153, 27, 27], textColor: [255, 255, 255], fontStyle: "bold" },
@@ -804,6 +822,7 @@ export function buildMedicationPlainText(
     }
   }
   appendInteractionLinesPlainText(lines, options.interactionReport)
+  appendInteractionLinesPlainText(lines, options.customInteractionReport, "SPECIFIC DRUG CHECK")
   lines.push("\n------------------------------------------------------------")
   lines.push(`Generated ${todayStr} by Secure Life Hub - Verify with your pharmacist or doctor`)
   return lines.join("\n")
@@ -916,6 +935,7 @@ export function downloadMedicationPDF(
     })
 
     appendInteractionSectionPdf(doc, marginX, contentWidth, options.interactionReport)
+    appendInteractionSectionPdf(doc, marginX, contentWidth, options.customInteractionReport, "Specific drug check")
 
     // Footers & page numbers
     const pageCount = (doc as any).internal.getNumberOfPages()
@@ -1178,6 +1198,7 @@ export function downloadMedicationPDF(
   })
 
   appendInteractionSectionPdf(doc, marginX, contentWidth, options.interactionReport)
+  appendInteractionSectionPdf(doc, marginX, contentWidth, options.customInteractionReport, "Specific drug check")
 
   // Footer on every page
   const totalPages = (doc as any).internal.getNumberOfPages()
@@ -1296,6 +1317,7 @@ export function printMedicationReport(
         <tbody>${rowsHtml}</tbody>
       </table>
       ${buildInteractionHtmlSection(options.interactionReport)}
+      ${buildInteractionHtmlSection(options.customInteractionReport, "Specific drug check")}
       <div class="footer">
         <span>Prepared ${escapeHtml(todayStr)}</span>
         <span>Verify with your pharmacist or doctor</span>
@@ -1430,7 +1452,7 @@ export function printMedicationReport(
       })
       .join("")
 
-    bodyHtml = summaryHtml + buildInteractionHtmlSection(options.interactionReport) + sheetsHtml
+    bodyHtml = summaryHtml + buildInteractionHtmlSection(options.interactionReport) + buildInteractionHtmlSection(options.customInteractionReport, "Specific drug check") + sheetsHtml
   }
 
   printWin.document.write(`

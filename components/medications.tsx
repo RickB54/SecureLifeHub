@@ -32,6 +32,7 @@ import {
     MedicationExportModal,
 } from './health-ui/medication-export-modal'
 import { MedicationUsageCalendarModal } from './health-ui/medication-usage-calendar-modal'
+import { DrugMultiPicker, type PickedDrugItem } from './health-ui/drug-multi-picker'
 import {
     RX_IMPORT_PRESET_GROUPS,
     isPresetMatchingSavedMed,
@@ -186,9 +187,15 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         maxHeight: number
     }>({ isMobile: false, top: 0, left: 8, width: 320, maxHeight: 420 })
     const [usageCalendarMed, setUsageCalendarMed] = useState<any>(null)
+    const [pickedDrugs, setPickedDrugs] = useState<PickedDrugItem[]>([])
+    const [showPickDrugsModal, setShowPickDrugsModal] = useState(false)
     const [interactionResult, setInteractionResult] = useState<InteractionCheckResult | null>(null)
     const [checkingInteractions, setCheckingInteractions] = useState(false)
     const [interactionBannerDismissed, setInteractionBannerDismissed] = useState(false)
+    const [interactionTab, setInteractionTab] = useState<"displayed" | "custom">("displayed")
+    const [customCheckDrugs, setCustomCheckDrugs] = useState<PickedDrugItem[]>([])
+    const [customInteractionResult, setCustomInteractionResult] = useState<InteractionCheckResult | null>(null)
+    const [checkingCustomInteractions, setCheckingCustomInteractions] = useState(false)
     const interactionHasRunRef = useRef(false)
     const lastCheckedMedsKeyRef = useRef("")
     const [customCategories, setCustomCategories] = useState<string[]>([])
@@ -208,10 +215,30 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
                     setSelectedCategories(parsed.filter((c): c is string => typeof c === "string" && c.trim().length > 0))
                 }
             }
+            const rawPicked = localStorage.getItem("slh_meds_picked_drugs_v1")
+            if (rawPicked) {
+                const parsedPicked = JSON.parse(rawPicked)
+                if (Array.isArray(parsedPicked)) {
+                    setPickedDrugs(parsedPicked.filter((p): p is PickedDrugItem => Boolean(p && typeof p.id === "string" && typeof p.name === "string")))
+                }
+            }
         } catch {
             // ignore storage errors
         }
     }, [])
+
+    const updatePickedDrugs = (next: PickedDrugItem[]) => {
+        setPickedDrugs(next)
+        try {
+            if (next.length === 0) {
+                localStorage.removeItem("slh_meds_picked_drugs_v1")
+            } else {
+                localStorage.setItem("slh_meds_picked_drugs_v1", JSON.stringify(next))
+            }
+        } catch {
+            // ignore storage errors
+        }
+    }
 
     const updateSelectedCategories = (next: string[] | ((prev: string[]) => string[])) => {
         setSelectedCategories((prev) => {
@@ -925,14 +952,85 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         return sections
     }, [filteredMeds, displayedPreviewMeds, activeSelectedCategories, myCurrentMedsChecked, rxImportKeys, medRecords, searchQuery])
 
+    // When "Pick drugs" is active, it replaces the category filter cleanly for List, Timeline, Check interactions, and Print/Export
+    const activeDisplayedSections = useMemo<Array<[string, any[]]>>(() => {
+        if (pickedDrugs.length === 0) return groupedFilteredMeds
+        const q = searchQuery.toLowerCase().trim()
+        const savedList: any[] = []
+        const previewByCat = new Map<string, any[]>()
+
+        for (const item of pickedDrugs) {
+            const matchesSearch = !q ||
+                item.name.toLowerCase().includes(q) ||
+                (item.dosage || "").toLowerCase().includes(q) ||
+                (item.category || "").toLowerCase().includes(q)
+            if (!matchesSearch) continue
+
+            if (item.source === "saved") {
+                const live = medRecords.find((m) => m.id === (item.savedMedId || item.id))
+                if (live) savedList.push(live)
+            } else {
+                const cat = item.category || "Custom"
+                const prevObj = {
+                    id: item.id,
+                    title: item.name,
+                    isPreview: true,
+                    presetData: {
+                        name: item.name,
+                        dosage: item.dosage || "",
+                        frequency: item.frequency || "As directed",
+                        purpose: item.purpose || "",
+                        shape: item.pillShape || "round",
+                        color: item.pillColor || "#FFFFFF",
+                    },
+                    item_metadata: {
+                        is_preview: true,
+                        category: cat,
+                        genericName: item.genericName || "",
+                        dosage: item.dosage || "",
+                        frequency: item.frequency || "As directed",
+                        purpose: item.purpose || "",
+                        pillShape: item.pillShape || "round",
+                        pillColor: item.pillColor || "#FFFFFF",
+                        trackInventory: false,
+                        reminders: [],
+                    },
+                }
+                if (!previewByCat.has(cat)) previewByCat.set(cat, [])
+                previewByCat.get(cat)!.push(prevObj)
+            }
+        }
+
+        const sections: Array<[string, any[]]> = []
+        if (savedList.length > 0) sections.push(["My Current Meds", savedList])
+        for (const [cat, list] of previewByCat.entries()) {
+            sections.push([cat, list])
+        }
+        return sections
+    }, [pickedDrugs, groupedFilteredMeds, medRecords, searchQuery])
+
+    const activeDisplayedAllMeds = useMemo(() => {
+        if (pickedDrugs.length > 0 || activeSelectedCategories.length > 0) {
+            return activeDisplayedSections.flatMap(([, items]) => items)
+        }
+        return filteredMeds
+    }, [pickedDrugs.length, activeSelectedCategories.length, activeDisplayedSections, filteredMeds])
+
+    const activeDisplayedSavedMeds = useMemo(
+        () => activeDisplayedAllMeds.filter((m) => !(m.isPreview || m.item_metadata?.is_preview)),
+        [activeDisplayedAllMeds]
+    )
+
+    const activeDisplayedPreviewMeds = useMemo(
+        () => activeDisplayedAllMeds.filter((m) => Boolean(m.isPreview || m.item_metadata?.is_preview)),
+        [activeDisplayedAllMeds]
+    )
+
     // All meds currently displayed on screen (saved + previewed) for pairwise interaction checking
     const displayedMedsForInteractionCheck = useMemo<InteractionTargetMed[]>(() => {
-        const list = activeSelectedCategories.length > 0
-            ? groupedFilteredMeds.flatMap(([, items]) => items)
-            : filteredMeds
         const seen = new Set<string>()
         const targets: InteractionTargetMed[] = []
-        for (const m of list) {
+        for (const m of activeDisplayedAllMeds) {
             if (seen.has(m.id)) continue
             seen.add(m.id)
             targets.push({
@@ -946,7 +1044,7 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             })
         }
         return targets
-    }, [activeSelectedCategories, groupedFilteredMeds, filteredMeds])
+    }, [activeDisplayedAllMeds])
 
     const displayedMedsKey = useMemo(
         () => displayedMedsForInteractionCheck.map((m) => m.id).join("|"),
@@ -973,12 +1071,21 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
     }, [displayedMedsKey, displayedMedsForInteractionCheck])
 
     const handleCheckInteractions = async () => {
+        setInteractionBannerDismissed(false)
+        setInteractionTab("displayed")
         if (displayedMedsForInteractionCheck.length < 2) {
-            toast.info("Display at least 2 medications to check pairwise interactions.")
+            toast.info("Display at least 2 medications to check pairwise interactions (or switch to 'Check specific drugs').")
+            setInteractionResult({
+                hasRun: true,
+                checkedAt: new Date().toISOString().slice(0, 10),
+                medCount: displayedMedsForInteractionCheck.length,
+                verifiedCount: 0,
+                unverifiedMeds: [],
+                flags: [],
+            })
             return
         }
         setCheckingInteractions(true)
-        setInteractionBannerDismissed(false)
         interactionHasRunRef.current = true
         lastCheckedMedsKeyRef.current = displayedMedsKey
         try {
@@ -993,6 +1100,39 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             toast.error("Could not complete interaction check. Ask your pharmacist or doctor.")
         } finally {
             setCheckingInteractions(false)
+        }
+    }
+
+    const handleRunCustomInteractionCheck = async () => {
+        if (customCheckDrugs.length < 2) {
+            toast.info("Pick at least 2 drugs to check pairwise interactions.")
+            return
+        }
+        setCheckingCustomInteractions(true)
+        try {
+            const targets: InteractionTargetMed[] = customCheckDrugs.map((d) => {
+                const live = d.source === "saved" ? medRecords.find((m) => m.id === (d.savedMedId || d.id)) : null
+                return {
+                    id: d.id,
+                    name: live?.title || d.name,
+                    genericName: live?.item_metadata?.genericName || d.genericName,
+                    dosage: live?.item_metadata?.dosage || d.dosage,
+                    category: live ? getMedCategory(live) : d.category,
+                    isPreview: d.source !== "saved",
+                    savedInteractionsText: live?.item_metadata?.interactions,
+                }
+            })
+            const res = await runFullInteractionCheck(targets)
+            setCustomInteractionResult(res)
+            if (res.flags.length > 0) {
+                toast.warning(`${res.flags.length} potential interaction / red-flag notice${res.flags.length === 1 ? "" : "s"} found`)
+            } else {
+                toast.info("No interaction data found. Ask your pharmacist or doctor.")
+            }
+        } catch {
+            toast.error("Could not complete specific drug check. Ask your pharmacist or doctor.")
+        } finally {
+            setCheckingCustomInteractions(false)
         }
     }
 
@@ -1419,12 +1559,12 @@ ${selectedMed ? `
         )
     }
 
-    // Timeline Helper: Get all events (taken, skipped, scheduled) for a specific day
-    const getEventsForDay = (day: Date) => {
+    // Timeline Helper: Get all events (taken, skipped, scheduled) for a specific day using the active selection
+    const getEventsForDay = (day: Date, sourceMeds: any[] = activeDisplayedSavedMeds) => {
         const dayStart = startOfDay(day)
 
         // 1. Get Taken Logs
-        const takenMeds = medRecords.flatMap(med => {
+        const takenMeds = sourceMeds.flatMap(med => {
             const startDate = med.item_metadata?.startDate ? startOfDay(new Date(med.item_metadata.startDate)) : null
             const endDate = med.item_metadata?.endDate ? startOfDay(new Date(med.item_metadata.endDate)) : null
 
@@ -1437,7 +1577,7 @@ ${selectedMed ? `
         })
 
         // 2. Get Skipped Logs
-        const skippedMeds = medRecords.flatMap(med => {
+        const skippedMeds = sourceMeds.flatMap(med => {
             const startDate = med.item_metadata?.startDate ? startOfDay(new Date(med.item_metadata.startDate)) : null
             const endDate = med.item_metadata?.endDate ? startOfDay(new Date(med.item_metadata.endDate)) : null
 
@@ -1450,7 +1590,7 @@ ${selectedMed ? `
         })
 
         // 3. Get Scheduled Reminders
-        const scheduledMeds = medRecords.flatMap(med => {
+        const scheduledMeds = sourceMeds.flatMap(med => {
             const startDate = med.item_metadata?.startDate ? startOfDay(new Date(med.item_metadata.startDate)) : null
             const endDate = med.item_metadata?.endDate ? startOfDay(new Date(med.item_metadata.endDate)) : null
 
@@ -1480,11 +1620,200 @@ ${selectedMed ? `
         return [...takenMeds, ...skippedMeds, ...scheduledMeds].sort((a: any, b: any) => a.eventTime.getTime() - b.eventTime.getTime())
     }
 
-    // Timeline Calendar Rendering
+    // Timeline Calendar Rendering (follows active category / Pick drugs selection, preserving sections + Unscheduled/Preview row)
     const renderTimeline = () => {
-        if (calendarView === "day") return renderDayView()
-        else if (calendarView === "week") return renderWeekView()
-        else return renderMonthView()
+        const calendarContent =
+            calendarView === "day"
+                ? renderDayView()
+                : calendarView === "week"
+                    ? renderWeekView()
+                    : renderMonthView()
+
+        // Sections in the exact same order as List view
+        const timelineSections: Array<[string, any[]]> =
+            pickedDrugs.length > 0 || activeSelectedCategories.length > 0
+                ? activeDisplayedSections
+                : filteredMeds.length > 0
+                    ? [["My Current Meds", filteredMeds]]
+                    : []
+
+        // Collect unscheduled/as-needed saved meds + all Preview meds grouped by section
+        const unscheduledSections = timelineSections
+            .map(([secName, items]) => {
+                const unscheduledItems = items.filter((m) => {
+                    const isPrev = Boolean(m.isPreview || m.item_metadata?.is_preview)
+                    if (isPrev) return true
+                    const reminders = parseReminderTimes(m.item_metadata?.reminders)
+                    return reminders.length === 0 || isMedAsNeeded(m.item_metadata)
+                })
+                return [secName, unscheduledItems] as [string, any[]]
+            })
+            .filter(([, items]) => items.length > 0)
+
+        return (
+            <div className="space-y-4">
+                {/* Active sections bar matching List view order */}
+                {timelineSections.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-xl bg-white/[0.03] border border-white/10">
+                        <span className="text-[11px] font-semibold text-gray-400">Timeline sections:</span>
+                        {timelineSections.map(([secName, items]) => {
+                            const prevCount = items.filter((m) => m.isPreview || m.item_metadata?.is_preview).length
+                            const isPreviewOnly = prevCount === items.length
+                            return (
+                                <span
+                                    key={`tl-sec-${secName}`}
+                                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-semibold border ${
+                                        isPreviewOnly
+                                            ? "bg-amber-500/15 border-amber-500/40 text-amber-200"
+                                            : "bg-purple-500/20 border-purple-500/35 text-purple-200"
+                                    }`}
+                                >
+                                    <span>{secName}</span>
+                                    <span className="text-[10px] opacity-80">({items.length})</span>
+                                    {prevCount > 0 && (
+                                        <span className="text-[10px] text-amber-300">
+                                            {isPreviewOnly ? "Preview" : `+${prevCount} preview`}
+                                        </span>
+                                    )}
+                                </span>
+                            )
+                        })}
+                    </div>
+                )}
+
+                {calendarContent}
+
+                {/* Unscheduled / as needed & Preview meds grouped by section in List order */}
+                {unscheduledSections.length > 0 && (
+                    <div className="rounded-2xl p-4 md:p-5 bg-[#1e1e1e] border border-white/10 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                            <h3 className="text-sm font-bold text-gray-200">
+                                Unscheduled / As Needed &amp; Preview Medications
+                            </h3>
+                            <span className="text-[11px] text-gray-400">
+                                Medications without fixed clock times or preview templates
+                            </span>
+                        </div>
+                        {unscheduledSections.map(([secName, items]) => {
+                            const prevCount = items.filter((m) => m.isPreview || m.item_metadata?.is_preview).length
+                            const isPreviewOnly = prevCount === items.length
+                            return (
+                                <div key={`tl-unsched-${secName}`} className="space-y-2">
+                                    <div className="flex items-center gap-2">
+                                        <Tag className={`h-3.5 w-3.5 ${isPreviewOnly ? "text-amber-300" : "text-purple-300"}`} />
+                                        <h4 className={`text-xs font-bold ${isPreviewOnly ? "text-amber-200" : "text-purple-200"}`}>
+                                            {secName}
+                                        </h4>
+                                        <span className="px-1.5 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-gray-300">
+                                            {items.length}
+                                        </span>
+                                        {prevCount > 0 && (
+                                            <span className="px-1.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-[10px] font-semibold text-amber-200">
+                                                From Rx Import (Preview)
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className="grid gap-2.5" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))" }}>
+                                        {items.map((med) => {
+                                            const isPrev = Boolean(med.isPreview || med.item_metadata?.is_preview)
+                                            if (isPrev) {
+                                                const p = med.presetData || med.item_metadata || {}
+                                                return (
+                                                    <div
+                                                        key={med.id}
+                                                        className="p-3 rounded-xl bg-amber-950/15 border border-dashed border-amber-500/45 flex flex-col justify-between gap-2"
+                                                    >
+                                                        <div className="space-y-1">
+                                                            <div className="flex items-start justify-between gap-2">
+                                                                <div className="flex items-center gap-2 min-w-0">
+                                                                    {getPillIcon(med, "h-6 w-6")}
+                                                                    <div className="min-w-0">
+                                                                        <div className="text-xs font-bold text-amber-100 truncate">{med.title}</div>
+                                                                        {med.item_metadata?.dosage && (
+                                                                            <div className="text-[11px] text-amber-200/70">{med.item_metadata.dosage}</div>
+                                                                        )}
+                                                                    </div>
+                                                                </div>
+                                                                <HealthTooltip content="Preview — not saved to your medication list, no schedule or dose history, and not counted in stats.">
+                                                                    <span className="px-1.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10px] font-bold shrink-0">
+                                                                        Preview — not in my med list
+                                                                    </span>
+                                                                </HealthTooltip>
+                                                            </div>
+                                                            <div className="text-[11px] text-gray-300 flex items-center gap-1.5">
+                                                                <Clock className="h-3 w-3 text-amber-300/80 shrink-0" />
+                                                                <span>{med.item_metadata?.frequency || "As directed"}</span>
+                                                            </div>
+                                                        </div>
+                                                        <div className="flex items-center justify-between pt-1.5 border-t border-amber-500/20">
+                                                            <span className="text-[10px] text-gray-400 truncate">{med.item_metadata?.purpose || getMedCategory(med)}</span>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setSelectedMed(null)
+                                                                    setPrefillTarget({
+                                                                        mode: "preset_add",
+                                                                        fields: {
+                                                                            name: med.title,
+                                                                            dosage: p.dosage || med.item_metadata?.dosage || "",
+                                                                            frequency: p.frequency || med.item_metadata?.frequency || "As directed",
+                                                                            purpose: p.purpose || med.item_metadata?.purpose || "",
+                                                                            category: getMedCategory(med),
+                                                                            pillShape: p.shape || med.item_metadata?.pillShape || "round",
+                                                                            pillColor: p.color || med.item_metadata?.pillColor || "#FFFFFF",
+                                                                        },
+                                                                    })
+                                                                    setShowAddModal(true)
+                                                                }}
+                                                                className="h-6 px-2 rounded-md bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 text-amber-100 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                                                            >
+                                                                <Plus className="h-3 w-3" /> Add to my meds
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                )
+                                            }
+                                            const est = calculatePillCountEstimate(med.item_metadata)
+                                            return (
+                                                <div
+                                                    key={med.id}
+                                                    className="p-3 rounded-xl bg-purple-950/20 border border-purple-500/25 flex items-center justify-between gap-2"
+                                                >
+                                                    <div className="flex items-center gap-2 min-w-0">
+                                                        {getPillIcon(med, "h-6 w-6")}
+                                                        <div className="min-w-0">
+                                                            <div className="text-xs font-bold text-white truncate">{med.title}</div>
+                                                            <div className="text-[11px] text-gray-400 truncate">
+                                                                {[med.item_metadata?.dosage, med.item_metadata?.frequency || "As needed"].filter(Boolean).join(" • ")}
+                                                            </div>
+                                                            {est?.tracked && (
+                                                                <div className="text-[10px] text-emerald-300">
+                                                                    Est. left: {est.remaining}{est.runOutDateStr ? ` • Runs out ${est.runOutDateStr}` : ""}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                    <HealthTooltip content="View medication usage calendar and dose history">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setUsageCalendarMed(med)}
+                                                            aria-label={`Usage calendar for ${med.title}`}
+                                                            className="h-7 w-7 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 inline-flex items-center justify-center shrink-0 cursor-pointer"
+                                                        >
+                                                            <CalendarIcon className="h-3.5 w-3.5" />
+                                                        </button>
+                                                    </HealthTooltip>
+                                                </div>
+                                            )
+                                        })}
+                                    </div>
+                                </div>
+                            )
+                        })}
+                    </div>
+                )}
+            </div>
+        )
     }
 
     const renderDayView = () => {
@@ -1588,12 +1917,32 @@ ${selectedMed ? `
                                                             {config.label}
                                                         </span>
                                                     </div>
-                                                    <div className="text-sm text-gray-400">{med.item_metadata?.dosage}</div>
+                                                    <div className="text-sm text-gray-400">
+                                                        {[med.item_metadata?.dosage, getMedCategory(med)].filter(Boolean).join(" • ")}
+                                                    </div>
+                                                    {(() => {
+                                                        const est = calculatePillCountEstimate(med.item_metadata)
+                                                        return est?.tracked ? (
+                                                            <div className="text-[11px] text-emerald-300 mt-0.5">
+                                                                Est. left: {est.remaining}{est.runOutDateStr ? ` • Runs out ${est.runOutDateStr}` : ""}
+                                                            </div>
+                                                        ) : null
+                                                    })()}
                                                     {med.eventType === 'scheduled' && med.item_metadata?.rxInstructions && (
                                                         <div className="text-xs text-gray-500 italic mt-1">{med.item_metadata.rxInstructions}</div>
                                                     )}
                                                 </div>
-                                                <div className="flex items-center gap-3 ml-auto">
+                                                <div className="flex items-center gap-2 ml-auto">
+                                                    <HealthTooltip content="View medication usage calendar and dose history">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setUsageCalendarMed(med)}
+                                                            aria-label={`Usage calendar for ${med.title}`}
+                                                            className="h-7 w-7 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 inline-flex items-center justify-center cursor-pointer"
+                                                        >
+                                                            <CalendarIcon className="h-3.5 w-3.5" />
+                                                        </button>
+                                                    </HealthTooltip>
                                                     {med.eventType === 'missed' && (
                                                         <button
                                                             onClick={() => {
@@ -2061,11 +2410,26 @@ ${selectedMed ? `
                                 document.body
                             )}
                         </div>
-                        <HealthTooltip content="Compare all currently displayed medications (saved + previewed) pairwise for interactions or contradictions using official FDA / DailyMed labels">
+                        <HealthTooltip content="Pick any specific drugs (saved, Rx Import presets, or typed/dictated) to focus List, Timeline, Check interactions, and Print/Export">
+                            <button
+                                type="button"
+                                onClick={() => setShowPickDrugsModal(true)}
+                                aria-label="Pick drugs"
+                                className={`h-9 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                                    pickedDrugs.length > 0
+                                        ? "bg-cyan-500/20 border-cyan-400/50 text-cyan-200"
+                                        : "bg-[#1e1e1e] hover:bg-white/10 border-white/10 text-gray-200"
+                                }`}
+                            >
+                                <Pill className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
+                                <span>{pickedDrugs.length > 0 ? `Pick drugs (${pickedDrugs.length})` : "Pick drugs"}</span>
+                            </button>
+                        </HealthTooltip>
+                        <HealthTooltip content="Compare all currently displayed medications (saved + previewed) pairwise for interactions or contradictions using official FDA / DailyMed labels, or switch to Check specific drugs">
                             <button
                                 type="button"
                                 onClick={handleCheckInteractions}
-                                disabled={checkingInteractions || displayedMedsForInteractionCheck.length < 2}
+                                disabled={checkingInteractions}
                                 aria-label="Check interactions"
                                 className="h-9 px-2.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 disabled:opacity-45 disabled:cursor-not-allowed border border-red-500/35 text-red-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                             >
@@ -2130,8 +2494,40 @@ ${selectedMed ? `
                     </div>
                 </div>
 
-                {/* Active Category Filter Chips */}
-                {activeSelectedCategories.length > 0 && (
+                {/* Active Pick Drugs or Category Filter Chips */}
+                {pickedDrugs.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1.5 mt-2 pt-2 border-t border-white/10">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border bg-cyan-500/20 border-cyan-400/50 text-cyan-100">
+                            <Pill className="h-3 w-3 shrink-0" />
+                            <span>Custom ({pickedDrugs.length} {pickedDrugs.length === 1 ? "drug" : "drugs"})</span>
+                            <button
+                                type="button"
+                                onClick={() => updatePickedDrugs([])}
+                                aria-label="Clear custom picked drugs"
+                                className="ml-0.5 hover:text-white cursor-pointer"
+                            >
+                                <X className="h-3 w-3" />
+                            </button>
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => setShowPickDrugsModal(true)}
+                            className="px-2 py-0.5 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-semibold text-cyan-200 cursor-pointer"
+                        >
+                            Edit selection
+                        </button>
+                        <HealthTooltip content="Clear custom drug selection and return to your category filter">
+                            <button
+                                type="button"
+                                onClick={() => updatePickedDrugs([])}
+                                aria-label="Clear custom selection"
+                                className="px-2 py-0.5 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-semibold text-gray-300 hover:text-white transition-colors cursor-pointer"
+                            >
+                                Clear
+                            </button>
+                        </HealthTooltip>
+                    </div>
+                ) : activeSelectedCategories.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 mt-2 pt-2 border-t border-white/10">
                         <span className="text-[11px] font-medium text-gray-400">
                             Showing {displayedMedsForInteractionCheck.length} med{displayedMedsForInteractionCheck.length === 1 ? "" : "s"}
@@ -2220,109 +2616,204 @@ ${selectedMed ? `
 
             {/* Content */}
             <div className="px-2 md:px-4 pb-6 space-y-4">
-                {/* Interaction / Red-Flag Check Banner */}
-                {interactionResult?.hasRun && !interactionBannerDismissed && (
-                    <div
-                        role="region"
-                        aria-label="Medication interaction and red-flag check"
-                        className={`rounded-xl border p-3.5 space-y-2.5 ${
-                            interactionResult.flags.length > 0
-                                ? "bg-red-950/35 border-red-500/45"
-                                : "bg-amber-950/20 border-amber-500/35"
-                        }`}
-                    >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                                <AlertCircle
-                                    className={`h-4 w-4 shrink-0 ${
-                                        interactionResult.flags.length > 0 ? "text-red-400" : "text-amber-300"
-                                    }`}
-                                />
-                                <h2 className="text-xs sm:text-sm font-bold text-white">
-                                    {interactionResult.flags.length > 0
-                                        ? `Interaction / Red-Flag Check: ${interactionResult.flags.length} flag${interactionResult.flags.length === 1 ? "" : "s"} found across ${interactionResult.medCount} displayed meds`
-                                        : `Interaction Check (${interactionResult.medCount} displayed meds)`}
-                                </h2>
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                                <button
-                                    type="button"
-                                    onClick={handleCheckInteractions}
-                                    disabled={checkingInteractions}
-                                    className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/15 text-[11px] font-semibold text-gray-200 cursor-pointer"
-                                >
-                                    {checkingInteractions ? "Checking..." : "Re-check"}
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setInteractionBannerDismissed(true)}
-                                    aria-label="Dismiss interaction banner"
-                                    className="p-1 rounded-md text-gray-400 hover:text-white hover:bg-white/10 cursor-pointer"
-                                >
-                                    <X className="h-3.5 w-3.5" />
-                                </button>
-                            </div>
-                        </div>
-
-                        {interactionResult.flags.length === 0 ? (
-                            <p className="text-xs text-amber-100">
-                                No interaction data found. Ask your pharmacist or doctor.
-                            </p>
-                        ) : (
-                            <div className="space-y-2">
-                                {interactionResult.flags.map((flag) => (
-                                    <div
-                                        key={flag.id}
-                                        className="p-2.5 rounded-lg bg-black/35 border border-red-500/30 space-y-1"
-                                    >
-                                        <div className="flex flex-wrap items-center gap-2">
-                                            <span className="px-1.5 py-0.5 rounded bg-red-500/25 border border-red-400/40 text-[10px] font-bold uppercase tracking-wide text-red-200">
-                                                {flag.section}
-                                            </span>
-                                            <span className="text-xs font-bold text-white">
-                                                {flag.medA}
-                                                {flag.medAIsPreview && (
-                                                    <span className="ml-1 text-[10px] font-semibold text-amber-300">(Preview)</span>
-                                                )}
-                                                {" + "}
-                                                {flag.medB}
-                                                {flag.medBIsPreview && (
-                                                    <span className="ml-1 text-[10px] font-semibold text-amber-300">(Preview)</span>
-                                                )}
-                                            </span>
-                                        </div>
-                                        <p className="text-xs text-gray-200 leading-relaxed">{flag.excerpt}</p>
-                                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-gray-400">
-                                            <span>
-                                                Source: <strong className="text-gray-300">{flag.source}</strong> ({flag.sourceDrug})
-                                            </span>
-                                            <span>Retrieved: {flag.retrievedDate}</span>
-                                            {flag.dailyMedUrl && (
-                                                <a
-                                                    href={flag.dailyMedUrl}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    className="inline-flex items-center gap-1 text-blue-300 hover:underline"
-                                                >
-                                                    DailyMed <ExternalLink className="h-3 w-3" />
-                                                </a>
-                                            )}
-                                        </div>
+                {/* Interaction / Red-Flag Check Panel (Displayed meds | Check specific drugs) */}
+                {(interactionResult?.hasRun || customInteractionResult?.hasRun) && !interactionBannerDismissed && (() => {
+                    const activeReport = interactionTab === "displayed" ? interactionResult : customInteractionResult
+                    const renderReportBody = (report: InteractionCheckResult | null, emptyPrompt: string) => {
+                        if (!report?.hasRun) {
+                            return <p className="text-xs text-gray-400">{emptyPrompt}</p>
+                        }
+                        return (
+                            <>
+                                {report.flags.length === 0 ? (
+                                    <p className="text-xs text-amber-100">
+                                        No interaction data found. Ask your pharmacist or doctor.
+                                    </p>
+                                ) : (
+                                    <div className="space-y-2">
+                                        {report.flags.map((flag) => (
+                                            <div
+                                                key={flag.id}
+                                                className="p-2.5 rounded-lg bg-black/35 border border-red-500/30 space-y-1"
+                                            >
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <span className="px-1.5 py-0.5 rounded bg-red-500/25 border border-red-400/40 text-[10px] font-bold uppercase tracking-wide text-red-200">
+                                                        {flag.section}
+                                                    </span>
+                                                    <span className="text-xs font-bold text-white">
+                                                        {flag.medA}
+                                                        {flag.medAIsPreview && (
+                                                            <span className="ml-1 text-[10px] font-semibold text-amber-300">(Preview)</span>
+                                                        )}
+                                                        {" + "}
+                                                        {flag.medB}
+                                                        {flag.medBIsPreview && (
+                                                            <span className="ml-1 text-[10px] font-semibold text-amber-300">(Preview)</span>
+                                                        )}
+                                                    </span>
+                                                </div>
+                                                <p className="text-xs text-gray-200 leading-relaxed">{flag.excerpt}</p>
+                                                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-gray-400">
+                                                    <span>
+                                                        Source: <strong className="text-gray-300">{flag.source}</strong> ({flag.sourceDrug})
+                                                    </span>
+                                                    <span>Retrieved: {flag.retrievedDate}</span>
+                                                    {flag.dailyMedUrl && (
+                                                        <a
+                                                            href={flag.dailyMedUrl}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="inline-flex items-center gap-1 text-blue-300 hover:underline"
+                                                        >
+                                                            DailyMed <ExternalLink className="h-3 w-3" />
+                                                        </a>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        ))}
                                     </div>
-                                ))}
-                            </div>
-                        )}
+                                )}
 
-                        {interactionResult.unverifiedMeds.length > 0 && (
-                            <p className="text-[11px] text-amber-200/90">
-                                No interaction data found for: {interactionResult.unverifiedMeds.join(", ")}. Ask your pharmacist or doctor.
-                            </p>
-                        )}
-                        <p className="text-[11px] text-gray-300 italic border-t border-white/10 pt-1.5">
-                            Not complete or medical advice. Confirm with your pharmacist or doctor.
-                        </p>
-                    </div>
-                )}
+                                {report.unverifiedMeds.length > 0 && (
+                                    <p className="text-[11px] text-amber-200/90">
+                                        No official label found for: {report.unverifiedMeds.join(", ")}. Ask your pharmacist or doctor.
+                                    </p>
+                                )}
+                                <p className="text-[11px] text-gray-300 italic border-t border-white/10 pt-1.5">
+                                    Not complete or medical advice. Confirm with your pharmacist or doctor. A missing flag doesn&apos;t mean the drugs are safe together.
+                                </p>
+                            </>
+                        )
+                    }
+
+                    return (
+                        <div
+                            role="region"
+                            aria-label="Medication interaction and red-flag check"
+                            className={`rounded-xl border p-3.5 space-y-3 ${
+                                (activeReport?.flags.length || 0) > 0
+                                    ? "bg-red-950/35 border-red-500/45"
+                                    : "bg-amber-950/20 border-amber-500/35"
+                            }`}
+                        >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <AlertCircle
+                                        className={`h-4 w-4 shrink-0 ${
+                                            (activeReport?.flags.length || 0) > 0 ? "text-red-400" : "text-amber-300"
+                                        }`}
+                                    />
+                                    <div className="inline-flex items-center bg-black/35 border border-white/10 rounded-lg p-0.5">
+                                        <HealthTooltip content="Check pairwise interactions among all currently displayed medications (saved + previewed)">
+                                            <button
+                                                type="button"
+                                                onClick={() => setInteractionTab("displayed")}
+                                                className={`h-7 px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                                                    interactionTab === "displayed"
+                                                        ? "bg-red-600/80 text-white"
+                                                        : "text-gray-300 hover:text-white"
+                                                }`}
+                                            >
+                                                Displayed meds ({displayedMedsForInteractionCheck.length})
+                                            </button>
+                                        </HealthTooltip>
+                                        <HealthTooltip content="Pick any 2 or more drugs (saved, presets, or typed/dictated) to check pairwise without changing your page filter">
+                                            <button
+                                                type="button"
+                                                onClick={() => setInteractionTab("custom")}
+                                                className={`h-7 px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                                                    interactionTab === "custom"
+                                                        ? "bg-purple-600 text-white"
+                                                        : "text-gray-300 hover:text-white"
+                                                }`}
+                                            >
+                                                Check specific drugs
+                                            </button>
+                                        </HealthTooltip>
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                    {interactionTab === "displayed" && (
+                                        <button
+                                            type="button"
+                                            onClick={handleCheckInteractions}
+                                            disabled={checkingInteractions}
+                                            className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/15 text-[11px] font-semibold text-gray-200 cursor-pointer"
+                                        >
+                                            {checkingInteractions ? "Checking..." : "Re-check"}
+                                        </button>
+                                    )}
+                                    <button
+                                        type="button"
+                                        onClick={() => setInteractionBannerDismissed(true)}
+                                        aria-label="Dismiss interaction banner"
+                                        className="p-1 rounded-md text-gray-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                                    >
+                                        <X className="h-3.5 w-3.5" />
+                                    </button>
+                                </div>
+                            </div>
+
+                            {interactionTab === "displayed" ? (
+                                renderReportBody(
+                                    interactionResult,
+                                    "Click Re-check to compare all currently displayed medications."
+                                )
+                            ) : (
+                                <div className="space-y-3">
+                                    <DrugMultiPicker
+                                        medRecords={medRecords}
+                                        picked={customCheckDrugs}
+                                        onChange={setCustomCheckDrugs}
+                                        compact
+                                    />
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <HealthTooltip content="Compare your picked drugs pairwise using official FDA / DailyMed labels (30-day browser cache)">
+                                            <button
+                                                type="button"
+                                                onClick={handleRunCustomInteractionCheck}
+                                                disabled={checkingCustomInteractions || customCheckDrugs.length < 2}
+                                                className="h-8 px-3 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                                            >
+                                                {checkingCustomInteractions ? (
+                                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                                ) : (
+                                                    <AlertCircle className="h-3.5 w-3.5" />
+                                                )}
+                                                <span>
+                                                    {checkingCustomInteractions
+                                                        ? "Checking..."
+                                                        : `Check ${customCheckDrugs.length} specific drug${customCheckDrugs.length === 1 ? "" : "s"}`}
+                                                </span>
+                                            </button>
+                                        </HealthTooltip>
+                                        {(customCheckDrugs.length > 0 || customInteractionResult?.hasRun) && (
+                                            <HealthTooltip content="Clear picked drugs and specific drug check results">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setCustomCheckDrugs([])
+                                                        setCustomInteractionResult(null)
+                                                    }}
+                                                    className="h-8 px-2.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-gray-200 cursor-pointer"
+                                                >
+                                                    Clear
+                                                </button>
+                                            </HealthTooltip>
+                                        )}
+                                        {customCheckDrugs.length < 2 && (
+                                            <span className="text-[11px] text-gray-400">Pick at least 2 drugs to run.</span>
+                                        )}
+                                    </div>
+                                    {renderReportBody(
+                                        customInteractionResult,
+                                        "Pick 2 or more drugs above and tap Check to compare official FDA / DailyMed labels."
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    )
+                })()}
 
                 {viewMode === "list" ? (() => {
                     const renderPreviewMedCard = (med: any) => {
@@ -2635,7 +3126,7 @@ ${selectedMed ? `
                                 )
                     }
 
-                    if (activeSelectedCategories.length === 0 && filteredMeds.length === 0) {
+                    if (pickedDrugs.length === 0 && activeSelectedCategories.length === 0 && filteredMeds.length === 0) {
                         return (
                             <div className="text-center text-gray-500 py-12">
                                 <Pill className="h-16 w-16 mx-auto mb-4 opacity-20" />
@@ -2644,18 +3135,18 @@ ${selectedMed ? `
                         )
                     }
 
-                    if (activeSelectedCategories.length > 0) {
-                        if (groupedFilteredMeds.length === 0) {
+                    if (pickedDrugs.length > 0 || activeSelectedCategories.length > 0) {
+                        if (activeDisplayedSections.length === 0) {
                             return (
                                 <div className="text-center text-gray-500 py-12">
                                     <Pill className="h-16 w-16 mx-auto mb-4 opacity-20" />
-                                    <p>No medications match your current search and category filter.</p>
+                                    <p>No medications match your current search and filter.</p>
                                 </div>
                             )
                         }
                         return (
                             <div className="space-y-5">
-                                {groupedFilteredMeds.map(([catName, medsInCat]) => {
+                                {activeDisplayedSections.map(([catName, medsInCat]) => {
                                     const previewCount = medsInCat.filter((m) => m.isPreview || m.item_metadata?.is_preview).length
                                     const savedCountInCat = medsInCat.length - previewCount
                                     return (
@@ -2858,14 +3349,76 @@ ${selectedMed ? `
                     isOpen={exportModalState.open}
                     onClose={() => setExportModalState({ open: false, singleMed: null })}
                     allMedications={medRecords}
-                    previewMedications={displayedPreviewMeds}
+                    previewMedications={activeDisplayedPreviewMeds}
                     singleMedication={exportModalState.singleMed}
                     categories={allMedCategories}
                     doctors={savedDoctors}
                     facilities={savedFacilities}
-                    initialSelectedCategories={activeSelectedCategories}
+                    initialSelectedCategories={pickedDrugs.length > 0 ? [] : activeSelectedCategories}
+                    initialPickedIds={pickedDrugs.length > 0 ? activeDisplayedAllMeds.map((m) => m.id) : []}
                     interactionReport={interactionResult}
+                    customInteractionReport={customInteractionResult}
                 />
+            )}
+
+            {/* Pick Drugs Modal (Custom selection for List, Timeline, Check interactions & Print/Export) */}
+            {showPickDrugsModal && (
+                <div
+                    className="fixed inset-0 z-[135] flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4"
+                    onClick={() => setShowPickDrugsModal(false)}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Pick specific drugs to display"
+                >
+                    <div
+                        className="w-full max-w-lg max-h-[88vh] overflow-y-auto custom-scrollbar bg-[#18181b] border border-white/15 rounded-2xl p-4 sm:p-5 shadow-2xl text-white space-y-3"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+                            <div>
+                                <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                                    <Pill className="h-4 w-4 text-cyan-300" />
+                                    Pick Drugs (Custom Selection)
+                                </h3>
+                                <p className="text-[11px] text-gray-400">
+                                    While active, List, Timeline, Check interactions, and Print/Export show only these drugs. Clearing restores your category filter.
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowPickDrugsModal(false)}
+                                aria-label="Close pick drugs"
+                                className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                            >
+                                <X className="h-4 w-4" />
+                            </button>
+                        </div>
+                        <DrugMultiPicker
+                            medRecords={medRecords}
+                            picked={pickedDrugs}
+                            onChange={updatePickedDrugs}
+                            emptyHint="Pick saved meds, Rx Import presets, or type/dictate any drug name to focus List & Timeline."
+                        />
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+                            {pickedDrugs.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => updatePickedDrugs([])}
+                                    className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-gray-200 cursor-pointer"
+                                >
+                                    Clear
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => setShowPickDrugsModal(false)}
+                                className="px-4 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-xs font-semibold text-white cursor-pointer"
+                            >
+                                Done
+                            </button>
+                        </div>
+                    </div>
+                </div>
             )}
 
             {/* Per-Medication Usage Calendar Modal (Week / Month / Year — uses already-loaded dose logs) */}

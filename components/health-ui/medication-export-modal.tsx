@@ -290,7 +290,9 @@ interface MedicationExportModalProps {
   facilities: FacilityOption[]
   categories: string[]
   initialSelectedCategories?: string[]
+  initialPickedIds?: string[]
   interactionReport?: InteractionCheckResult | null
+  customInteractionReport?: InteractionCheckResult | null
 }
 
 export function MedicationExportModal({
@@ -303,7 +305,9 @@ export function MedicationExportModal({
   facilities,
   categories,
   initialSelectedCategories = [],
+  initialPickedIds = [],
   interactionReport = null,
+  customInteractionReport = null,
 }: MedicationExportModalProps) {
   const [formatType, setFormatType] = useState<"quick" | "full">("quick")
   const [selectionMode, setSelectionMode] = useState<"all" | "by_category" | "pick">("all")
@@ -335,19 +339,24 @@ export function MedicationExportModal({
     } catch {
       // ignore
     }
-    // Respect active multi-select category filter from main Meds view when present
-    if (!singleMedication && initialSelectedCategories.length > 0) {
+    // Respect active Pick drugs selection or multi-select category filter from main Meds view
+    if (!singleMedication && initialPickedIds.length > 0) {
+      setSelectionMode("pick")
+      setPickedIds(initialPickedIds)
+      setGroupByCategory(true)
+    } else if (!singleMedication && initialSelectedCategories.length > 0) {
       setSelectionMode("by_category")
       setSelectedCategories(initialSelectedCategories)
       setGroupByCategory(true)
+      setPickedIds(allMedications.map((m) => m.id))
     } else {
       setSelectionMode("all")
       const allCats = Array.from(new Set([...categories, UNCATEGORIZED_MED_CATEGORY]))
       setSelectedCategories(allCats)
+      setPickedIds(allMedications.map((m) => m.id))
     }
-    setPickedIds(allMedications.map((m) => m.id))
     setPickerSearch("")
-  }, [isOpen, allMedications, categories, singleMedication, initialSelectedCategories])
+  }, [isOpen, allMedications, categories, singleMedication, initialSelectedCategories, initialPickedIds])
 
   const persistPrefs = (next: Partial<MedicationExportOptions>) => {
     try {
@@ -472,6 +481,7 @@ export function MedicationExportModal({
     includeAdherence,
     includeMedInfo,
     interactionReport: singleMedication ? null : interactionReport,
+    customInteractionReport: singleMedication ? null : customInteractionReport,
   })
 
   const runAction = async (mode: "pdf" | "print" | "copy") => {
