@@ -629,17 +629,29 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         })
     }, [medRecords])
 
-    // Rx Quick Import preset groups (shown under "From Rx Import" in the dropdown)
+    // Rx Quick Import preset groups (shown under "FROM RX IMPORT" in the dropdown)
     const rxImportPresetOptions = useMemo(
         () => RX_IMPORT_PRESET_GROUPS.map((g) => ({ id: g.id, label: g.label, count: g.meds.length, meds: g.meds })),
         []
     )
 
-    const availableCategorySet = useMemo(() => {
-        const set = new Set(categoryOptionsWithCounts.map(([cat]) => cat))
-        for (const g of rxImportPresetOptions) set.add(g.label)
-        return set
-    }, [categoryOptionsWithCounts, rxImportPresetOptions])
+    const savedCategoryKeys = useMemo(
+        () => categoryOptionsWithCounts.map(([cat]) => cat),
+        [categoryOptionsWithCounts]
+    )
+    const rxImportKeys = useMemo(
+        () => rxImportPresetOptions.map((g) => g.label),
+        [rxImportPresetOptions]
+    )
+    const allSelectableKeys = useMemo(
+        () => Array.from(new Set([...savedCategoryKeys, ...rxImportKeys])),
+        [savedCategoryKeys, rxImportKeys]
+    )
+
+    const availableCategorySet = useMemo(
+        () => new Set(allSelectableKeys),
+        [allSelectableKeys]
+    )
 
     // Keep only selected categories that exist in saved meds OR Rx Import preset groups
     const activeSelectedCategories = useMemo(
@@ -647,12 +659,58 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         [selectedCategories, availableCategorySet]
     )
 
+    // Master checkbox tri-state derivations (never exclusive)
+    const tickedSavedKeys = useMemo(
+        () => savedCategoryKeys.filter((k) => activeSelectedCategories.includes(k)),
+        [savedCategoryKeys, activeSelectedCategories]
+    )
+    const tickedRxKeys = useMemo(
+        () => rxImportKeys.filter((k) => activeSelectedCategories.includes(k)),
+        [rxImportKeys, activeSelectedCategories]
+    )
+    const allMyChecked = savedCategoryKeys.length > 0 && tickedSavedKeys.length === savedCategoryKeys.length
+    const allMyIndeterminate = tickedSavedKeys.length > 0 && !allMyChecked
+    const allRxChecked = rxImportKeys.length > 0 && tickedRxKeys.length === rxImportKeys.length
+    const allRxIndeterminate = tickedRxKeys.length > 0 && !allRxChecked
+    const selectAllChecked = allSelectableKeys.length > 0 && allSelectableKeys.every((k) => activeSelectedCategories.includes(k))
+    const selectAllIndeterminate = activeSelectedCategories.length > 0 && !selectAllChecked
+
     const toggleCategoryFilter = (cat: string) => {
         updateSelectedCategories((prev) => {
             const validPrev = prev.filter((c) => availableCategorySet.has(c))
             return validPrev.includes(cat)
                 ? validPrev.filter((c) => c !== cat)
                 : [...validPrev, cat]
+        })
+    }
+
+    const toggleSelectAll = () => {
+        if (selectAllChecked) {
+            updateSelectedCategories([])
+        } else {
+            updateSelectedCategories(allSelectableKeys)
+        }
+    }
+
+    const toggleAllMyCategories = () => {
+        updateSelectedCategories((prev) => {
+            const validPrev = prev.filter((c) => availableCategorySet.has(c))
+            if (allMyChecked) {
+                const savedSet = new Set(savedCategoryKeys)
+                return validPrev.filter((c) => !savedSet.has(c))
+            }
+            return Array.from(new Set([...validPrev, ...savedCategoryKeys]))
+        })
+    }
+
+    const toggleAllRxImport = () => {
+        updateSelectedCategories((prev) => {
+            const validPrev = prev.filter((c) => availableCategorySet.has(c))
+            if (allRxChecked) {
+                const rxSet = new Set(rxImportKeys)
+                return validPrev.filter((c) => !rxSet.has(c))
+            }
+            return Array.from(new Set([...validPrev, ...rxImportKeys]))
         })
     }
 
@@ -713,55 +771,90 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         return out
     }, [activeSelectedCategories, medRecords, searchQuery])
 
-    // Grouped sections when one or more categories (saved and/or Rx Import) are selected
+    // Ordered sections when one or more categories (saved and/or Rx Import) are selected:
+    // 1. If "All my categories" is on -> ONE top section "My Current Meds" sorted by category.
+    //    Otherwise -> individual ticked saved categories sorted A-Z (Uncategorized last).
+    // 2. Then each ticked Rx Import group in dropdown order.
     const groupedFilteredMeds = useMemo(() => {
         if (activeSelectedCategories.length === 0) return []
-        const map = new Map<string, any[]>()
+        const sections: Array<[string, any[]]> = []
         const shownSavedIds = new Set<string>()
+        const rxLabelSet = new Set(rxImportKeys)
 
-        for (const med of filteredMeds) {
-            const cat = getMedCategory(med)
-            if (!map.has(cat)) map.set(cat, [])
-            map.get(cat)!.push(med)
-            shownSavedIds.add(med.id)
+        if (allMyChecked) {
+            const sortedSaved = [...filteredMeds].sort((a, b) => {
+                const ca = getMedCategory(a)
+                const cb = getMedCategory(b)
+                if (ca !== cb) {
+                    if (ca === UNCATEGORIZED_MED_CATEGORY) return 1
+                    if (cb === UNCATEGORIZED_MED_CATEGORY) return -1
+                    return ca.localeCompare(cb)
+                }
+                return (a.title || "").localeCompare(b.title || "")
+            })
+            if (sortedSaved.length > 0) {
+                sections.push(["My Current Meds", sortedSaved])
+                for (const m of sortedSaved) shownSavedIds.add(m.id)
+            }
+        } else {
+            const savedMap = new Map<string, any[]>()
+            for (const med of filteredMeds) {
+                const cat = getMedCategory(med)
+                if (!savedMap.has(cat)) savedMap.set(cat, [])
+                savedMap.get(cat)!.push(med)
+                shownSavedIds.add(med.id)
+            }
+            const sortedSavedEntries = Array.from(savedMap.entries())
+                .filter(([cat]) => !rxLabelSet.has(cat))
+                .sort((a, b) => {
+                    if (a[0] === UNCATEGORIZED_MED_CATEGORY) return 1
+                    if (b[0] === UNCATEGORIZED_MED_CATEGORY) return -1
+                    return a[0].localeCompare(b[0])
+                })
+            sections.push(...sortedSavedEntries)
         }
 
-        // Also include saved meds matching a ticked preset group (shown once) + unsaved preview meds
+        // Now add each ticked Rx Import group in exact dropdown order
         const q = searchQuery.toLowerCase().trim()
         for (const group of RX_IMPORT_PRESET_GROUPS) {
             if (!activeSelectedCategories.includes(group.label)) continue
+            const groupItems: any[] = []
+            // First any saved meds whose category is literally this group's label (if not already shown)
+            for (const m of filteredMeds) {
+                if (getMedCategory(m) === group.label && !shownSavedIds.has(m.id)) {
+                    groupItems.push(m)
+                    shownSavedIds.add(m.id)
+                }
+            }
+            // Then any saved meds matching a preset name in this group (shown once)
             for (const p of group.meds) {
                 const matchedSaved = medRecords.find((m) =>
                     isPresetMatchingSavedMed(p.name, m.title, m.item_metadata?.genericName)
                 )
-                if (matchedSaved) {
-                    if (!shownSavedIds.has(matchedSaved.id)) {
-                        const matchesSearch = !q ||
-                            matchedSaved.title?.toLowerCase().includes(q) ||
-                            matchedSaved.item_metadata?.dosage?.toLowerCase().includes(q) ||
-                            group.label.toLowerCase().includes(q)
-                        if (matchesSearch) {
-                            if (!map.has(group.label)) map.set(group.label, [])
-                            map.get(group.label)!.push(matchedSaved)
-                            shownSavedIds.add(matchedSaved.id)
-                        }
+                if (matchedSaved && !shownSavedIds.has(matchedSaved.id)) {
+                    const matchesSearch = !q ||
+                        matchedSaved.title?.toLowerCase().includes(q) ||
+                        matchedSaved.item_metadata?.dosage?.toLowerCase().includes(q) ||
+                        group.label.toLowerCase().includes(q)
+                    if (matchesSearch) {
+                        groupItems.push(matchedSaved)
+                        shownSavedIds.add(matchedSaved.id)
                     }
                 }
             }
+            // Then unsaved preview meds for this group
+            for (const prevMed of displayedPreviewMeds) {
+                if (getMedCategory(prevMed) === group.label) {
+                    groupItems.push(prevMed)
+                }
+            }
+            if (groupItems.length > 0) {
+                sections.push([group.label, groupItems])
+            }
         }
 
-        for (const prevMed of displayedPreviewMeds) {
-            const cat = getMedCategory(prevMed)
-            if (!map.has(cat)) map.set(cat, [])
-            map.get(cat)!.push(prevMed)
-        }
-
-        return Array.from(map.entries()).sort((a, b) => {
-            if (a[0] === UNCATEGORIZED_MED_CATEGORY) return 1
-            if (b[0] === UNCATEGORIZED_MED_CATEGORY) return -1
-            return a[0].localeCompare(b[0])
-        })
-    }, [filteredMeds, displayedPreviewMeds, activeSelectedCategories, medRecords, searchQuery])
+        return sections
+    }, [filteredMeds, displayedPreviewMeds, activeSelectedCategories, allMyChecked, rxImportKeys, medRecords, searchQuery])
 
     // All meds currently displayed on screen (saved + previewed) for pairwise interaction checking
     const displayedMedsForInteractionCheck = useMemo<InteractionTargetMed[]>(() => {
@@ -1697,12 +1790,18 @@ ${selectedMed ? `
                                     }`}
                                 >
                                     <Tag className="h-3.5 w-3.5 shrink-0 text-purple-300" />
-                                    <span className="max-w-[140px] truncate">
+                                    <span className="max-w-[165px] truncate">
                                         {activeSelectedCategories.length === 0
                                             ? "All Categories"
-                                            : activeSelectedCategories.length === 1
-                                                ? activeSelectedCategories[0]
-                                                : `${activeSelectedCategories.length} Categories`}
+                                            : selectAllChecked
+                                                ? "All Selected"
+                                                : allMyChecked && tickedRxKeys.length > 0
+                                                    ? `My Meds + ${tickedRxKeys.length} Import`
+                                                    : allMyChecked
+                                                        ? "All my categories"
+                                                        : activeSelectedCategories.length === 1
+                                                            ? activeSelectedCategories[0]
+                                                            : `${activeSelectedCategories.length} Categories`}
                                     </span>
                                     <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${categoryDropdownOpen ? "rotate-180" : ""}`} />
                                 </button>
@@ -1711,52 +1810,80 @@ ${selectedMed ? `
                                 <div
                                     role="menu"
                                     aria-label="Select medication categories"
-                                    className="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-64 max-w-[85vw] z-[90] rounded-xl bg-[#1a1a1f] border border-white/15 shadow-2xl p-2 space-y-1"
+                                    className="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-72 max-w-[90vw] z-[90] rounded-xl bg-[#1a1a1f] border border-white/15 shadow-2xl p-2 space-y-1"
                                 >
+                                    {/* Top master: Select all + Clear */}
                                     <div className="flex items-center justify-between gap-2 px-2 py-1.5 border-b border-white/10">
-                                        <button
-                                            type="button"
-                                            onClick={() => updateSelectedCategories([])}
-                                            className={`flex items-center gap-2 text-xs font-semibold cursor-pointer ${
-                                                activeSelectedCategories.length === 0 ? "text-purple-300" : "text-gray-300 hover:text-white"
-                                            }`}
-                                        >
-                                            <span
-                                                className={`h-4 w-4 rounded border inline-flex items-center justify-center ${
-                                                    activeSelectedCategories.length === 0
-                                                        ? "bg-purple-600 border-purple-500 text-white"
-                                                        : "border-white/25 bg-transparent"
-                                                }`}
-                                            >
-                                                {activeSelectedCategories.length === 0 && <Check className="h-3 w-3" />}
-                                            </span>
-                                            <span>All Categories</span>
-                                            <span className="text-[11px] text-gray-500">({medRecords.length})</span>
-                                        </button>
+                                        <HealthTooltip content="Tick or untick all of your saved categories and every Rx Import preset group together">
+                                            <label className="flex items-center gap-2 text-xs font-semibold text-gray-100 cursor-pointer select-none">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={selectAllChecked}
+                                                    ref={(el) => {
+                                                        if (el) el.indeterminate = selectAllIndeterminate
+                                                    }}
+                                                    onChange={toggleSelectAll}
+                                                    aria-label="Select all categories and Rx Import groups"
+                                                    className="h-3.5 w-3.5 rounded accent-purple-500 cursor-pointer shrink-0"
+                                                />
+                                                <span>Select all</span>
+                                                <span className="text-[11px] text-gray-500">
+                                                    ({medRecords.length + rxImportPresetOptions.reduce((s, g) => s + g.count, 0)})
+                                                </span>
+                                            </label>
+                                        </HealthTooltip>
                                         {activeSelectedCategories.length > 0 && (
-                                            <button
-                                                type="button"
-                                                onClick={() => updateSelectedCategories([])}
-                                                className="text-[11px] font-semibold text-purple-300 hover:text-purple-200 cursor-pointer"
-                                            >
-                                                Clear
-                                            </button>
+                                            <HealthTooltip content="Reset to the default unfiltered view of your saved medications">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => updateSelectedCategories([])}
+                                                    className="text-[11px] font-semibold text-purple-300 hover:text-purple-200 cursor-pointer"
+                                                >
+                                                    Clear
+                                                </button>
+                                            </HealthTooltip>
                                         )}
                                     </div>
-                                    <div className="max-h-72 overflow-y-auto custom-scrollbar space-y-0.5 pt-0.5">
+                                    <div className="max-h-80 overflow-y-auto custom-scrollbar space-y-0.5 pt-0.5">
                                         {categoryOptionsWithCounts.length > 0 && (
                                             <>
                                                 <div className="px-2 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-gray-500">
                                                     My Categories
                                                 </div>
+                                                <HealthTooltip content="Tick or untick all of your saved medication categories (combines freely with Rx Import groups)">
+                                                    <label
+                                                        className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                                                            allMyChecked
+                                                                ? "bg-purple-500/20 text-purple-100"
+                                                                : "text-gray-200 hover:bg-white/5"
+                                                        }`}
+                                                    >
+                                                        <span className="flex items-center gap-2 min-w-0">
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={allMyChecked}
+                                                                ref={(el) => {
+                                                                    if (el) el.indeterminate = allMyIndeterminate
+                                                                }}
+                                                                onChange={toggleAllMyCategories}
+                                                                aria-label="All my categories"
+                                                                className="h-3.5 w-3.5 rounded accent-purple-500 cursor-pointer shrink-0"
+                                                            />
+                                                            <span className="truncate">All my categories</span>
+                                                        </span>
+                                                        <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-[10px] font-semibold text-purple-200 shrink-0">
+                                                            {medRecords.length}
+                                                        </span>
+                                                    </label>
+                                                </HealthTooltip>
                                                 {categoryOptionsWithCounts.map(([cat, count]) => {
                                                     const checked = activeSelectedCategories.includes(cat)
                                                     return (
                                                         <label
                                                             key={`saved-${cat}`}
-                                                            className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                                                            className={`flex items-center justify-between gap-2 pl-5 pr-2 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
                                                                 checked
-                                                                    ? "bg-purple-500/20 text-white"
+                                                                    ? "bg-purple-500/15 text-white"
                                                                     : "text-gray-300 hover:bg-white/5"
                                                             }`}
                                                         >
@@ -1780,34 +1907,58 @@ ${selectedMed ? `
                                         <div className="px-2 pt-2 pb-0.5 mt-1 border-t border-white/10 text-[10px] font-bold uppercase tracking-wider text-amber-400/90">
                                             From Rx Import
                                         </div>
-                                        {rxImportPresetOptions
-                                            .filter((g) => !categoryOptionsWithCounts.some(([c]) => c.toLowerCase() === g.label.toLowerCase()))
-                                            .map((g) => {
-                                                const checked = activeSelectedCategories.includes(g.label)
-                                                return (
-                                                    <label
-                                                        key={`rx-${g.id}`}
-                                                        className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
-                                                            checked
-                                                                ? "bg-amber-500/20 text-amber-100"
-                                                                : "text-gray-300 hover:bg-white/5"
-                                                        }`}
-                                                    >
-                                                        <span className="flex items-center gap-2 min-w-0">
-                                                            <input
-                                                                type="checkbox"
-                                                                checked={checked}
-                                                                onChange={() => toggleCategoryFilter(g.label)}
-                                                                className="h-3.5 w-3.5 rounded accent-amber-500 cursor-pointer shrink-0"
-                                                            />
-                                                            <span className="truncate">{g.label}</span>
-                                                        </span>
-                                                        <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[10px] font-semibold text-amber-200 shrink-0">
-                                                            {g.count}
-                                                        </span>
-                                                    </label>
-                                                )
-                                            })}
+                                        <HealthTooltip content="Tick or untick all Rx Quick Import preview groups (combines freely with your saved categories)">
+                                            <label
+                                                className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                                                    allRxChecked
+                                                        ? "bg-amber-500/20 text-amber-100"
+                                                        : "text-gray-200 hover:bg-white/5"
+                                                }`}
+                                            >
+                                                <span className="flex items-center gap-2 min-w-0">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={allRxChecked}
+                                                        ref={(el) => {
+                                                            if (el) el.indeterminate = allRxIndeterminate
+                                                        }}
+                                                        onChange={toggleAllRxImport}
+                                                        aria-label="All Rx Import groups"
+                                                        className="h-3.5 w-3.5 rounded accent-amber-500 cursor-pointer shrink-0"
+                                                    />
+                                                    <span className="truncate">All Rx Import groups</span>
+                                                </span>
+                                                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[10px] font-semibold text-amber-200 shrink-0">
+                                                    {rxImportPresetOptions.reduce((s, g) => s + g.count, 0)}
+                                                </span>
+                                            </label>
+                                        </HealthTooltip>
+                                        {rxImportPresetOptions.map((g) => {
+                                            const checked = activeSelectedCategories.includes(g.label)
+                                            return (
+                                                <label
+                                                    key={`rx-${g.id}`}
+                                                    className={`flex items-center justify-between gap-2 pl-5 pr-2 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                                                        checked
+                                                            ? "bg-amber-500/15 text-amber-100"
+                                                            : "text-gray-300 hover:bg-white/5"
+                                                    }`}
+                                                >
+                                                    <span className="flex items-center gap-2 min-w-0">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={checked}
+                                                            onChange={() => toggleCategoryFilter(g.label)}
+                                                            className="h-3.5 w-3.5 rounded accent-amber-500 cursor-pointer shrink-0"
+                                                        />
+                                                        <span className="truncate">{g.label}</span>
+                                                    </span>
+                                                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[10px] font-semibold text-amber-200 shrink-0">
+                                                        {g.count}
+                                                    </span>
+                                                </label>
+                                            )
+                                        })}
                                     </div>
                                 </div>
                             )}
@@ -1888,33 +2039,64 @@ ${selectedMed ? `
                             Showing {displayedMedsForInteractionCheck.length} med{displayedMedsForInteractionCheck.length === 1 ? "" : "s"}
                             {displayedPreviewMeds.length > 0 ? ` (${displayedPreviewMeds.length} preview)` : ""} in:
                         </span>
-                        {activeSelectedCategories.map((cat) => {
-                            const savedCount = categoryOptionsWithCounts.find(([c]) => c === cat)?.[1]
-                            const rxGroup = rxImportPresetOptions.find((g) => g.label === cat)
-                            const count = savedCount ?? rxGroup?.count ?? 0
-                            const isRxOnly = savedCount === undefined && Boolean(rxGroup)
-                            return (
-                                <span
-                                    key={cat}
-                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border ${
-                                        isRxOnly
-                                            ? "bg-amber-500/15 border-amber-500/40 text-amber-200"
-                                            : "bg-purple-500/20 border-purple-500/40 text-purple-200"
-                                    }`}
+                        {allMyChecked ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border bg-purple-500/20 border-purple-500/40 text-purple-200">
+                                <span>All my categories</span>
+                                <span className="text-[10px] opacity-80">({medRecords.length})</span>
+                                <button
+                                    type="button"
+                                    onClick={toggleAllMyCategories}
+                                    aria-label="Remove All my categories filter"
+                                    className="ml-0.5 hover:text-white cursor-pointer"
                                 >
-                                    <span>{cat}</span>
-                                    <span className="text-[10px] opacity-80">({count})</span>
-                                    <button
-                                        type="button"
-                                        onClick={() => toggleCategoryFilter(cat)}
-                                        aria-label={`Remove ${cat} filter`}
-                                        className="ml-0.5 hover:text-white cursor-pointer"
+                                    <X className="h-3 w-3" />
+                                </button>
+                            </span>
+                        ) : (
+                            tickedSavedKeys.map((cat) => {
+                                const count = categoryOptionsWithCounts.find(([c]) => c === cat)?.[1] ?? 0
+                                return (
+                                    <span
+                                        key={`chip-saved-${cat}`}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border bg-purple-500/20 border-purple-500/40 text-purple-200"
                                     >
-                                        <X className="h-3 w-3" />
-                                    </button>
-                                </span>
-                            )
-                        })}
+                                        <span>{cat}</span>
+                                        <span className="text-[10px] opacity-80">({count})</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => toggleCategoryFilter(cat)}
+                                            aria-label={`Remove ${cat} filter`}
+                                            className="ml-0.5 hover:text-white cursor-pointer"
+                                        >
+                                            <X className="h-3 w-3" />
+                                        </button>
+                                    </span>
+                                )
+                            })
+                        )}
+                        {tickedRxKeys
+                            .filter((cat) => allMyChecked || !tickedSavedKeys.includes(cat))
+                            .map((cat) => {
+                                const rxGroup = rxImportPresetOptions.find((g) => g.label === cat)
+                                const count = rxGroup?.count ?? 0
+                                return (
+                                    <span
+                                        key={`chip-rx-${cat}`}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border bg-amber-500/15 border-amber-500/40 text-amber-200"
+                                    >
+                                        <span>{cat}</span>
+                                        <span className="text-[10px] opacity-80">({count})</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => toggleCategoryFilter(cat)}
+                                            aria-label={`Remove ${cat} filter`}
+                                            className="ml-0.5 hover:text-white cursor-pointer"
+                                        >
+                                            <X className="h-3 w-3" />
+                                        </button>
+                                    </span>
+                                )
+                            })}
                         <HealthTooltip content="Clear all selected category filters and show all medications">
                             <button
                                 type="button"

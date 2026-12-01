@@ -5,7 +5,7 @@ import autoTable from "jspdf-autotable"
 import { format } from "date-fns"
 import type { DoctorOption, FacilityOption } from "@/components/health-ui/health-field-helpers"
 import { resolveDoctorInfo, resolveFacilityInfo } from "@/lib/health-store"
-import type { InteractionCheckResult } from "@/lib/med-interactions"
+import { RX_PRESET_GROUP_LABELS, type InteractionCheckResult } from "@/lib/med-interactions"
 import {
   calculatePillCountEstimate,
   formatReminderTime12h,
@@ -550,8 +550,16 @@ function groupSingleBucket(
     groups.get(cat)!.push(item)
   }
 
-  // Order: DEFAULT_MED_CATEGORIES first, then custom A-Z, then Uncategorized last
+  // Order: for Preview / under consideration, keep Rx Import dropdown order; otherwise DEFAULT_MED_CATEGORIES first, then custom A-Z, then Uncategorized last
+  const isPreviewBucket = sectionPrefix === "Preview / under consideration"
   const orderedKeys = Array.from(groups.keys()).sort((a, b) => {
+    if (isPreviewBucket) {
+      const pa = RX_PRESET_GROUP_LABELS.indexOf(a)
+      const pb = RX_PRESET_GROUP_LABELS.indexOf(b)
+      if (pa !== -1 && pb !== -1) return pa - pb
+      if (pa !== -1) return -1
+      if (pb !== -1) return 1
+    }
     if (a === UNCATEGORIZED_MED_CATEGORY) return 1
     if (b === UNCATEGORIZED_MED_CATEGORY) return -1
     const ia = DEFAULT_MED_CATEGORIES.indexOf(a as any)
