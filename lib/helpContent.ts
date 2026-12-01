@@ -497,6 +497,14 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       "detail",
       "med info",
       "categories",
+      "category",
+      "filter",
+      "surgery",
+      "print",
+      "calendar",
+      "history",
+      "usage",
+      "adherence",
       "manage categories",
       "rx quick import",
       "preset",
@@ -531,6 +539,14 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       {
         heading: "Info (i) Detail Screen, Official FDA Label Lookup & Safe Fill Fields",
         body: "Tap the teal Info (i) icon on any card to open the full-screen clinical sheet showing every saved field and your adherence log. Tap the blue sparkles icon (or Look up Drug Info in Add/Edit) to fetch official FDA & DailyMed drug labels for ANY medication (searching generic name first, then brand name, cached locally in your browser for 7 days). If multiple labels match, pick the manufacturer/date from the list; tap Show more on any trimmed section to read full FDA wording or open the DailyMed link. Tap Fill fields to preview checkboxes for Generic name, Drug class, Purpose, Common side effects, and Drug interactions — only checked items are copied into the open form, never touching your dose/schedule and never saving until you click Update/Add Medication.",
+      },
+      {
+        heading: "Medication usage calendar",
+        body: "Tap the green calendar icon on any medication card (next to Info, FDA Lookup, Edit, Delete, and Refill) to open its per-medication Usage Calendar. Switch between Week (7 days with each scheduled dose and status), Month (color-coded calendar grid), and Year (compact 12-month heatmap). Days are marked Taken (green), Partial (e.g. 1 of 2 taken), Skipped (red), Missed / not logged (amber/grey), or Not scheduled (empty), with a summary line (such as 'Taken 24 of 28 scheduled doses this month, 86%'), prev/next arrows, a Today button, and tap-a-day dose details. History is computed locally from your logged doses with zero extra database fetches and starts from when you began logging doses in the app.",
+      },
+      {
+        heading: "Filter and group meds by category (and print for a doctor visit)",
+        body: "Use the multi-select All Categories dropdown on the Meds page to tick one or more categories (including Rx Quick Import groups like Pain Relief or Antihistamines, custom categories like Cholesterol or Sleep, Surgery, or Uncategorized) with live med counts next to each. When categories are ticked, only matching medications appear, organized into labeled category sections with counts and active filter chips plus a Clear button (your last selection is remembered locally on this device). Both Print and Export/PDF automatically inherit your active category filter and grouped layout so you can hand a clean, focused list to a doctor or surgery team.",
       },
       {
         heading: "Categories & Manage Categories",

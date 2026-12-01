@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useMemo } from "react"
+import { useState, useEffect, useMemo, useRef } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useAuth } from "@/components/auth-provider"
 import { supabase } from "@/lib/supabase"
@@ -30,6 +30,7 @@ import {
     ManageCategoriesModal,
     MedicationExportModal,
 } from './health-ui/medication-export-modal'
+import { MedicationUsageCalendarModal } from './health-ui/medication-usage-calendar-modal'
 import {
     UNCATEGORIZED_MED_CATEGORY,
     formatMedDateOnly,
@@ -162,7 +163,10 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
     const [viewMode, setViewMode] = useState<"list" | "timeline">("list")
     const [calendarView, setCalendarView] = useState<"day" | "week" | "month">("day")
     const [showFullTimeline, setShowFullTimeline] = useState(false) // NEW: Toggle full timeline view
-    const [categoryFilter, setCategoryFilter] = useState<string>("all")
+    const [selectedCategories, setSelectedCategories] = useState<string[]>([])
+    const [categoryDropdownOpen, setCategoryDropdownOpen] = useState(false)
+    const categoryDropdownRef = useRef<HTMLDivElement | null>(null)
+    const [usageCalendarMed, setUsageCalendarMed] = useState<any>(null)
     const [customCategories, setCustomCategories] = useState<string[]>([])
     const [showManageCategories, setShowManageCategories] = useState(false)
     const [exportModalState, setExportModalState] = useState<{ open: boolean; singleMed: any | null }>({
@@ -172,7 +176,52 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
 
     useEffect(() => {
         setCustomCategories(loadSavedCustomMedCategories())
+        try {
+            const raw = localStorage.getItem("slh_meds_selected_categories_v1")
+            if (raw) {
+                const parsed = JSON.parse(raw)
+                if (Array.isArray(parsed)) {
+                    setSelectedCategories(parsed.filter((c): c is string => typeof c === "string" && c.trim().length > 0))
+                }
+            }
+        } catch {
+            // ignore storage errors
+        }
     }, [])
+
+    const updateSelectedCategories = (next: string[] | ((prev: string[]) => string[])) => {
+        setSelectedCategories((prev) => {
+            const resolved = typeof next === "function" ? next(prev) : next
+            try {
+                if (resolved.length === 0) {
+                    localStorage.removeItem("slh_meds_selected_categories_v1")
+                } else {
+                    localStorage.setItem("slh_meds_selected_categories_v1", JSON.stringify(resolved))
+                }
+            } catch {
+                // ignore storage errors
+            }
+            return resolved
+        })
+    }
+
+    useEffect(() => {
+        if (!categoryDropdownOpen) return
+        const handleOutside = (e: MouseEvent) => {
+            if (categoryDropdownRef.current && !categoryDropdownRef.current.contains(e.target as Node)) {
+                setCategoryDropdownOpen(false)
+            }
+        }
+        const handleKey = (e: KeyboardEvent) => {
+            if (e.key === "Escape") setCategoryDropdownOpen(false)
+        }
+        document.addEventListener("mousedown", handleOutside)
+        document.addEventListener("keydown", handleKey)
+        return () => {
+            document.removeEventListener("mousedown", handleOutside)
+            document.removeEventListener("keydown", handleKey)
+        }
+    }, [categoryDropdownOpen])
 
     // Global handler for triggering Import Rx from child modals
     useEffect(() => {
@@ -508,8 +557,10 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             })
         )
 
-        if (categoryFilter.toLowerCase() === oldName.toLowerCase()) {
-            setCategoryFilter(cleanNew)
+        if (selectedCategories.some((c) => c.toLowerCase() === oldName.toLowerCase())) {
+            updateSelectedCategories((prev) =>
+                Array.from(new Set(prev.map((c) => (c.toLowerCase() === oldName.toLowerCase() ? cleanNew : c))))
+            )
         }
         toast.success(`Renamed "${oldName}" to "${cleanNew}" (${matching.length} medication${matching.length === 1 ? "" : "s"} updated)`)
     }
@@ -534,8 +585,8 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             })
         )
 
-        if (categoryFilter.toLowerCase() === catName.toLowerCase()) {
-            setCategoryFilter("all")
+        if (selectedCategories.some((c) => c.toLowerCase() === catName.toLowerCase())) {
+            updateSelectedCategories((prev) => prev.filter((c) => c.toLowerCase() !== catName.toLowerCase()))
         }
         toast.success(`Removed "${catName}" — ${matching.length} medication${matching.length === 1 ? "" : "s"} moved to Uncategorized`)
     }
@@ -553,7 +604,41 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         upsertSharedHealthRecord({ ...med, item_metadata: updatedMeta })
     }
 
-    // Filter by search + category
+    // Categories that currently have >= 1 medication (including Rx Quick Import & custom categories, plus Uncategorized if present)
+    const categoryOptionsWithCounts = useMemo(() => {
+        const counts = new Map<string, number>()
+        for (const m of medRecords) {
+            const cat = getMedCategory(m)
+            counts.set(cat, (counts.get(cat) || 0) + 1)
+        }
+        return Array.from(counts.entries()).sort((a, b) => {
+            if (a[0] === UNCATEGORIZED_MED_CATEGORY) return 1
+            if (b[0] === UNCATEGORIZED_MED_CATEGORY) return -1
+            return a[0].localeCompare(b[0])
+        })
+    }, [medRecords])
+
+    const availableCategorySet = useMemo(
+        () => new Set(categoryOptionsWithCounts.map(([cat]) => cat)),
+        [categoryOptionsWithCounts]
+    )
+
+    // Keep only selected categories that still have at least 1 med
+    const activeSelectedCategories = useMemo(
+        () => selectedCategories.filter((cat) => availableCategorySet.has(cat)),
+        [selectedCategories, availableCategorySet]
+    )
+
+    const toggleCategoryFilter = (cat: string) => {
+        updateSelectedCategories((prev) => {
+            const validPrev = prev.filter((c) => availableCategorySet.has(c))
+            return validPrev.includes(cat)
+                ? validPrev.filter((c) => c !== cat)
+                : [...validPrev, cat]
+        })
+    }
+
+    // Filter by search + multi-select categories
     const filteredMeds = medRecords.filter(med => {
         const q = searchQuery.toLowerCase().trim()
         const matchesSearch = !q ||
@@ -564,9 +649,25 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             getMedCategory(med).toLowerCase().includes(q)
 
         if (!matchesSearch) return false
-        if (categoryFilter === "all") return true
-        return getMedCategory(med) === categoryFilter
+        if (activeSelectedCategories.length === 0) return true
+        return activeSelectedCategories.includes(getMedCategory(med))
     })
+
+    // Grouped sections when one or more categories are selected
+    const groupedFilteredMeds = useMemo(() => {
+        if (activeSelectedCategories.length === 0) return []
+        const map = new Map<string, any[]>()
+        for (const med of filteredMeds) {
+            const cat = getMedCategory(med)
+            if (!map.has(cat)) map.set(cat, [])
+            map.get(cat)!.push(med)
+        }
+        return Array.from(map.entries()).sort((a, b) => {
+            if (a[0] === UNCATEGORIZED_MED_CATEGORY) return 1
+            if (b[0] === UNCATEGORIZED_MED_CATEGORY) return -1
+            return a[0].localeCompare(b[0])
+        })
+    }, [filteredMeds, activeSelectedCategories])
 
     // Get upcoming reminders (meds due today)
     const upcomingReminders = medRecords.filter(med => {
@@ -1424,22 +1525,102 @@ ${selectedMed ? `
                         />
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                        <HealthTooltip content="Filter displayed medications by category">
-                            <select
-                                aria-label="Filter by category"
-                                value={categoryFilter}
-                                onChange={(e) => setCategoryFilter(e.target.value)}
-                                className="h-9 px-2.5 bg-[#1e1e1e] border border-white/10 rounded-lg text-xs text-gray-200 focus:outline-none focus:ring-2 focus:ring-purple-500 cursor-pointer"
-                            >
-                                <option value="all">All Categories</option>
-                                {allMedCategories.map((cat) => (
-                                    <option key={cat} value={cat}>
-                                        {cat}
-                                    </option>
-                                ))}
-                                <option value={UNCATEGORIZED_MED_CATEGORY}>{UNCATEGORIZED_MED_CATEGORY}</option>
-                            </select>
-                        </HealthTooltip>
+                        <div className="relative" ref={categoryDropdownRef}>
+                            <HealthTooltip content="Filter and group medications by one or more categories (for doctor visits or surgery prep)">
+                                <button
+                                    type="button"
+                                    aria-label="Filter by category"
+                                    aria-haspopup="menu"
+                                    aria-expanded={categoryDropdownOpen}
+                                    onClick={() => setCategoryDropdownOpen((v) => !v)}
+                                    className={`h-9 px-2.5 bg-[#1e1e1e] border rounded-lg text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500 ${
+                                        activeSelectedCategories.length > 0
+                                            ? "border-purple-500/60 text-purple-200 bg-purple-500/10"
+                                            : "border-white/10 text-gray-200 hover:border-white/20"
+                                    }`}
+                                >
+                                    <Tag className="h-3.5 w-3.5 shrink-0 text-purple-300" />
+                                    <span className="max-w-[140px] truncate">
+                                        {activeSelectedCategories.length === 0
+                                            ? "All Categories"
+                                            : activeSelectedCategories.length === 1
+                                                ? activeSelectedCategories[0]
+                                                : `${activeSelectedCategories.length} Categories`}
+                                    </span>
+                                    <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${categoryDropdownOpen ? "rotate-180" : ""}`} />
+                                </button>
+                            </HealthTooltip>
+                            {categoryDropdownOpen && (
+                                <div
+                                    role="menu"
+                                    aria-label="Select medication categories"
+                                    className="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-64 max-w-[85vw] z-[90] rounded-xl bg-[#1a1a1f] border border-white/15 shadow-2xl p-2 space-y-1"
+                                >
+                                    <div className="flex items-center justify-between gap-2 px-2 py-1.5 border-b border-white/10">
+                                        <button
+                                            type="button"
+                                            onClick={() => updateSelectedCategories([])}
+                                            className={`flex items-center gap-2 text-xs font-semibold cursor-pointer ${
+                                                activeSelectedCategories.length === 0 ? "text-purple-300" : "text-gray-300 hover:text-white"
+                                            }`}
+                                        >
+                                            <span
+                                                className={`h-4 w-4 rounded border inline-flex items-center justify-center ${
+                                                    activeSelectedCategories.length === 0
+                                                        ? "bg-purple-600 border-purple-500 text-white"
+                                                        : "border-white/25 bg-transparent"
+                                                }`}
+                                            >
+                                                {activeSelectedCategories.length === 0 && <Check className="h-3 w-3" />}
+                                            </span>
+                                            <span>All Categories</span>
+                                            <span className="text-[11px] text-gray-500">({medRecords.length})</span>
+                                        </button>
+                                        {activeSelectedCategories.length > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => updateSelectedCategories([])}
+                                                className="text-[11px] font-semibold text-purple-300 hover:text-purple-200 cursor-pointer"
+                                            >
+                                                Clear
+                                            </button>
+                                        )}
+                                    </div>
+                                    <div className="max-h-64 overflow-y-auto custom-scrollbar space-y-0.5 pt-0.5">
+                                        {categoryOptionsWithCounts.length === 0 ? (
+                                            <div className="px-2 py-3 text-xs text-gray-500 text-center">No categorized meds yet</div>
+                                        ) : (
+                                            categoryOptionsWithCounts.map(([cat, count]) => {
+                                                const checked = activeSelectedCategories.includes(cat)
+                                                return (
+                                                    <label
+                                                        key={cat}
+                                                        className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                                                            checked
+                                                                ? "bg-purple-500/20 text-white"
+                                                                : "text-gray-300 hover:bg-white/5"
+                                                        }`}
+                                                    >
+                                                        <span className="flex items-center gap-2 min-w-0">
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={checked}
+                                                                onChange={() => toggleCategoryFilter(cat)}
+                                                                className="h-3.5 w-3.5 rounded accent-purple-500 cursor-pointer shrink-0"
+                                                            />
+                                                            <span className="truncate">{cat}</span>
+                                                        </span>
+                                                        <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-semibold text-gray-300 shrink-0">
+                                                            {count}
+                                                        </span>
+                                                    </label>
+                                                )
+                                            })
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
                         <HealthTooltip content="Create, rename, or delete medication categories">
                             <button
                                 type="button"
@@ -1493,6 +1674,45 @@ ${selectedMed ? `
                     </div>
                 </div>
 
+                {/* Active Category Filter Chips */}
+                {activeSelectedCategories.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 mt-2 pt-2 border-t border-white/10">
+                        <span className="text-[11px] font-medium text-gray-400">
+                            Showing {filteredMeds.length} med{filteredMeds.length === 1 ? "" : "s"} in:
+                        </span>
+                        {activeSelectedCategories.map((cat) => {
+                            const count = categoryOptionsWithCounts.find(([c]) => c === cat)?.[1] ?? 0
+                            return (
+                                <span
+                                    key={cat}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-500/40 text-purple-200 text-xs font-medium"
+                                >
+                                    <span>{cat}</span>
+                                    <span className="text-[10px] text-purple-300/80">({count})</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => toggleCategoryFilter(cat)}
+                                        aria-label={`Remove ${cat} filter`}
+                                        className="ml-0.5 text-purple-300 hover:text-white cursor-pointer"
+                                    >
+                                        <X className="h-3 w-3" />
+                                    </button>
+                                </span>
+                            )
+                        })}
+                        <HealthTooltip content="Clear all selected category filters and show all medications">
+                            <button
+                                type="button"
+                                onClick={() => updateSelectedCategories([])}
+                                aria-label="Clear category filters"
+                                className="px-2 py-0.5 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-semibold text-gray-300 hover:text-white transition-colors cursor-pointer"
+                            >
+                                Clear
+                            </button>
+                        </HealthTooltip>
+                    </div>
+                )}
+
                 {/* Calendar Views */}
                 {viewMode === "timeline" && (
                     <div className="flex gap-1 bg-[#1e1e1e] border border-white/10 rounded-lg p-0.5 w-fit mt-2">
@@ -1505,18 +1725,8 @@ ${selectedMed ? `
 
             {/* Content */}
             <div className="px-2 md:px-4 pb-6">
-                {viewMode === "list" ? (
-                    <div
-                        className="grid gap-3"
-                        style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}
-                    >
-                        {filteredMeds.length === 0 ? (
-                            <div className="col-span-full text-center text-gray-500 py-12">
-                                <Pill className="h-16 w-16 mx-auto mb-4 opacity-20" />
-                                <p>No medications found. Add your first medication to get started.</p>
-                            </div>
-                        ) : (
-                            filteredMeds.map(med => {
+                {viewMode === "list" ? (() => {
+                    const renderMedCard = (med: any) => {
                                 const estimate = calculatePillCountEstimate(med.item_metadata)
                                 const tracked = Boolean(estimate?.tracked)
                                 const lowStock = Boolean(estimate?.isLowStock)
@@ -1678,6 +1888,16 @@ ${selectedMed ? `
                                             </HealthTooltip>
                                         </div>
                                         <div className="flex items-center gap-1">
+                                            <HealthTooltip content="View medication usage calendar and dose history (Week / Month / Year)">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setUsageCalendarMed(med)}
+                                                    className="h-8 w-8 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                                    aria-label="View medication usage calendar and dose history"
+                                                >
+                                                    <CalendarIcon className="h-4 w-4" />
+                                                </button>
+                                            </HealthTooltip>
                                             <HealthTooltip content="Open full medication detail sheet">
                                                 <button
                                                     type="button"
@@ -1736,10 +1956,56 @@ ${selectedMed ? `
                                     </div>
                                 </div>
                                 )
-                            })
-                        )}
-                    </div>
-                ) : (
+                    }
+
+                    if (filteredMeds.length === 0) {
+                        return (
+                            <div className="text-center text-gray-500 py-12">
+                                <Pill className="h-16 w-16 mx-auto mb-4 opacity-20" />
+                                <p>No medications found. Add your first medication to get started.</p>
+                            </div>
+                        )
+                    }
+
+                    if (activeSelectedCategories.length > 0) {
+                        return (
+                            <div className="space-y-5">
+                                {groupedFilteredMeds.map(([catName, medsInCat]) => (
+                                    <section key={catName} className="space-y-2.5">
+                                        <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-purple-500/25">
+                                            <HealthTooltip content={`Category section: ${catName} (${medsInCat.length} medication${medsInCat.length === 1 ? "" : "s"}). Print and Export/PDF use this exact grouping.`}>
+                                                <div className="inline-flex items-center gap-2 cursor-default">
+                                                    <Tag className="h-4 w-4 text-purple-300 shrink-0" />
+                                                    <h2 className="text-sm md:text-base font-bold text-purple-200">
+                                                        {catName}
+                                                    </h2>
+                                                    <span className="px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-500/35 text-[11px] font-semibold text-purple-200">
+                                                        {medsInCat.length} {medsInCat.length === 1 ? "med" : "meds"}
+                                                    </span>
+                                                </div>
+                                            </HealthTooltip>
+                                        </div>
+                                        <div
+                                            className="grid gap-3"
+                                            style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}
+                                        >
+                                            {medsInCat.map(renderMedCard)}
+                                        </div>
+                                    </section>
+                                ))}
+                            </div>
+                        )
+                    }
+
+                    return (
+                        <div
+                            className="grid gap-3"
+                            style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}
+                        >
+                            {filteredMeds.map(renderMedCard)}
+                        </div>
+                    )
+                })() : (
                     renderTimeline()
                 )}
             </div>
@@ -1900,6 +2166,16 @@ ${selectedMed ? `
                     categories={allMedCategories}
                     doctors={savedDoctors}
                     facilities={savedFacilities}
+                    initialSelectedCategories={activeSelectedCategories}
+                />
+            )}
+
+            {/* Per-Medication Usage Calendar Modal (Week / Month / Year — uses already-loaded dose logs) */}
+            {usageCalendarMed && (
+                <MedicationUsageCalendarModal
+                    isOpen={Boolean(usageCalendarMed)}
+                    medication={usageCalendarMed}
+                    onClose={() => setUsageCalendarMed(null)}
                 />
             )}
 

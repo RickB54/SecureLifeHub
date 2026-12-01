@@ -287,6 +287,7 @@ interface MedicationExportModalProps {
   doctors: DoctorOption[]
   facilities: FacilityOption[]
   categories: string[]
+  initialSelectedCategories?: string[]
 }
 
 export function MedicationExportModal({
@@ -297,6 +298,7 @@ export function MedicationExportModal({
   doctors,
   facilities,
   categories,
+  initialSelectedCategories = [],
 }: MedicationExportModalProps) {
   const [formatType, setFormatType] = useState<"quick" | "full">("quick")
   const [selectionMode, setSelectionMode] = useState<"all" | "by_category" | "pick">("all")
@@ -328,13 +330,19 @@ export function MedicationExportModal({
     } catch {
       // ignore
     }
-    // Default selection: all medications included
-    setSelectionMode("all")
+    // Respect active multi-select category filter from main Meds view when present
+    if (!singleMedication && initialSelectedCategories.length > 0) {
+      setSelectionMode("by_category")
+      setSelectedCategories(initialSelectedCategories)
+      setGroupByCategory(true)
+    } else {
+      setSelectionMode("all")
+      const allCats = Array.from(new Set([...categories, UNCATEGORIZED_MED_CATEGORY]))
+      setSelectedCategories(allCats)
+    }
     setPickedIds(allMedications.map((m) => m.id))
-    const allCats = Array.from(new Set([...categories, UNCATEGORIZED_MED_CATEGORY]))
-    setSelectedCategories(allCats)
     setPickerSearch("")
-  }, [isOpen, allMedications, categories])
+  }, [isOpen, allMedications, categories, singleMedication, initialSelectedCategories])
 
   const persistPrefs = (next: Partial<MedicationExportOptions>) => {
     try {
