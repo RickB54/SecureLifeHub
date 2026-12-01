@@ -16,7 +16,7 @@ export function reportFields(project: Project, options: ReportOptions = {}): [st
     ['Last Good Restore Point', project.lastGoodRestorePoint], ['Current Restore Point', project.currentRestorePoint],
     ['General Notes', project.initialRequestNotes.content], ['Current Request Notes', project.currentRequestNotes.content],
     ['What Was Done', project.whatWasDone.content], ['What Needs Fixed', project.whatNeedsFixed.content],
-    ['Is Favorite', project.isFavorite ? 'Yes' : 'No'], ['Is Deployed', project.isDeployed ? 'Yes' : 'No'],
+    ['Is Favorite', project.isFavorite ? 'Yes' : 'No'], ['SLH App', project.isSlhApp ? 'Yes' : 'No'], ['Is Deployed', project.isDeployed ? 'Yes' : 'No'],
     ['Deployed Date', formatDate(project.deployedDate)], ['Deployed From', project.deployedFrom], ['Published From', project.publishedFrom],
     ['Screenshots', (project.screenshots || []).join('\n')]);
   for (const field of options.customFields || []) {

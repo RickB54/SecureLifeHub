@@ -10,7 +10,7 @@ export interface CustomFieldDef { id: string; name: string; type: string; option
 
 export interface JournalSettings {
   theme: ThemePreset; density: 'comfortable' | 'compact';
-  defaultSort: RecordSort; defaultTab: 'projects' | 'todo' | 'ideas' | 'favorites' | 'hidden' | 'settings'; rememberLastRecord: boolean; showHiddenRecords: boolean;
+  defaultSort: RecordSort; defaultTab: 'projects' | 'todo' | 'ideas' | 'favorites' | 'slh' | 'hidden' | 'settings'; rememberLastRecord: boolean; showHiddenRecords: boolean;
   pdfOrientation: 'portrait' | 'landscape'; exportScope: 'summary' | 'all';
   autoSave: boolean; autoSaveDelay: number; confirmDelete: boolean;
 }

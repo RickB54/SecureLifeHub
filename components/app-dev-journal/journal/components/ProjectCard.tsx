@@ -420,6 +420,20 @@ function ProjectCard({
             </button>
           )}
           <button
+            type="button"
+            aria-label="Mark as an app inside Secure Life Hub"
+            aria-pressed={Boolean(editedProject.isSlhApp)}
+            title="Mark as an app inside Secure Life Hub"
+            onClick={() => handleChange('isSlhApp', !editedProject.isSlhApp)}
+            className={`px-2 py-1 rounded text-xs font-semibold tracking-wide transition-colors cursor-pointer border ${
+              editedProject.isSlhApp
+                ? 'bg-green-600 hover:bg-green-500 border-green-500 text-white'
+                : 'bg-transparent hover:bg-gray-700 border-gray-600 text-gray-400 hover:text-white'
+            }`}
+          >
+            SLH
+          </button>
+          <button
             aria-label="Favorite record" title="Favorite record"
             onClick={() => handleChange('isFavorite', !editedProject.isFavorite)}
             className={`p-2 hover:bg-gray-700 rounded ${editedProject.isFavorite ? 'text-yellow-400' : 'text-gray-400'}`}

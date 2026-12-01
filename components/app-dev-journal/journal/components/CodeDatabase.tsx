@@ -72,7 +72,7 @@ export default function CodeDatabase({ hideCustomFields = false }: { hideCustomF
       'userNames', 'initialRequestDate', 'currentRequestDate', 'lastGoodRestorePoint', 
       'currentRestorePoint', 'initialRequestNotes', 'currentRequestNotes', 
       'whatWasDone', 'whatNeedsFixed', 'previewUrl', 'publishedUrl', 
-      'order', 'isFavorite', 'screenshots', 'isDeployed', 'deployedDate', 
+      'order', 'isFavorite', 'isSlhApp', 'screenshots', 'isDeployed', 'deployedDate', 
       'deployedFrom', 'publishedFrom'
     ];
 
@@ -157,7 +157,7 @@ export default function CodeDatabase({ hideCustomFields = false }: { hideCustomF
       'userNames', 'initialRequestDate', 'currentRequestDate', 'lastGoodRestorePoint', 
       'currentRestorePoint', 'initialRequestNotes', 'currentRequestNotes', 
       'whatWasDone', 'whatNeedsFixed', 'previewUrl', 'publishedUrl', 
-      'order', 'isFavorite', 'screenshots', 'isDeployed', 'deployedDate', 
+      'order', 'isFavorite', 'isSlhApp', 'screenshots', 'isDeployed', 'deployedDate', 
       'deployedFrom', 'publishedFrom'
     ];
 
@@ -367,6 +367,7 @@ export default function CodeDatabase({ hideCustomFields = false }: { hideCustomF
       "Deployed Date",
       "Deployed From",
       "Published From",
+      "SLH App",
       ...customFields.map(field => field.name)
     ];
     
@@ -394,6 +395,7 @@ export default function CodeDatabase({ hideCustomFields = false }: { hideCustomF
         project.deployedDate || '',
         project.deployedFrom || '',
         project.publishedFrom || '',
+        project.isSlhApp ? 'Yes' : 'No',
         ...customFields.map(field => {
           let value = project[field.name];
           
@@ -449,6 +451,9 @@ export default function CodeDatabase({ hideCustomFields = false }: { hideCustomF
               switch (header.trim()) {
                 case 'App Name':
                   project.appName = value;
+                  break;
+                case 'SLH App':
+                  project.isSlhApp = value.toLowerCase() === 'yes' || value.toLowerCase() === 'true';
                   break;
                 case 'Platforms':
                   project.platforms = value ? value.split(';') : [];

@@ -65,8 +65,8 @@ function App() {
   const [filterValues, setFilterValues] = useState<string[]>([]);
   const [appIds, setAppIds] = useState<string[]>([]);
   const [pendingRecord, setPendingRecord] = useState<string | null>(null);
-  const isRecordView = ['projects', 'favorites', 'hidden'].includes(currentView);
-  const pageProjects = useMemo(() => currentView === 'hidden' ? projects.filter(p => p.isHidden) : currentView === 'favorites' ? projects.filter(p => p.isFavorite && (!p.isHidden || settings.showHiddenRecords)) : projects, [projects, currentView, settings.showHiddenRecords]);
+  const isRecordView = ['projects', 'favorites', 'slh', 'hidden'].includes(currentView);
+  const pageProjects = useMemo(() => currentView === 'hidden' ? projects.filter(p => p.isHidden) : currentView === 'favorites' ? projects.filter(p => p.isFavorite && (!p.isHidden || settings.showHiddenRecords)) : currentView === 'slh' ? projects.filter(p => Boolean(p.isSlhApp) && (!p.isHidden || settings.showHiddenRecords)) : projects, [projects, currentView, settings.showHiddenRecords]);
   const filteredProjects = useMemo(() => journalRecords(appIds.length ? pageProjects.filter(p => appIds.includes(p.id)) : pageProjects, spreadsheetSort, filterValues, searchTerm, sortDirection, settings.showHiddenRecords || currentView === 'hidden'), [pageProjects, appIds, spreadsheetSort, filterValues, searchTerm, sortDirection, settings.showHiddenRecords, currentView]);
   const filterLabel = [filterValues.map(v => v === FAVORITES_FILTER ? 'Favorites' : v === HIDDEN_FILTER ? 'Hidden Records' : v).join(', '), appIds.length ? `${appIds.length} apps` : ''].filter(Boolean).join('; ');
   const focusedId = isRecordView ? [...expandedCards][0] : undefined;
@@ -317,7 +317,8 @@ function App() {
       'Published URL',
       'Deployed Date',
       'Deployed From',
-      'Published From'
+      'Published From',
+      'SLH App'
     ];
 
     const data = [
@@ -340,7 +341,8 @@ function App() {
       project.publishedUrl,
       formatDate(project.deployedDate),
       project.deployedFrom,
-      project.publishedFrom
+      project.publishedFrom,
+      project.isSlhApp ? 'Yes' : 'No'
     ];
 
     const csvContent = [
@@ -365,7 +367,7 @@ function App() {
             {focusedId && <Button variant="secondary" aria-label={headerHidden ? 'Reveal header' : 'Hide header'} title={headerHidden ? 'Reveal header' : 'Hide header'} className="journal-header-handle" onClick={() => { if (pullDragged.current) { pullDragged.current = false; return; } setHeaderRevealed(value => !value); }} onPointerDown={event => { pullDragged.current = false; pullStart.current = { x: event.clientX, y: event.clientY }; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerUp={event => { const start = pullStart.current; pullStart.current = null; if (start && event.clientY - start.y > 24 && Math.abs(event.clientX - start.x) < 60) { pullDragged.current = true; setHeaderRevealed(true); event.preventDefault(); } }} onPointerCancel={() => { pullStart.current = null; }}>{headerHidden ? <ChevronDown size={16} /> : <ChevronUp size={16} />}</Button>}
             <div ref={headerRef} inert={headerHidden} aria-hidden={headerHidden} className={`journal-header ${headerHidden ? 'journal-header-hidden' : ''}`}>
               <div className="journal-header-title grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
-                <h1 className="min-w-0 truncate font-bold">{currentView === 'favorites' ? 'Favorite Records' : currentView === 'hidden' ? 'Hidden Records' : 'App Development Journal'}</h1>
+                <h1 className="min-w-0 truncate font-bold">{currentView === 'favorites' ? 'Favorite Records' : currentView === 'slh' ? 'SLH Apps' : currentView === 'hidden' ? 'Hidden Records' : 'App Development Journal'}</h1>
                 <p role="status" aria-label="Record count" className="text-xs text-journal-label shrink-0">{filteredProjects.length} of {projects.length} records</p>
               </div>
               <div className="journal-header-exports flex items-center gap-1">
@@ -392,7 +394,7 @@ function App() {
 
 
             <div className="space-y-4 journal-records-section">
-              {!focusedId && currentView !== 'projects' && <nav aria-label={`${currentView === 'favorites' ? 'Favorites' : 'Hidden'} quick jumps`} className="journal-quick-jumps">{filteredProjects.map(project => <Button key={project.id} variant="ghost" size="sm" onClick={() => navigateToRecord(project.id)} className="h-auto whitespace-normal text-left justify-start text-journal-label">{project.appName || 'Untitled record'}</Button>)}</nav>}
+              {!focusedId && currentView !== 'projects' && <nav aria-label={`${currentView === 'favorites' ? 'Favorites' : currentView === 'slh' ? 'SLH Apps' : 'Hidden'} quick jumps`} className="journal-quick-jumps">{filteredProjects.map(project => <Button key={project.id} variant="ghost" size="sm" onClick={() => navigateToRecord(project.id)} className="h-auto whitespace-normal text-left justify-start text-journal-label">{project.appName || 'Untitled record'}</Button>)}</nav>}
               {shownProjects.map((project, index) => (
                 <div
                   key={project.id}
@@ -416,7 +418,11 @@ function App() {
               ))}
               {shownProjects.length === 0 && (
                 <div className="text-center text-gray-400 py-8">
-                  {searchTerm || filterLabel ? 'No matching projects found' : 'No projects yet. Click "Add Record" to create one!'}
+                  {searchTerm || filterLabel
+                    ? 'No matching projects found'
+                    : currentView === 'slh'
+                      ? 'No SLH apps yet. Turn on the SLH toggle on any project card.'
+                      : 'No projects yet. Click "Add Record" to create one!'}
                 </div>
               )}
             </div>
@@ -456,7 +462,7 @@ function App() {
 
       <Button size="icon" aria-label="Back to top" title="Back to top" className="fixed bottom-24 right-4 z-40 border border-border" onClick={() => window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })}><ArrowUp size={22} /></Button>
 
-      {isRecordView && currentView !== 'projects' && <div className="journal-list-print"><h1>{currentView === 'favorites' ? 'Favorite Records' : 'Hidden Records'}</h1>{filteredProjects.map(project => <article key={project.id}>{reportFields(project).map(([label, value]) => <p key={label}><strong>{label}: </strong>{value}</p>)}</article>)}</div>}
+      {isRecordView && currentView !== 'projects' && <div className="journal-list-print"><h1>{currentView === 'favorites' ? 'Favorite Records' : currentView === 'slh' ? 'SLH Apps' : 'Hidden Records'}</h1>{filteredProjects.map(project => <article key={project.id}>{reportFields(project).map(([label, value]) => <p key={label}><strong>{label}: </strong>{value}</p>)}</article>)}</div>}
       <BottomNav
         currentView={currentView}
         onNavChange={view => { flushSave(); setExpandedCards(new Set()); setAppIds([]); setFilterValues([]); setSearchTerm(''); setCurrentView(view); }}

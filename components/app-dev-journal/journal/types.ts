@@ -35,6 +35,7 @@ export interface Project {
   customUserName?: string;
   order: number;
   isFavorite: boolean;
+  isSlhApp?: boolean;
   screenshots?: string[];
   isDeployed: boolean;
   deployedDate: string;
