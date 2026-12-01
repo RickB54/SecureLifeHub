@@ -32,6 +32,14 @@ import {
 } from './health-ui/medication-export-modal'
 import { MedicationUsageCalendarModal } from './health-ui/medication-usage-calendar-modal'
 import {
+    RX_IMPORT_PRESET_GROUPS,
+    isPresetMatchingSavedMed,
+    runCachedInteractionCheck,
+    runFullInteractionCheck,
+    type InteractionCheckResult,
+    type InteractionTargetMed,
+} from '@/lib/med-interactions'
+import {
     UNCATEGORIZED_MED_CATEGORY,
     formatMedDateOnly,
     parseMedLocalDate,
@@ -167,6 +175,9 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
     const [categoryDropdownOpen, setCategoryDropdownOpen] = useState(false)
     const categoryDropdownRef = useRef<HTMLDivElement | null>(null)
     const [usageCalendarMed, setUsageCalendarMed] = useState<any>(null)
+    const [interactionResult, setInteractionResult] = useState<InteractionCheckResult | null>(null)
+    const [checkingInteractions, setCheckingInteractions] = useState(false)
+    const [interactionBannerDismissed, setInteractionBannerDismissed] = useState(false)
     const [customCategories, setCustomCategories] = useState<string[]>([])
     const [showManageCategories, setShowManageCategories] = useState(false)
     const [exportModalState, setExportModalState] = useState<{ open: boolean; singleMed: any | null }>({
@@ -604,7 +615,7 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         upsertSharedHealthRecord({ ...med, item_metadata: updatedMeta })
     }
 
-    // Categories that currently have >= 1 medication (including Rx Quick Import & custom categories, plus Uncategorized if present)
+    // Categories that currently have >= 1 saved medication
     const categoryOptionsWithCounts = useMemo(() => {
         const counts = new Map<string, number>()
         for (const m of medRecords) {
@@ -618,12 +629,19 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         })
     }, [medRecords])
 
-    const availableCategorySet = useMemo(
-        () => new Set(categoryOptionsWithCounts.map(([cat]) => cat)),
-        [categoryOptionsWithCounts]
+    // Rx Quick Import preset groups (shown under "From Rx Import" in the dropdown)
+    const rxImportPresetOptions = useMemo(
+        () => RX_IMPORT_PRESET_GROUPS.map((g) => ({ id: g.id, label: g.label, count: g.meds.length, meds: g.meds })),
+        []
     )
 
-    // Keep only selected categories that still have at least 1 med
+    const availableCategorySet = useMemo(() => {
+        const set = new Set(categoryOptionsWithCounts.map(([cat]) => cat))
+        for (const g of rxImportPresetOptions) set.add(g.label)
+        return set
+    }, [categoryOptionsWithCounts, rxImportPresetOptions])
+
+    // Keep only selected categories that exist in saved meds OR Rx Import preset groups
     const activeSelectedCategories = useMemo(
         () => selectedCategories.filter((cat) => availableCategorySet.has(cat)),
         [selectedCategories, availableCategorySet]
@@ -638,7 +656,7 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         })
     }
 
-    // Filter by search + multi-select categories
+    // Filter saved meds by search + multi-select categories
     const filteredMeds = medRecords.filter(med => {
         const q = searchQuery.toLowerCase().trim()
         const matchesSearch = !q ||
@@ -653,21 +671,160 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         return activeSelectedCategories.includes(getMedCategory(med))
     })
 
-    // Grouped sections when one or more categories are selected
+    // Unsaved Rx Import preview meds for any ticked Rx Import preset groups (never counted in stats, never saved)
+    const displayedPreviewMeds = useMemo(() => {
+        if (activeSelectedCategories.length === 0) return []
+        const q = searchQuery.toLowerCase().trim()
+        const out: any[] = []
+        for (const group of RX_IMPORT_PRESET_GROUPS) {
+            if (!activeSelectedCategories.includes(group.label)) continue
+            for (const p of group.meds) {
+                // If preset matches an already-saved med, show the saved med instead of a duplicate preview
+                const matchesSaved = medRecords.some((m) =>
+                    isPresetMatchingSavedMed(p.name, m.title, m.item_metadata?.genericName)
+                )
+                if (matchesSaved) continue
+                const matchesSearch = !q ||
+                    p.name.toLowerCase().includes(q) ||
+                    p.dosage.toLowerCase().includes(q) ||
+                    p.purpose.toLowerCase().includes(q) ||
+                    group.label.toLowerCase().includes(q)
+                if (!matchesSearch) continue
+                out.push({
+                    id: `preview::${group.id}::${p.name}`,
+                    title: p.name,
+                    isPreview: true,
+                    presetData: p,
+                    item_metadata: {
+                        is_preview: true,
+                        category: group.label,
+                        dosage: p.dosage,
+                        frequency: p.frequency,
+                        purpose: p.purpose,
+                        pillShape: p.shape,
+                        pillColor: p.color,
+                        quantity: p.quantity,
+                        trackInventory: false,
+                        reminders: [],
+                    },
+                })
+            }
+        }
+        return out
+    }, [activeSelectedCategories, medRecords, searchQuery])
+
+    // Grouped sections when one or more categories (saved and/or Rx Import) are selected
     const groupedFilteredMeds = useMemo(() => {
         if (activeSelectedCategories.length === 0) return []
         const map = new Map<string, any[]>()
+        const shownSavedIds = new Set<string>()
+
         for (const med of filteredMeds) {
             const cat = getMedCategory(med)
             if (!map.has(cat)) map.set(cat, [])
             map.get(cat)!.push(med)
+            shownSavedIds.add(med.id)
         }
+
+        // Also include saved meds matching a ticked preset group (shown once) + unsaved preview meds
+        const q = searchQuery.toLowerCase().trim()
+        for (const group of RX_IMPORT_PRESET_GROUPS) {
+            if (!activeSelectedCategories.includes(group.label)) continue
+            for (const p of group.meds) {
+                const matchedSaved = medRecords.find((m) =>
+                    isPresetMatchingSavedMed(p.name, m.title, m.item_metadata?.genericName)
+                )
+                if (matchedSaved) {
+                    if (!shownSavedIds.has(matchedSaved.id)) {
+                        const matchesSearch = !q ||
+                            matchedSaved.title?.toLowerCase().includes(q) ||
+                            matchedSaved.item_metadata?.dosage?.toLowerCase().includes(q) ||
+                            group.label.toLowerCase().includes(q)
+                        if (matchesSearch) {
+                            if (!map.has(group.label)) map.set(group.label, [])
+                            map.get(group.label)!.push(matchedSaved)
+                            shownSavedIds.add(matchedSaved.id)
+                        }
+                    }
+                }
+            }
+        }
+
+        for (const prevMed of displayedPreviewMeds) {
+            const cat = getMedCategory(prevMed)
+            if (!map.has(cat)) map.set(cat, [])
+            map.get(cat)!.push(prevMed)
+        }
+
         return Array.from(map.entries()).sort((a, b) => {
             if (a[0] === UNCATEGORIZED_MED_CATEGORY) return 1
             if (b[0] === UNCATEGORIZED_MED_CATEGORY) return -1
             return a[0].localeCompare(b[0])
         })
-    }, [filteredMeds, activeSelectedCategories])
+    }, [filteredMeds, displayedPreviewMeds, activeSelectedCategories, medRecords, searchQuery])
+
+    // All meds currently displayed on screen (saved + previewed) for pairwise interaction checking
+    const displayedMedsForInteractionCheck = useMemo<InteractionTargetMed[]>(() => {
+        const list = activeSelectedCategories.length > 0
+            ? groupedFilteredMeds.flatMap(([, items]) => items)
+            : filteredMeds
+        const seen = new Set<string>()
+        const targets: InteractionTargetMed[] = []
+        for (const m of list) {
+            if (seen.has(m.id)) continue
+            seen.add(m.id)
+            targets.push({
+                id: m.id,
+                name: m.title,
+                genericName: m.item_metadata?.genericName,
+                dosage: m.item_metadata?.dosage,
+                category: getMedCategory(m),
+                isPreview: Boolean(m.isPreview || m.item_metadata?.is_preview),
+                savedInteractionsText: m.item_metadata?.interactions,
+            })
+        }
+        return targets
+    }, [activeSelectedCategories, groupedFilteredMeds, filteredMeds])
+
+    // Auto-refresh interaction flags from 30-day local cache on selection change if user already ran check
+    useEffect(() => {
+        if (!interactionResult?.hasRun) return
+        if (displayedMedsForInteractionCheck.length < 2) {
+            setInteractionResult({
+                hasRun: true,
+                checkedAt: new Date().toISOString().slice(0, 10),
+                medCount: displayedMedsForInteractionCheck.length,
+                verifiedCount: 0,
+                unverifiedMeds: [],
+                flags: [],
+            })
+            return
+        }
+        setInteractionResult(runCachedInteractionCheck(displayedMedsForInteractionCheck))
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [displayedMedsForInteractionCheck])
+
+    const handleCheckInteractions = async () => {
+        if (displayedMedsForInteractionCheck.length < 2) {
+            toast.info("Display at least 2 medications to check pairwise interactions.")
+            return
+        }
+        setCheckingInteractions(true)
+        setInteractionBannerDismissed(false)
+        try {
+            const res = await runFullInteractionCheck(displayedMedsForInteractionCheck)
+            setInteractionResult(res)
+            if (res.flags.length > 0) {
+                toast.warning(`${res.flags.length} potential interaction / red-flag notice${res.flags.length === 1 ? "" : "s"} found`)
+            } else {
+                toast.info("No interaction data found. Ask your pharmacist or doctor.")
+            }
+        } catch {
+            toast.error("Could not complete interaction check. Ask your pharmacist or doctor.")
+        } finally {
+            setCheckingInteractions(false)
+        }
+    }
 
     // Get upcoming reminders (meds due today)
     const upcomingReminders = medRecords.filter(med => {
@@ -1586,18 +1743,53 @@ ${selectedMed ? `
                                             </button>
                                         )}
                                     </div>
-                                    <div className="max-h-64 overflow-y-auto custom-scrollbar space-y-0.5 pt-0.5">
-                                        {categoryOptionsWithCounts.length === 0 ? (
-                                            <div className="px-2 py-3 text-xs text-gray-500 text-center">No categorized meds yet</div>
-                                        ) : (
-                                            categoryOptionsWithCounts.map(([cat, count]) => {
-                                                const checked = activeSelectedCategories.includes(cat)
+                                    <div className="max-h-72 overflow-y-auto custom-scrollbar space-y-0.5 pt-0.5">
+                                        {categoryOptionsWithCounts.length > 0 && (
+                                            <>
+                                                <div className="px-2 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                                                    My Categories
+                                                </div>
+                                                {categoryOptionsWithCounts.map(([cat, count]) => {
+                                                    const checked = activeSelectedCategories.includes(cat)
+                                                    return (
+                                                        <label
+                                                            key={`saved-${cat}`}
+                                                            className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                                                                checked
+                                                                    ? "bg-purple-500/20 text-white"
+                                                                    : "text-gray-300 hover:bg-white/5"
+                                                            }`}
+                                                        >
+                                                            <span className="flex items-center gap-2 min-w-0">
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={checked}
+                                                                    onChange={() => toggleCategoryFilter(cat)}
+                                                                    className="h-3.5 w-3.5 rounded accent-purple-500 cursor-pointer shrink-0"
+                                                                />
+                                                                <span className="truncate">{cat}</span>
+                                                            </span>
+                                                            <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-semibold text-gray-300 shrink-0">
+                                                                {count}
+                                                            </span>
+                                                        </label>
+                                                    )
+                                                })}
+                                            </>
+                                        )}
+                                        <div className="px-2 pt-2 pb-0.5 mt-1 border-t border-white/10 text-[10px] font-bold uppercase tracking-wider text-amber-400/90">
+                                            From Rx Import
+                                        </div>
+                                        {rxImportPresetOptions
+                                            .filter((g) => !categoryOptionsWithCounts.some(([c]) => c.toLowerCase() === g.label.toLowerCase()))
+                                            .map((g) => {
+                                                const checked = activeSelectedCategories.includes(g.label)
                                                 return (
                                                     <label
-                                                        key={cat}
+                                                        key={`rx-${g.id}`}
                                                         className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
                                                             checked
-                                                                ? "bg-purple-500/20 text-white"
+                                                                ? "bg-amber-500/20 text-amber-100"
                                                                 : "text-gray-300 hover:bg-white/5"
                                                         }`}
                                                     >
@@ -1605,22 +1797,37 @@ ${selectedMed ? `
                                                             <input
                                                                 type="checkbox"
                                                                 checked={checked}
-                                                                onChange={() => toggleCategoryFilter(cat)}
-                                                                className="h-3.5 w-3.5 rounded accent-purple-500 cursor-pointer shrink-0"
+                                                                onChange={() => toggleCategoryFilter(g.label)}
+                                                                className="h-3.5 w-3.5 rounded accent-amber-500 cursor-pointer shrink-0"
                                                             />
-                                                            <span className="truncate">{cat}</span>
+                                                            <span className="truncate">{g.label}</span>
                                                         </span>
-                                                        <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-semibold text-gray-300 shrink-0">
-                                                            {count}
+                                                        <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[10px] font-semibold text-amber-200 shrink-0">
+                                                            {g.count}
                                                         </span>
                                                     </label>
                                                 )
-                                            })
-                                        )}
+                                            })}
                                     </div>
                                 </div>
                             )}
                         </div>
+                        <HealthTooltip content="Compare all currently displayed medications (saved + previewed) pairwise for interactions or contradictions using official FDA / DailyMed labels">
+                            <button
+                                type="button"
+                                onClick={handleCheckInteractions}
+                                disabled={checkingInteractions || displayedMedsForInteractionCheck.length < 2}
+                                aria-label="Check interactions"
+                                className="h-9 px-2.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 disabled:opacity-45 disabled:cursor-not-allowed border border-red-500/35 text-red-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                            >
+                                {checkingInteractions ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                                ) : (
+                                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                                )}
+                                <span>Check interactions</span>
+                            </button>
+                        </HealthTooltip>
                         <HealthTooltip content="Create, rename, or delete medication categories">
                             <button
                                 type="button"
@@ -1678,22 +1885,30 @@ ${selectedMed ? `
                 {activeSelectedCategories.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 mt-2 pt-2 border-t border-white/10">
                         <span className="text-[11px] font-medium text-gray-400">
-                            Showing {filteredMeds.length} med{filteredMeds.length === 1 ? "" : "s"} in:
+                            Showing {displayedMedsForInteractionCheck.length} med{displayedMedsForInteractionCheck.length === 1 ? "" : "s"}
+                            {displayedPreviewMeds.length > 0 ? ` (${displayedPreviewMeds.length} preview)` : ""} in:
                         </span>
                         {activeSelectedCategories.map((cat) => {
-                            const count = categoryOptionsWithCounts.find(([c]) => c === cat)?.[1] ?? 0
+                            const savedCount = categoryOptionsWithCounts.find(([c]) => c === cat)?.[1]
+                            const rxGroup = rxImportPresetOptions.find((g) => g.label === cat)
+                            const count = savedCount ?? rxGroup?.count ?? 0
+                            const isRxOnly = savedCount === undefined && Boolean(rxGroup)
                             return (
                                 <span
                                     key={cat}
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-500/40 text-purple-200 text-xs font-medium"
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border ${
+                                        isRxOnly
+                                            ? "bg-amber-500/15 border-amber-500/40 text-amber-200"
+                                            : "bg-purple-500/20 border-purple-500/40 text-purple-200"
+                                    }`}
                                 >
                                     <span>{cat}</span>
-                                    <span className="text-[10px] text-purple-300/80">({count})</span>
+                                    <span className="text-[10px] opacity-80">({count})</span>
                                     <button
                                         type="button"
                                         onClick={() => toggleCategoryFilter(cat)}
                                         aria-label={`Remove ${cat} filter`}
-                                        className="ml-0.5 text-purple-300 hover:text-white cursor-pointer"
+                                        className="ml-0.5 hover:text-white cursor-pointer"
                                     >
                                         <X className="h-3 w-3" />
                                     </button>
@@ -1724,9 +1939,191 @@ ${selectedMed ? `
             </div>
 
             {/* Content */}
-            <div className="px-2 md:px-4 pb-6">
+            <div className="px-2 md:px-4 pb-6 space-y-4">
+                {/* Interaction / Red-Flag Check Banner */}
+                {interactionResult?.hasRun && !interactionBannerDismissed && (
+                    <div
+                        role="region"
+                        aria-label="Medication interaction and red-flag check"
+                        className={`rounded-xl border p-3.5 space-y-2.5 ${
+                            interactionResult.flags.length > 0
+                                ? "bg-red-950/35 border-red-500/45"
+                                : "bg-amber-950/20 border-amber-500/35"
+                        }`}
+                    >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                                <AlertCircle
+                                    className={`h-4 w-4 shrink-0 ${
+                                        interactionResult.flags.length > 0 ? "text-red-400" : "text-amber-300"
+                                    }`}
+                                />
+                                <h2 className="text-xs sm:text-sm font-bold text-white">
+                                    {interactionResult.flags.length > 0
+                                        ? `Interaction / Red-Flag Check: ${interactionResult.flags.length} flag${interactionResult.flags.length === 1 ? "" : "s"} found across ${interactionResult.medCount} displayed meds`
+                                        : `Interaction Check (${interactionResult.medCount} displayed meds)`}
+                                </h2>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                                <button
+                                    type="button"
+                                    onClick={handleCheckInteractions}
+                                    disabled={checkingInteractions}
+                                    className="px-2 py-1 rounded-md bg-white/10 hover:bg-white/15 text-[11px] font-semibold text-gray-200 cursor-pointer"
+                                >
+                                    {checkingInteractions ? "Checking..." : "Re-check"}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setInteractionBannerDismissed(true)}
+                                    aria-label="Dismiss interaction banner"
+                                    className="p-1 rounded-md text-gray-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                                >
+                                    <X className="h-3.5 w-3.5" />
+                                </button>
+                            </div>
+                        </div>
+
+                        {interactionResult.flags.length === 0 ? (
+                            <p className="text-xs text-amber-100">
+                                No interaction data found. Ask your pharmacist or doctor.
+                            </p>
+                        ) : (
+                            <div className="space-y-2">
+                                {interactionResult.flags.map((flag) => (
+                                    <div
+                                        key={flag.id}
+                                        className="p-2.5 rounded-lg bg-black/35 border border-red-500/30 space-y-1"
+                                    >
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <span className="px-1.5 py-0.5 rounded bg-red-500/25 border border-red-400/40 text-[10px] font-bold uppercase tracking-wide text-red-200">
+                                                {flag.section}
+                                            </span>
+                                            <span className="text-xs font-bold text-white">
+                                                {flag.medA}
+                                                {flag.medAIsPreview && (
+                                                    <span className="ml-1 text-[10px] font-semibold text-amber-300">(Preview)</span>
+                                                )}
+                                                {" + "}
+                                                {flag.medB}
+                                                {flag.medBIsPreview && (
+                                                    <span className="ml-1 text-[10px] font-semibold text-amber-300">(Preview)</span>
+                                                )}
+                                            </span>
+                                        </div>
+                                        <p className="text-xs text-gray-200 leading-relaxed">{flag.excerpt}</p>
+                                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-gray-400">
+                                            <span>
+                                                Source: <strong className="text-gray-300">{flag.source}</strong> ({flag.sourceDrug})
+                                            </span>
+                                            <span>Retrieved: {flag.retrievedDate}</span>
+                                            {flag.dailyMedUrl && (
+                                                <a
+                                                    href={flag.dailyMedUrl}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="inline-flex items-center gap-1 text-blue-300 hover:underline"
+                                                >
+                                                    DailyMed <ExternalLink className="h-3 w-3" />
+                                                </a>
+                                            )}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+
+                        {interactionResult.unverifiedMeds.length > 0 && (
+                            <p className="text-[11px] text-amber-200/90">
+                                No interaction data found for: {interactionResult.unverifiedMeds.join(", ")}. Ask your pharmacist or doctor.
+                            </p>
+                        )}
+                        <p className="text-[11px] text-gray-300 italic border-t border-white/10 pt-1.5">
+                            Not complete or medical advice. Confirm with your pharmacist or doctor.
+                        </p>
+                    </div>
+                )}
+
                 {viewMode === "list" ? (() => {
+                    const renderPreviewMedCard = (med: any) => {
+                        const p = med.presetData || med.item_metadata || {}
+                        return (
+                            <div
+                                key={med.id}
+                                className="p-3 rounded-xl bg-amber-950/15 border border-dashed border-amber-500/45 hover:border-amber-400/70 transition-colors space-y-2 flex flex-col justify-between"
+                            >
+                                <div className="space-y-1.5">
+                                    <div className="flex items-start justify-between gap-2 min-w-0">
+                                        <div className="flex items-center gap-2 min-w-0">
+                                            {getPillIcon(med, "h-7 w-7")}
+                                            <div className="flex items-baseline gap-1.5 min-w-0 flex-wrap">
+                                                <h3 className="text-sm font-bold text-amber-100 leading-tight truncate">
+                                                    {med.title}
+                                                </h3>
+                                                {med.item_metadata?.dosage && (
+                                                    <span className="text-xs text-amber-200/70 font-medium shrink-0">
+                                                        {med.item_metadata.dosage}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </div>
+                                        <HealthTooltip content="Preview from Rx Quick Import. Not saved to your medication list, not counted in stats, and no reminders are active.">
+                                            <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10px] font-bold shrink-0">
+                                                Preview — not in my med list
+                                            </span>
+                                        </HealthTooltip>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-gray-300">
+                                        {med.item_metadata?.frequency && (
+                                            <span className="inline-flex items-center gap-1">
+                                                <Clock className="h-3 w-3 text-amber-300/80" />
+                                                {med.item_metadata.frequency}
+                                            </span>
+                                        )}
+                                        {med.item_metadata?.purpose && (
+                                            <span className="text-gray-400 truncate">
+                                                Purpose: {med.item_metadata.purpose}
+                                            </span>
+                                        )}
+                                    </div>
+                                </div>
+                                <div className="flex items-center justify-between gap-2 pt-2 border-t border-amber-500/20">
+                                    <span className="text-[11px] text-amber-200/75 truncate">
+                                        {getMedCategory(med)}
+                                    </span>
+                                    <HealthTooltip content="Open Add Medication prefilled with this Rx Import preset (Track pill count OFF, no reminders, not saved until you confirm)">
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setSelectedMed(null)
+                                                setPrefillTarget({
+                                                    mode: "preset_add",
+                                                    fields: {
+                                                        name: med.title,
+                                                        dosage: p.dosage || med.item_metadata?.dosage || "",
+                                                        frequency: p.frequency || med.item_metadata?.frequency || "As directed",
+                                                        purpose: p.purpose || med.item_metadata?.purpose || "",
+                                                        category: getMedCategory(med),
+                                                        pillShape: p.shape || med.item_metadata?.pillShape || "round",
+                                                        pillColor: p.color || med.item_metadata?.pillColor || "#FFFFFF",
+                                                    },
+                                                })
+                                                setShowAddModal(true)
+                                            }}
+                                            className="h-7 px-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 text-amber-100 text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                                        >
+                                            <Plus className="h-3.5 w-3.5" /> Add to my meds
+                                        </button>
+                                    </HealthTooltip>
+                                </div>
+                            </div>
+                        )
+                    }
+
                     const renderMedCard = (med: any) => {
+                                if (med.isPreview || med.item_metadata?.is_preview) {
+                                    return renderPreviewMedCard(med)
+                                }
                                 const estimate = calculatePillCountEstimate(med.item_metadata)
                                 const tracked = Boolean(estimate?.tracked)
                                 const lowStock = Boolean(estimate?.isLowStock)
@@ -1958,7 +2355,7 @@ ${selectedMed ? `
                                 )
                     }
 
-                    if (filteredMeds.length === 0) {
+                    if (activeSelectedCategories.length === 0 && filteredMeds.length === 0) {
                         return (
                             <div className="text-center text-gray-500 py-12">
                                 <Pill className="h-16 w-16 mx-auto mb-4 opacity-20" />
@@ -1968,31 +2365,50 @@ ${selectedMed ? `
                     }
 
                     if (activeSelectedCategories.length > 0) {
+                        if (groupedFilteredMeds.length === 0) {
+                            return (
+                                <div className="text-center text-gray-500 py-12">
+                                    <Pill className="h-16 w-16 mx-auto mb-4 opacity-20" />
+                                    <p>No medications match your current search and category filter.</p>
+                                </div>
+                            )
+                        }
                         return (
                             <div className="space-y-5">
-                                {groupedFilteredMeds.map(([catName, medsInCat]) => (
-                                    <section key={catName} className="space-y-2.5">
-                                        <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-purple-500/25">
-                                            <HealthTooltip content={`Category section: ${catName} (${medsInCat.length} medication${medsInCat.length === 1 ? "" : "s"}). Print and Export/PDF use this exact grouping.`}>
-                                                <div className="inline-flex items-center gap-2 cursor-default">
-                                                    <Tag className="h-4 w-4 text-purple-300 shrink-0" />
-                                                    <h2 className="text-sm md:text-base font-bold text-purple-200">
-                                                        {catName}
-                                                    </h2>
-                                                    <span className="px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-500/35 text-[11px] font-semibold text-purple-200">
-                                                        {medsInCat.length} {medsInCat.length === 1 ? "med" : "meds"}
-                                                    </span>
-                                                </div>
-                                            </HealthTooltip>
-                                        </div>
-                                        <div
-                                            className="grid gap-3"
-                                            style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}
-                                        >
-                                            {medsInCat.map(renderMedCard)}
-                                        </div>
-                                    </section>
-                                ))}
+                                {groupedFilteredMeds.map(([catName, medsInCat]) => {
+                                    const previewCount = medsInCat.filter((m) => m.isPreview || m.item_metadata?.is_preview).length
+                                    const savedCountInCat = medsInCat.length - previewCount
+                                    return (
+                                        <section key={catName} className="space-y-2.5">
+                                            <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-purple-500/25">
+                                                <HealthTooltip
+                                                    content={`Category section: ${catName} (${savedCountInCat} saved${previewCount > 0 ? `, ${previewCount} preview from Rx Import` : ""}). Print and Export/PDF separate Currently taking vs Preview / under consideration.`}
+                                                >
+                                                    <div className="inline-flex items-center gap-2 cursor-default flex-wrap">
+                                                        <Tag className={`h-4 w-4 shrink-0 ${previewCount > 0 && savedCountInCat === 0 ? "text-amber-300" : "text-purple-300"}`} />
+                                                        <h2 className={`text-sm md:text-base font-bold ${previewCount > 0 && savedCountInCat === 0 ? "text-amber-200" : "text-purple-200"}`}>
+                                                            {catName}
+                                                        </h2>
+                                                        <span className="px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-500/35 text-[11px] font-semibold text-purple-200">
+                                                            {medsInCat.length} {medsInCat.length === 1 ? "med" : "meds"}
+                                                        </span>
+                                                        {previewCount > 0 && (
+                                                            <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-[10px] font-semibold text-amber-200">
+                                                                {savedCountInCat === 0 ? "From Rx Import (Preview)" : `${previewCount} preview`}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                </HealthTooltip>
+                                            </div>
+                                            <div
+                                                className="grid gap-3"
+                                                style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}
+                                            >
+                                                {medsInCat.map(renderMedCard)}
+                                            </div>
+                                        </section>
+                                    )
+                                })}
                             </div>
                         )
                     }
@@ -2162,11 +2578,13 @@ ${selectedMed ? `
                     isOpen={exportModalState.open}
                     onClose={() => setExportModalState({ open: false, singleMed: null })}
                     allMedications={medRecords}
+                    previewMedications={displayedPreviewMeds}
                     singleMedication={exportModalState.singleMed}
                     categories={allMedCategories}
                     doctors={savedDoctors}
                     facilities={savedFacilities}
                     initialSelectedCategories={activeSelectedCategories}
+                    interactionReport={interactionResult}
                 />
             )}
 
@@ -2938,6 +3356,17 @@ function MedicationModal({
                 ...(f.purpose !== undefined ? { purpose: f.purpose } : {}),
                 ...(f.sideEffects !== undefined ? { sideEffects: f.sideEffects } : {}),
                 ...(f.interactions !== undefined ? { interactions: f.interactions } : {}),
+                ...(prefillData.mode === "preset_add"
+                    ? {
+                        ...(f.dosage !== undefined ? { dosage: f.dosage } : {}),
+                        ...(f.frequency !== undefined ? { frequency: f.frequency } : {}),
+                        ...(f.category !== undefined ? { category: f.category } : {}),
+                        ...(f.pillShape !== undefined ? { pillShape: normalizePillShape(f.pillShape) } : {}),
+                        ...(f.pillColor !== undefined ? { pillColor: f.pillColor } : {}),
+                        trackInventory: false,
+                        reminders: [],
+                    }
+                    : {}),
             }))
         }
     }, [prefillData])
@@ -4093,63 +4522,17 @@ function MockDrugsModal({
     onCreateCategory,
     onOpenManageCategories,
 }: any) {
-    // Preset Groups (unchanged)
-    const MED_CATEGORIES = [
-        {
-            id: "rash",
-            label: "Severe Rash",
-            icon: Shield,
-            color: "text-red-400",
-            meds: [
-                { name: "Prednisone", dosage: "10mg", frequency: "As directed", shape: "round", color: "#FFFFFF", quantity: 21, purpose: "Severe Rash" },
-                { name: "Famotidine", dosage: "20mg", frequency: "Twice daily", shape: "round", color: "#FFFFFF", quantity: 60, purpose: "Stomach Protection (with Rash Meds)" },
-                { name: "Loratadine", dosage: "10mg", frequency: "Once daily", shape: "round", color: "#FFFFFF", quantity: 30, purpose: "Allergy/Rash" },
-                { name: "Hydroxyzine", dosage: "25mg", frequency: "Every 6 hours", shape: "round", color: "#FFFFFF", quantity: 30, purpose: "Itching/Rash" },
-            ]
-        },
-        {
-            id: "cold",
-            label: "Cold Medicine",
-            icon: Thermometer,
-            color: "text-blue-400",
-            meds: [
-                { name: "Tylenol Cold & Flu", dosage: "500-325mg", frequency: "Every 4-6 hours", shape: "capsule", color: "#FF4444", quantity: 24, purpose: "Cold & Flu Symptoms" },
-                { name: "NyQuil / DayQuil", dosage: "30ml", frequency: "Every 6 hours", shape: "liquid", color: "#4169E1", quantity: 2, purpose: "Multi-symptom Cold" },
-                { name: "Theraflu", dosage: "1 packet", frequency: "Every 4 hours", shape: "powder", color: "#FFD700", quantity: 6, purpose: "Flu Relief" },
-                { name: "Robitussin", dosage: "10ml", frequency: "Every 4-6 hours", shape: "liquid", color: "#FF4444", quantity: 1, purpose: "Cough Relief" },
-                { name: "Mucinex", dosage: "600mg", frequency: "Every 12 hours", shape: "oval", color: "#32CD32", quantity: 20, purpose: "Chest Congestion" },
-                { name: "Sudafed", dosage: "30mg", frequency: "Every 4-6 hours", shape: "round", color: "#FF4444", quantity: 24, purpose: "Nasal Congestion" },
-                { name: "Alka-Seltzer Plus", dosage: "2 tablets", frequency: "Every 4 hours", shape: "round", color: "#FFFFFF", quantity: 20, purpose: "Severe Cold" },
-            ]
-        },
-        {
-            id: "pain",
-            label: "Pain Relief",
-            icon: Heart,
-            color: "text-purple-400",
-            meds: [
-                { name: "Tylenol", dosage: "500mg", frequency: "Every 4-6 hours", shape: "round", color: "#FFFFFF", quantity: 50, purpose: "Pain/Fever" },
-                { name: "Bufferin", dosage: "325mg", frequency: "Every 4 hours", shape: "round", color: "#FFFFFF", quantity: 30, purpose: "Pain/Inflammation" },
-                { name: "Aspirin", dosage: "81mg", frequency: "Once daily", shape: "round", color: "#FFFFFF", quantity: 100, purpose: "Pain/Heart" },
-                { name: "Acetaminophen", dosage: "500mg", frequency: "Every 6 hours", shape: "round", color: "#FFFFFF", quantity: 50, purpose: "Pain Relief" },
-                { name: "Codeine", dosage: "30mg", frequency: "Every 4-6 hours", shape: "round", color: "#FFFFFF", quantity: 20, purpose: "Moderate to Severe Pain" },
-                { name: "Ibuprofen (Advil, Motrin)", dosage: "200-400mg", frequency: "Every 4-6 hours", shape: "round", color: "#FFFFFF", quantity: 50, purpose: "Inflammation/Pain" },
-            ]
-        },
-        {
-            id: "antihistamine",
-            label: "Antihistamines (Runny Nose & Sneezing)",
-            icon: Wind,
-            color: "text-teal-400",
-            meds: [
-                { name: "Diphenhydramine (Benadryl)", dosage: "25mg", frequency: "Every 4-6 hours", shape: "round", color: "#FF69B4", quantity: 24, purpose: "Allergy/Runny Nose" },
-                { name: "Loratadine (Claritin)", dosage: "10mg", frequency: "Once daily", shape: "round", color: "#FFFFFF", quantity: 30, purpose: "Allergy Relief" },
-                { name: "Cetirizine (Zyrtec)", dosage: "10mg", frequency: "Once daily", shape: "round", color: "#FFFFFF", quantity: 30, purpose: "Allergy Relief" },
-                { name: "Fexofenadine (Allegra)", dosage: "180mg", frequency: "Once daily", shape: "oval", color: "#FFD700", quantity: 30, purpose: "Allergy Relief" },
-                { name: "Chlorpheniramine", dosage: "4mg", frequency: "Every 4-6 hours", shape: "round", color: "#FFFF00", quantity: 100, purpose: "Allergy/Cold" },
-            ]
-        }
-    ]
+    // Preset Groups (shared from lib/med-interactions.ts)
+    const GROUP_ICON_MAP: Record<string, any> = {
+        rash: Shield,
+        cold: Thermometer,
+        pain: Heart,
+        antihistamine: Wind,
+    }
+    const MED_CATEGORIES = RX_IMPORT_PRESET_GROUPS.map((g) => ({
+        ...g,
+        icon: GROUP_ICON_MAP[g.id] || Pill,
+    }))
 
     const [activeCategory, setActiveCategory] = useState(MED_CATEGORIES[0].id)
     const [selectedMeds, setSelectedMeds] = useState<string[]>([])

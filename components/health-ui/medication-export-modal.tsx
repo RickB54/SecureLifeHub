@@ -30,6 +30,7 @@ import {
   printMedicationReport,
   type MedicationExportOptions,
 } from "@/lib/medication-export"
+import type { InteractionCheckResult } from "@/lib/med-interactions"
 
 // ============================================================================
 // 1. REUSABLE CATEGORY SELECT WITH "+ New category..."
@@ -283,22 +284,26 @@ interface MedicationExportModalProps {
   isOpen: boolean
   onClose: () => void
   allMedications: any[]
+  previewMedications?: any[]
   singleMedication?: any | null
   doctors: DoctorOption[]
   facilities: FacilityOption[]
   categories: string[]
   initialSelectedCategories?: string[]
+  interactionReport?: InteractionCheckResult | null
 }
 
 export function MedicationExportModal({
   isOpen,
   onClose,
   allMedications,
+  previewMedications = [],
   singleMedication = null,
   doctors,
   facilities,
   categories,
   initialSelectedCategories = [],
+  interactionReport = null,
 }: MedicationExportModalProps) {
   const [formatType, setFormatType] = useState<"quick" | "full">("quick")
   const [selectionMode, setSelectionMode] = useState<"all" | "by_category" | "pick">("all")
@@ -390,9 +395,14 @@ export function MedicationExportModal({
     })
   }, [allMedications, pickerSearch])
 
+  const combinedMedications = useMemo(
+    () => [...allMedications, ...previewMedications],
+    [allMedications, previewMedications]
+  )
+
   const availableCategoriesWithCounts = useMemo(() => {
     const counts = new Map<string, number>()
-    for (const m of allMedications) {
+    for (const m of combinedMedications) {
       const cat = getMedCategory(m)
       counts.set(cat, (counts.get(cat) || 0) + 1)
     }
@@ -401,16 +411,16 @@ export function MedicationExportModal({
       if (b[0] === UNCATEGORIZED_MED_CATEGORY) return -1
       return a[0].localeCompare(b[0])
     })
-  }, [allMedications])
+  }, [combinedMedications])
 
   const resolvedTargetMedications = useMemo(() => {
     if (singleMedication) return [singleMedication]
     if (selectionMode === "all") return allMedications
     if (selectionMode === "by_category") {
-      return allMedications.filter((m) => selectedCategories.includes(getMedCategory(m)))
+      return combinedMedications.filter((m) => selectedCategories.includes(getMedCategory(m)))
     }
-    return allMedications.filter((m) => pickedIds.includes(m.id))
-  }, [singleMedication, selectionMode, allMedications, selectedCategories, pickedIds])
+    return combinedMedications.filter((m) => pickedIds.includes(m.id))
+  }, [singleMedication, selectionMode, allMedications, combinedMedications, selectedCategories, pickedIds])
 
   if (!isOpen) return null
 
@@ -425,7 +435,10 @@ export function MedicationExportModal({
     // If Full Details + Include Med Info text is checked, attempt ONE query to med_info (if table exists)
     if (formatType === "full" && includeMedInfo) {
       try {
-        const ids = resolvedTargetMedications.map((m) => m.id).filter(Boolean)
+        const ids = resolvedTargetMedications
+          .filter((m) => !m.item_metadata?.is_preview)
+          .map((m) => m.id)
+          .filter(Boolean)
         if (ids.length > 0) {
           const { data, error } = await supabase
             .from("med_info")
@@ -458,6 +471,7 @@ export function MedicationExportModal({
     includePrivateNotes,
     includeAdherence,
     includeMedInfo,
+    interactionReport: singleMedication ? null : interactionReport,
   })
 
   const runAction = async (mode: "pdf" | "print" | "copy") => {

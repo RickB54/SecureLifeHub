@@ -5,6 +5,7 @@ import autoTable from "jspdf-autotable"
 import { format } from "date-fns"
 import type { DoctorOption, FacilityOption } from "@/components/health-ui/health-field-helpers"
 import { resolveDoctorInfo, resolveFacilityInfo } from "@/lib/health-store"
+import type { InteractionCheckResult } from "@/lib/med-interactions"
 import {
   calculatePillCountEstimate,
   formatReminderTime12h,
@@ -190,6 +191,7 @@ export interface NormalizedMedicationData {
   dosage: string
   form: string
   category: string
+  isPreview?: boolean
   frequency: string
   purpose: string
   rxInstructions: string
@@ -472,6 +474,7 @@ export function extractNormalizedMedicationData(
     dosage,
     form,
     category,
+    isPreview: Boolean(meta.is_preview),
     frequency,
     purpose,
     rxInstructions,
@@ -527,15 +530,17 @@ export interface MedicationExportOptions {
   includePrivateNotes: boolean
   includeAdherence: boolean
   includeMedInfo: boolean
+  interactionReport?: InteractionCheckResult | null
 }
 
-function groupAndSortMedications(
+function groupSingleBucket(
   items: NormalizedMedicationData[],
-  groupByCategory: boolean
+  groupByCategory: boolean,
+  sectionPrefix?: string
 ): Array<{ category: string | null; items: NormalizedMedicationData[] }> {
   const sorted = [...items].sort((a, b) => a.name.localeCompare(b.name))
   if (!groupByCategory) {
-    return [{ category: null, items: sorted }]
+    return [{ category: sectionPrefix || null, items: sorted }]
   }
 
   const groups = new Map<string, NormalizedMedicationData[]>()
@@ -557,7 +562,109 @@ function groupAndSortMedications(
     return a.localeCompare(b)
   })
 
-  return orderedKeys.map((k) => ({ category: k, items: groups.get(k)! }))
+  return orderedKeys.map((k) => ({
+    category: sectionPrefix ? `${sectionPrefix} — ${k}` : k,
+    items: groups.get(k)!,
+  }))
+}
+
+function groupAndSortMedications(
+  items: NormalizedMedicationData[],
+  groupByCategory: boolean
+): Array<{ category: string | null; items: NormalizedMedicationData[] }> {
+  const hasPreviews = items.some((i) => i.isPreview)
+  if (!hasPreviews) {
+    return groupSingleBucket(items, groupByCategory)
+  }
+  const taking = items.filter((i) => !i.isPreview)
+  const previews = items.filter((i) => i.isPreview)
+  const out: Array<{ category: string | null; items: NormalizedMedicationData[] }> = []
+  if (taking.length > 0) {
+    out.push(...groupSingleBucket(taking, groupByCategory, "Currently taking"))
+  }
+  if (previews.length > 0) {
+    out.push(...groupSingleBucket(previews, groupByCategory, "Preview / under consideration"))
+  }
+  return out
+}
+
+function appendInteractionLinesPlainText(lines: string[], report?: InteractionCheckResult | null) {
+  if (!report?.hasRun) return
+  lines.push("\n=== INTERACTION & RED-FLAG CHECK ===")
+  lines.push(`Checked ${report.medCount} displayed medication(s) on ${report.checkedAt}`)
+  if (report.flags.length === 0) {
+    lines.push("No interaction data found. Ask your pharmacist or doctor.")
+  } else {
+    for (const f of report.flags) {
+      const pair = `${f.medA}${f.medAIsPreview ? " (Preview)" : ""} + ${f.medB}${f.medBIsPreview ? " (Preview)" : ""}`
+      lines.push(`• [${f.section}] ${pair}`)
+      lines.push(`  ${f.excerpt}`)
+      lines.push(`  Source: ${f.source} (${f.sourceDrug}) — Retrieved ${f.retrievedDate}`)
+    }
+  }
+  lines.push("Note: Not complete or medical advice. Confirm with your pharmacist or doctor.")
+}
+
+function buildInteractionHtmlSection(report?: InteractionCheckResult | null): string {
+  if (!report?.hasRun) return ""
+  const rows =
+    report.flags.length === 0
+      ? `<div class="kv"><div class="kv-v">No interaction data found. Ask your pharmacist or doctor.</div></div>`
+      : report.flags
+          .map((f) => {
+            const pair = `${escapeHtml(f.medA)}${f.medAIsPreview ? " (Preview)" : ""} + ${escapeHtml(f.medB)}${f.medBIsPreview ? " (Preview)" : ""}`
+            return `<div class="kv">
+              <div class="kv-l" style="color:#991b1b;">${escapeHtml(f.section)}<br/><span style="font-weight:600;color:#111827;">${pair}</span></div>
+              <div class="kv-v">${escapeHtml(f.excerpt)}<br/><span style="font-size:9pt;color:#4b5563;">Source: ${escapeHtml(f.source)} (${escapeHtml(f.sourceDrug)}) • Retrieved ${escapeHtml(f.retrievedDate)}</span></div>
+            </div>`
+          })
+          .join("")
+
+  return `
+    <div class="sec" style="border-color:#fca5a5;margin-top:14px;">
+      <div class="sec-h" style="background:#fef2f2;color:#991b1b;">Interaction &amp; Red-Flag Check (${report.flags.length} flag${report.flags.length === 1 ? "" : "s"} • Checked ${escapeHtml(report.checkedAt)})</div>
+      ${rows}
+      <div class="kv" style="background:#fffbeb;"><div class="kv-v" style="font-size:9.5pt;color:#78350f;"><strong>Note:</strong> Not complete or medical advice. Confirm with your pharmacist or doctor.</div></div>
+    </div>
+  `
+}
+
+function appendInteractionSectionPdf(
+  doc: jsPDF,
+  marginX: number,
+  contentWidth: number,
+  report?: InteractionCheckResult | null
+) {
+  if (!report?.hasRun) return
+  const lastY = (doc as any).lastAutoTable?.finalY
+  const startY = typeof lastY === "number" && lastY < 660 ? lastY + 18 : 44
+  if (typeof lastY !== "number" || lastY >= 660) {
+    doc.addPage()
+  }
+  const body =
+    report.flags.length === 0
+      ? [["No interaction data found. Ask your pharmacist or doctor.", "—", "—"]]
+      : report.flags.map((f) => [
+          `${f.medA}${f.medAIsPreview ? " (Preview)" : ""} + ${f.medB}${f.medBIsPreview ? " (Preview)" : ""}\n[${f.section}]`,
+          f.excerpt,
+          `${f.source}\n(${f.sourceDrug})\nRetrieved ${f.retrievedDate}`,
+        ])
+  autoTable(doc, {
+    startY,
+    margin: { left: marginX, right: marginX, bottom: 44 },
+    head: [[`Interaction & Red-Flag Check (${report.flags.length})`, "Official Label Excerpt", "Source & Date"]],
+    body,
+    foot: [["Not complete or medical advice. Confirm with your pharmacist or doctor.", "", ""]],
+    theme: "grid",
+    styles: { fontSize: 9, cellPadding: 4.5, textColor: [17, 24, 39], lineColor: [252, 165, 165], lineWidth: 0.5 },
+    headStyles: { fillColor: [153, 27, 27], textColor: [255, 255, 255], fontStyle: "bold" },
+    footStyles: { fillColor: [254, 243, 199], textColor: [120, 53, 15], fontStyle: "italic", fontSize: 8.5 },
+    columnStyles: {
+      0: { cellWidth: contentWidth * 0.27, fontStyle: "bold" },
+      1: { cellWidth: contentWidth * 0.48 },
+      2: { cellWidth: contentWidth * 0.25 },
+    },
+  })
 }
 
 function buildQuickRefCells(item: NormalizedMedicationData) {
@@ -688,6 +795,7 @@ export function buildMedicationPlainText(
       }
     }
   }
+  appendInteractionLinesPlainText(lines, options.interactionReport)
   lines.push("\n------------------------------------------------------------")
   lines.push(`Generated ${todayStr} by Secure Life Hub - Verify with your pharmacist or doctor`)
   return lines.join("\n")
@@ -798,6 +906,8 @@ export function downloadMedicationPDF(
         0: { fontStyle: "bold", cellWidth: columns.length >= 4 ? 130 : "auto" },
       },
     })
+
+    appendInteractionSectionPdf(doc, marginX, contentWidth, options.interactionReport)
 
     // Footers & page numbers
     const pageCount = (doc as any).internal.getNumberOfPages()
@@ -1059,6 +1169,8 @@ export function downloadMedicationPDF(
     }
   })
 
+  appendInteractionSectionPdf(doc, marginX, contentWidth, options.interactionReport)
+
   // Footer on every page
   const totalPages = (doc as any).internal.getNumberOfPages()
   for (let p = 1; p <= totalPages; p++) {
@@ -1175,6 +1287,7 @@ export function printMedicationReport(
         <thead><tr>${cols.map((c) => `<th>${escapeHtml(c.header)}</th>`).join("")}</tr></thead>
         <tbody>${rowsHtml}</tbody>
       </table>
+      ${buildInteractionHtmlSection(options.interactionReport)}
       <div class="footer">
         <span>Prepared ${escapeHtml(todayStr)}</span>
         <span>Verify with your pharmacist or doctor</span>
@@ -1309,7 +1422,7 @@ export function printMedicationReport(
       })
       .join("")
 
-    bodyHtml = summaryHtml + sheetsHtml
+    bodyHtml = summaryHtml + buildInteractionHtmlSection(options.interactionReport) + sheetsHtml
   }
 
   printWin.document.write(`

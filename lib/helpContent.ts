@@ -501,6 +501,11 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       "filter",
       "surgery",
       "print",
+      "interaction",
+      "red flag",
+      "preview",
+      "import",
+      "contradiction",
       "calendar",
       "history",
       "usage",
@@ -545,8 +550,8 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
         body: "Tap the green calendar icon on any medication card (next to Info, FDA Lookup, Edit, Delete, and Refill) to open its per-medication Usage Calendar. Switch between Week (7 days with each scheduled dose and status), Month (color-coded calendar grid), and Year (compact 12-month heatmap). Days are marked Taken (green), Partial (e.g. 1 of 2 taken), Skipped (red), Missed / not logged (amber/grey), or Not scheduled (empty), with a summary line (such as 'Taken 24 of 28 scheduled doses this month, 86%'), prev/next arrows, a Today button, and tap-a-day dose details. History is computed locally from your logged doses with zero extra database fetches and starts from when you began logging doses in the app.",
       },
       {
-        heading: "Filter and group meds by category (and print for a doctor visit)",
-        body: "Use the multi-select All Categories dropdown on the Meds page to tick one or more categories (including Rx Quick Import groups like Pain Relief or Antihistamines, custom categories like Cholesterol or Sleep, Surgery, or Uncategorized) with live med counts next to each. When categories are ticked, only matching medications appear, organized into labeled category sections with counts and active filter chips plus a Clear button (your last selection is remembered locally on this device). Both Print and Export/PDF automatically inherit your active category filter and grouped layout so you can hand a clean, focused list to a doctor or surgery team.",
+        heading: "Filter and group meds by category, Rx Import previews & Check interactions",
+        body: "Use the multi-select All Categories dropdown on the Meds page to tick one or more of your saved categories (e.g. Cholesterol, Sleep, Surgery, Uncategorized) AND any Rx Quick Import preset group under 'From Rx Import' (Severe Rash, Cold Medicine, Pain Relief, Antihistamines) with live counts next to each. Ticked groups appear in clearly labeled sections; unsaved presets display a 'Preview — not in my med list' badge, never affect Total Meds / Due Today / Low Stock / Doses Taken or reminders, and offer an 'Add to my meds' button. Tap 'Check interactions' to compare all displayed meds (saved + previewed) pairwise using official FDA / DailyMed labels (30-day browser cache, zero AI claims), showing each red-flag pair with source and retrieval date (or 'No interaction data found. Ask your pharmacist or doctor.'). Print and Export/PDF automatically separate 'Currently taking' from 'Preview / under consideration' and include any interaction flags.",
       },
       {
         heading: "Categories & Manage Categories",
