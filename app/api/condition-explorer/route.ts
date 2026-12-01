@@ -188,6 +188,7 @@ async function fetchMonarchDiseasePhenotypes(mondoId: string) {
     frequency_tier: FrequencyTier
     frequency_label: string
     body_system: string
+    closure_ids?: string[]
   }> = []
 
   if (assocRes && assocRes.ok) {
@@ -201,12 +202,16 @@ async function fetchMonarchDiseasePhenotypes(mondoId: string) {
       seen.add(hpoId)
       const freqId = row?.frequency_qualifier || null
       const freqLabel = row?.frequency_qualifier_label || ""
+      const closureIds = Array.isArray(row?.object_closure)
+        ? row.object_closure.map((c: any) => String(c).toUpperCase())
+        : []
       phenotypes.push({
         hpo_id: hpoId,
         name,
         frequency_tier: mapFrequencyTier(freqLabel, freqId),
         frequency_label: freqLabel || "Listed, frequency not given",
         body_system: guessBodySystem(name),
+        closure_ids: closureIds,
       })
     }
   }
@@ -350,15 +355,20 @@ export async function POST(req: NextRequest) {
         entityName: cand.name,
         phenotypes: [],
       }))
-      const matched = info.phenotypes.filter((p) => inputSet.has(p.hpo_id.toUpperCase()))
-      const notMatched = info.phenotypes.filter((p) => !inputSet.has(p.hpo_id.toUpperCase()))
+      const matched = info.phenotypes.filter(
+        (p) =>
+          inputSet.has(p.hpo_id.toUpperCase()) ||
+          Boolean(p.closure_ids?.some((cid) => inputSet.has(cid)))
+      )
+      const matchedSet = new Set(matched.map((p) => p.hpo_id.toUpperCase()))
+      const notMatched = info.phenotypes.filter((p) => !matchedSet.has(p.hpo_id.toUpperCase()))
       detailed.push({
         mondo_id: cand.mondo_id,
         name: info.entityName || cand.name,
-        matched_count: matched.length,
+        matched_count: Math.min(hpoIds.length, matched.length),
         total_input: hpoIds.length,
-        matched_phenotypes: matched,
-        other_phenotypes: notMatched.slice(0, 40),
+        matched_phenotypes: matched.map(({ closure_ids: _c, ...rest }) => rest),
+        other_phenotypes: notMatched.slice(0, 40).map(({ closure_ids: _c, ...rest }) => rest),
         monarch_url: `https://monarchinitiative.org/${encodeURIComponent(cand.mondo_id)}`,
       })
     }

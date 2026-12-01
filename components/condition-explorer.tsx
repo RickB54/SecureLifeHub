@@ -62,6 +62,9 @@ import { saveQuestion } from "./doctor-visit-hub/doctor-visit-api"
 import { SmartSelect } from "./health-ui/smart-select"
 import { HealthTooltip } from "./health-ui/health-tooltip"
 
+const SAFETY_SHORT_NOTE =
+  "For information only. Not a diagnosis. Talk to your doctor."
+
 const EDUCATIONAL_BANNER =
   "Educational only, not a diagnosis. These lists come from research databases that emphasize rare diseases. They cannot tell how common a condition is, and everyday causes (such as eczema, contact dermatitis, infections, medication reactions or vitamin deficiencies) often fit the same symptoms. Many symptoms fit many conditions. Use this to prepare questions for your doctor."
 
@@ -192,6 +195,7 @@ export default function ConditionExplorerPage({
   // Search & Autocomplete state
   const [searchQuery, setSearchQuery] = useState("")
   const [searchHits, setSearchHits] = useState<ConditionSearchHit[]>([])
+  const [searchUnavailable, setSearchUnavailable] = useState(false)
   const [searching, setSearching] = useState(false)
   const [activeCondition, setActiveCondition] = useState<ConditionDetailData | null>(null)
   const [loadingCondition, setLoadingCondition] = useState(false)
@@ -241,12 +245,14 @@ export default function ConditionExplorerPage({
     const q = searchQuery.trim()
     if (q.length < 2) {
       setSearchHits([])
+      setSearchUnavailable(false)
       return
     }
     const t = setTimeout(async () => {
       setSearching(true)
       const res = await searchConditions(q)
       setSearchHits(res.items)
+      setSearchUnavailable(Boolean(res.unavailable))
       setSearching(false)
     }, 300)
     return () => clearTimeout(t)
@@ -573,7 +579,7 @@ export default function ConditionExplorerPage({
 
         {/* Mode Tabs + Expand/Collapse all */}
         <div className="flex flex-wrap items-center gap-1.5">
-          <HealthTooltip content={allSectionsOpen ? "Collapse all sections" : "Expand all sections"}>
+          <HealthTooltip content={allSectionsOpen ? "Collapse all Condition Explorer sections" : "Expand all Condition Explorer sections"}>
             <button
               type="button"
               onClick={toggleAllSections}
@@ -585,45 +591,72 @@ export default function ConditionExplorerPage({
           </HealthTooltip>
           {(
             [
-              { id: "search", label: "Lookup", icon: Search },
-              { id: "matcher", label: "Symptom Matcher", icon: Sparkles },
-              { id: "compare", label: `Compare (${compareItems.length})`, icon: GitCompare },
-              { id: "watchlist", label: `Watchlist (${watchlist.length})`, icon: Bookmark },
+              {
+                id: "search",
+                label: "Find symptoms of a disease",
+                short: "Lookup",
+                tip: "Disease → Symptoms: type any disease or condition to see its MedlinePlus summary and full Monarch/HPO symptom list",
+                icon: Search,
+              },
+              {
+                id: "matcher",
+                label: "Find diseases from my symptoms",
+                short: "Symptom Matcher",
+                tip: "Symptoms → Possible Diseases: enter or tick your symptoms to find conditions whose listed features overlap them",
+                icon: Sparkles,
+              },
+              {
+                id: "compare",
+                label: `Compare (${compareItems.length})`,
+                short: `Compare (${compareItems.length})`,
+                tip: "Compare 2 to 4 conditions side by side with frequency tiers and MedlinePlus summaries",
+                icon: GitCompare,
+              },
+              {
+                id: "watchlist",
+                label: `Watchlist (${watchlist.length})`,
+                short: `Watchlist (${watchlist.length})`,
+                tip: "View and manage conditions you are tracking or have linked to a Health Issue",
+                icon: Bookmark,
+              },
             ] as const
           ).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setMode(t.id)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border cursor-pointer ${
-                mode === t.id
-                  ? "bg-indigo-600 border-indigo-500 text-white"
-                  : "bg-white/5 border-white/10 text-gray-300 hover:text-white"
-              }`}
-            >
-              <t.icon className="h-3.5 w-3.5" />
-              <span>{t.label}</span>
-            </button>
+            <HealthTooltip key={t.id} content={t.tip}>
+              <button
+                type="button"
+                onClick={() => setMode(t.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border cursor-pointer ${
+                  mode === t.id
+                    ? "bg-indigo-600 border-indigo-500 text-white"
+                    : "bg-white/5 border-white/10 text-gray-300 hover:text-white"
+                }`}
+              >
+                <t.icon className="h-3.5 w-3.5 shrink-0" />
+                <span>{t.label}</span>
+              </button>
+            </HealthTooltip>
           ))}
         </div>
       </div>
 
       {/* MY SYMPTOMS BASKET (collapsible, shared across Search, Matcher & Compare) */}
       <div className="rounded-2xl bg-black border border-white/15 overflow-hidden">
-        <button
-          type="button"
-          onClick={() => toggleSec("basket")}
-          aria-expanded={isSecOpen("basket")}
-          className="w-full px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-white/[0.03] cursor-pointer text-left"
-        >
-          <div className="flex items-center gap-2">
-            <ShoppingBasket className="h-4 w-4 text-amber-400" />
-            <span className="text-xs font-black uppercase tracking-wider text-white">
-              My Symptoms Basket ({basket.length} ticked)
-            </span>
-          </div>
-          {isSecOpen("basket") ? <ChevronUp className="h-4 w-4 text-gray-400" /> : <ChevronDown className="h-4 w-4 text-gray-400" />}
-        </button>
+        <HealthTooltip content="Your ticked symptoms basket — copy ticked symptoms to a Health Issue or run Symptom Matcher">
+          <button
+            type="button"
+            onClick={() => toggleSec("basket")}
+            aria-expanded={isSecOpen("basket")}
+            className="w-full px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-white/[0.03] cursor-pointer text-left"
+          >
+            <div className="flex items-center gap-2">
+              <ShoppingBasket className="h-4 w-4 text-amber-400" />
+              <span className="text-xs font-black uppercase tracking-wider text-white">
+                My Symptoms Basket ({basket.length} ticked)
+              </span>
+            </div>
+            {isSecOpen("basket") ? <ChevronUp className="h-4 w-4 text-gray-400" /> : <ChevronDown className="h-4 w-4 text-gray-400" />}
+          </button>
+        </HealthTooltip>
 
         {isSecOpen("basket") && (
           <div className="p-3.5 border-t border-white/10 space-y-2.5 text-xs">
@@ -721,6 +754,26 @@ export default function ConditionExplorerPage({
       {mode === "search" && (
         <div className="space-y-4">
           <div className="p-4 rounded-2xl bg-black border border-white/15 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <HealthTooltip content="Search any disease or condition to view its MedlinePlus summary and Monarch/HPO symptom list">
+                <h3 className="text-sm font-black text-white inline-flex items-center gap-1.5">
+                  <Search className="h-4 w-4 text-indigo-400" />
+                  <span>Find symptoms of a disease (Lookup)</span>
+                </h3>
+              </HealthTooltip>
+              {onOpenHelp && (
+                <HealthTooltip content="Open Hub Manual: Find a disease's symptoms (Lookup)">
+                  <button
+                    type="button"
+                    onClick={() => onOpenHelp("condition-explorer")}
+                    aria-label="Help: Find a disease's symptoms (Lookup)"
+                    className="p-1 rounded-lg text-gray-400 hover:text-indigo-400 hover:bg-white/5 cursor-pointer"
+                  >
+                    <HelpCircle className="h-4 w-4" />
+                  </button>
+                </HealthTooltip>
+              )}
+            </div>
             <div className="relative">
               <Search className="h-4 w-4 text-gray-500 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -735,15 +788,29 @@ export default function ConditionExplorerPage({
                 placeholder="Search any disease or condition (e.g. Lupus, Contact dermatitis, Multiple sclerosis)..."
                 className="w-full pl-9 pr-24 py-2 rounded-xl bg-white/5 border border-white/15 text-xs text-white focus:outline-none focus:border-indigo-500"
               />
-              <button
-                type="button"
-                disabled={searchQuery.trim().length < 2}
-                onClick={() => handleOpenCondition({ name: searchQuery.trim() })}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
-              >
-                {searching ? "..." : "Look up"}
-              </button>
+              <HealthTooltip content="Look up this disease in MedlinePlus and Monarch Initiative / HPO">
+                <button
+                  type="button"
+                  disabled={searchQuery.trim().length < 2}
+                  onClick={() => handleOpenCondition({ name: searchQuery.trim() })}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {searching ? "..." : "Look up"}
+                </button>
+              </HealthTooltip>
             </div>
+
+            {searchUnavailable && (
+              <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs">
+                Source unavailable — could not reach Monarch Initiative right now. Try again or press Look up for cached results.
+              </div>
+            )}
+
+            {!searching && !searchUnavailable && searchQuery.trim().length >= 2 && searchHits.length === 0 && !activeCondition && (
+              <p className="text-[11px] text-gray-400">
+                No autocomplete suggestions for &ldquo;{searchQuery.trim()}&rdquo; — press <strong>Look up</strong> to check MedlinePlus directly.
+              </p>
+            )}
 
             {searchHits.length > 0 && (
               <div className="divide-y divide-white/10 rounded-xl bg-slate-950 border border-white/15 max-h-56 overflow-y-auto">
@@ -828,9 +895,21 @@ export default function ConditionExplorerPage({
 
           {!loadingCondition && activeCondition && (
             <div className="rounded-2xl bg-black border border-white/15 p-4 space-y-4 text-xs">
+              {/* Mandatory Safety Note on Lookup Results */}
+              <div className="px-3 py-2 rounded-xl bg-slate-900/90 border border-slate-700 text-slate-200 text-[11px] font-semibold flex items-center gap-2">
+                <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                <span>{SAFETY_SHORT_NOTE}</span>
+              </div>
+
               {activeCondition.unavailable && (
                 <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200">
                   {activeCondition.error || "Source unavailable — MedlinePlus or Monarch did not respond."}
+                </div>
+              )}
+
+              {!activeCondition.unavailable && !activeCondition.medlineplus && activeCondition.phenotypes.length === 0 && (
+                <div className="p-3 rounded-xl bg-slate-900 border border-slate-700 text-slate-300">
+                  No matching condition found in MedlinePlus or Monarch Initiative / HPO for &ldquo;{activeCondition.name}&rdquo;. Try a shorter or more standard medical term.
                 </div>
               )}
 
@@ -1023,16 +1102,18 @@ export default function ConditionExplorerPage({
                               className="w-full pl-8 pr-2.5 py-1 rounded-lg bg-black border border-white/15 text-xs text-white"
                             />
                           </div>
-                          <select
-                            value={symptomSort}
-                            onChange={(e) => setSymptomSort(e.target.value as any)}
-                            className="px-2.5 py-1 rounded-lg bg-black border border-white/15 text-xs text-white"
-                          >
-                            <option value="frequency">Sort: Frequency tier</option>
-                            <option value="system">Sort: Body system</option>
-                            <option value="az">Sort: A–Z</option>
-                            <option value="checked">Sort: Checked first</option>
-                          </select>
+                          <HealthTooltip content="Sort listed symptoms by frequency tier, body system, A–Z, or checked first">
+                            <select
+                              value={symptomSort}
+                              onChange={(e) => setSymptomSort(e.target.value as any)}
+                              className="px-2.5 py-1 rounded-lg bg-black border border-white/15 text-xs text-white"
+                            >
+                              <option value="frequency">Sort: Frequency tier</option>
+                              <option value="system">Sort: Body system</option>
+                              <option value="az">Sort: A–Z</option>
+                              <option value="checked">Sort: Checked first</option>
+                            </select>
+                          </HealthTooltip>
                           <label className="inline-flex items-center gap-1.5 text-[11px] text-gray-300 cursor-pointer">
                             <input
                               type="checkbox"
@@ -1122,15 +1203,38 @@ export default function ConditionExplorerPage({
       {/* ===================================================================== */}
       {mode === "matcher" && (
         <div className="space-y-4 text-xs">
-          {/* Mandatory Educational & Emergency Banners */}
+          {/* Mandatory Safety, Educational & Emergency Banners */}
           <div className="p-3.5 rounded-2xl bg-slate-900 border border-slate-700 text-slate-200 space-y-2 leading-relaxed">
+            <p className="font-bold text-white flex items-center gap-1.5">
+              <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+              <span>{SAFETY_SHORT_NOTE}</span>
+            </p>
             <p className="font-semibold">{EDUCATIONAL_BANNER}</p>
             <p className="text-amber-300 font-bold">{EMERGENCY_BANNER}</p>
           </div>
 
           <div className="p-4 rounded-2xl bg-black border border-white/15 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-black text-white">Which conditions list these symptoms?</h3>
+              <div className="flex items-center gap-1.5">
+                <HealthTooltip content="Enter or tick your symptoms to find conditions in Monarch/HPO whose listed features overlap them">
+                  <h3 className="text-sm font-black text-white inline-flex items-center gap-1.5">
+                    <Sparkles className="h-4 w-4 text-indigo-400" />
+                    <span>Find diseases from my symptoms (Symptom Matcher)</span>
+                  </h3>
+                </HealthTooltip>
+                {onOpenHelp && (
+                  <HealthTooltip content="Open Hub Manual: Find possible diseases from my symptoms (Symptom Matcher)">
+                    <button
+                      type="button"
+                      onClick={() => onOpenHelp("condition-explorer")}
+                      aria-label="Help: Find possible diseases from my symptoms (Symptom Matcher)"
+                      className="p-1 rounded-lg text-gray-400 hover:text-indigo-400 hover:bg-white/5 cursor-pointer"
+                    >
+                      <HelpCircle className="h-4 w-4" />
+                    </button>
+                  </HealthTooltip>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setMatcherLibraryOpen((v) => !v)}
@@ -1211,6 +1315,25 @@ export default function ConditionExplorerPage({
             <div className="p-3 rounded-xl bg-slate-900 border border-slate-700 text-slate-300">{matcherError}</div>
           )}
 
+          {matcherResults !== null && (!filteredSortedMatcherResults || filteredSortedMatcherResults.length === 0) && !matcherError && (
+            <div className="p-4 rounded-2xl bg-black border border-white/15 text-xs text-gray-300 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                {matcherResults.length === 0
+                  ? "No overlapping conditions were returned by Monarch Initiative for those symptom terms. Try broader plain-language symptoms."
+                  : `No conditions matched at least ${matcherMinOverlap} of your symptoms (${matcherResults.length} found with fewer direct overlaps).`}
+              </span>
+              {matcherResults.length > 0 && matcherMinOverlap > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setMatcherMinOverlap(0)}
+                  className="px-2.5 py-1 rounded-lg bg-indigo-600/25 border border-indigo-500/40 text-indigo-200 font-bold cursor-pointer"
+                >
+                  Show all {matcherResults.length} results
+                </button>
+              )}
+            </div>
+          )}
+
           {filteredSortedMatcherResults && filteredSortedMatcherResults.length > 0 && (
             <div className="rounded-2xl bg-black border border-white/15 overflow-hidden">
               <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 bg-white/[0.02]">
@@ -1231,25 +1354,29 @@ export default function ConditionExplorerPage({
                   </div>
                 </button>
                 <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    value={matcherSort}
-                    onChange={(e) => setMatcherSort(e.target.value as any)}
-                    className="px-2 py-1 rounded-lg bg-black border border-white/15 text-xs text-white"
-                  >
-                    <option value="overlap">Sort: Best overlap</option>
-                    <option value="az">Sort: A–Z</option>
-                  </select>
-                  <label className="inline-flex items-center gap-1 text-[11px] text-gray-300">
-                    <span>Matches ≥</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={Math.max(1, basket.length)}
-                      value={matcherMinOverlap}
-                      onChange={(e) => setMatcherMinOverlap(Math.max(1, Number(e.target.value) || 1))}
-                      className="w-12 px-1.5 py-0.5 rounded bg-black border border-white/15 text-center text-white"
-                    />
-                  </label>
+                  <HealthTooltip content="Sort matching conditions by most overlapping symptoms or A–Z">
+                    <select
+                      value={matcherSort}
+                      onChange={(e) => setMatcherSort(e.target.value as any)}
+                      className="px-2 py-1 rounded-lg bg-black border border-white/15 text-xs text-white"
+                    >
+                      <option value="overlap">Sort: Best overlap</option>
+                      <option value="az">Sort: A–Z</option>
+                    </select>
+                  </HealthTooltip>
+                  <HealthTooltip content="Only show conditions that match at least this many of your ticked symptoms">
+                    <label className="inline-flex items-center gap-1 text-[11px] text-gray-300">
+                      <span>Matches ≥</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={Math.max(1, basket.length)}
+                        value={matcherMinOverlap}
+                        onChange={(e) => setMatcherMinOverlap(Math.max(0, Number(e.target.value) || 0))}
+                        className="w-12 px-1.5 py-0.5 rounded bg-black border border-white/15 text-center text-white"
+                      />
+                    </label>
+                  </HealthTooltip>
                 </div>
               </div>
 
@@ -1467,25 +1594,29 @@ export default function ConditionExplorerPage({
               <h3 className="text-sm font-black text-white">My Conditions Watchlist ({filteredSortedWatchlist.length})</h3>
             </button>
             <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={watchlistStatusFilter}
-                onChange={(e) => setWatchlistStatusFilter(e.target.value)}
-                className="px-2 py-1 rounded-lg bg-black border border-white/15 text-xs text-white"
-              >
-                <option value="all">Status: All</option>
-                {CONDITION_WATCH_STATUS_OPTIONS.map((s) => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-              </select>
-              <select
-                value={watchlistSort}
-                onChange={(e) => setWatchlistSort(e.target.value as any)}
-                className="px-2 py-1 rounded-lg bg-black border border-white/15 text-xs text-white"
-              >
-                <option value="status">Sort: Status</option>
-                <option value="name">Sort: Name A–Z</option>
-                <option value="date">Sort: Date added</option>
-              </select>
+              <HealthTooltip content="Filter your Watchlist by tracking status">
+                <select
+                  value={watchlistStatusFilter}
+                  onChange={(e) => setWatchlistStatusFilter(e.target.value)}
+                  className="px-2 py-1 rounded-lg bg-black border border-white/15 text-xs text-white"
+                >
+                  <option value="all">Status: All</option>
+                  {CONDITION_WATCH_STATUS_OPTIONS.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+              </HealthTooltip>
+              <HealthTooltip content="Sort your Watchlist by status, condition name A–Z, or date added">
+                <select
+                  value={watchlistSort}
+                  onChange={(e) => setWatchlistSort(e.target.value as any)}
+                  className="px-2 py-1 rounded-lg bg-black border border-white/15 text-xs text-white"
+                >
+                  <option value="status">Sort: Status</option>
+                  <option value="name">Sort: Name A–Z</option>
+                  <option value="date">Sort: Date added</option>
+                </select>
+              </HealthTooltip>
             </div>
           </div>
           {isSecOpen("watchlist") && (

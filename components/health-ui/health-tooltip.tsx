@@ -18,6 +18,7 @@ export interface HealthTooltipProps {
 
 /**
  * Shared accessible Tooltip for all Health Hub icon buttons and controls.
+ * Works on desktop hover, keyboard focus, AND mobile long-press (touch hold ~450ms) without blocking normal taps.
  * Uses Radix Portal with ultra-high z-index so tooltips are never clipped by modals or sticky bars.
  */
 export function HealthTooltip({
@@ -29,22 +30,58 @@ export function HealthTooltip({
   className,
   delayDuration = 200,
 }: HealthTooltipProps) {
+  const [touchOpen, setTouchOpen] = React.useState(false)
+  const holdTimerRef = React.useRef<number | null>(null)
+  const dismissTimerRef = React.useRef<number | null>(null)
+
+  React.useEffect(() => {
+    return () => {
+      if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current)
+      if (dismissTimerRef.current) window.clearTimeout(dismissTimerRef.current)
+    }
+  }, [])
+
   if (!content) return children
 
   const derivedLabel =
     ariaLabel || (typeof content === "string" ? content : undefined)
 
   const childProps = (children as React.ReactElement<any>).props || {}
-  const enhancedChild =
-    derivedLabel && !childProps["aria-label"]
-      ? React.cloneElement(children as React.ReactElement<any>, {
-          "aria-label": derivedLabel,
-        })
-      : children
+  const enhancedChild = React.cloneElement(children as React.ReactElement<any>, {
+    ...(derivedLabel && !childProps["aria-label"] ? { "aria-label": derivedLabel } : {}),
+    onTouchStart: (e: React.TouchEvent) => {
+      childProps.onTouchStart?.(e)
+      if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current)
+      holdTimerRef.current = window.setTimeout(() => {
+        setTouchOpen(true)
+        if (dismissTimerRef.current) window.clearTimeout(dismissTimerRef.current)
+        dismissTimerRef.current = window.setTimeout(() => setTouchOpen(false), 2600)
+      }, 450)
+    },
+    onTouchEnd: (e: React.TouchEvent) => {
+      childProps.onTouchEnd?.(e)
+      if (holdTimerRef.current) {
+        window.clearTimeout(holdTimerRef.current)
+        holdTimerRef.current = null
+      }
+    },
+    onTouchMove: (e: React.TouchEvent) => {
+      childProps.onTouchMove?.(e)
+      if (holdTimerRef.current) {
+        window.clearTimeout(holdTimerRef.current)
+        holdTimerRef.current = null
+      }
+    },
+  })
 
   return (
     <TooltipPrimitive.Provider delayDuration={delayDuration}>
-      <TooltipPrimitive.Root>
+      <TooltipPrimitive.Root
+        open={touchOpen ? true : undefined}
+        onOpenChange={(next) => {
+          if (!next) setTouchOpen(false)
+        }}
+      >
         <TooltipPrimitive.Trigger asChild>
           {enhancedChild}
         </TooltipPrimitive.Trigger>
