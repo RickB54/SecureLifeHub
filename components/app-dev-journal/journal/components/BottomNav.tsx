@@ -45,13 +45,16 @@ export default function BottomNav({ onNavChange, currentView }: BottomNavProps) 
 
   return (
     <nav className="fixed bottom-0 left-0 right-0 z-50 bg-journal-cover text-primary-foreground border-t border-border journal-bottom-nav">
-      <div className="max-w-6xl mx-auto grid grid-cols-8 items-center">
+      <div
+        className="max-w-6xl mx-auto grid items-center"
+        style={{ gridTemplateColumns: 'repeat(8, minmax(0, 1fr))' }}
+      >
         {/* 1. Home */}
         <Button
           variant="ghost"
           aria-current={!isTrackerOpen && currentView === 'projects' ? 'page' : undefined}
           onClick={() => handleViewClick('projects')}
-          className="flex flex-col items-center h-auto py-1 text-muted-foreground hover:bg-journal-cover hover:text-journal-label focus-visible:bg-journal-cover px-0.5 min-w-0"
+          className="flex flex-col items-center justify-center h-auto py-1 text-muted-foreground hover:bg-journal-cover hover:text-journal-label focus-visible:bg-journal-cover px-0.5 min-w-0"
           title="Home"
           aria-label="Home"
         >
@@ -64,15 +67,12 @@ export default function BottomNav({ onNavChange, currentView }: BottomNavProps) 
           variant="ghost"
           aria-current={isTrackerOpen ? 'page' : undefined}
           onClick={handleAgTrackerClick}
-          className="flex flex-col items-center h-auto py-1 text-muted-foreground hover:bg-journal-cover hover:text-journal-label focus-visible:bg-journal-cover px-0.5 min-w-0"
+          className="flex flex-col items-center justify-center h-auto py-1 text-muted-foreground hover:bg-journal-cover hover:text-journal-label focus-visible:bg-journal-cover px-0.5 min-w-0"
           title="AG Account Tracker"
           aria-label="AG Account Tracker"
         >
           <ClipboardList size={18} />
-          <span className="text-[10px] sm:text-xs leading-tight mt-0.5 truncate max-w-full">
-            <span className="sm:hidden">AG</span>
-            <span className="hidden sm:inline">AG Tracker</span>
-          </span>
+          <span className="text-[10px] sm:text-xs leading-tight mt-0.5 truncate max-w-full">AG Tracker</span>
         </Button>
 
         {/* 3. Favorites */}
@@ -80,15 +80,12 @@ export default function BottomNav({ onNavChange, currentView }: BottomNavProps) 
           variant="ghost"
           aria-current={!isTrackerOpen && currentView === 'favorites' ? 'page' : undefined}
           onClick={() => handleViewClick('favorites')}
-          className="flex flex-col items-center h-auto py-1 text-muted-foreground hover:bg-journal-cover hover:text-journal-label focus-visible:bg-journal-cover px-0.5 min-w-0"
+          className="flex flex-col items-center justify-center h-auto py-1 text-muted-foreground hover:bg-journal-cover hover:text-journal-label focus-visible:bg-journal-cover px-0.5 min-w-0"
           title="Favorites"
           aria-label="Favorites"
         >
           <Star size={18} />
-          <span className="text-[10px] sm:text-xs leading-tight mt-0.5 truncate max-w-full">
-            <span className="sm:hidden">Favs</span>
-            <span className="hidden sm:inline">Favorites</span>
-          </span>
+          <span className="text-[10px] sm:text-xs leading-tight mt-0.5 truncate max-w-full">Favorites</span>
         </Button>
 
         {/* 4. SLH Apps */}
@@ -96,15 +93,12 @@ export default function BottomNav({ onNavChange, currentView }: BottomNavProps) 
           variant="ghost"
           aria-current={!isTrackerOpen && currentView === 'slh' ? 'page' : undefined}
           onClick={() => handleViewClick('slh')}
-          className="flex flex-col items-center h-auto py-1 text-muted-foreground hover:bg-journal-cover hover:text-journal-label focus-visible:bg-journal-cover px-0.5 min-w-0"
+          className="flex flex-col items-center justify-center h-auto py-1 text-muted-foreground hover:bg-journal-cover hover:text-journal-label focus-visible:bg-journal-cover px-0.5 min-w-0"
           title="SLH Apps"
           aria-label="SLH Apps"
         >
           <Layers size={18} />
-          <span className="text-[10px] sm:text-xs leading-tight mt-0.5 truncate max-w-full">
-            <span className="sm:hidden">SLH</span>
-            <span className="hidden sm:inline">SLH Apps</span>
-          </span>
+          <span className="text-[10px] sm:text-xs leading-tight mt-0.5 truncate max-w-full">SLH Apps</span>
         </Button>
 
         {/* 5. Hidden */}
@@ -112,7 +106,7 @@ export default function BottomNav({ onNavChange, currentView }: BottomNavProps) 
           variant="ghost"
           aria-current={!isTrackerOpen && currentView === 'hidden' ? 'page' : undefined}
           onClick={() => handleViewClick('hidden')}
-          className="flex flex-col items-center h-auto py-1 text-muted-foreground hover:bg-journal-cover hover:text-journal-label focus-visible:bg-journal-cover px-0.5 min-w-0"
+          className="flex flex-col items-center justify-center h-auto py-1 text-muted-foreground hover:bg-journal-cover hover:text-journal-label focus-visible:bg-journal-cover px-0.5 min-w-0"
           title="Hidden"
           aria-label="Hidden"
         >
@@ -125,7 +119,7 @@ export default function BottomNav({ onNavChange, currentView }: BottomNavProps) 
           variant="ghost"
           aria-current={!isTrackerOpen && currentView === 'todo' ? 'page' : undefined}
           onClick={() => handleViewClick('todo')}
-          className="flex flex-col items-center h-auto py-1 text-muted-foreground hover:bg-journal-cover hover:text-journal-label focus-visible:bg-journal-cover px-0.5 min-w-0"
+          className="flex flex-col items-center justify-center h-auto py-1 text-muted-foreground hover:bg-journal-cover hover:text-journal-label focus-visible:bg-journal-cover px-0.5 min-w-0"
           title="To-Do"
           aria-label="To-Do"
         >
@@ -138,7 +132,7 @@ export default function BottomNav({ onNavChange, currentView }: BottomNavProps) 
           variant="ghost"
           aria-current={!isTrackerOpen && currentView === 'ideas' ? 'page' : undefined}
           onClick={() => handleViewClick('ideas')}
-          className="flex flex-col items-center h-auto py-1 text-muted-foreground hover:bg-journal-cover hover:text-journal-label focus-visible:bg-journal-cover px-0.5 min-w-0"
+          className="flex flex-col items-center justify-center h-auto py-1 text-muted-foreground hover:bg-journal-cover hover:text-journal-label focus-visible:bg-journal-cover px-0.5 min-w-0"
           title="Ideas"
           aria-label="Ideas"
         >
@@ -151,7 +145,7 @@ export default function BottomNav({ onNavChange, currentView }: BottomNavProps) 
           variant="ghost"
           aria-current={!isTrackerOpen && currentView === 'settings' ? 'page' : undefined}
           onClick={() => handleViewClick('settings')}
-          className="flex flex-col items-center h-auto py-1 text-muted-foreground hover:bg-journal-cover hover:text-journal-label focus-visible:bg-journal-cover px-0.5 min-w-0"
+          className="flex flex-col items-center justify-center h-auto py-1 text-muted-foreground hover:bg-journal-cover hover:text-journal-label focus-visible:bg-journal-cover px-0.5 min-w-0"
           title="Settings"
           aria-label="Settings"
         >
