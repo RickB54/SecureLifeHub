@@ -3451,14 +3451,6 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                     <div className="space-y-2">
                                         <div className="flex justify-between items-center mb-1">
                                             <label className="text-[10px] font-black uppercase text-gray-500 tracking-widest pl-1">Reason for Visit</label>
-                                            <button
-                                                type="button"
-                                                onClick={() => startSpeechToText('title')}
-                                                className={`p-1.5 rounded-full transition-all ${isListening && activeField === 'title' ? 'bg-red-500 text-white animate-pulse' : 'text-blue-500 hover:bg-blue-500/10'}`}
-                                                title="Use Voice to Text"
-                                            >
-                                                <Mic className="h-4 w-4" />
-                                            </button>
                                         </div>
                                         <FieldSuggestionInput
                                             name="title"
@@ -3557,14 +3549,6 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                     <div className="space-y-2">
                                         <div className="flex justify-between items-center mb-1">
                                             <label className="text-[10px] font-black uppercase text-gray-500 tracking-widest pl-1">Notes & Instructions</label>
-                                            <button
-                                                type="button"
-                                                onClick={() => startSpeechToText('notes')}
-                                                className={`p-1.5 rounded-full transition-all ${isListening && activeField === 'notes' ? 'bg-red-500 text-white animate-pulse' : 'text-blue-500 hover:bg-blue-500/10'}`}
-                                                title="Use Voice to Text"
-                                            >
-                                                <Mic className="h-4 w-4" />
-                                            </button>
                                         </div>
                                         <textarea
                                             name="notes"

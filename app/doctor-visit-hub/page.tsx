@@ -3,6 +3,7 @@
 import React, { Suspense, useState, useEffect } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import DoctorVisitHub from "@/components/doctor-visit-hub/DoctorVisitHub"
+import { HealthVoiceScope } from "@/components/health-ui/health-voice-scope"
 import { VisitHubSectionId } from "@/components/doctor-visit-hub/doctor-visit-types"
 import PinAuthScreen from "@/components/security/pin-auth-screen"
 import { ensurePinReset1234 } from "@/lib/pin-security"
@@ -91,15 +92,17 @@ function DoctorVisitHubContent() {
 
   return (
     <main className="w-full h-screen bg-slate-950 overflow-hidden">
-      <DoctorVisitHub
-        initialSection={sectionParam || undefined}
-        initialIssueId={issueParam}
-        onClose={() => smartBack("/?page=type-health-records&tab=dashboard")}
-        onNavigateTab={(tab) => {
-          router.push(`/?page=type-health-records&tab=${tab}`)
-        }}
-        theme="dark"
-      />
+      <HealthVoiceScope>
+        <DoctorVisitHub
+          initialSection={sectionParam || undefined}
+          initialIssueId={issueParam}
+          onClose={() => smartBack("/?page=type-health-records&tab=dashboard")}
+          onNavigateTab={(tab) => {
+            router.push(`/?page=type-health-records&tab=${tab}`)
+          }}
+          theme="dark"
+        />
+      </HealthVoiceScope>
     </main>
   )
 }

@@ -5,6 +5,13 @@ import { useRouter } from "next/navigation"
 import { useAuth } from "@/components/auth-provider"
 import { ensurePinReset1234 } from "@/lib/pin-security"
 import {
+  VOICE_LANGUAGE_OPTIONS,
+  getVoiceInputEnabled,
+  getVoiceInputLanguagePref,
+  setVoiceInputEnabled,
+  setVoiceInputLanguagePref,
+} from "@/lib/voice-dictation"
+import {
   Lock,
   Unlock,
   Eye,
@@ -1669,20 +1676,74 @@ function ScrollToTopPreferenceRow() {
     toast.success(next ? "Scroll-to-top button enabled" : "Scroll-to-top button hidden")
   }
 
+  const [voiceEnabled, setVoiceEnabled] = useState<boolean>(true)
+  const [voiceLang, setVoiceLang] = useState<string>("auto")
+
+  useEffect(() => {
+    setVoiceEnabled(getVoiceInputEnabled())
+    setVoiceLang(getVoiceInputLanguagePref())
+  }, [])
+
   return (
-    <div className="flex items-center justify-between p-4 rounded-xl bg-black/20 border border-white/5">
-      <div>
-        <div className="font-bold">Show scroll-to-top button</div>
-        <div className="text-xs opacity-50">Show floating Back to top button after scrolling down</div>
+    <div className="space-y-3">
+      <div className="flex items-center justify-between p-4 rounded-xl bg-black/20 border border-white/5">
+        <div>
+          <div className="font-bold">Show scroll-to-top button</div>
+          <div className="text-xs opacity-50">Show floating Back to top button after scrolling down</div>
+        </div>
+        <button
+          type="button"
+          onClick={toggle}
+          title="Toggle floating scroll-to-top button"
+          className={`relative h-8 w-14 rounded-full transition-colors cursor-pointer ${enabled ? "bg-blue-600" : "bg-gray-700"}`}
+        >
+          <div className={`absolute top-1 left-1 h-6 w-6 rounded-full bg-white transition-transform ${enabled ? "translate-x-6" : ""}`} />
+        </button>
       </div>
-      <button
-        type="button"
-        onClick={toggle}
-        title="Toggle floating scroll-to-top button"
-        className={`relative h-8 w-14 rounded-full transition-colors cursor-pointer ${enabled ? "bg-blue-600" : "bg-gray-700"}`}
-      >
-        <div className={`absolute top-1 left-1 h-6 w-6 rounded-full bg-white transition-transform ${enabled ? "translate-x-6" : ""}`} />
-      </button>
+
+      <div className="flex items-center justify-between p-4 rounded-xl bg-black/20 border border-white/5">
+        <div>
+          <div className="font-bold">Enable voice input (Health Hub)</div>
+          <div className="text-xs opacity-50">Show microphone dictation button on eligible Health Hub text fields</div>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            const next = !voiceEnabled
+            setVoiceEnabled(next)
+            setVoiceInputEnabled(next)
+            toast.success(next ? "Health Hub voice input enabled" : "Health Hub voice input disabled")
+          }}
+          title="Toggle Health Hub voice input"
+          className={`relative h-8 w-14 rounded-full transition-colors cursor-pointer ${voiceEnabled ? "bg-blue-600" : "bg-gray-700"}`}
+        >
+          <div className={`absolute top-1 left-1 h-6 w-6 rounded-full bg-white transition-transform ${voiceEnabled ? "translate-x-6" : ""}`} />
+        </button>
+      </div>
+
+      {voiceEnabled && (
+        <div className="flex items-center justify-between gap-4 p-4 rounded-xl bg-black/20 border border-white/5">
+          <div>
+            <div className="font-bold">Voice input language</div>
+            <div className="text-xs opacity-50">Speech recognition language (defaults to your browser language)</div>
+          </div>
+          <select
+            value={voiceLang}
+            onChange={(e) => {
+              setVoiceLang(e.target.value)
+              setVoiceInputLanguagePref(e.target.value)
+              toast.success("Voice input language updated")
+            }}
+            className="px-3 py-2 rounded-xl bg-black/40 border border-white/15 text-xs text-white"
+          >
+            {VOICE_LANGUAGE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value} className="bg-slate-900">
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
     </div>
   )
 }

@@ -20,6 +20,42 @@ export const HEALTH_HUB_GUIDE_INTRO =
 
 export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
   {
+    id: "voice-dictation",
+    title: "Voice Input (Dictation & Medication Name Matching)",
+    subtitle: "Speak into any eligible Health Hub field, use punctuation commands, and match hard drug names with NLM RxNorm.",
+    badgeColor: "cyan",
+    keywords: [
+      "voice",
+      "microphone",
+      "dictation",
+      "speak",
+      "speech",
+      "medication name",
+      "spelling",
+      "spell it out",
+      "rxnorm",
+      "did you mean",
+    ],
+    steps: [
+      {
+        heading: "How to Use Voice Input",
+        body: "Tap the microphone icon inside any eligible text field, search box, or textarea in the Health Hub (Overview, Visit Hub, Health Issues, Condition Explorer, Meds, Vitals, Lab Results, Appointments, Notes, Letters, Referrals, Questions, Visit Summary, Dr. AI, My Doctors, Check-in). Speak naturally — live interim text appears while you talk, and final text inserts at your cursor without overwriting existing text. Tap again to stop. Only one field listens at a time, and dictation stops automatically on blur, tab switch, or modal close.",
+      },
+      {
+        heading: "Voice Commands & Number Normalization",
+        body: "Say 'period', 'comma', 'question mark', 'new line', or 'new paragraph' for punctuation and spacing. Sentence starts auto-capitalize. In Vitals, Medication dosage, and Lab Results fields, spoken numbers and units normalize automatically (e.g. 'one twenty over eighty' → '120/80', 'five hundred milligrams' → '500 mg'). No AI ever rewrites your medical words.",
+      },
+      {
+        heading: "Medication Name Help ('Did you mean…?' & Spell It Out)",
+        body: "After dictating or typing a medication name in Meds or Treatments Tried, Secure Life Hub queries the free NLM RxNorm / RxNav API (sending only the drug term, never patient info, cached 30 days) and shows ranked Generic, Brand, and Strength/Form suggestions. Tap the right match — it never silently replaces what you said. If the match is poor, tap 'Say it again' or 'Spell it out' and speak letters one by one (e.g. 'A T O R V A S T A T I N') to assemble the word. Always check the name and dose against your pill bottle or pharmacy label.",
+      },
+      {
+        heading: "Browser Support, Privacy & Turning It Off",
+        body: "Works in Chrome, Edge, and Safari via the browser's Web Speech API (disabled with a tooltip in unsupported browsers like Firefox). Secure Life Hub never records, stores, or uploads audio — in Chrome/Edge, audio may be processed by Google/Microsoft. Sensitive fields (PINs, passwords, emails, phones, URLs, member IDs, file uploads) never get a mic. Turn Voice Input on/off or pick your recognition language anytime in Settings → Appearance.",
+      },
+    ],
+  },
+  {
     id: "condition-explorer",
     title: "Condition Explorer (Conditions)",
     subtitle: "Look up conditions via MedlinePlus & Monarch/HPO, match symptoms, compare, and manage your watchlist.",

@@ -814,6 +814,9 @@ export default function ConditionExplorerPage({
 
             {searchHits.length > 0 && (
               <div className="divide-y divide-white/10 rounded-xl bg-slate-950 border border-white/15 max-h-56 overflow-y-auto">
+                <div className="px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-indigo-300 bg-white/[0.02]">
+                  Did you mean…? (Monarch Initiative)
+                </div>
                 {searchHits.map((hit) => (
                   <button
                     key={hit.mondo_id}

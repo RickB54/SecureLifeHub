@@ -25,6 +25,7 @@ import SecureFileStorage from "@/components/secure-file-storage"
 import HealthInsurance from "@/components/health-insurance"
 import SecurityAudit from "@/components/security-audit"
 import HealthRecords from "@/components/health-records"
+import { HealthVoiceScope } from "@/components/health-ui/health-voice-scope"
 import Medications from "@/components/medications"
 import HealthDiary from "@/components/health-diary"
 import Vehicles from "@/components/vehicles"
@@ -600,29 +601,29 @@ function HomeContent() {
             setSecurityAuditData={setSecurityAuditData}
           />
         )
-      // New Record Types Routing
+      // Health Hub Routes (strictly scoped with HealthVoiceScope for dictation)
       case "type-health-records":
-        return <HealthRecords key="type-health-records" {...commonProps} initialTab={(searchParams.get("tab") as any) || "dashboard"} />
+        return <HealthVoiceScope><HealthRecords key="type-health-records" {...commonProps} initialTab={(searchParams.get("tab") as any) || "dashboard"} /></HealthVoiceScope>
       case "type-health-issues":
-        return <HealthRecords key="type-health-issues" {...commonProps} initialTab="issues" />
+        return <HealthVoiceScope><HealthRecords key="type-health-issues" {...commonProps} initialTab="issues" /></HealthVoiceScope>
       case "type-condition-explorer":
-        return <HealthRecords key="type-condition-explorer" {...commonProps} initialTab="conditions" />
+        return <HealthVoiceScope><HealthRecords key="type-condition-explorer" {...commonProps} initialTab="conditions" /></HealthVoiceScope>
       case "type-vitals":
-        return <HealthRecords key="type-vitals" {...commonProps} initialTab="vitals" />
+        return <HealthVoiceScope><HealthRecords key="type-vitals" {...commonProps} initialTab="vitals" /></HealthVoiceScope>
       case "type-lab-results":
-        return <HealthRecords key="type-lab-results" {...commonProps} initialTab="labs" />
+        return <HealthVoiceScope><HealthRecords key="type-lab-results" {...commonProps} initialTab="labs" /></HealthVoiceScope>
       case "type-medications":
-        return <HealthRecords key="type-medications" {...commonProps} initialTab="meds" />
+        return <HealthVoiceScope><HealthRecords key="type-medications" {...commonProps} initialTab="meds" /></HealthVoiceScope>
       case "type-health-ai":
-        return <HealthRecords key="type-health-ai" {...commonProps} initialTab="ai" />
+        return <HealthVoiceScope><HealthRecords key="type-health-ai" {...commonProps} initialTab="ai" /></HealthVoiceScope>
       case "type-health-diary":
-        return <HealthDiary {...commonProps} />
+        return <HealthVoiceScope><HealthDiary {...commonProps} /></HealthVoiceScope>
       case "type-energy-mood":
-        return <EnergyMood {...commonProps} />
+        return <HealthVoiceScope><EnergyMood {...commonProps} /></HealthVoiceScope>
       case "type-health-portals":
-        return <HealthPortals {...commonProps} />
+        return <HealthVoiceScope><HealthPortals {...commonProps} /></HealthVoiceScope>
       case "type-doctors":
-        return <Doctors {...commonProps} />
+        return <HealthVoiceScope><Doctors {...commonProps} /></HealthVoiceScope>
       case "type-gdft":
         return (
           <div data-disable-scroll-to-top="true" className="h-full">
@@ -658,14 +659,16 @@ function HomeContent() {
           "type-visit-hub-summary": "summary",
         }
         return (
-          <DoctorVisitHub
-            initialSection={sectionMap[activePage]}
-            onClose={() => smartBack("/?page=type-health-records&tab=dashboard")}
-            onNavigateTab={(tab) => {
-              router.push(`/?page=type-health-records&tab=${tab}`, { scroll: false })
-            }}
-            theme={theme}
-          />
+          <HealthVoiceScope>
+            <DoctorVisitHub
+              initialSection={sectionMap[activePage]}
+              onClose={() => smartBack("/?page=type-health-records&tab=dashboard")}
+              onNavigateTab={(tab) => {
+                router.push(`/?page=type-health-records&tab=${tab}`, { scroll: false })
+              }}
+              theme={theme}
+            />
+          </HealthVoiceScope>
         )
       }
       case "type-medical":

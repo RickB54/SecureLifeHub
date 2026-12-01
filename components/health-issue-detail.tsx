@@ -100,6 +100,7 @@ import {
   extractFacilitiesFromRecords,
 } from "./health-ui/health-field-helpers"
 import { HealthTooltip } from "./health-ui/health-tooltip"
+import { MedicationDidYouMean } from "./health-ui/medication-did-you-mean"
 import { loadSectionCalendarMapping } from "@/lib/calendar-section-config"
 import { supabase } from "@/lib/supabase"
 import { isRealLabTest } from "@/lib/lab-results-meta-classifier"
@@ -1977,6 +1978,16 @@ export function HealthIssueDetail({
                     Add
                   </button>
                 </div>
+                {txName.trim().length >= 3 && (
+                  <MedicationDidYouMean
+                    compact
+                    query={txName}
+                    onSpokenTerm={(spoken) => setTxName(spoken)}
+                    onSelectSuggestion={(s) =>
+                      setTxName(s.brandNames[0] ? `${s.genericName} (${s.brandNames[0]})` : s.genericName)
+                    }
+                  />
+                )}
               </form>
 
               {treatmentEntries.length > 0 && (

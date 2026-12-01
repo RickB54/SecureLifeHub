@@ -19,6 +19,7 @@ import {
 } from './health-ui/health-field-helpers'
 import { SmartSelect } from './health-ui/smart-select'
 import { HealthIssueMultiSelect, HealthIssueChips, useHealthIssuesCache } from './health-ui/health-issue-picker'
+import { MedicationDidYouMean } from './health-ui/medication-did-you-mean'
 import { syncItemIssueLinks } from '@/lib/health-issues-api'
 import { upsertSharedHealthRecord, removeSharedHealthRecord, resolveDoctorInfo } from '@/lib/health-store'
 import MedicationDetailView from './health-ui/medication-detail-view'
@@ -2869,6 +2870,7 @@ function MedicationModal({
                         <div>
                             <label className="text-sm font-bold text-gray-400 uppercase mb-2 block">Dosage</label>
                             <input
+                                data-voice-normalize-numbers="true"
                                 placeholder="e.g., 10mg (or as directed)"
                                 value={formData.dosage}
                                 onChange={(e) => setFormData({ ...formData, dosage: e.target.value })}
@@ -2876,6 +2878,19 @@ function MedicationModal({
                             />
                         </div>
                     </div>
+
+                    {/* NLM RxNorm Fuzzy / Phonetic Medication Name Matcher + Spell It Out */}
+                    <MedicationDidYouMean
+                        query={formData.name}
+                        onSpokenTerm={(spoken) => setFormData((prev) => ({ ...prev, name: spoken }))}
+                        onSelectSuggestion={(s) =>
+                            setFormData((prev) => ({
+                                ...prev,
+                                name: s.brandNames[0] ? `${s.genericName} (${s.brandNames[0]})` : s.genericName,
+                                genericName: prev.genericName?.trim() ? prev.genericName : s.genericName,
+                            }))
+                        }
+                    />
 
                     {/* Duplicate Warning Banner when adding a new medication */}
                     {!medication && duplicateExistingMed && confirmedDuplicateKey !== currentDuplicateKey && (
@@ -3703,6 +3718,14 @@ export function PillLibraryModal({ isOpen, onClose, theme, addItem, categories, 
                                         value={quickAddName}
                                         onChange={e => setQuickAddName(e.target.value)}
                                         className="w-full px-6 py-4 bg-white/5 border border-white/10 rounded-2xl outline-none focus:border-purple-500/50 transition-all font-bold"
+                                    />
+                                    <MedicationDidYouMean
+                                        compact
+                                        query={quickAddName}
+                                        onSpokenTerm={(spoken) => setQuickAddName(spoken)}
+                                        onSelectSuggestion={(s) =>
+                                            setQuickAddName(s.brandNames[0] ? `${s.genericName} (${s.brandNames[0]})` : s.genericName)
+                                        }
                                     />
                                 </div>
                                 <div className="space-y-2">
