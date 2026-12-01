@@ -14,7 +14,7 @@ const topics: [string, string[]][] = [
     'Double-click or double-tap a cover field to open the record and jump to that section. Dragging to scroll does not trigger a jump. The small cover arrow compacts or reveals the record cover.',
     'The star marks a favorite. The eye hides a record; the crossed-out eye shows it again. Hidden records remain saved and editable on the Hidden page. Settings can also show them on Home.',
     'Record arrows move a record up or down and switch to Record Order. The image icon manages screenshots, the printer opens record printing, and the trash icon deletes the record. With confirmation enabled, click the trash again to confirm.',
-    'Platforms, AI Agents, AI Tools and Cloud Services keep their checkboxes and offer account choices beside each item. Choose multiple accounts or add freeform custom choices. Added section choices are available in every record; deleting a shared choice removes it everywhere.',
+    'Platforms, AI Agents, AI Tools and Cloud Services keep their checkboxes and offer a multi-select Account… dropdown beside each item. Tick one or more accounts (or add a Custom… account) per item — the button shows the first account plus count (e.g. RB54 +2) and all chosen accounts appear comma-separated on cards, search, print, and exports. Added section choices are available in every record; deleting a shared choice removes it everywhere.',
     'Dates display as MM-DD-YYYY; the calendar icon opens a date picker. Notes track requests, completed work and needed fixes, and can become To-Do items. The italic Modified time changes only for actual record edits and is excluded from reports.',
   ]],
   ['PDF & spreadsheet exports', [

@@ -9,10 +9,28 @@ export const recordSortLabels: Record<RecordSort, string> = {
   creationDate: 'Creation Date', aiAgents: 'AI Agents', googleKeep: 'Google Keep', cloudServices: 'Cloud Services', order: 'Record Order',
 };
 
+function extractItemAccounts(entries?: string[]): string[] {
+  if (!Array.isArray(entries)) return [];
+  const out: string[] = [];
+  for (const entry of entries) {
+    const parts = String(entry || '').split(',').map(s => s.trim()).filter(Boolean);
+    if (parts.length > 1) {
+      for (let i = 1; i < parts.length; i++) out.push(parts[i]);
+    }
+  }
+  return out;
+}
+
 export function recordValues(project: Project, sort: RecordSort): string[] {
   switch (sort) {
     case 'platform': return project.platforms.map(value => value.split(', ')[0] ?? '').filter(Boolean);
-    case 'account': return project.userNames;
+    case 'account': return [...new Set([
+      ...(project.userNames || []),
+      ...extractItemAccounts(project.platforms),
+      ...extractItemAccounts(project.aiAgents),
+      ...extractItemAccounts(project.aiTools),
+      ...extractItemAccounts(project.cloudServices),
+    ])];
     case 'googleKeep': return project.googleKeepAccounts || [];
     case 'aiAgents': return project.aiAgents.map(value => value.split(', ')[0] ?? '').filter(Boolean);
     case 'cloudServices': return project.cloudServices.map(value => value.split(', ')[0] ?? '').filter(Boolean);
@@ -40,7 +58,7 @@ export function visibleRecords(projects: Project[], sort: RecordSort, value: str
   const wanted = (Array.isArray(value) ? value : [value]).filter(Boolean);
   return sortRecords(projects.filter(project => {
     if (wanted.length && !recordValues(project, sort).some(item => wanted.includes(item))) return false;
-    const searchable = [project.appName, ...project.platforms, ...project.aiAgents, ...project.userNames,
+    const searchable = [project.appName, ...project.platforms, ...project.aiAgents, ...(project.aiTools || []), ...project.userNames,
       ...project.cloudServices, ...(project.googleKeepAccounts || []), project.initialRequestNotes.content,
       project.currentRequestNotes.content, project.whatWasDone.content, project.whatNeedsFixed.content];
     return searchable.some(text => text.toLowerCase().includes(term));
