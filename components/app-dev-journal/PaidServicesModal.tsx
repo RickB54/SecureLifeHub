@@ -896,6 +896,17 @@ export default function PaidServicesModal({
     }
   }, [services])
 
+  // Merge account chips cleanly (deduping Retro Rick -> RetroRick in UI) — MUST be above early return!
+  const formAccountChips = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const a of [...accountNames, ...form.accounts]) {
+      const clean = normalizeRetroRickToken(a)
+      const k = normalizeAccountKey(clean)
+      if (!map.has(k)) map.set(k, clean)
+    }
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b))
+  }, [accountNames, form.accounts])
+
   if (!isOpen || typeof document === "undefined") return null
 
   const openAddForm = () => {
@@ -954,7 +965,7 @@ export default function PaidServicesModal({
 
   const handleDateInitiatedChange = (nextInitIso: string) => {
     setForm((prev) => {
-      const nextRenewal = !renewalTouchedByUser
+      const nextRenewal = !renewalTouchedByUser || !prev.renewalDate
         ? computeAutoRenewalDate(nextInitIso, prev.billingCycle)
         : prev.renewalDate
       const nextCancel =
@@ -972,7 +983,7 @@ export default function PaidServicesModal({
 
   const handleBillingCycleChange = (nextCycle: PaidBillingCycle) => {
     setForm((prev) => {
-      const nextRenewal = !renewalTouchedByUser
+      const nextRenewal = !renewalTouchedByUser || !prev.renewalDate
         ? computeAutoRenewalDate(prev.dateInitiated, nextCycle)
         : prev.renewalDate
       const nextCancel =
@@ -1394,17 +1405,6 @@ export default function PaidServicesModal({
     formCancelMode === "none" && form.cancelNoticeDays && form.cancelNoticeDays > 0 && form.renewalDate
       ? addDaysLocal(form.renewalDate, -form.cancelNoticeDays)
       : ""
-
-  // Merge account chips cleanly (deduping Retro Rick -> RetroRick in UI)
-  const formAccountChips = useMemo(() => {
-    const map = new Map<string, string>()
-    for (const a of [...accountNames, ...form.accounts]) {
-      const clean = normalizeRetroRickToken(a)
-      const k = normalizeAccountKey(clean)
-      if (!map.has(k)) map.set(k, clean)
-    }
-    return Array.from(map.values()).sort((a, b) => a.localeCompare(b))
-  }, [accountNames, form.accounts])
 
   return createPortal(
     <div
