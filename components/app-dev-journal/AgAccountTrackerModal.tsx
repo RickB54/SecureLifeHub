@@ -2104,12 +2104,11 @@ function DayDetailsModal({
               type="button"
               className="ag-tracker-btn ag-tracker-btn-danger"
               style={{ minHeight: "44px", fontSize: "0.875rem", justifyContent: "center" }}
-              disabled={totalTrackers <= 1}
               onClick={(e) => {
                 onDeleteCurrentDay(e)
                 onClose()
               }}
-              title={totalTrackers <= 1 ? "Cannot delete the only day" : "Delete this day"}
+              title="Delete this day"
             >
               <Trash2 className="h-4 w-4" />
               <span>Delete this day</span>
@@ -2194,16 +2193,15 @@ function ManageDaysModal({
 
   const handleDelete = () => {
     if (selectedCount === 0) return
-    if (selectedCount >= trackers.length) {
-      alert("At least one day must be kept. You cannot delete all days.")
-      return
-    }
 
-    const confirmMsg = `Delete ${selectedCount} selected day${selectedCount > 1 ? "s" : ""}? This cannot be undone.`
+    const confirmMsg =
+      selectedCount >= trackers.length
+        ? `Delete all ${selectedCount} day${selectedCount > 1 ? "s" : ""}? A fresh blank day will be created. This cannot be undone.`
+        : `Delete ${selectedCount} selected day${selectedCount > 1 ? "s" : ""}? This cannot be undone.`
     if (!window.confirm(confirmMsg)) return
 
-    // Active day second confirm
-    if (selectedIds[activeTrackerId]) {
+    // Active day second confirm (when keeping other days)
+    if (selectedCount < trackers.length && selectedIds[activeTrackerId]) {
       const activeTracker = trackers.find((t) => t.id === activeTrackerId)
       const dayLabel = activeTracker?.day ? formatDisplayDateOnly(activeTracker.day) : "Active Day"
       if (
@@ -2356,6 +2354,247 @@ function ManageDaysModal({
 // ============================================================
 // MAIN COMPONENT
 // ============================================================
+// ============================================================================
+// CUSTOM DAY DROPDOWN WITH PER-DAY DELETE ICON + DELETE ALL DATES
+// ============================================================================
+interface AgDayOption {
+  id: string
+  origIdx: number
+  label: string
+}
+
+function AgDayPickerDropdown({
+  options,
+  activeIndex,
+  onSelectDay,
+  onDeleteDay,
+  onDeleteAllDays,
+  isMobile = false,
+}: {
+  options: AgDayOption[]
+  activeIndex: number
+  onSelectDay: (idx: number) => void
+  onDeleteDay: (idx: number, e: React.MouseEvent) => void
+  onDeleteAllDays: () => void
+  isMobile?: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  const [geom, setGeom] = useState({ top: 0, left: 8, width: 280, maxHeight: 320 })
+
+  const activeOpt = options.find((o) => o.origIdx === activeIndex) || options[0]
+
+  useEffect(() => {
+    if (!open) return
+    const computePos = () => {
+      const rect = triggerRef.current?.getBoundingClientRect()
+      if (!rect) return
+      const vw = window.innerWidth
+      const vh = window.innerHeight
+      const margin = 8
+      const width = Math.min(Math.max(rect.width, 260), vw - margin * 2)
+      const left = Math.max(margin, Math.min(rect.left, vw - width - margin))
+      const spaceBelow = vh - rect.bottom - margin
+      const maxHeight = Math.min(Math.floor(vh * 0.65), Math.max(180, spaceBelow - 6))
+      const top = Math.min(vh - maxHeight - margin, rect.bottom + 4)
+      setGeom({ top: Math.round(top), left: Math.round(left), width: Math.round(width), maxHeight: Math.round(maxHeight) })
+    }
+    computePos()
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node
+      if (triggerRef.current?.contains(target) || panelRef.current?.contains(target)) return
+      setOpen(false)
+    }
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false)
+    }
+    window.addEventListener("resize", computePos)
+    window.addEventListener("scroll", computePos, true)
+    document.addEventListener("mousedown", handleOutside)
+    document.addEventListener("keydown", handleKey)
+    return () => {
+      window.removeEventListener("resize", computePos)
+      window.removeEventListener("scroll", computePos, true)
+      document.removeEventListener("mousedown", handleOutside)
+      document.removeEventListener("keydown", handleKey)
+    }
+  }, [open])
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-label="Select tracker day"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="ag-tracker-select"
+        style={{
+          flex: isMobile ? 1 : "1 1 auto",
+          minWidth: isMobile ? 0 : "140px",
+          height: isMobile ? "36px" : "26px",
+          fontSize: isMobile ? "0.875rem" : "0.75rem",
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "6px",
+          padding: "0 8px",
+          textAlign: "left",
+          cursor: "pointer",
+          overflow: "hidden",
+          backgroundImage: "none",
+        }}
+      >
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0 }}>
+          {activeOpt?.label || "Select day"}
+        </span>
+        <ChevronDown
+          className="h-3.5 w-3.5 shrink-0"
+          style={{ transform: open ? "rotate(180deg)" : "none", transition: "transform 0.15s ease" }}
+        />
+      </button>
+
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={panelRef}
+            role="listbox"
+            aria-label="Tracker days"
+            style={{
+              position: "fixed",
+              top: `${geom.top}px`,
+              left: `${geom.left}px`,
+              width: `${geom.width}px`,
+              maxHeight: `${geom.maxHeight}px`,
+              zIndex: 100200,
+              backgroundColor: "#0f172a",
+              border: "1px solid rgba(148, 163, 184, 0.35)",
+              borderRadius: "8px",
+              boxShadow: "0 16px 40px rgba(0, 0, 0, 0.65)",
+              display: "flex",
+              flexDirection: "column",
+              overflow: "hidden",
+            }}
+          >
+            <div style={{ overflowY: "auto", overflowX: "hidden", padding: "4px", flex: 1, minHeight: 0 }}>
+              {options.map((opt) => {
+                const isSelected = opt.origIdx === activeIndex
+                return (
+                  <div
+                    key={opt.id}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "6px",
+                      borderRadius: "6px",
+                      backgroundColor: isSelected ? "#2563eb" : "transparent",
+                      color: isSelected ? "#ffffff" : "#e2e8f0",
+                    }}
+                    className={!isSelected ? "hover:bg-white/10" : ""}
+                  >
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      onClick={() => {
+                        onSelectDay(opt.origIdx)
+                        setOpen(false)
+                      }}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        textAlign: "left",
+                        padding: "7px 8px",
+                        fontSize: "0.8rem",
+                        fontWeight: isSelected ? 600 : 400,
+                        background: "transparent",
+                        border: "none",
+                        color: "inherit",
+                        cursor: "pointer",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                      title={opt.label}
+                    >
+                      {opt.label}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onDeleteDay(opt.origIdx, e)
+                      }}
+                      title={`Delete ${opt.label}`}
+                      aria-label={`Delete ${opt.label}`}
+                      style={{
+                        flexShrink: 0,
+                        padding: "6px 8px",
+                        background: "transparent",
+                        border: "none",
+                        color: isSelected ? "#fecaca" : "#f87171",
+                        cursor: "pointer",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        borderRadius: "4px",
+                      }}
+                      className="hover:bg-red-500/25 hover:text-white"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+
+            <div
+              style={{
+                borderTop: "1px solid rgba(148, 163, 184, 0.2)",
+                padding: "6px",
+                flexShrink: 0,
+                backgroundColor: "#0b1120",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false)
+                  onDeleteAllDays()
+                }}
+                style={{
+                  width: "100%",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "6px",
+                  padding: "6px 8px",
+                  borderRadius: "6px",
+                  border: "1px solid rgba(239, 68, 68, 0.45)",
+                  backgroundColor: "rgba(239, 68, 68, 0.14)",
+                  color: "#fca5a5",
+                  fontSize: "0.75rem",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+                className="hover:bg-red-600/30 hover:text-white"
+                title="Delete all dates in the AG Tracker"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Delete all dates ({options.length})</span>
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
+    </>
+  )
+}
+
 function AgAccountTrackerModalInner({
   isOpen,
   onClose,
@@ -2668,12 +2907,12 @@ function AgAccountTrackerModalInner({
     (idsToDelete: string[]) => {
       updateData((prev) => {
         const idSet = new Set(idsToDelete)
-        const newTrackers = prev.trackers.filter((t) => !idSet.has(t.id))
-        if (newTrackers.length === 0) return prev
+        const remaining = prev.trackers.filter((t) => !idSet.has(t.id))
+        const newTrackers = remaining.length > 0 ? remaining : [createDefaultTracker(0)]
         let newActive = prev.activeTrackerIndex
         if (newActive >= newTrackers.length) newActive = newTrackers.length - 1
         const activeTracker = prev.trackers[prev.activeTrackerIndex]
-        if (activeTracker && idSet.has(activeTracker.id)) {
+        if (remaining.length === 0 || (activeTracker && idSet.has(activeTracker.id))) {
           newActive = 0
         } else if (activeTracker) {
           const idx = newTrackers.findIndex((t) => t.id === activeTracker.id)
@@ -2927,17 +3166,39 @@ function AgAccountTrackerModalInner({
     })
   }
 
+  const handleDeleteAllTrackers = () => {
+    const count = data.trackers.length
+    if (
+      !window.confirm(
+        `Delete all ${count} date${count === 1 ? "" : "s"} in the AG Tracker? A fresh blank day will be created. This cannot be undone.`
+      )
+    ) {
+      return
+    }
+    updateData((prev) => ({
+      ...prev,
+      trackers: [createDefaultTracker(0)],
+      activeTrackerIndex: 0,
+    }))
+  }
+
   const handleDeleteTracker = (indexToDelete: number, e: React.MouseEvent) => {
     e.stopPropagation()
-    if (data.trackers.length <= 1) { alert("At least one tracker must be kept."); return }
     const trackerToDelete = data.trackers[indexToDelete]
-    const name = trackerToDelete.appName || trackerToDelete.title
-    if (!window.confirm(`Delete "${name}"? This cannot be undone.`)) return
+    if (!trackerToDelete) return
+    const dayStr = trackerToDelete.day ? formatDisplayDateOnly(trackerToDelete.day) : ""
+    const name = [dayStr, trackerToDelete.appName || trackerToDelete.title].filter(Boolean).join(" — ")
+    const isLast = data.trackers.length <= 1
+    const msg = isLast
+      ? `Delete "${name}"? A fresh blank day will be created. This cannot be undone.`
+      : `Delete "${name}"? This cannot be undone.`
+    if (!window.confirm(msg)) return
     updateData((prev) => {
-      const newTrackers = prev.trackers.filter((_, idx) => idx !== indexToDelete)
+      const remaining = prev.trackers.filter((_, idx) => idx !== indexToDelete)
+      const newTrackers = remaining.length > 0 ? remaining : [createDefaultTracker(0)]
       let newActive = prev.activeTrackerIndex
       if (newActive >= newTrackers.length) newActive = newTrackers.length - 1
-      return { ...prev, trackers: newTrackers, activeTrackerIndex: newActive }
+      return { ...prev, trackers: newTrackers, activeTrackerIndex: Math.max(0, newActive) }
     })
   }
 
@@ -4116,28 +4377,14 @@ function AgAccountTrackerModalInner({
                 </span>
               </div>
 
-              {/* Day dropdown: lists all tabs as "MM-DD-YYYY – App name", newest first */}
-              <select
-                aria-label="Select tracker day"
-                className="ag-tracker-select"
-                style={{
-                  flex: "1 1 auto",
-                  minWidth: "140px",
-                  height: "26px",
-                  fontSize: "0.75rem",
-                  textOverflow: "ellipsis",
-                  overflow: "hidden",
-                  whiteSpace: "nowrap",
-                }}
-                value={activeIndex}
-                onChange={(e) => updateData((prev) => ({ ...prev, activeTrackerIndex: Number(e.target.value) }))}
-              >
-                {sortedDayOptions.map((opt) => (
-                  <option key={opt.id} value={opt.origIdx}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+              {/* Day dropdown: lists all tabs as "MM-DD-YYYY – App name", newest first, with per-day delete + Delete all dates */}
+              <AgDayPickerDropdown
+                options={sortedDayOptions}
+                activeIndex={activeIndex}
+                onSelectDay={(idx) => updateData((prev) => ({ ...prev, activeTrackerIndex: idx }))}
+                onDeleteDay={handleDeleteTracker}
+                onDeleteAllDays={handleDeleteAllTrackers}
+              />
 
               {/* ✎ Day details button */}
               <button
@@ -4160,6 +4407,18 @@ function AgAccountTrackerModalInner({
                 style={{ fontSize: "0.75rem", padding: "0.15rem 0.45rem", height: "26px", flexShrink: 0 }}
               >
                 <Plus className="h-3.5 w-3.5" />
+              </button>
+
+              {/* Trash: Delete current day button */}
+              <button
+                type="button"
+                className="ag-tracker-btn ag-tracker-btn-danger"
+                onClick={(e) => handleDeleteTracker(activeIndex, e)}
+                title="Delete this day"
+                aria-label="Delete this day"
+                style={{ fontSize: "0.75rem", padding: "0.15rem 0.45rem", height: "26px", flexShrink: 0 }}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
               </button>
 
               <span
@@ -4234,29 +4493,16 @@ function AgAccountTrackerModalInner({
               ROW 1: MOBILE HEADER (below 768px, 2 compact rows)
           ══════════════════════════════════════════════════ */}
           <div className="ag-tracker-header-mobile ag-tracker-mobile-only" style={{ flexShrink: 0, display: "flex", flexDirection: "column", backgroundColor: "#0b1120", borderBottom: "1px solid rgba(255, 255, 255, 0.08)" }}>
-            {/* Mobile Row 1: [Day dropdown] [✎ details] [+ add] [Saved dot] */}
+            {/* Mobile Row 1: [Day dropdown] [✎ details] [+ add] [🗑 delete] [Saved dot] */}
             <div style={{ display: "flex", alignItems: "center", gap: "6px", width: "100%", padding: "6px 8px 3px" }}>
-              <select
-                aria-label="Select tracker day"
-                className="ag-tracker-select"
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  height: "36px",
-                  fontSize: "0.875rem",
-                  textOverflow: "ellipsis",
-                  overflow: "hidden",
-                  whiteSpace: "nowrap",
-                }}
-                value={activeIndex}
-                onChange={(e) => updateData((prev) => ({ ...prev, activeTrackerIndex: Number(e.target.value) }))}
-              >
-                {sortedDayOptions.map((opt) => (
-                  <option key={opt.id} value={opt.origIdx}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+              <AgDayPickerDropdown
+                options={sortedDayOptions}
+                activeIndex={activeIndex}
+                onSelectDay={(idx) => updateData((prev) => ({ ...prev, activeTrackerIndex: idx }))}
+                onDeleteDay={handleDeleteTracker}
+                onDeleteAllDays={handleDeleteAllTrackers}
+                isMobile
+              />
 
               <button
                 type="button"
@@ -4276,6 +4522,17 @@ function AgAccountTrackerModalInner({
                 style={{ width: "36px", height: "36px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
               >
                 <Plus className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                className="ag-tracker-btn ag-tracker-btn-danger"
+                onClick={(e) => handleDeleteTracker(activeIndex, e)}
+                title="Delete this day"
+                aria-label="Delete this day"
+                style={{ width: "36px", height: "36px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
+              >
+                <Trash2 className="h-4 w-4" />
               </button>
 
               <span
