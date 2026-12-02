@@ -1,5 +1,6 @@
 // @ts-nocheck
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { fieldsAt, loadSettings } from '../settings';
 import { Check, ChevronDown, ChevronUp, Download, Edit2, Save, Trash2, Star, Printer, ArrowUp, ArrowDown, Image, X, Eye, EyeOff, Calendar } from 'lucide-react';
 import { Project, Note } from '../types';
@@ -66,6 +67,34 @@ function ProjectCard({
   const cardRef = React.useRef<HTMLDivElement>(null);
   const [jumpTarget, setJumpTarget] = useState<string | null>(null);
   const [coverCollapsed, setCoverCollapsed] = useState(false);
+  const topCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [showFloatingClose, setShowFloatingClose] = useState(false);
+
+  useEffect(() => {
+    if (!isExpanded) {
+      setShowFloatingClose(false);
+      return;
+    }
+    const el = topCloseBtnRef.current;
+    if (!el) {
+      setShowFloatingClose(true);
+      return;
+    }
+    if (typeof IntersectionObserver === 'undefined') {
+      setShowFloatingClose(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        setShowFloatingClose(!entry.isIntersecting);
+      },
+      { root: null, rootMargin: '-48px 0px 0px 0px', threshold: 0.1 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isExpanded, coverCollapsed]);
   const tap = React.useRef<{ field: string; time: number } | null>(null);
   const pointerStart = React.useRef<{ x: number; y: number } | null>(null);
   const jump = (field: string) => { setJumpTarget(field); setCoverCollapsed(true); if (!isExpanded) onToggleExpand(true, false); };
@@ -364,6 +393,7 @@ function ProjectCard({
                 <span className="text-gray-400">{formatDate(editedProject.currentRequestDate)}</span>
               </span>
               <button
+                ref={topCloseBtnRef}
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -856,6 +886,29 @@ function ProjectCard({
             />
           </div>
         </div>
+      )}
+      {isExpanded && showFloatingClose && typeof document !== 'undefined' && createPortal(
+        <div
+          style={{ position: 'fixed', top: '52px', right: '16px', zIndex: 90 }}
+          className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#0b1120]/95 backdrop-blur-md border border-white/15 shadow-2xl"
+        >
+          {editedProject.appName && (
+            <span className="text-xs font-semibold text-gray-200 max-w-[160px] truncate hidden sm:inline">
+              {editedProject.appName}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => onToggleExpand(false)}
+            aria-label="Close record"
+            title="Close record"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-bold leading-none bg-red-600 hover:bg-red-500 border border-red-400/70 text-white shadow cursor-pointer"
+          >
+            <X size={14} />
+            <span>Close</span>
+          </button>
+        </div>,
+        document.body
       )}
     </div>
   );
