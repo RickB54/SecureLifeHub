@@ -639,18 +639,30 @@ export function CorrespondenceLogModal({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-white/10 bg-[#0b1120] shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <MessageSquare className="h-5 w-5 text-cyan-400 shrink-0" />
-            <div className="min-w-0">
-              <h2 className="text-base font-bold text-white truncate">{modalTitle}</h2>
-              <p className="text-[11px] text-gray-400">
-                {scopedEntries.length} contact{scopedEntries.length === 1 ? "" : "s"}
-                {openFollowUps.length > 0 ? ` • ${openFollowUps.length} open follow-up${openFollowUps.length === 1 ? "" : "s"}` : ""}
-              </p>
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 px-3 sm:px-4 py-3 border-b border-white/10 bg-[#0b1120] shrink-0">
+          <div className="flex items-center justify-between gap-2 min-w-0 sm:flex-1">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <MessageSquare className="h-5 w-5 text-cyan-400 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <h2 className="text-[15px] sm:text-base font-bold text-white leading-tight [overflow-wrap:anywhere] sm:truncate">{modalTitle}</h2>
+                <p className="text-[11px] text-gray-400">
+                  {scopedEntries.length} contact{scopedEntries.length === 1 ? "" : "s"}
+                  {openFollowUps.length > 0 ? ` • ${openFollowUps.length} open follow-up${openFollowUps.length === 1 ? "" : "s"}` : ""}
+                </p>
+              </div>
             </div>
+            <HealthTooltip content="Close correspondence log">
+              <button
+                type="button"
+                onClick={() => onCloseRef.current()}
+                aria-label="Close correspondence log"
+                className="sm:hidden h-8 w-8 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white inline-flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </HealthTooltip>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 justify-end">
             <HealthTooltip content="Export visible correspondence entries as CSV">
               <button
                 type="button"
@@ -689,7 +701,7 @@ export function CorrespondenceLogModal({
                 type="button"
                 onClick={() => onCloseRef.current()}
                 aria-label="Close correspondence log"
-                className="h-8 w-8 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white inline-flex items-center justify-center cursor-pointer"
+                className="hidden sm:inline-flex h-8 w-8 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white items-center justify-center cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -698,13 +710,13 @@ export function CorrespondenceLogModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 min-h-0">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-4 space-y-3 min-h-0">
           {/* Open Follow-Ups Section */}
           {openFollowUps.length > 0 && !showForm && (
             <div className="p-3 rounded-xl bg-amber-950/25 border border-amber-500/40 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-amber-200 inline-flex items-center gap-1.5">
-                  <AlertCircle className="h-4 w-4 text-amber-400" />
+                  <AlertCircle className="h-4 w-4 text-amber-400 shrink-0" />
                   Open Follow-Ups ({openFollowUps.length})
                 </span>
               </div>
@@ -712,18 +724,18 @@ export function CorrespondenceLogModal({
                 {openFollowUps.slice(0, 5).map((fu) => (
                   <div
                     key={`fu-${fu.id}`}
-                    className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-black/30 border border-amber-500/25 text-xs"
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-black/30 border border-amber-500/25 text-xs"
                   >
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                       <span className="font-semibold text-white">{fu.subject}</span>
                       {mode === "master" && fu.providerName && (
                         <span className="ml-1.5 text-cyan-300">({fu.providerName})</span>
                       )}
-                      <span className="ml-2 text-[11px] text-amber-200/90">
+                      <div className="sm:inline sm:ml-2 text-[11px] text-amber-200/90 mt-0.5 sm:mt-0">
                         {fu.followUpDate ? `Due ${formatLocalMmDdYyyy(fu.followUpDate)}` : "No date"} · {fu.followUpStatus} · Next: {fu.followUpOwedBy === "me" ? "Me" : "Them"}
-                      </span>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-auto">
                       <HealthTooltip content="Mark this follow-up Done">
                         <button
                           type="button"
@@ -1368,9 +1380,9 @@ export function CorrespondenceLogModal({
             </form>
           )}
 
-          {/* Filters & Search */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-[180px]">
+          {/* Filters & Search: mobile = search full width, selects 2/row, dates side-by-side; desktop = flex wrap */}
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2">
+            <div className="relative col-span-2 sm:flex-1 sm:min-w-[180px] min-w-0">
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400" />
               <input
                 type="text"
@@ -1386,7 +1398,7 @@ export function CorrespondenceLogModal({
                 aria-label="Filter by provider"
                 value={providerFilter}
                 onChange={(e) => setProviderFilter(e.target.value)}
-                className="h-8 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
+                className="h-8 w-full sm:w-auto min-w-0 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
               >
                 <option value="all">All Providers</option>
                 {allProviders.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -1396,7 +1408,7 @@ export function CorrespondenceLogModal({
               aria-label="Filter by method"
               value={methodFilter}
               onChange={(e) => setMethodFilter(e.target.value)}
-              className="h-8 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
+              className="h-8 w-full sm:w-auto min-w-0 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
             >
               <option value="all">All Methods</option>
               {CORRESPONDENCE_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
@@ -1405,7 +1417,7 @@ export function CorrespondenceLogModal({
               aria-label="Filter by category"
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
-              className="h-8 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
+              className="h-8 w-full sm:w-auto min-w-0 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
             >
               <option value="all">All Topics</option>
               {allCategoriesInData.map((c) => <option key={c} value={c}>{c}</option>)}
@@ -1414,7 +1426,7 @@ export function CorrespondenceLogModal({
               aria-label="Filter by direction"
               value={directionFilter}
               onChange={(e) => setDirectionFilter(e.target.value)}
-              className="h-8 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
+              className="h-8 w-full sm:w-auto min-w-0 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
             >
               <option value="all">Both Directions</option>
               <option value="outbound">I contacted them</option>
@@ -1424,7 +1436,7 @@ export function CorrespondenceLogModal({
               aria-label="Filter by follow-up status"
               value={followUpFilter}
               onChange={(e) => setFollowUpFilter(e.target.value)}
-              className="h-8 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
+              className="h-8 w-full sm:w-auto min-w-0 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
             >
               <option value="all">All Follow-ups</option>
               <option value="open">Open follow-ups</option>
@@ -1435,7 +1447,7 @@ export function CorrespondenceLogModal({
               aria-label="Sort correspondence"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as any)}
-              className="h-8 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
+              className="h-8 w-full sm:w-auto min-w-0 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
             >
               <option value="date_desc">Newest first</option>
               <option value="date_asc">Oldest first</option>
@@ -1449,7 +1461,7 @@ export function CorrespondenceLogModal({
               title="From date"
               value={dateFrom}
               onChange={(e) => setDateFrom(e.target.value)}
-              className="h-8 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
+              className="h-8 w-full sm:w-auto min-w-0 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
             />
             <input
               type="date"
@@ -1457,14 +1469,14 @@ export function CorrespondenceLogModal({
               title="To date"
               value={dateTo}
               onChange={(e) => setDateTo(e.target.value)}
-              className="h-8 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
+              className="h-8 w-full sm:w-auto min-w-0 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
             />
             <HealthTooltip content="Group replies and callbacks under their original conversation entry (default off)">
               <button
                 type="button"
                 onClick={() => setGroupAsThreads((v) => !v)}
                 aria-pressed={groupAsThreads}
-                className={`h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                className={`col-span-2 sm:col-span-1 h-8 w-full sm:w-auto px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
                   groupAsThreads
                     ? "bg-indigo-500/25 border-indigo-400/60 text-indigo-100"
                     : "bg-[#1e293b] border-white/10 text-gray-300 hover:bg-white/10"
@@ -1506,7 +1518,7 @@ export function CorrespondenceLogModal({
                   <article
                     id={`corr-entry-${entry.id}`}
                     key={entry.id}
-                    className={`p-3.5 rounded-xl border space-y-2 transition-colors ${
+                    className={`p-3 sm:p-3.5 rounded-xl border space-y-2 transition-colors min-w-0 ${
                       isHighlighted
                         ? "bg-cyan-950/35 border-cyan-400/70 ring-1 ring-cyan-400/50"
                         : isOpenFu
@@ -1514,9 +1526,11 @@ export function CorrespondenceLogModal({
                           : "bg-white/[0.03] border-white/10 hover:border-white/20"
                     }`}
                   >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
+                    {/* Header: Mobile stacks Row 1 (chevron+star | actions), Row 2 (full-width title), Row 3 (badges); Desktop keeps inline layout */}
+                    <div className="space-y-1.5 sm:space-y-1 min-w-0">
+                      {/* Mobile Row 1: chevron + star left, action buttons right */}
+                      <div className="flex sm:hidden flex-wrap items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <HealthTooltip content={isCollapsed ? "Expand entry details" : "Collapse entry details"}>
                             <button
                               type="button"
@@ -1524,167 +1538,296 @@ export function CorrespondenceLogModal({
                                 setCollapsedCards((prev) => ({ ...prev, [entry.id]: !prev[entry.id] }))
                               }
                               aria-label={isCollapsed ? `Expand ${entry.subject}` : `Collapse ${entry.subject}`}
-                              className="h-5 w-5 rounded bg-white/5 hover:bg-white/15 text-gray-400 hover:text-white inline-flex items-center justify-center shrink-0 cursor-pointer"
+                              className="h-6 w-6 rounded bg-white/5 hover:bg-white/15 text-gray-400 hover:text-white inline-flex items-center justify-center shrink-0 cursor-pointer"
                             >
                               {isCollapsed ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
                             </button>
                           </HealthTooltip>
                           {entry.important && <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400 shrink-0" />}
-                          <h4 className="text-sm font-bold text-white">{entry.subject}</h4>
-                          <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-[10px] font-semibold text-cyan-200">
-                            {entry.method}
-                          </span>
-                          <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-gray-200">
-                            {entry.category}
-                          </span>
-                          {hasThread && (
-                            <HealthTooltip content={isThreadExpanded ? "Hide thread timeline" : "Expand conversation thread in date order"}>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setExpandedThreads((prev) => ({ ...prev, [entry.id]: !prev[entry.id] }))
-                                }
-                                className="px-2 py-0.5 rounded-full bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-400/55 text-[10px] font-bold text-indigo-100 inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <GitBranch className="h-2.5 w-2.5" />
-                                <span>Thread ({threadMembers.length})</span>
-                              </button>
-                            </HealthTooltip>
-                          )}
-                          {entry.followUpNeeded && (
-                            <span
-                              className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${
-                                isOpenFu
-                                  ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
-                                  : "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
-                              }`}
-                            >
-                              Follow-up: {entry.followUpStatus}
-                              {entry.followUpDate ? ` (${formatLocalMmDdYyyy(entry.followUpDate)})` : ""}
-                            </span>
-                          )}
                         </div>
-
-                        {parentEntry && (
-                          <div>
-                            <HealthTooltip content="Jump to the original entry this contact replies to">
+                        <div className="flex flex-wrap items-center justify-end gap-1">
+                          <HealthTooltip content="Log a new callback or follow-up linked to this entry without modifying the original">
+                            <button
+                              type="button"
+                              onClick={() => openFollowUpForm(entry)}
+                              className="h-7 px-2 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-400/50 text-indigo-100 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <CornerDownRight className="h-3 w-3" /> Log follow-up
+                            </button>
+                          </HealthTooltip>
+                          {isOpenFu && (
+                            <HealthTooltip content="Mark follow-up Done">
                               <button
                                 type="button"
-                                onClick={() => jumpToEntry(parentEntry.id)}
-                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-300 hover:text-indigo-200 hover:underline cursor-pointer"
+                                onClick={() => handleMarkFollowUpDone(entry)}
+                                className="h-7 px-2 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                               >
-                                <span>↳ Reply to: {parentEntry.subject}, {formatLocalMmDdYyyy(parentEntry.date)}</span>
+                                <Check className="h-3 w-3" /> Done
                               </button>
                             </HealthTooltip>
-                          </div>
-                        )}
-
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-gray-400">
-                          <span className="inline-flex items-center gap-1 text-gray-300">
-                            <CalendarIcon className="h-3 w-3" />
-                            {formatLocalMmDdYyyy(entry.date)} · {formatTime12h(entry.time)}
-                          </span>
-                          {mode === "master" && entry.providerName && (
-                            <span className="font-semibold text-cyan-300">{entry.providerName}</span>
                           )}
-                          <span className="inline-flex items-center gap-1">
-                            {entry.direction === "outbound" ? (
-                              <><ArrowUpRight className="h-3 w-3 text-blue-300" /> I contacted them</>
-                            ) : (
-                              <><ArrowDownLeft className="h-3 w-3 text-emerald-300" /> They contacted me</>
-                            )}
-                          </span>
-                          {entry.personName && (
-                            <span>Spoke with: <strong className="text-gray-200">{entry.personName}</strong> ({entry.personRole})</span>
+                          {isDoneFu && (
+                            <HealthTooltip content="Reopen this follow-up so it appears in Open Follow-Ups again">
+                              <button
+                                type="button"
+                                onClick={() => handleReopenFollowUp(entry)}
+                                className="h-7 px-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <RotateCcw className="h-3 w-3" /> Reopen
+                              </button>
+                            </HealthTooltip>
                           )}
+                          <HealthTooltip content="Edit entry">
+                            <button
+                              type="button"
+                              onClick={() => openEditForm(entry)}
+                              aria-label={`Edit ${entry.subject}`}
+                              className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 text-blue-300 inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                          </HealthTooltip>
+                          <HealthTooltip content="Duplicate entry">
+                            <button
+                              type="button"
+                              onClick={() => handleDuplicate(entry)}
+                              aria-label={`Duplicate ${entry.subject}`}
+                              className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 text-gray-300 inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                            </button>
+                          </HealthTooltip>
+                          <HealthTooltip content="Delete entry">
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(entry)}
+                              aria-label={`Delete ${entry.subject}`}
+                              className="h-7 w-7 rounded-lg bg-red-500/10 hover:bg-red-500/25 text-red-400 inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </HealthTooltip>
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-1 shrink-0">
-                        <HealthTooltip content="Log a new callback or follow-up linked to this entry without modifying the original">
-                          <button
-                            type="button"
-                            onClick={() => openFollowUpForm(entry)}
-                            className="h-7 px-2 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-400/50 text-indigo-100 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <CornerDownRight className="h-3 w-3" /> Log follow-up
-                          </button>
-                        </HealthTooltip>
-                        {isOpenFu && (
-                          <HealthTooltip content="Mark follow-up Done">
+                      {/* Mobile Row 2: Full-width Title (clamped to 2 lines when collapsed, full when expanded) */}
+                      <h4
+                        className={`sm:hidden w-full min-w-0 text-[15px] font-bold text-white leading-snug [overflow-wrap:anywhere] ${
+                          isCollapsed ? "line-clamp-2" : ""
+                        }`}
+                      >
+                        {entry.subject}
+                      </h4>
+
+                      {/* Mobile Row 3: Badges wrapping naturally */}
+                      <div className="flex sm:hidden flex-wrap items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-[10px] font-semibold text-cyan-200">
+                          {entry.method}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-gray-200">
+                          {entry.category}
+                        </span>
+                        {hasThread && (
+                          <HealthTooltip content={isThreadExpanded ? "Hide thread timeline" : "Expand conversation thread in date order"}>
                             <button
                               type="button"
-                              onClick={() => handleMarkFollowUpDone(entry)}
-                              className="h-7 px-2 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              onClick={() =>
+                                setExpandedThreads((prev) => ({ ...prev, [entry.id]: !prev[entry.id] }))
+                              }
+                              className="px-2 py-0.5 rounded-full bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-400/55 text-[10px] font-bold text-indigo-100 inline-flex items-center gap-1 cursor-pointer"
                             >
-                              <Check className="h-3 w-3" /> Done
+                              <GitBranch className="h-2.5 w-2.5" />
+                              <span>Thread ({threadMembers.length})</span>
                             </button>
                           </HealthTooltip>
                         )}
-                        {isDoneFu && (
-                          <HealthTooltip content="Reopen this follow-up so it appears in Open Follow-Ups again">
+                        {entry.followUpNeeded && (
+                          <span
+                            className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${
+                              isOpenFu
+                                ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
+                                : "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+                            }`}
+                          >
+                            Follow-up: {entry.followUpStatus}
+                            {entry.followUpDate ? ` (${formatLocalMmDdYyyy(entry.followUpDate)})` : ""}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Desktop (sm+) Header Row — unchanged layout */}
+                      <div className="hidden sm:flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <HealthTooltip content={isCollapsed ? "Expand entry details" : "Collapse entry details"}>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCollapsedCards((prev) => ({ ...prev, [entry.id]: !prev[entry.id] }))
+                                }
+                                aria-label={isCollapsed ? `Expand ${entry.subject}` : `Collapse ${entry.subject}`}
+                                className="h-5 w-5 rounded bg-white/5 hover:bg-white/15 text-gray-400 hover:text-white inline-flex items-center justify-center shrink-0 cursor-pointer"
+                              >
+                                {isCollapsed ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
+                              </button>
+                            </HealthTooltip>
+                            {entry.important && <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400 shrink-0" />}
+                            <h4 className="text-sm font-bold text-white [overflow-wrap:anywhere]">{entry.subject}</h4>
+                            <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-[10px] font-semibold text-cyan-200">
+                              {entry.method}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-gray-200">
+                              {entry.category}
+                            </span>
+                            {hasThread && (
+                              <HealthTooltip content={isThreadExpanded ? "Hide thread timeline" : "Expand conversation thread in date order"}>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedThreads((prev) => ({ ...prev, [entry.id]: !prev[entry.id] }))
+                                  }
+                                  className="px-2 py-0.5 rounded-full bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-400/55 text-[10px] font-bold text-indigo-100 inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <GitBranch className="h-2.5 w-2.5" />
+                                  <span>Thread ({threadMembers.length})</span>
+                                </button>
+                              </HealthTooltip>
+                            )}
+                            {entry.followUpNeeded && (
+                              <span
+                                className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${
+                                  isOpenFu
+                                    ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
+                                    : "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+                                }`}
+                              >
+                                Follow-up: {entry.followUpStatus}
+                                {entry.followUpDate ? ` (${formatLocalMmDdYyyy(entry.followUpDate)})` : ""}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1 shrink-0">
+                          <HealthTooltip content="Log a new callback or follow-up linked to this entry without modifying the original">
                             <button
                               type="button"
-                              onClick={() => handleReopenFollowUp(entry)}
-                              className="h-7 px-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              onClick={() => openFollowUpForm(entry)}
+                              className="h-7 px-2 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-400/50 text-indigo-100 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                             >
-                              <RotateCcw className="h-3 w-3" /> Reopen
+                              <CornerDownRight className="h-3 w-3" /> Log follow-up
                             </button>
                           </HealthTooltip>
+                          {isOpenFu && (
+                            <HealthTooltip content="Mark follow-up Done">
+                              <button
+                                type="button"
+                                onClick={() => handleMarkFollowUpDone(entry)}
+                                className="h-7 px-2 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Check className="h-3 w-3" /> Done
+                              </button>
+                            </HealthTooltip>
+                          )}
+                          {isDoneFu && (
+                            <HealthTooltip content="Reopen this follow-up so it appears in Open Follow-Ups again">
+                              <button
+                                type="button"
+                                onClick={() => handleReopenFollowUp(entry)}
+                                className="h-7 px-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <RotateCcw className="h-3 w-3" /> Reopen
+                              </button>
+                            </HealthTooltip>
+                          )}
+                          <HealthTooltip content="Edit entry">
+                            <button
+                              type="button"
+                              onClick={() => openEditForm(entry)}
+                              aria-label={`Edit ${entry.subject}`}
+                              className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 text-blue-300 inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                          </HealthTooltip>
+                          <HealthTooltip content="Duplicate entry">
+                            <button
+                              type="button"
+                              onClick={() => handleDuplicate(entry)}
+                              aria-label={`Duplicate ${entry.subject}`}
+                              className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 text-gray-300 inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                            </button>
+                          </HealthTooltip>
+                          <HealthTooltip content="Delete entry">
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(entry)}
+                              aria-label={`Delete ${entry.subject}`}
+                              className="h-7 w-7 rounded-lg bg-red-500/10 hover:bg-red-500/25 text-red-400 inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </HealthTooltip>
+                        </div>
+                      </div>
+
+                      {parentEntry && (
+                        <div className="min-w-0">
+                          <HealthTooltip content="Jump to the original entry this contact replies to">
+                            <button
+                              type="button"
+                              onClick={() => jumpToEntry(parentEntry.id)}
+                              className="text-left inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-300 hover:text-indigo-200 hover:underline [overflow-wrap:anywhere] cursor-pointer"
+                            >
+                              <span>↳ Reply to: {parentEntry.subject}, {formatLocalMmDdYyyy(parentEntry.date)}</span>
+                            </button>
+                          </HealthTooltip>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-gray-400 min-w-0">
+                        <span className="inline-flex items-center gap-1 text-gray-300">
+                          <CalendarIcon className="h-3 w-3 shrink-0" />
+                          {formatLocalMmDdYyyy(entry.date)} · {formatTime12h(entry.time)}
+                        </span>
+                        {mode === "master" && entry.providerName && (
+                          <span className="font-semibold text-cyan-300 [overflow-wrap:anywhere]">{entry.providerName}</span>
                         )}
-                        <HealthTooltip content="Edit entry">
-                          <button
-                            type="button"
-                            onClick={() => openEditForm(entry)}
-                            aria-label={`Edit ${entry.subject}`}
-                            className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 text-blue-300 inline-flex items-center justify-center cursor-pointer"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" />
-                          </button>
-                        </HealthTooltip>
-                        <HealthTooltip content="Duplicate entry">
-                          <button
-                            type="button"
-                            onClick={() => handleDuplicate(entry)}
-                            aria-label={`Duplicate ${entry.subject}`}
-                            className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 text-gray-300 inline-flex items-center justify-center cursor-pointer"
-                          >
-                            <Copy className="h-3.5 w-3.5" />
-                          </button>
-                        </HealthTooltip>
-                        <HealthTooltip content="Delete entry">
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(entry)}
-                            aria-label={`Delete ${entry.subject}`}
-                            className="h-7 w-7 rounded-lg bg-red-500/10 hover:bg-red-500/25 text-red-400 inline-flex items-center justify-center cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </HealthTooltip>
+                        <span className="inline-flex items-center gap-1">
+                          {entry.direction === "outbound" ? (
+                            <><ArrowUpRight className="h-3 w-3 text-blue-300 shrink-0" /> I contacted them</>
+                          ) : (
+                            <><ArrowDownLeft className="h-3 w-3 text-emerald-300 shrink-0" /> They contacted me</>
+                          )}
+                        </span>
+                        {entry.personName && (
+                          <span className="[overflow-wrap:anywhere]">Spoke with: <strong className="text-gray-200">{entry.personName}</strong> ({entry.personRole})</span>
+                        )}
                       </div>
                     </div>
 
                     {!isCollapsed && (
                       <>
-                        {entry.summary && <p className="text-xs text-gray-200 leading-relaxed">{entry.summary}</p>}
+                        {entry.summary && <p className="text-xs text-gray-200 leading-relaxed min-w-0 [overflow-wrap:anywhere]">{entry.summary}</p>}
 
                         {(entry.whatIAskedFor || entry.whatTheyToldMe || entry.outcome) && (
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] min-w-0">
                             {entry.whatIAskedFor && (
-                              <div className="p-2 rounded bg-black/25 border border-white/5">
+                              <div className="p-2 rounded bg-black/25 border border-white/5 min-w-0 [overflow-wrap:anywhere]">
                                 <span className="font-bold text-blue-300 block">What I asked for</span>
                                 <span className="text-gray-300">{entry.whatIAskedFor}</span>
                               </div>
                             )}
                             {entry.whatTheyToldMe && (
-                              <div className="p-2 rounded bg-black/25 border border-white/5">
+                              <div className="p-2 rounded bg-black/25 border border-white/5 min-w-0 [overflow-wrap:anywhere]">
                                 <span className="font-bold text-emerald-300 block">What they told me</span>
                                 <span className="text-gray-300">{entry.whatTheyToldMe}</span>
                               </div>
                             )}
                             {entry.outcome && (
-                              <div className="p-2 rounded bg-black/25 border border-white/5">
+                              <div className="p-2 rounded bg-black/25 border border-white/5 min-w-0 [overflow-wrap:anywhere]">
                                 <span className="font-bold text-purple-300 block">Outcome</span>
                                 <span className="text-gray-300">{entry.outcome}</span>
                               </div>

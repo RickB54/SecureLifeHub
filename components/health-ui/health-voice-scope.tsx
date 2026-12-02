@@ -34,13 +34,55 @@ const SENSITIVE_OR_EXCLUDED_FIELD_RE =
 const NUMERIC_NORMALIZE_RE =
   /\b(vital|blood pressure|bp|glucose|weight|temp|heart rate|pulse|oxygen|spo2|dosage|dose|strength|mg|mcg|lab|value|reading)\b/i
 
+const elementIdMap = new WeakMap<Element, number>()
+let nextElementId = 1
+function getStableElementKey(el: Element): number {
+  let id = elementIdMap.get(el)
+  if (!id) {
+    id = nextElementId++
+    elementIdMap.set(el, id)
+  }
+  return id
+}
+
+function hasManualVoiceButton(el: HTMLInputElement | HTMLTextAreaElement): boolean {
+  const parent = el.parentElement
+  if (!parent) return false
+  // Check adjacent sibling wrapper or single-field wrapper for a manual <VoiceInputButton />
+  const nextSib = el.nextElementSibling
+  if (
+    nextSib &&
+    !nextSib.hasAttribute("data-voice-scope-slot") &&
+    (nextSib.hasAttribute("data-voice-button") || Boolean(nextSib.querySelector('[data-voice-button="true"]')))
+  ) {
+    return true
+  }
+  const prevSib = el.previousElementSibling
+  if (
+    prevSib &&
+    !prevSib.hasAttribute("data-voice-scope-slot") &&
+    (prevSib.hasAttribute("data-voice-button") || Boolean(prevSib.querySelector('[data-voice-button="true"]')))
+  ) {
+    return true
+  }
+  const inputsInParent = parent.querySelectorAll("input, textarea")
+  if (inputsInParent.length === 1) {
+    const manualButtons = parent.querySelectorAll('[data-voice-button="true"]')
+    for (const btn of Array.from(manualButtons)) {
+      if (!btn.closest('[data-voice-scope-slot="true"]')) return true
+    }
+  }
+  return false
+}
+
 function isEligibleHealthField(el: Element): el is HTMLInputElement | HTMLTextAreaElement {
   if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return false
-  if (el.disabled || el.readOnly) return false
+  if (!el.isConnected) return false
+  if (el.disabled || el.readOnly || el.hidden) return false
   if (el.dataset.voiceExclude === "true" || el.dataset.voiceAttached === "true") return false
   if (el.closest('[data-voice-exclude="true"]')) return false
-  // Never attach inside PIN screens
   if (el.closest('[data-pin-screen="true"]')) return false
+  if (el.closest('[hidden], [aria-hidden="true"]')) return false
 
   if (el instanceof HTMLInputElement) {
     const t = (el.type || "text").toLowerCase()
@@ -50,10 +92,17 @@ function isEligibleHealthField(el: Element): el is HTMLInputElement | HTMLTextAr
   const descriptor = `${el.name || ""} ${el.id || ""} ${el.placeholder || ""} ${el.getAttribute("aria-label") || ""}`
   if (SENSITIVE_OR_EXCLUDED_FIELD_RE.test(descriptor)) return false
 
+  // Reject hidden, collapsed, or zero-size elements (offsetParent is null if element or any ancestor is display:none)
+  if (el.offsetParent === null) return false
   const rect = el.getBoundingClientRect()
   if (rect.width < 90 || rect.height < 20) return false
   const style = window.getComputedStyle(el)
-  if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") return false
+  if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity || "1") <= 0) {
+    return false
+  }
+
+  // Never attach a second mic to a field that already has an explicit VoiceInputButton
+  if (hasManualVoiceButton(el)) return false
 
   return true
 }
@@ -65,18 +114,19 @@ function shouldNormalizeNumbers(el: HTMLInputElement | HTMLTextAreaElement): boo
 }
 
 interface TrackedField {
+  key: number
   el: HTMLInputElement | HTMLTextAreaElement
+  host: HTMLElement
   top: number
   left: number
-  isTextarea: boolean
   label: string
   normalizeNumbers: boolean
 }
 
 /**
  * Wraps Health Hub pages ONLY so every eligible text input, search box, and textarea
- * automatically gets an unobtrusive <VoiceInputButton /> inside its right edge without
- * shifting layout or duplicating dictation code. Excluded outside the Health Hub.
+ * automatically gets an unobtrusive <VoiceInputButton /> anchored inside its own field wrapper
+ * (never floating in viewport coordinates and never overlapping modals or collapsed cards).
  */
 export function HealthVoiceScope({ children }: { children: React.ReactNode }) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -108,23 +158,27 @@ export function HealthVoiceScope({ children }: { children: React.ReactNode }) {
 
     const scan = () => {
       rafId = null
-      // If a modal dialog is open inside the scope, only attach mics to fields inside the topmost modal
-      const openModals = Array.from(root.querySelectorAll<HTMLElement>('[role="dialog"], [aria-modal="true"], .fixed.inset-0')).filter((m) => {
-        if (m.dataset.scrollContainer === "true") return false
-        const st = window.getComputedStyle(m)
-        return st.display !== "none" && st.visibility !== "hidden" && st.pointerEvents !== "none"
-      })
-      const activeScopeRoot = openModals.length > 0 ? openModals[openModals.length - 1] : root
-      const candidates = activeScopeRoot.querySelectorAll("input, textarea")
+      if (!root.isConnected) {
+        setTracked([])
+        return
+      }
+
+      const seen = new Set<Element>()
+      const candidates = root.querySelectorAll("input, textarea")
       const next: TrackedField[] = []
-      const vh = window.innerHeight
-      const vw = window.innerWidth
 
       candidates.forEach((node) => {
+        if (seen.has(node)) return
         if (!isEligibleHealthField(node)) return
-        const rect = node.getBoundingClientRect()
-        // Only render overlays for fields currently visible in the viewport
-        if (rect.bottom < 0 || rect.top > vh || rect.right < 0 || rect.left > vw) return
+        const host = node.parentElement
+        if (!host || !host.isConnected) return
+
+        // Ensure host wrapper establishes positioning context so the mic moves with the field
+        const hostPos = window.getComputedStyle(host).position
+        if (hostPos === "static") {
+          host.style.position = "relative"
+          host.dataset.voicePos = "true"
+        }
 
         // Reserve right padding so typed text never gets covered by the mic button
         if (!node.dataset.voicePadded) {
@@ -136,20 +190,40 @@ export function HealthVoiceScope({ children }: { children: React.ReactNode }) {
         }
 
         const isTextarea = node instanceof HTMLTextAreaElement
-        const top = isTextarea ? rect.top + 6 : rect.top + (rect.height - 24) / 2
-        const left = rect.right - 30
+        const elWidth = node.offsetWidth
+        const elHeight = node.offsetHeight
+        if (elWidth < 90 || elHeight < 20) return
 
+        const top = isTextarea ? node.offsetTop + 6 : node.offsetTop + Math.max(0, (elHeight - 24) / 2)
+        const left = node.offsetLeft + elWidth - 30
+
+        seen.add(node)
         next.push({
+          key: getStableElementKey(node),
           el: node,
+          host,
           top,
           left,
-          isTextarea,
           label: node.getAttribute("aria-label") || node.placeholder || node.name || "text field",
           normalizeNumbers: shouldNormalizeNumbers(node),
         })
       })
 
-      setTracked(next)
+      setTracked((prev) => {
+        if (
+          prev.length === next.length &&
+          prev.every(
+            (p, i) =>
+              p.key === next[i].key &&
+              p.host === next[i].host &&
+              Math.abs(p.top - next[i].top) < 1 &&
+              Math.abs(p.left - next[i].left) < 1
+          )
+        ) {
+          return prev
+        }
+        return next
+      })
     }
 
     const scheduleScan = () => {
@@ -160,16 +234,27 @@ export function HealthVoiceScope({ children }: { children: React.ReactNode }) {
     scheduleScan()
 
     const observer = new MutationObserver(scheduleScan)
-    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class", "disabled", "type"] })
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["style", "class", "disabled", "readonly", "hidden", "aria-hidden", "type"],
+    })
 
-    window.addEventListener("scroll", scheduleScan, { capture: true, passive: true })
+    let resizeObserver: ResizeObserver | null = null
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(scheduleScan)
+      resizeObserver.observe(root)
+    }
+
     window.addEventListener("resize", scheduleScan, { passive: true })
 
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId)
       observer.disconnect()
-      window.removeEventListener("scroll", scheduleScan, { capture: true })
+      resizeObserver?.disconnect()
       window.removeEventListener("resize", scheduleScan)
+      setTracked([])
     }
   }, [mounted, voiceEnabled])
 
@@ -178,25 +263,25 @@ export function HealthVoiceScope({ children }: { children: React.ReactNode }) {
       {children}
       {mounted &&
         voiceEnabled &&
-        tracked.length > 0 &&
-        createPortal(
-          <div className="pointer-events-none fixed inset-0 z-[100090]" aria-hidden={false}>
-            {tracked.map((item, idx) => (
-              <div
-                key={`${item.label}-${idx}`}
-                className="pointer-events-auto fixed"
-                style={{ top: `${item.top}px`, left: `${item.left}px` }}
-              >
-                <VoiceInputButton
-                  targetElement={item.el}
-                  fieldLabel={item.label}
-                  normalizeNumbersAndUnits={item.normalizeNumbers}
-                  size="sm"
-                />
-              </div>
-            ))}
-          </div>,
-          document.body
+        tracked.map((item) =>
+          item.host.isConnected && item.el.isConnected
+            ? createPortal(
+                <div
+                  key={item.key}
+                  data-voice-scope-slot="true"
+                  className="pointer-events-auto absolute z-10"
+                  style={{ top: `${item.top}px`, left: `${item.left}px` }}
+                >
+                  <VoiceInputButton
+                    targetElement={item.el}
+                    fieldLabel={item.label}
+                    normalizeNumbersAndUnits={item.normalizeNumbers}
+                    size="sm"
+                  />
+                </div>,
+                item.host
+              )
+            : null
         )}
     </div>
   )

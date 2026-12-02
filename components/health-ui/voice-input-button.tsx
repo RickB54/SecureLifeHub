@@ -112,7 +112,7 @@ export function VoiceInputButton({
 
   return (
     <>
-      <span className={`relative inline-flex items-center ${className}`}>
+      <span data-voice-button="true" className={`relative inline-flex items-center ${className}`}>
         <HealthTooltip content={tooltipText} ariaLabel={ariaLabel}>
           <button
             type="button"
