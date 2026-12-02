@@ -681,6 +681,10 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       "portal",
       "orders",
       "referral",
+      "callback",
+      "thread",
+      "reply",
+      "continue",
     ],
     steps: [
       {
@@ -692,8 +696,16 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
         body: "Click Master Log in the My Doctors header (or open it from the Open Follow-Ups card on Health Hub Overview) to search, filter by provider, method, category, direction, follow-up status, or date range across every office at once.",
       },
       {
+        heading: "Logging a callback",
+        body: "Tap Log follow-up on any entry to create a NEW linked reply with the provider, category, subject (Re: ...), requested items, linked records, and health issues copied over, Direction flipped to the opposite of the original, and Date/Time set to now. Your original entry is never overwritten; if it had an open follow-up, you are asked whether to mark the original Done (and you can always Reopen it later).",
+      },
+      {
+        heading: "Threads",
+        body: "Entries with replies show a Thread (N) badge — tap it to view the full conversation in chronological order with date, time, direction, method, and who spoke. Reply cards show a clickable ↳ Reply to link back to the original. Use the Group as threads toggle in the filter bar (off by default) to group replies under their original entry.",
+      },
+      {
         heading: "Structured Requests, Templates & Linked Records",
-        body: "Use Quick Templates (Requested bloodwork, Scheduling call, Refill request, Results call-back, Billing/insurance call) to prefill common calls. Add line-item Requests / orders discussed with statuses (Requested, Scheduled, Done, Results received), link Health Issues or existing Lab Results, Appointments, Meds, and Notes as clickable chips, and use the mic button for voice dictation.",
+        body: "Use Quick Templates (Requested bloodwork, Scheduling call, Refill request, Results call-back, Billing/insurance call) to prefill common calls. Add line-item Requests / orders discussed with statuses (Requested, Scheduled, Done, Results received), link Health Issues or existing Lab Results, Appointments, Meds, and Notes via the separate Add a link picker, and use the mic button for voice dictation.",
       },
       {
         heading: "Follow-Ups, Calendar Markers & Export",

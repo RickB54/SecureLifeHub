@@ -24,6 +24,11 @@ import {
   ArrowDownLeft,
   Sparkles,
   Tag,
+  CornerDownRight,
+  ChevronDown,
+  ChevronUp,
+  RotateCcw,
+  GitBranch,
 } from "lucide-react"
 import { toast } from "sonner"
 import { HealthTooltip } from "./health-tooltip"
@@ -41,11 +46,13 @@ import {
   exportCorrespondenceCsv,
   extractCorrespondenceEntries,
   extractLinkableRecords,
+  formatLocalDateTimeStamp,
   formatLocalMmDdYyyy,
   formatTime12h,
   getLocalNowTime,
   getLocalTodayIso,
   getOpenFollowUps,
+  getThreadRootId,
   isEntryOpenFollowUp,
   printCorrespondenceReport,
   type CorrespondenceDirection,
@@ -110,6 +117,8 @@ const makeBlankForm = (provider?: CorrespondenceProviderRef | null) => ({
   linkedRecords: [] as CorrespondenceLinkedRecord[],
   tags: [] as string[],
   important: false,
+  replyToId: "",
+  createdAtMeta: "",
 })
 
 export function CorrespondenceLogModal({
@@ -139,16 +148,28 @@ export function CorrespondenceLogModal({
   const [dateFrom, setDateFrom] = useState("")
   const [dateTo, setDateTo] = useState("")
   const [sortBy, setSortBy] = useState<"date_desc" | "date_asc" | "subject" | "followup" | "provider">("date_desc")
+  const [groupAsThreads, setGroupAsThreads] = useState(false)
+  const [expandedThreads, setExpandedThreads] = useState<Record<string, boolean>>({})
+  const [collapsedCards, setCollapsedCards] = useState<Record<string, boolean>>({})
+  const [activeHighlightId, setActiveHighlightId] = useState<string | null>(initialHighlightId)
 
   // Form state
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingOriginalSnap, setEditingOriginalSnap] = useState<{
+    date: string
+    time: string
+    direction: CorrespondenceDirection
+    entry: CorrespondenceEntry
+  } | null>(null)
+  const [closeOutPrompt, setCloseOutPrompt] = useState<{ original: CorrespondenceEntry } | null>(null)
   const [form, setForm] = useState(() => makeBlankForm(provider))
   const [customCategory, setCustomCategory] = useState("")
   const [newRequestText, setNewRequestText] = useState("")
   const [newRequestStatus, setNewRequestStatus] = useState<CorrespondenceRequestStatus>("Requested")
   const [tagDraft, setTagDraft] = useState("")
   const [linkSearch, setLinkSearch] = useState("")
+  const [showLinkPicker, setShowLinkPicker] = useState(false)
   const [saving, setSaving] = useState(false)
 
   const onCloseRef = useRef(onClose)
@@ -168,11 +189,18 @@ export function CorrespondenceLogModal({
     setDateFrom("")
     setDateTo("")
     setSortBy("date_desc")
+    setGroupAsThreads(false)
+    setExpandedThreads({})
+    setCollapsedCards({})
+    setActiveHighlightId(initialHighlightId)
     setEditingId(null)
+    setEditingOriginalSnap(null)
+    setCloseOutPrompt(null)
     setCustomCategory("")
     setNewRequestText("")
     setTagDraft("")
     setLinkSearch("")
+    setShowLinkPicker(false)
     setForm(makeBlankForm(provider))
     setShowForm(Boolean(initialOpenForm))
 
@@ -261,6 +289,54 @@ export function CorrespondenceLogModal({
       })
   }, [scopedEntries, mode, providerFilter, methodFilter, categoryFilter, directionFilter, followUpFilter, dateFrom, dateTo, search, sortBy])
 
+  const entryById = useMemo(() => {
+    const map = new Map<string, CorrespondenceEntry>()
+    for (const e of allEntries) map.set(e.id, e)
+    return map
+  }, [allEntries])
+
+  const threadMembersByRootId = useMemo(() => {
+    const map = new Map<string, CorrespondenceEntry[]>()
+    for (const e of allEntries) {
+      const rootId = getThreadRootId(e, entryById)
+      const list = map.get(rootId) || []
+      list.push(e)
+      map.set(rootId, list)
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`))
+    }
+    return map
+  }, [allEntries, entryById])
+
+  const sameProviderEarlierEntries = useMemo(() => {
+    const pid = form.providerId
+    const pname = form.providerName.trim().toLowerCase()
+    if (!pid && !pname) return []
+    return allEntries.filter((e) => {
+      if (editingId && e.id === editingId) return false
+      if (pid && e.providerId === pid) return true
+      if (pname && e.providerName.trim().toLowerCase() === pname) return true
+      return false
+    })
+  }, [allEntries, form.providerId, form.providerName, editingId])
+
+  const visibleListEntries = useMemo(() => {
+    if (!groupAsThreads) return filteredEntries
+    const visibleIds = new Set(filteredEntries.map((e) => e.id))
+    return filteredEntries.filter((e) => {
+      if (!e.replyToId) return true
+      const rootId = getThreadRootId(e, entryById)
+      if (rootId === e.id) return true
+      return !visibleIds.has(rootId)
+    })
+  }, [filteredEntries, groupAsThreads, entryById])
+
+  const unlinkedAvailableRecords = useMemo(() => {
+    const linkedIds = new Set(form.linkedRecords.map((l) => l.id))
+    return filteredLinkableRecords.filter((rec) => !linkedIds.has(rec.id))
+  }, [filteredLinkableRecords, form.linkedRecords])
+
   if (!isOpen || typeof document === "undefined") return null
 
   const applyTemplate = (tpl: CorrespondenceQuickTemplate) => {
@@ -285,19 +361,79 @@ export function CorrespondenceLogModal({
 
   const openNewForm = () => {
     setEditingId(null)
+    setEditingOriginalSnap(null)
     setCustomCategory("")
     setNewRequestText("")
     setTagDraft("")
+    setLinkSearch("")
+    setShowLinkPicker(false)
     setForm(makeBlankForm(provider))
+    setShowForm(true)
+  }
+
+  const openFollowUpForm = (original: CorrespondenceEntry) => {
+    const isBuiltInCat = (CORRESPONDENCE_CATEGORIES as readonly string[]).includes(original.category)
+    const reSubject = original.subject.trim().toLowerCase().startsWith("re:")
+      ? original.subject.trim()
+      : `Re: ${original.subject.trim()}`
+    setEditingId(null)
+    setEditingOriginalSnap(null)
+    setCustomCategory(isBuiltInCat ? "" : original.category)
+    setNewRequestText("")
+    setTagDraft("")
+    setLinkSearch("")
+    setShowLinkPicker(false)
+    setForm({
+      subject: reSubject,
+      date: getLocalTodayIso(),
+      time: getLocalNowTime(),
+      direction: original.direction === "outbound" ? "inbound" : "outbound",
+      method: original.method,
+      providerId: original.providerId,
+      providerName: original.providerName,
+      providerType: original.providerType,
+      personName: original.personName,
+      personRole: original.personRole,
+      category: isBuiltInCat ? original.category : "__custom__",
+      summary: "",
+      whatIAskedFor: "",
+      whatTheyToldMe: "",
+      outcome: "",
+      requests: original.requests.map((r, idx) => ({
+        ...r,
+        id: `req-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+      })),
+      followUpNeeded: false,
+      followUpDate: "",
+      followUpStatus: "Open",
+      followUpOwedBy: "me",
+      referenceNumber: original.referenceNumber,
+      callbackPhone: original.callbackPhone,
+      duration: "",
+      healthIssueIds: [...original.healthIssueIds],
+      linkedRecords: [...original.linkedRecords],
+      tags: [...original.tags],
+      important: false,
+      replyToId: original.id,
+      createdAtMeta: "",
+    })
     setShowForm(true)
   }
 
   const openEditForm = (entry: CorrespondenceEntry) => {
     const isBuiltInCat = (CORRESPONDENCE_CATEGORIES as readonly string[]).includes(entry.category)
     setEditingId(entry.id)
+    setEditingOriginalSnap({
+      date: entry.date,
+      time: entry.time,
+      direction: entry.direction,
+      entry,
+    })
     setCustomCategory(isBuiltInCat ? "" : entry.category)
     setNewRequestText("")
     setTagDraft("")
+    setLinkSearch("")
+    setShowLinkPicker(false)
     setForm({
       subject: entry.subject,
       date: entry.date,
@@ -326,6 +462,8 @@ export function CorrespondenceLogModal({
       linkedRecords: [...entry.linkedRecords],
       tags: [...entry.tags],
       important: entry.important,
+      replyToId: entry.replyToId || "",
+      createdAtMeta: entry.createdAtMeta || entry.createdAt || "",
     })
     setShowForm(true)
   }
@@ -348,7 +486,11 @@ export function CorrespondenceLogModal({
       category: resolvedCategory,
       followUpDate: form.followUpNeeded ? form.followUpDate : "",
       followUpStatus: form.followUpNeeded ? form.followUpStatus : "Done",
+      replyToId: form.replyToId || "",
+      createdAtMeta: editingId ? (form.createdAtMeta || new Date().toISOString()) : new Date().toISOString(),
     })
+
+    const replyTarget = !editingId && form.replyToId ? entryById.get(form.replyToId) : undefined
 
     setSaving(true)
     try {
@@ -363,6 +505,10 @@ export function CorrespondenceLogModal({
       }
       setShowForm(false)
       setEditingId(null)
+      setEditingOriginalSnap(null)
+      if (replyTarget && isEntryOpenFollowUp(replyTarget)) {
+        setCloseOutPrompt({ original: replyTarget })
+      }
     } catch (err: any) {
       toast.error(err?.message || "Failed to save correspondence")
     } finally {
@@ -409,6 +555,29 @@ export function CorrespondenceLogModal({
     } catch {
       toast.error("Failed to update follow-up")
     }
+  }
+
+  const handleReopenFollowUp = async (entry: CorrespondenceEntry) => {
+    const payload = buildCorrespondencePayload({
+      ...entry,
+      followUpNeeded: true,
+      followUpStatus: "Open",
+    })
+    try {
+      await updateItem(entry.id, payload)
+      upsertSharedHealthRecord({ id: entry.id, ...payload })
+      toast.success("Follow-up reopened")
+    } catch {
+      toast.error("Failed to reopen follow-up")
+    }
+  }
+
+  const jumpToEntry = (entryId: string) => {
+    setActiveHighlightId(entryId)
+    setCollapsedCards((prev) => ({ ...prev, [entryId]: false }))
+    setTimeout(() => {
+      document.getElementById(`corr-entry-${entryId}`)?.scrollIntoView({ behavior: "smooth", block: "center" })
+    }, 40)
   }
 
   const addRequestItem = () => {
@@ -669,6 +838,26 @@ export function CorrespondenceLogModal({
                 </div>
               </div>
 
+              {/* Gentle Edit Safety Hint when Date/Time/Direction changed on an existing entry */}
+              {editingId &&
+                editingOriginalSnap &&
+                (form.date !== editingOriginalSnap.date ||
+                  form.time !== editingOriginalSnap.time ||
+                  form.direction !== editingOriginalSnap.direction) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-400/35 text-[11px] text-amber-200">
+                    <span>
+                      To record a new call, use <strong>Log follow-up</strong> instead of changing this entry.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openFollowUpForm(editingOriginalSnap.entry)}
+                      className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-100 font-semibold cursor-pointer"
+                    >
+                      Log follow-up instead
+                    </button>
+                  </div>
+                )}
+
               {/* Row 2: Provider, Category, Important */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
                 <div>
@@ -735,6 +924,30 @@ export function CorrespondenceLogModal({
                   </button>
                 </HealthTooltip>
               </div>
+
+              {/* In reply to / continues (optional conversation thread link) */}
+              {sameProviderEarlierEntries.length > 0 && (
+                <div>
+                  <HealthTooltip content="Link this contact as a callback, reply, or continuation of an earlier entry for this provider">
+                    <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">
+                      In reply to / continues (optional)
+                    </label>
+                  </HealthTooltip>
+                  <select
+                    aria-label="In reply to or continues"
+                    value={form.replyToId}
+                    onChange={(e) => setForm({ ...form, replyToId: e.target.value })}
+                    className="w-full h-9 px-2.5 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
+                  >
+                    <option value="">None (new conversation)</option>
+                    {sameProviderEarlierEntries.map((earlier) => (
+                      <option key={earlier.id} value={earlier.id}>
+                        {formatLocalMmDdYyyy(earlier.date)} · {earlier.subject} ({earlier.direction === "outbound" ? "I contacted them" : "They contacted me"})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {/* Subject + Voice */}
               <div>
@@ -1019,44 +1232,92 @@ export function CorrespondenceLogModal({
                 </div>
               )}
 
-              {/* Linked Records Picker (read-only references) */}
+              {/* Linked Records (real linked chips vs clearly separate "Add a link" picker) */}
               {linkableRecords.length > 0 && (
-                <div className="space-y-1.5">
+                <div className="space-y-2 p-2.5 rounded-lg bg-white/[0.02] border border-white/10">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <HealthTooltip content="Link existing Lab Results, Appointments, Meds, Notes, Letters, or Referrals as read-only references (never modifies those records)">
-                      <label className="inline-block text-[11px] font-semibold text-gray-300 cursor-help">
+                    <HealthTooltip content="Records actually linked to this contact as read-only chips (never modifies those records)">
+                      <label className="inline-block text-[11px] font-semibold text-gray-200 cursor-help">
                         Linked records ({form.linkedRecords.length})
                       </label>
                     </HealthTooltip>
-                    <input
-                      type="text"
-                      value={linkSearch}
-                      onChange={(e) => setLinkSearch(e.target.value)}
-                      placeholder="Filter records to link..."
-                      className="h-6 w-44 px-2 rounded bg-[#1e293b] border border-white/10 text-[11px] text-white"
-                    />
+                    <HealthTooltip content="Browse available Lab Results, Appointments, Medications, Notes, and Referrals to link">
+                      <button
+                        type="button"
+                        onClick={() => setShowLinkPicker((v) => !v)}
+                        className="h-7 px-2.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/35 border border-cyan-400/45 text-[11px] font-semibold text-cyan-200 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" />
+                        <span>{showLinkPicker ? "Hide picker" : "Add a link"}</span>
+                      </button>
+                    </HealthTooltip>
                   </div>
-                  <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto p-1.5 rounded-lg bg-black/25 border border-white/10">
-                    {filteredLinkableRecords.map((rec) => {
-                      const active = form.linkedRecords.some((l) => l.id === rec.id)
-                      return (
-                        <button
-                          key={rec.id}
-                          type="button"
-                          onClick={() => toggleLinkedRecord(rec)}
-                          className={`px-2 py-0.5 rounded text-[11px] border inline-flex items-center gap-1 cursor-pointer ${
-                            active
-                              ? "bg-cyan-600/30 border-cyan-400/60 text-cyan-100"
-                              : "bg-white/5 border-white/10 text-gray-300 hover:bg-white/10"
-                          }`}
+
+                  {/* Currently Linked Records ONLY */}
+                  {form.linkedRecords.length === 0 ? (
+                    <p className="text-[11px] text-gray-500 italic">
+                      No records linked yet. Tap &ldquo;Add a link&rdquo; to attach a lab result, medication, appointment, or note.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {form.linkedRecords.map((link) => (
+                        <span
+                          key={link.id}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-600/30 border border-cyan-400/60 text-[11px] font-semibold text-cyan-100"
                         >
-                          {active && <Check className="h-2.5 w-2.5" />}
-                          <span className="opacity-70">{rec.kind}:</span>
-                          <span className="truncate max-w-[160px]">{rec.title}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
+                          <Link2 className="h-3 w-3 text-cyan-300" />
+                          <span className="opacity-80">{link.kind}:</span>
+                          <span className="truncate max-w-[180px]">{link.title}</span>
+                          <button
+                            type="button"
+                            onClick={() => toggleLinkedRecord(link)}
+                            aria-label={`Remove link to ${link.title}`}
+                            className="hover:text-red-300 cursor-pointer ml-0.5"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Clearly Separate "Add a link" Available Records Picker */}
+                  {showLinkPicker && (
+                    <div className="pt-2 border-t border-white/10 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                          Available to link (tap + to add)
+                        </span>
+                        <input
+                          type="text"
+                          value={linkSearch}
+                          onChange={(e) => setLinkSearch(e.target.value)}
+                          placeholder="Search available records..."
+                          className="h-6 w-48 px-2 rounded bg-[#1e293b] border border-white/15 text-[11px] text-white"
+                        />
+                      </div>
+                      {unlinkedAvailableRecords.length === 0 ? (
+                        <p className="text-[11px] text-gray-500 italic px-1">
+                          No matching unlinked records.
+                        </p>
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-1.5 rounded-lg bg-black/30 border border-dashed border-white/15">
+                          {unlinkedAvailableRecords.map((rec) => (
+                            <button
+                              key={rec.id}
+                              type="button"
+                              onClick={() => toggleLinkedRecord(rec)}
+                              className="px-2 py-0.5 rounded text-[11px] border bg-white/5 border-white/15 text-gray-300 hover:bg-cyan-600/25 hover:border-cyan-400/50 hover:text-cyan-100 inline-flex items-center gap-1 cursor-pointer transition-colors"
+                            >
+                              <Plus className="h-2.5 w-2.5 text-cyan-400" />
+                              <span className="opacity-70">{rec.kind}:</span>
+                              <span className="truncate max-w-[160px]">{rec.title}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1198,10 +1459,25 @@ export function CorrespondenceLogModal({
               onChange={(e) => setDateTo(e.target.value)}
               className="h-8 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
             />
+            <HealthTooltip content="Group replies and callbacks under their original conversation entry (default off)">
+              <button
+                type="button"
+                onClick={() => setGroupAsThreads((v) => !v)}
+                aria-pressed={groupAsThreads}
+                className={`h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  groupAsThreads
+                    ? "bg-indigo-500/25 border-indigo-400/60 text-indigo-100"
+                    : "bg-[#1e293b] border-white/10 text-gray-300 hover:bg-white/10"
+                }`}
+              >
+                <GitBranch className="h-3.5 w-3.5" />
+                <span>Group as threads</span>
+              </button>
+            </HealthTooltip>
           </div>
 
           {/* Timeline List */}
-          {filteredEntries.length === 0 ? (
+          {visibleListEntries.length === 0 ? (
             <div className="text-center py-10 px-4 rounded-xl border border-dashed border-white/15 text-gray-400 text-xs space-y-2">
               <MessageSquare className="h-8 w-8 mx-auto opacity-30" />
               <p>
@@ -1212,11 +1488,23 @@ export function CorrespondenceLogModal({
             </div>
           ) : (
             <div className="space-y-2.5">
-              {filteredEntries.map((entry) => {
+              {visibleListEntries.map((entry) => {
                 const isOpenFu = isEntryOpenFollowUp(entry)
-                const isHighlighted = initialHighlightId === entry.id
+                const isDoneFu = entry.followUpNeeded && entry.followUpStatus === "Done"
+                const isHighlighted = activeHighlightId === entry.id
+                const isCollapsed = Boolean(collapsedCards[entry.id])
+                const parentEntry = entry.replyToId ? entryById.get(entry.replyToId) : undefined
+                const threadRootId = getThreadRootId(entry, entryById)
+                const threadMembers = threadMembersByRootId.get(threadRootId) || [entry]
+                const hasThread = threadMembers.length > 1 && (!entry.replyToId || threadMembers.some((m) => m.replyToId === entry.id))
+                const isThreadExpanded = groupAsThreads ? hasThread : Boolean(expandedThreads[entry.id])
+                const createdLabel = formatLocalDateTimeStamp(entry.createdAtMeta || entry.createdAt)
+                const editedLabel = formatLocalDateTimeStamp(entry.lastEditedAt)
+                const showEdited = Boolean(editedLabel && editedLabel !== createdLabel)
+
                 return (
                   <article
+                    id={`corr-entry-${entry.id}`}
                     key={entry.id}
                     className={`p-3.5 rounded-xl border space-y-2 transition-colors ${
                       isHighlighted
@@ -1229,6 +1517,18 @@ export function CorrespondenceLogModal({
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
+                          <HealthTooltip content={isCollapsed ? "Expand entry details" : "Collapse entry details"}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCollapsedCards((prev) => ({ ...prev, [entry.id]: !prev[entry.id] }))
+                              }
+                              aria-label={isCollapsed ? `Expand ${entry.subject}` : `Collapse ${entry.subject}`}
+                              className="h-5 w-5 rounded bg-white/5 hover:bg-white/15 text-gray-400 hover:text-white inline-flex items-center justify-center shrink-0 cursor-pointer"
+                            >
+                              {isCollapsed ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
+                            </button>
+                          </HealthTooltip>
                           {entry.important && <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400 shrink-0" />}
                           <h4 className="text-sm font-bold text-white">{entry.subject}</h4>
                           <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-[10px] font-semibold text-cyan-200">
@@ -1237,6 +1537,20 @@ export function CorrespondenceLogModal({
                           <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-gray-200">
                             {entry.category}
                           </span>
+                          {hasThread && (
+                            <HealthTooltip content={isThreadExpanded ? "Hide thread timeline" : "Expand conversation thread in date order"}>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedThreads((prev) => ({ ...prev, [entry.id]: !prev[entry.id] }))
+                                }
+                                className="px-2 py-0.5 rounded-full bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-400/55 text-[10px] font-bold text-indigo-100 inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <GitBranch className="h-2.5 w-2.5" />
+                                <span>Thread ({threadMembers.length})</span>
+                              </button>
+                            </HealthTooltip>
+                          )}
                           {entry.followUpNeeded && (
                             <span
                               className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${
@@ -1250,6 +1564,21 @@ export function CorrespondenceLogModal({
                             </span>
                           )}
                         </div>
+
+                        {parentEntry && (
+                          <div>
+                            <HealthTooltip content="Jump to the original entry this contact replies to">
+                              <button
+                                type="button"
+                                onClick={() => jumpToEntry(parentEntry.id)}
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-300 hover:text-indigo-200 hover:underline cursor-pointer"
+                              >
+                                <span>↳ Reply to: {parentEntry.subject}, {formatLocalMmDdYyyy(parentEntry.date)}</span>
+                              </button>
+                            </HealthTooltip>
+                          </div>
+                        )}
+
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-gray-400">
                           <span className="inline-flex items-center gap-1 text-gray-300">
                             <CalendarIcon className="h-3 w-3" />
@@ -1271,7 +1600,16 @@ export function CorrespondenceLogModal({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex flex-wrap items-center gap-1 shrink-0">
+                        <HealthTooltip content="Log a new callback or follow-up linked to this entry without modifying the original">
+                          <button
+                            type="button"
+                            onClick={() => openFollowUpForm(entry)}
+                            className="h-7 px-2 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-400/50 text-indigo-100 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <CornerDownRight className="h-3 w-3" /> Log follow-up
+                          </button>
+                        </HealthTooltip>
                         {isOpenFu && (
                           <HealthTooltip content="Mark follow-up Done">
                             <button
@@ -1280,6 +1618,17 @@ export function CorrespondenceLogModal({
                               className="h-7 px-2 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                             >
                               <Check className="h-3 w-3" /> Done
+                            </button>
+                          </HealthTooltip>
+                        )}
+                        {isDoneFu && (
+                          <HealthTooltip content="Reopen this follow-up so it appears in Open Follow-Ups again">
+                            <button
+                              type="button"
+                              onClick={() => handleReopenFollowUp(entry)}
+                              className="h-7 px-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <RotateCcw className="h-3 w-3" /> Reopen
                             </button>
                           </HealthTooltip>
                         )}
@@ -1316,94 +1665,173 @@ export function CorrespondenceLogModal({
                       </div>
                     </div>
 
-                    {entry.summary && <p className="text-xs text-gray-200 leading-relaxed">{entry.summary}</p>}
+                    {!isCollapsed && (
+                      <>
+                        {entry.summary && <p className="text-xs text-gray-200 leading-relaxed">{entry.summary}</p>}
 
-                    {(entry.whatIAskedFor || entry.whatTheyToldMe || entry.outcome) && (
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
-                        {entry.whatIAskedFor && (
-                          <div className="p-2 rounded bg-black/25 border border-white/5">
-                            <span className="font-bold text-blue-300 block">What I asked for</span>
-                            <span className="text-gray-300">{entry.whatIAskedFor}</span>
+                        {(entry.whatIAskedFor || entry.whatTheyToldMe || entry.outcome) && (
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                            {entry.whatIAskedFor && (
+                              <div className="p-2 rounded bg-black/25 border border-white/5">
+                                <span className="font-bold text-blue-300 block">What I asked for</span>
+                                <span className="text-gray-300">{entry.whatIAskedFor}</span>
+                              </div>
+                            )}
+                            {entry.whatTheyToldMe && (
+                              <div className="p-2 rounded bg-black/25 border border-white/5">
+                                <span className="font-bold text-emerald-300 block">What they told me</span>
+                                <span className="text-gray-300">{entry.whatTheyToldMe}</span>
+                              </div>
+                            )}
+                            {entry.outcome && (
+                              <div className="p-2 rounded bg-black/25 border border-white/5">
+                                <span className="font-bold text-purple-300 block">Outcome</span>
+                                <span className="text-gray-300">{entry.outcome}</span>
+                              </div>
+                            )}
                           </div>
                         )}
-                        {entry.whatTheyToldMe && (
-                          <div className="p-2 rounded bg-black/25 border border-white/5">
-                            <span className="font-bold text-emerald-300 block">What they told me</span>
-                            <span className="text-gray-300">{entry.whatTheyToldMe}</span>
+
+                        {/* Requests / Orders */}
+                        {entry.requests.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {entry.requests.map((r) => (
+                              <span
+                                key={r.id}
+                                className={`px-2 py-0.5 rounded-md text-[11px] font-medium border ${
+                                  r.status === "Results received" || r.status === "Done"
+                                    ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-200"
+                                    : r.status === "Scheduled"
+                                      ? "bg-blue-500/15 border-blue-500/35 text-blue-200"
+                                      : "bg-amber-500/15 border-amber-500/35 text-amber-200"
+                                }`}
+                              >
+                                {r.text} · <span className="opacity-80">{r.status}</span>
+                              </span>
+                            ))}
                           </div>
                         )}
-                        {entry.outcome && (
-                          <div className="p-2 rounded bg-black/25 border border-white/5">
-                            <span className="font-bold text-purple-300 block">Outcome</span>
-                            <span className="text-gray-300">{entry.outcome}</span>
+
+                        {/* Health Issues + Linked Records */}
+                        {(entry.healthIssueIds.length > 0 || entry.linkedRecords.length > 0) && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                            {entry.healthIssueIds.map((issueId) => {
+                              const issue = healthIssues.find((hi) => hi.id === issueId)
+                              if (!issue) return null
+                              return (
+                                <span
+                                  key={issueId}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-400/35 text-[11px] font-medium text-rose-200"
+                                >
+                                  {issue.title}
+                                </span>
+                              )
+                            })}
+                            {entry.linkedRecords.map((link) => (
+                              <HealthTooltip key={link.id} content={`Open linked ${link.kind}: ${link.title}`}>
+                                <button
+                                  type="button"
+                                  onClick={() => openLinkedRecord(link)}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-[11px] font-medium text-cyan-200 cursor-pointer"
+                                >
+                                  <Link2 className="h-3 w-3" />
+                                  <span>{link.kind}: {link.title}</span>
+                                </button>
+                              </HealthTooltip>
+                            ))}
                           </div>
                         )}
-                      </div>
+
+                        {/* Reference / Phone / Duration / Tags / Created & Edited Timestamps */}
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-gray-400 pt-1 border-t border-white/5">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                            {entry.referenceNumber && <span>Ref: {entry.referenceNumber}</span>}
+                            {entry.callbackPhone && (
+                              <span className="inline-flex items-center gap-1"><Phone className="h-3 w-3" /> {entry.callbackPhone}</span>
+                            )}
+                            {entry.duration && (
+                              <span className="inline-flex items-center gap-1"><Clock className="h-3 w-3" /> {entry.duration}</span>
+                            )}
+                            {entry.tags.map((t) => (
+                              <span key={t} className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] text-gray-300">#{t}</span>
+                            ))}
+                          </div>
+                          {(createdLabel || showEdited) && (
+                            <div className="flex flex-wrap items-center gap-x-2.5 text-[10px] text-gray-500 ml-auto">
+                              {createdLabel && <span>Created {createdLabel}</span>}
+                              {showEdited && <span>Last edited {editedLabel}</span>}
+                            </div>
+                          )}
+                        </div>
+                      </>
                     )}
 
-                    {/* Requests / Orders */}
-                    {entry.requests.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {entry.requests.map((r) => (
-                          <span
-                            key={r.id}
-                            className={`px-2 py-0.5 rounded-md text-[11px] font-medium border ${
-                              r.status === "Results received" || r.status === "Done"
-                                ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-200"
-                                : r.status === "Scheduled"
-                                  ? "bg-blue-500/15 border-blue-500/35 text-blue-200"
-                                  : "bg-amber-500/15 border-amber-500/35 text-amber-200"
-                            }`}
-                          >
-                            {r.text} · <span className="opacity-80">{r.status}</span>
+                    {/* Expanded Conversation Thread Timeline (chronological order) */}
+                    {hasThread && isThreadExpanded && (
+                      <div className="mt-2 pt-2.5 border-t border-indigo-500/30 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-black uppercase tracking-wider text-indigo-300 inline-flex items-center gap-1">
+                            <GitBranch className="h-3 w-3" /> Conversation Thread ({threadMembers.length} contacts · oldest → newest)
                           </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Health Issues + Linked Records */}
-                    {(entry.healthIssueIds.length > 0 || entry.linkedRecords.length > 0) && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                        {entry.healthIssueIds.map((issueId) => {
-                          const issue = healthIssues.find((hi) => hi.id === issueId)
-                          if (!issue) return null
-                          return (
-                            <span
-                              key={issueId}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-400/35 text-[11px] font-medium text-rose-200"
+                        </div>
+                        <div className="space-y-1.5 pl-2.5 border-l-2 border-indigo-500/40">
+                          {threadMembers.map((member, idx) => (
+                            <div
+                              key={member.id}
+                              className={`p-2 rounded-lg border text-[11px] space-y-0.5 ${
+                                member.id === entry.id
+                                  ? "bg-indigo-500/15 border-indigo-400/40"
+                                  : "bg-black/30 border-white/10"
+                              }`}
                             >
-                              {issue.title}
-                            </span>
-                          )
-                        })}
-                        {entry.linkedRecords.map((link) => (
-                          <HealthTooltip key={link.id} content={`Open linked ${link.kind}: ${link.title}`}>
-                            <button
-                              type="button"
-                              onClick={() => openLinkedRecord(link)}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-[11px] font-medium text-cyan-200 cursor-pointer"
-                            >
-                              <Link2 className="h-3 w-3" />
-                              <span>{link.kind}: {link.title}</span>
-                            </button>
-                          </HealthTooltip>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Reference / Phone / Duration / Tags */}
-                    {(entry.referenceNumber || entry.callbackPhone || entry.duration || entry.tags.length > 0) && (
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-gray-400 pt-1 border-t border-white/5">
-                        {entry.referenceNumber && <span>Ref: {entry.referenceNumber}</span>}
-                        {entry.callbackPhone && (
-                          <span className="inline-flex items-center gap-1"><Phone className="h-3 w-3" /> {entry.callbackPhone}</span>
-                        )}
-                        {entry.duration && (
-                          <span className="inline-flex items-center gap-1"><Clock className="h-3 w-3" /> {entry.duration}</span>
-                        )}
-                        {entry.tags.map((t) => (
-                          <span key={t} className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] text-gray-300">#{t}</span>
-                        ))}
+                              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="px-1.5 py-0.2 rounded bg-indigo-500/25 text-indigo-200 text-[10px] font-bold">
+                                    #{idx + 1}
+                                  </span>
+                                  <span className="font-semibold text-gray-200">
+                                    {formatLocalMmDdYyyy(member.date)} · {formatTime12h(member.time)}
+                                  </span>
+                                  <span className="inline-flex items-center gap-0.5 text-gray-300">
+                                    {member.direction === "outbound" ? (
+                                      <><ArrowUpRight className="h-3 w-3 text-blue-300" /> I contacted them</>
+                                    ) : (
+                                      <><ArrowDownLeft className="h-3 w-3 text-emerald-300" /> They contacted me</>
+                                    )}
+                                  </span>
+                                  <span className="px-1.5 py-0.2 rounded bg-cyan-500/15 text-cyan-200 text-[10px]">
+                                    {member.method}
+                                  </span>
+                                  {member.personName && (
+                                    <span className="text-gray-400">
+                                      · Spoke with <strong className="text-gray-200">{member.personName}</strong>
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1">
+                                  {member.id !== entry.id && !groupAsThreads && (
+                                    <button
+                                      type="button"
+                                      onClick={() => jumpToEntry(member.id)}
+                                      className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[10px] text-cyan-200 cursor-pointer"
+                                    >
+                                      Jump
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditForm(member)}
+                                    className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-[10px] text-blue-300 cursor-pointer"
+                                  >
+                                    Edit
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="font-semibold text-white">{member.subject}</div>
+                              {member.summary && <p className="text-gray-300 leading-snug">{member.summary}</p>}
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     )}
                   </article>
@@ -1412,6 +1840,49 @@ export function CorrespondenceLogModal({
             </div>
           )}
         </div>
+
+        {/* Follow-up Close-Out Prompt when saving a reply to an entry with an open follow-up */}
+        {closeOutPrompt && (
+          <div
+            className="fixed inset-0 z-[9700] flex items-center justify-center bg-black/75 p-4"
+            role="alertdialog"
+            aria-modal="true"
+            aria-label="Mark original follow-up as Done"
+          >
+            <div className="w-full max-w-md rounded-2xl bg-[#0f172a] border border-amber-400/40 p-5 shadow-2xl space-y-4">
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-white">Mark the original follow-up as Done?</h3>
+                <p className="text-xs text-gray-300 leading-relaxed">
+                  You logged a reply to <strong className="text-white">{closeOutPrompt.original.subject}</strong> (
+                  {formatLocalMmDdYyyy(closeOutPrompt.original.date)}), which still has an open follow-up. Only its
+                  follow-up status will change — its date, time, direction, and notes stay untouched, and you can
+                  Reopen it anytime.
+                </p>
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCloseOutPrompt(null)}
+                  className="px-3.5 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-300 cursor-pointer"
+                >
+                  No, keep open
+                </button>
+                <button
+                  type="button"
+                  autoFocus
+                  onClick={async () => {
+                    const target = closeOutPrompt.original
+                    setCloseOutPrompt(null)
+                    await handleMarkFollowUpDone(target)
+                  }}
+                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white shadow cursor-pointer"
+                >
+                  Yes, mark Done
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>,
     document.body

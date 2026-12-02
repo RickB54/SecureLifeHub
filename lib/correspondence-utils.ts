@@ -107,7 +107,10 @@ export interface CorrespondenceEntry {
   linkedRecords: CorrespondenceLinkedRecord[]
   tags: string[]
   important: boolean
+  replyToId?: string
   createdAt?: string
+  createdAtMeta?: string
+  lastEditedAt?: string
   rawRecord?: any
 }
 
@@ -209,6 +212,33 @@ export function formatTime12h(hhmm?: string): string {
   return `${h12}:${min} ${ampm}`
 }
 
+export function formatLocalDateTimeStamp(iso?: string): string {
+  if (!iso) return ""
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return ""
+  const mm = String(d.getMonth() + 1).padStart(2, "0")
+  const dd = String(d.getDate()).padStart(2, "0")
+  const yyyy = d.getFullYear()
+  const hh = String(d.getHours()).padStart(2, "0")
+  const min = String(d.getMinutes()).padStart(2, "0")
+  return `${mm}-${dd}-${yyyy} · ${formatTime12h(`${hh}:${min}`)}`
+}
+
+export function getThreadRootId(
+  entry: CorrespondenceEntry,
+  byId: Map<string, CorrespondenceEntry>
+): string {
+  let curr: CorrespondenceEntry | undefined = entry
+  const visited = new Set<string>()
+  while (curr?.replyToId && !visited.has(curr.id)) {
+    visited.add(curr.id)
+    const parent = byId.get(curr.replyToId)
+    if (!parent) break
+    curr = parent
+  }
+  return curr?.id || entry.id
+}
+
 export function isCorrespondenceRecord(rec: any): boolean {
   if (!rec) return false
   return (
@@ -249,7 +279,10 @@ export function parseCorrespondenceRecord(rec: any): CorrespondenceEntry {
     linkedRecords: Array.isArray(m.linkedRecords) ? m.linkedRecords : [],
     tags: Array.isArray(m.tags) ? m.tags : [],
     important: Boolean(m.important),
+    replyToId: typeof m.replyToId === "string" && m.replyToId.trim() ? m.replyToId.trim() : undefined,
     createdAt: rec.created_at,
+    createdAtMeta: typeof m.createdAtMeta === "string" && m.createdAtMeta ? m.createdAtMeta : rec.created_at,
+    lastEditedAt: typeof m.lastEditedAt === "string" && m.lastEditedAt ? m.lastEditedAt : (typeof m.lastModified === "string" ? m.lastModified : rec.updated_at),
     rawRecord: rec,
   }
 }
@@ -339,6 +372,7 @@ export function extractLinkableRecords(records: any[]): CorrespondenceLinkedReco
 }
 
 export function buildCorrespondencePayload(entry: Omit<CorrespondenceEntry, "id" | "rawRecord" | "createdAt">) {
+  const nowIso = new Date().toISOString()
   return {
     type: "health-records",
     category: "Correspondence",
@@ -373,7 +407,10 @@ export function buildCorrespondencePayload(entry: Omit<CorrespondenceEntry, "id"
       linkedRecords: entry.linkedRecords,
       tags: entry.tags,
       important: entry.important,
-      lastModified: new Date().toISOString(),
+      replyToId: entry.replyToId || "",
+      createdAtMeta: entry.createdAtMeta || nowIso,
+      lastEditedAt: nowIso,
+      lastModified: nowIso,
     },
   }
 }
