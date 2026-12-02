@@ -161,6 +161,41 @@ export default function CentralCalendarPage({
   const [addModalOpen, setAddModalOpen] = useState(false)
   const [addModalDate, setAddModalDate] = useState<string>(() => toLocalDateKey(new Date()))
   const [pdfModalOpen, setPdfModalOpen] = useState(false)
+  const [showCorrespondence, setShowCorrespondence] = useState(true)
+
+  // Hydrate remembered showCorrespondence toggle
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("slh_cal_show_correspondence_v1")
+      if (saved === "false") setShowCorrespondence(false)
+    } catch {
+      // ignore
+    }
+  }, [])
+
+  const toggleShowCorrespondence = () => {
+    setShowCorrespondence((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem("slh_cal_show_correspondence_v1", String(next))
+      } catch {
+        // ignore
+      }
+      return next
+    })
+  }
+
+  const handleSelectCalendarEvent = (ev: UnifiedCalendarEvent) => {
+    if (ev.slhItem?.isCorrespondence && ev.slhItem.correspondenceId) {
+      router.push(
+        `/?page=type-health-records&tab=doctors&correspondence=master&corrId=${encodeURIComponent(
+          ev.slhItem.correspondenceId
+        )}`
+      )
+      return
+    }
+    setActiveEvent(ev)
+  }
 
   // Touch swipe tracking
   const touchStartX = useRef<number | null>(null)
@@ -449,15 +484,18 @@ export default function CentralCalendarPage({
   )
 
   const filteredEvents = useMemo(() => {
+    const base = showCorrespondence
+      ? allUnifiedEvents
+      : allUnifiedEvents.filter((ev) => !ev.slhItem?.isCorrespondence)
     const q = searchQuery.trim().toLowerCase()
-    if (!q) return allUnifiedEvents
-    return allUnifiedEvents.filter(
+    if (!q) return base
+    return base.filter(
       (ev) =>
         ev.title.toLowerCase().includes(q) ||
         (ev.location && ev.location.toLowerCase().includes(q)) ||
         ev.calendarName.toLowerCase().includes(q)
     )
-  }, [allUnifiedEvents, searchQuery])
+  }, [allUnifiedEvents, searchQuery, showCorrespondence])
 
   const eventsByDate = useMemo(() => {
     const map = new Map<string, UnifiedCalendarEvent[]>()
@@ -859,7 +897,7 @@ export default function CentralCalendarPage({
                   <button
                     key={ev.uid}
                     type="button"
-                    onClick={() => setActiveEvent(ev)}
+                    onClick={() => handleSelectCalendarEvent(ev)}
                     className="w-full text-left p-2.5 rounded-xl bg-black/40 hover:bg-white/[0.06] border border-white/10 transition-colors cursor-pointer space-y-1"
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -1139,6 +1177,35 @@ export default function CentralCalendarPage({
           )}
         </div>
 
+        {/* Correspondence toggle & legend (Health Hub / All view) */}
+        {(!activeSection || activeSection === "health") && (
+          <div className="flex flex-wrap items-center gap-3 text-[11px]">
+            <button
+              type="button"
+              onClick={toggleShowCorrespondence}
+              className={`px-2.5 py-1 rounded-lg font-bold border transition-colors cursor-pointer ${
+                showCorrespondence
+                  ? "bg-cyan-500/15 text-cyan-200 border-cyan-500/35"
+                  : "bg-white/5 text-gray-400 border-white/10 hover:text-white"
+              }`}
+            >
+              {showCorrespondence ? "✓ Show correspondence" : "Show correspondence"}
+            </button>
+            {showCorrespondence && (
+              <div className="flex items-center gap-3 text-gray-400">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full bg-cyan-500 inline-block" />
+                  Contact logged
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full bg-amber-500 inline-block" />
+                  Open follow-up
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
         {visibleCalendars.length > 0 && (
           <div className="flex items-center gap-1.5 flex-wrap">
             {visibleCalendars.map((cal) => {
@@ -1286,7 +1353,7 @@ export default function CentralCalendarPage({
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation()
-                                  setActiveEvent(ev)
+                                  handleSelectCalendarEvent(ev)
                                 }}
                                 className="w-full text-left px-1.5 py-0.5 rounded-md text-[10px] font-semibold truncate flex items-center gap-1 hover:brightness-125 cursor-pointer"
                                 style={{
@@ -1353,7 +1420,7 @@ export default function CentralCalendarPage({
                           <button
                             key={ev.uid}
                             type="button"
-                            onClick={() => setActiveEvent(ev)}
+                            onClick={() => handleSelectCalendarEvent(ev)}
                             className="w-full text-left p-2.5 rounded-xl bg-black/40 hover:bg-white/[0.06] border border-white/10 flex items-center justify-between gap-2 cursor-pointer"
                           >
                             <div className="flex items-center gap-2 min-w-0">
@@ -1434,7 +1501,7 @@ export default function CentralCalendarPage({
                               <button
                                 key={ev.uid}
                                 type="button"
-                                onClick={() => setActiveEvent(ev)}
+                                onClick={() => handleSelectCalendarEvent(ev)}
                                 className="w-full text-left p-2 rounded-xl bg-black/40 hover:bg-white/[0.06] border border-white/10 space-y-0.5 cursor-pointer"
                                 style={{ borderLeft: `3px solid ${ev.calendarColor}` }}
                               >

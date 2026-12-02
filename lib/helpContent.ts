@@ -664,4 +664,41 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       },
     ],
   },
+  {
+    id: "correspondence-log",
+    title: "11. Correspondence Log",
+    subtitle: "Track calls, portal messages, orders requested, and follow-ups across doctors & facilities",
+    badgeColor: "cyan",
+    keywords: [
+      "correspondence",
+      "call",
+      "log",
+      "follow-up",
+      "secretary",
+      "bloodwork",
+      "master log",
+      "phone",
+      "portal",
+      "orders",
+      "referral",
+    ],
+    steps: [
+      {
+        heading: "Open a Provider's Log or Quick-Log a Contact",
+        body: "Every doctor card and facility card in My Doctors has a Correspondence button (showing total entries, last contact date, and any open follow-ups) plus a one-tap + Log contact button for fast entry.",
+      },
+      {
+        heading: "Master Correspondence Log",
+        body: "Click Master Log in the My Doctors header (or open it from the Open Follow-Ups card on Health Hub Overview) to search, filter by provider, method, category, direction, follow-up status, or date range across every office at once.",
+      },
+      {
+        heading: "Structured Requests, Templates & Linked Records",
+        body: "Use Quick Templates (Requested bloodwork, Scheduling call, Refill request, Results call-back, Billing/insurance call) to prefill common calls. Add line-item Requests / orders discussed with statuses (Requested, Scheduled, Done, Results received), link Health Issues or existing Lab Results, Appointments, Meds, and Notes as clickable chips, and use the mic button for voice dictation.",
+      },
+      {
+        heading: "Follow-Ups, Calendar Markers & Export",
+        body: "Open follow-ups appear at the top of the log with a one-tap Done button, on the Health Hub Overview card, and on the Health Calendar as distinct cyan (contact) and amber (follow-up) markers you can toggle on/off. Export any filtered view to CSV or Print/PDF. Note: correspondence is for your own tracking only (not medical advice) and never syncs to Google Calendar.",
+      },
+    ],
+  },
 ]

@@ -7,7 +7,7 @@ const HEALTH_VAULT_COLUMNS =
   "id, user_id, type, title, category, notes, website, item_metadata, created_at, updated_at"
 
 const HEALTH_VAULT_FILTER =
-  'category.in.("Health Records","Medications","Vitals","Health Insurance","Doctors","My Doctors","Medical Facilities","Medical","Health Diary","Health Portals","Appointments"),type.in.(health-record,medication,vital,doctor,doctor-record,facility-record,health-insurance,health-checkin,health-portal,appointment)'
+  'category.in.("Health Records","Medications","Vitals","Health Insurance","Doctors","My Doctors","Medical Facilities","Medical","Health Diary","Health Portals","Appointments","Correspondence"),type.in.(health-record,medication,vital,doctor,doctor-record,facility-record,health-insurance,health-checkin,health-portal,appointment,correspondence)'
 
 type Listener = (records: any[]) => void
 

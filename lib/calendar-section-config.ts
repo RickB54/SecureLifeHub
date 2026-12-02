@@ -2,6 +2,11 @@
 
 import { supabase } from "@/lib/supabase"
 import { loadSharedHealthRecords } from "@/lib/health-store"
+import {
+  extractCorrespondenceEntries,
+  isCorrespondenceRecord,
+  isEntryOpenFollowUp,
+} from "./correspondence-utils"
 import type { GoogleCalendarEventItem, GoogleCalendarItem } from "./google-calendar"
 
 export type CalendarSectionKey =
@@ -315,6 +320,11 @@ export interface SlhCalendarItem {
   google_event_id?: string | null
   google_calendar_id?: string | null
   isAppointment?: boolean
+  isCorrespondence?: boolean
+  isCorrespondenceFollowUp?: boolean
+  correspondenceId?: string
+  colorOverride?: string
+  calendarNameOverride?: string
   rawRecord?: any
 }
 
@@ -384,6 +394,60 @@ export function extractSlhItemsForSection(records: any[], section: CalendarSecti
     const meta = r.item_metadata || {}
     const cat = String(r.category || "").toLowerCase()
     const type = String(r.type || "").toLowerCase()
+
+    // Correspondence Log entries (contact date + optional open follow-up date; never synced to Google Calendar)
+    if (isCorrespondenceRecord(r)) {
+      const entry = extractCorrespondenceEntries([r])[0]
+      if (!entry) continue
+      if (entry.date) {
+        const contactDate = entry.time ? `${entry.date}T${entry.time}` : entry.date
+        pushItem({
+          id: `corr-${entry.id}`,
+          title: `${entry.method}: ${entry.subject || entry.providerName || "Contact"}`,
+          date: contactDate,
+          allDay: !entry.time,
+          section: "health",
+          subtitle: entry.providerName || "Correspondence",
+          doctor: entry.providerType === "doctor" ? entry.providerName : "",
+          facility: entry.providerType === "facility" ? entry.providerName : "",
+          notes: entry.summary || entry.outcome || "",
+          google_event_id: null,
+          google_calendar_id: null,
+          isAppointment: false,
+          isCorrespondence: true,
+          isCorrespondenceFollowUp: false,
+          correspondenceId: entry.id,
+          colorOverride: "#06b6d4",
+          calendarNameOverride: "Correspondence",
+          rawRecord: r,
+        })
+      }
+      if (isEntryOpenFollowUp(entry) && entry.followUpDate) {
+        pushItem({
+          id: `corr-fu-${entry.id}`,
+          title: `Follow-up: ${entry.subject || entry.providerName || "Contact"}`,
+          date: entry.followUpDate,
+          allDay: true,
+          section: "health",
+          subtitle: entry.providerName
+            ? `${entry.providerName} (${entry.followUpOwedBy === "them" ? "Waiting on them" : "My follow-up"})`
+            : "Follow-up",
+          doctor: entry.providerType === "doctor" ? entry.providerName : "",
+          facility: entry.providerType === "facility" ? entry.providerName : "",
+          notes: entry.summary || entry.outcome || "",
+          google_event_id: null,
+          google_calendar_id: null,
+          isAppointment: false,
+          isCorrespondence: true,
+          isCorrespondenceFollowUp: true,
+          correspondenceId: entry.id,
+          colorOverride: "#f59e0b",
+          calendarNameOverride: "Correspondence Follow-Up",
+          rawRecord: r,
+        })
+      }
+      continue
+    }
 
     let itemSection: CalendarSectionKey | null = null
     let dateStr: string | null = null
@@ -641,8 +705,10 @@ export function mergeCalendarEvents(
       allDay,
       location: s.location,
       description: s.notes,
-      calendarName: s.isAppointment ? "SLH Health" : `SLH ${CALENDAR_SECTION_MAP[s.section]?.label || s.section}`,
-      calendarColor: s.isAppointment ? "#10b981" : "#06b6d4",
+      calendarName:
+        s.calendarNameOverride ||
+        (s.isAppointment ? "SLH Health" : `SLH ${CALENDAR_SECTION_MAP[s.section]?.label || s.section}`),
+      calendarColor: s.colorOverride || (s.isAppointment ? "#10b981" : "#06b6d4"),
       source: "slh",
       slhItem: s,
       isAppointment: !!s.isAppointment,

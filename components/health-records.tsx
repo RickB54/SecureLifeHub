@@ -2,7 +2,7 @@
 
 import { useState, useRef, useMemo, useEffect } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
-import { Search, Plus, Filter, Calendar as CalendarIcon, FileText, Upload, MoreHorizontal, X, User, MapPin, Clock, Activity, Heart, Droplets, Utensils, LayoutDashboard, TrendingUp, Loader2, Baby, Weight, ChevronDown, ChevronUp, ChevronsUpDown, ChevronsDownUp, SlidersHorizontal, FileDown, Image, Pill, Edit, Sparkles, Mic, HelpCircle, Archive, Trash2, Moon, Flame, GlassWater, Stethoscope, Hospital, AlertTriangle, Mail, Share2, FileCheck2, Info, BarChart3, Bell, FlaskConical } from "lucide-react"
+import { Search, Plus, Filter, Calendar as CalendarIcon, FileText, Upload, MoreHorizontal, X, User, MapPin, Clock, Activity, Heart, Droplets, Utensils, LayoutDashboard, TrendingUp, Loader2, Baby, Weight, ChevronDown, ChevronUp, ChevronsUpDown, ChevronsDownUp, SlidersHorizontal, FileDown, Image, Pill, Edit, Sparkles, Mic, HelpCircle, Archive, Trash2, Moon, Flame, GlassWater, Stethoscope, Hospital, AlertTriangle, Mail, Share2, FileCheck2, Info, BarChart3, Bell, FlaskConical, MessageSquare } from "lucide-react"
 import { format, startOfMonth, endOfMonth, startOfWeek, endOfWeek, eachDayOfInterval, isSameMonth, isSameDay, addMonths, subMonths, isAfter, subDays, differenceInCalendarDays } from "date-fns"
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, AreaChart, Area } from 'recharts'
 import { toast } from "sonner"
@@ -48,6 +48,11 @@ import { HealthTooltip } from "./health-ui/health-tooltip"
 import { BloodPressureReference } from "./health-ui/blood-pressure-reference"
 import { VitalReferencePanel, VitalVerdictChip } from "./health-ui/vital-reference-panel"
 import { VitalsProfileControl } from "./health-ui/vitals-profile-control"
+import {
+    extractCorrespondenceEntries,
+    formatLocalMmDdYyyy,
+    getOpenFollowUps,
+} from "@/lib/correspondence-utils"
 import { useVitalsProfile, useGlucoseContextOverrides } from "@/lib/vitalsProfile"
 import { evaluateVital, VitalEvalResult } from "@/lib/vitalsEvaluate"
 import { VITAL_TONE_STYLES, VITALS_FOOTER_DISCLAIMER } from "@/lib/vitalsReference"
@@ -595,6 +600,10 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
         })
     }, [consolidatedRecords])
 
+    const openCorrespondenceFollowUps = useMemo(() => {
+        return getOpenFollowUps(extractCorrespondenceEntries(consolidatedRecords))
+    }, [consolidatedRecords])
+
     const allAppointments = useMemo(() => {
         return healthRecords.filter(r => {
             return (
@@ -1076,6 +1085,77 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                             {labOverview?.latestDateCollected ? `Latest ${labOverview.latestDateCollected}` : 'No reports yet'}
                         </div>
                     </div>
+                </div>
+
+                {/* Compact Open Correspondence Follow-Ups Card */}
+                <div className={`p-4 rounded-2xl ${cardBg} border border-amber-500/25 shadow-xl space-y-2.5`}>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2">
+                            <MessageSquare className="h-4 w-4 text-cyan-400" />
+                            <h3 className="text-xs font-black uppercase tracking-widest text-white">
+                                Open Follow-Ups
+                            </h3>
+                            <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                    openCorrespondenceFollowUps.length > 0
+                                        ? "bg-amber-500/20 text-amber-300 border border-amber-500/35"
+                                        : "bg-white/5 text-gray-400 border border-white/10"
+                                }`}
+                            >
+                                {openCorrespondenceFollowUps.length}
+                            </span>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                router.push("/?page=type-health-records&tab=doctors&correspondence=master")
+                                setActiveTab("doctors")
+                            }}
+                            className="px-3 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 text-[11px] font-bold cursor-pointer"
+                        >
+                            Master Correspondence Log →
+                        </button>
+                    </div>
+                    {openCorrespondenceFollowUps.length === 0 ? (
+                        <p className="text-xs text-gray-500">
+                            No open follow-ups right now. Log calls or portal messages from any doctor or facility card.
+                        </p>
+                    ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                            {openCorrespondenceFollowUps.slice(0, 3).map((fu) => (
+                                <button
+                                    key={fu.id}
+                                    type="button"
+                                    onClick={() => {
+                                        router.push(
+                                            `/?page=type-health-records&tab=doctors&correspondence=master&corrId=${encodeURIComponent(
+                                                fu.id
+                                            )}`
+                                        )
+                                        setActiveTab("doctors")
+                                    }}
+                                    className="text-left p-2.5 rounded-xl bg-black/30 hover:bg-white/[0.06] border border-white/10 transition-colors cursor-pointer space-y-1"
+                                >
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-xs font-bold text-white truncate">
+                                            {fu.subject || fu.method}
+                                        </span>
+                                        {fu.followUpDate && (
+                                            <span className="text-[10px] font-bold text-amber-300 shrink-0">
+                                                {formatLocalMmDdYyyy(fu.followUpDate)}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className="flex items-center justify-between gap-2 text-[11px] text-gray-400">
+                                        <span className="truncate">{fu.providerName || "Provider"}</span>
+                                        <span className="text-[10px] text-amber-200/80 shrink-0">
+                                            {fu.followUpOwedBy === "them" ? "Waiting on them" : "My follow-up"}
+                                        </span>
+                                    </div>
+                                </button>
+                            ))}
+                        </div>
+                    )}
                 </div>
 
                 {/* Overview Sections Header + Collapse / Expand All Toggle */}

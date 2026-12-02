@@ -1,0 +1,1419 @@
+"use client"
+
+import React, { useEffect, useMemo, useRef, useState } from "react"
+import { createPortal } from "react-dom"
+import { useRouter } from "next/navigation"
+import {
+  X,
+  Plus,
+  Phone,
+  MessageSquare,
+  Search,
+  Star,
+  Edit3,
+  Copy,
+  Trash2,
+  Download,
+  Printer,
+  Check,
+  Clock,
+  Calendar as CalendarIcon,
+  Link2,
+  AlertCircle,
+  ArrowUpRight,
+  ArrowDownLeft,
+  Sparkles,
+  Tag,
+} from "lucide-react"
+import { toast } from "sonner"
+import { HealthTooltip } from "./health-tooltip"
+import { VoiceInputButton } from "./voice-input-button"
+import { HealthIssueMultiSelect, HealthIssueChips, useHealthIssuesCache } from "./health-issue-picker"
+import { upsertSharedHealthRecord, removeSharedHealthRecord } from "@/lib/health-store"
+import {
+  CORRESPONDENCE_CATEGORIES,
+  CORRESPONDENCE_METHODS,
+  CORRESPONDENCE_QUICK_TEMPLATES,
+  CORRESPONDENCE_ROLES,
+  FOLLOW_UP_STATUSES,
+  REQUEST_ITEM_STATUSES,
+  buildCorrespondencePayload,
+  exportCorrespondenceCsv,
+  extractCorrespondenceEntries,
+  extractLinkableRecords,
+  formatLocalMmDdYyyy,
+  formatTime12h,
+  getLocalNowTime,
+  getLocalTodayIso,
+  getOpenFollowUps,
+  isEntryOpenFollowUp,
+  printCorrespondenceReport,
+  type CorrespondenceDirection,
+  type CorrespondenceEntry,
+  type CorrespondenceFollowUpStatus,
+  type CorrespondenceLinkedRecord,
+  type CorrespondenceMethod,
+  type CorrespondenceOwedBy,
+  type CorrespondencePersonRole,
+  type CorrespondenceQuickTemplate,
+  type CorrespondenceRequestItem,
+  type CorrespondenceRequestStatus,
+} from "@/lib/correspondence-utils"
+
+export interface CorrespondenceProviderRef {
+  id: string
+  name: string
+  type: "doctor" | "facility"
+  phone?: string
+}
+
+interface CorrespondenceLogModalProps {
+  isOpen: boolean
+  onClose: () => void
+  mode: "provider" | "master"
+  provider?: CorrespondenceProviderRef | null
+  initialOpenForm?: boolean
+  initialHighlightId?: string | null
+  records: any[]
+  doctors: any[]
+  facilities: any[]
+  addItem: (item: any) => Promise<any>
+  updateItem: (id: string, updates: any) => Promise<any>
+  deleteItem: (id: string) => Promise<any>
+}
+
+const makeBlankForm = (provider?: CorrespondenceProviderRef | null) => ({
+  subject: "",
+  date: getLocalTodayIso(),
+  time: getLocalNowTime(),
+  direction: "outbound" as CorrespondenceDirection,
+  method: "Phone call" as CorrespondenceMethod,
+  providerId: provider?.id || "",
+  providerName: provider?.name || "",
+  providerType: (provider?.type || "doctor") as "doctor" | "facility",
+  personName: "",
+  personRole: "Secretary/Front desk" as CorrespondencePersonRole,
+  category: "Appointment/scheduling",
+  summary: "",
+  whatIAskedFor: "",
+  whatTheyToldMe: "",
+  outcome: "",
+  requests: [] as CorrespondenceRequestItem[],
+  followUpNeeded: false,
+  followUpDate: "",
+  followUpStatus: "Open" as CorrespondenceFollowUpStatus,
+  followUpOwedBy: "me" as CorrespondenceOwedBy,
+  referenceNumber: "",
+  callbackPhone: provider?.phone || "",
+  duration: "",
+  healthIssueIds: [] as string[],
+  linkedRecords: [] as CorrespondenceLinkedRecord[],
+  tags: [] as string[],
+  important: false,
+})
+
+export function CorrespondenceLogModal({
+  isOpen,
+  onClose,
+  mode,
+  provider = null,
+  initialOpenForm = false,
+  initialHighlightId = null,
+  records,
+  doctors,
+  facilities,
+  addItem,
+  updateItem,
+  deleteItem,
+}: CorrespondenceLogModalProps) {
+  const router = useRouter()
+  const { issues: healthIssues } = useHealthIssuesCache()
+
+  // Filters & sort
+  const [search, setSearch] = useState("")
+  const [providerFilter, setProviderFilter] = useState("all")
+  const [methodFilter, setMethodFilter] = useState("all")
+  const [categoryFilter, setCategoryFilter] = useState("all")
+  const [directionFilter, setDirectionFilter] = useState("all")
+  const [followUpFilter, setFollowUpFilter] = useState("all")
+  const [dateFrom, setDateFrom] = useState("")
+  const [dateTo, setDateTo] = useState("")
+  const [sortBy, setSortBy] = useState<"date_desc" | "date_asc" | "subject" | "followup" | "provider">("date_desc")
+
+  // Form state
+  const [showForm, setShowForm] = useState(false)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [form, setForm] = useState(() => makeBlankForm(provider))
+  const [customCategory, setCustomCategory] = useState("")
+  const [newRequestText, setNewRequestText] = useState("")
+  const [newRequestStatus, setNewRequestStatus] = useState<CorrespondenceRequestStatus>("Requested")
+  const [tagDraft, setTagDraft] = useState("")
+  const [linkSearch, setLinkSearch] = useState("")
+  const [saving, setSaving] = useState(false)
+
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+  const showFormRef = useRef(showForm)
+  showFormRef.current = showForm
+
+  // Reset UI state ONLY when opening or switching provider/mode
+  useEffect(() => {
+    if (!isOpen) return
+    setSearch("")
+    setProviderFilter("all")
+    setMethodFilter("all")
+    setCategoryFilter("all")
+    setDirectionFilter("all")
+    setFollowUpFilter("all")
+    setDateFrom("")
+    setDateTo("")
+    setSortBy("date_desc")
+    setEditingId(null)
+    setCustomCategory("")
+    setNewRequestText("")
+    setTagDraft("")
+    setLinkSearch("")
+    setForm(makeBlankForm(provider))
+    setShowForm(Boolean(initialOpenForm))
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !showFormRef.current) onCloseRef.current()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [isOpen, mode, provider?.id, initialOpenForm])
+
+  const allProviders = useMemo<CorrespondenceProviderRef[]>(() => {
+    const out: CorrespondenceProviderRef[] = []
+    for (const d of doctors || []) {
+      out.push({ id: String(d.id), name: String(d.title || "Doctor"), type: "doctor", phone: d.item_metadata?.phone || "" })
+    }
+    for (const f of facilities || []) {
+      out.push({ id: String(f.id), name: String(f.title || "Facility"), type: "facility", phone: f.item_metadata?.phone || "" })
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name))
+  }, [doctors, facilities])
+
+  const allEntries = useMemo(() => extractCorrespondenceEntries(records), [records])
+
+  const scopedEntries = useMemo(() => {
+    if (mode === "master" || !provider) return allEntries
+    const norm = provider.name.trim().toLowerCase()
+    return allEntries.filter(
+      (e) => e.providerId === provider.id || (norm && e.providerName.trim().toLowerCase() === norm)
+    )
+  }, [allEntries, mode, provider])
+
+  const openFollowUps = useMemo(() => getOpenFollowUps(scopedEntries), [scopedEntries])
+
+  const linkableRecords = useMemo(() => extractLinkableRecords(records), [records])
+
+  const filteredLinkableRecords = useMemo(() => {
+    const q = linkSearch.trim().toLowerCase()
+    if (!q) return linkableRecords.slice(0, 40)
+    return linkableRecords
+      .filter((r) => r.title.toLowerCase().includes(q) || r.kind.toLowerCase().includes(q))
+      .slice(0, 40)
+  }, [linkableRecords, linkSearch])
+
+  const allCategoriesInData = useMemo(() => {
+    const set = new Set<string>(CORRESPONDENCE_CATEGORIES)
+    for (const e of scopedEntries) if (e.category) set.add(e.category)
+    return Array.from(set)
+  }, [scopedEntries])
+
+  const filteredEntries = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return scopedEntries
+      .filter((e) => {
+        if (mode === "master" && providerFilter !== "all" && e.providerId !== providerFilter && e.providerName !== providerFilter) return false
+        if (methodFilter !== "all" && e.method !== methodFilter) return false
+        if (categoryFilter !== "all" && e.category !== categoryFilter) return false
+        if (directionFilter !== "all" && e.direction !== directionFilter) return false
+        if (followUpFilter === "open" && !isEntryOpenFollowUp(e)) return false
+        if (followUpFilter === "waiting" && !(e.followUpNeeded && e.followUpStatus === "Waiting on them")) return false
+        if (followUpFilter === "done" && !(e.followUpNeeded && e.followUpStatus === "Done")) return false
+        if (dateFrom && e.date < dateFrom) return false
+        if (dateTo && e.date > dateTo) return false
+        if (!q) return true
+        return (
+          e.subject.toLowerCase().includes(q) ||
+          e.summary.toLowerCase().includes(q) ||
+          e.personName.toLowerCase().includes(q) ||
+          e.providerName.toLowerCase().includes(q) ||
+          e.whatIAskedFor.toLowerCase().includes(q) ||
+          e.whatTheyToldMe.toLowerCase().includes(q) ||
+          e.outcome.toLowerCase().includes(q) ||
+          e.requests.some((r) => r.text.toLowerCase().includes(q)) ||
+          e.tags.some((t) => t.toLowerCase().includes(q))
+        )
+      })
+      .sort((a, b) => {
+        if (sortBy === "date_asc") return `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`)
+        if (sortBy === "subject") return a.subject.localeCompare(b.subject)
+        if (sortBy === "provider") return a.providerName.localeCompare(b.providerName) || b.date.localeCompare(a.date)
+        if (sortBy === "followup") {
+          const fa = a.followUpNeeded ? a.followUpDate || "9999-12-31" : "9999-12-32"
+          const fb = b.followUpNeeded ? b.followUpDate || "9999-12-31" : "9999-12-32"
+          return fa.localeCompare(fb)
+        }
+        return `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`)
+      })
+  }, [scopedEntries, mode, providerFilter, methodFilter, categoryFilter, directionFilter, followUpFilter, dateFrom, dateTo, search, sortBy])
+
+  if (!isOpen || typeof document === "undefined") return null
+
+  const applyTemplate = (tpl: CorrespondenceQuickTemplate) => {
+    setForm((prev) => ({
+      ...prev,
+      direction: tpl.direction,
+      method: tpl.method,
+      category: tpl.category,
+      subject: prev.subject || tpl.subject,
+      followUpNeeded: tpl.followUpNeeded,
+      followUpOwedBy: tpl.followUpOwedBy,
+      requests:
+        tpl.sampleRequests && prev.requests.length === 0
+          ? tpl.sampleRequests.map((text, idx) => ({
+              id: `req-${Date.now()}-${idx}`,
+              text,
+              status: "Requested" as CorrespondenceRequestStatus,
+            }))
+          : prev.requests,
+    }))
+  }
+
+  const openNewForm = () => {
+    setEditingId(null)
+    setCustomCategory("")
+    setNewRequestText("")
+    setTagDraft("")
+    setForm(makeBlankForm(provider))
+    setShowForm(true)
+  }
+
+  const openEditForm = (entry: CorrespondenceEntry) => {
+    const isBuiltInCat = (CORRESPONDENCE_CATEGORIES as readonly string[]).includes(entry.category)
+    setEditingId(entry.id)
+    setCustomCategory(isBuiltInCat ? "" : entry.category)
+    setNewRequestText("")
+    setTagDraft("")
+    setForm({
+      subject: entry.subject,
+      date: entry.date,
+      time: entry.time,
+      direction: entry.direction,
+      method: entry.method,
+      providerId: entry.providerId,
+      providerName: entry.providerName,
+      providerType: entry.providerType,
+      personName: entry.personName,
+      personRole: entry.personRole,
+      category: isBuiltInCat ? entry.category : "__custom__",
+      summary: entry.summary,
+      whatIAskedFor: entry.whatIAskedFor,
+      whatTheyToldMe: entry.whatTheyToldMe,
+      outcome: entry.outcome,
+      requests: entry.requests.map((r) => ({ ...r })),
+      followUpNeeded: entry.followUpNeeded,
+      followUpDate: entry.followUpDate,
+      followUpStatus: entry.followUpStatus,
+      followUpOwedBy: entry.followUpOwedBy,
+      referenceNumber: entry.referenceNumber,
+      callbackPhone: entry.callbackPhone,
+      duration: entry.duration,
+      healthIssueIds: [...entry.healthIssueIds],
+      linkedRecords: [...entry.linkedRecords],
+      tags: [...entry.tags],
+      important: entry.important,
+    })
+    setShowForm(true)
+  }
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const cleanSubject = form.subject.trim()
+    if (!cleanSubject) {
+      toast.error("Please enter a subject.")
+      return
+    }
+    if (!form.summary.trim()) {
+      toast.error("Please enter a summary of what was discussed.")
+      return
+    }
+    const resolvedCategory = form.category === "__custom__" ? customCategory.trim() || "Other" : form.category
+    const payload = buildCorrespondencePayload({
+      ...form,
+      subject: cleanSubject,
+      category: resolvedCategory,
+      followUpDate: form.followUpNeeded ? form.followUpDate : "",
+      followUpStatus: form.followUpNeeded ? form.followUpStatus : "Done",
+    })
+
+    setSaving(true)
+    try {
+      if (editingId) {
+        await updateItem(editingId, payload)
+        upsertSharedHealthRecord({ id: editingId, ...payload })
+        toast.success("Correspondence updated")
+      } else {
+        const created = await addItem(payload)
+        if (created?.id) upsertSharedHealthRecord(created)
+        toast.success("Correspondence logged")
+      }
+      setShowForm(false)
+      setEditingId(null)
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save correspondence")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleDuplicate = async (entry: CorrespondenceEntry) => {
+    const payload = buildCorrespondencePayload({
+      ...entry,
+      subject: `${entry.subject} (Copy)`,
+      date: getLocalTodayIso(),
+      time: getLocalNowTime(),
+    })
+    try {
+      const created = await addItem(payload)
+      if (created?.id) upsertSharedHealthRecord(created)
+      toast.success("Entry duplicated")
+    } catch {
+      toast.error("Failed to duplicate entry")
+    }
+  }
+
+  const handleDelete = async (entry: CorrespondenceEntry) => {
+    if (!window.confirm(`Delete correspondence "${entry.subject}"?`)) return
+    try {
+      await deleteItem(entry.id)
+      removeSharedHealthRecord(entry.id)
+      toast.success("Correspondence deleted")
+    } catch {
+      toast.error("Failed to delete entry")
+    }
+  }
+
+  const handleMarkFollowUpDone = async (entry: CorrespondenceEntry) => {
+    const payload = buildCorrespondencePayload({
+      ...entry,
+      followUpStatus: "Done",
+    })
+    try {
+      await updateItem(entry.id, payload)
+      upsertSharedHealthRecord({ id: entry.id, ...payload })
+      toast.success("Follow-up marked Done")
+    } catch {
+      toast.error("Failed to update follow-up")
+    }
+  }
+
+  const addRequestItem = () => {
+    const text = newRequestText.trim()
+    if (!text) return
+    setForm((prev) => ({
+      ...prev,
+      requests: [...prev.requests, { id: `req-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text, status: newRequestStatus }],
+    }))
+    setNewRequestText("")
+  }
+
+  const addTag = () => {
+    const clean = tagDraft.trim()
+    if (!clean) return
+    if (!form.tags.includes(clean)) {
+      setForm((prev) => ({ ...prev, tags: [...prev.tags, clean] }))
+    }
+    setTagDraft("")
+  }
+
+  const toggleLinkedRecord = (rec: CorrespondenceLinkedRecord) => {
+    setForm((prev) => {
+      const exists = prev.linkedRecords.some((l) => l.id === rec.id)
+      return {
+        ...prev,
+        linkedRecords: exists
+          ? prev.linkedRecords.filter((l) => l.id !== rec.id)
+          : [...prev.linkedRecords, rec],
+      }
+    })
+  }
+
+  const openLinkedRecord = (link: CorrespondenceLinkedRecord) => {
+    onCloseRef.current()
+    const tab = link.tab || "overview"
+    router.push(`/?page=type-health-records&tab=${encodeURIComponent(tab)}&highlight=${encodeURIComponent(link.id)}`, { scroll: false })
+  }
+
+  const modalTitle =
+    mode === "provider" && provider
+      ? `${provider.name} — Correspondence Log`
+      : "Master Correspondence Log"
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[9600] flex items-center justify-center bg-black/80 backdrop-blur-sm sm:p-4"
+      onClick={(e) => {
+        if (e.target !== e.currentTarget) return
+        if (showForm) return
+        onCloseRef.current()
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-label={modalTitle}
+    >
+      <div
+        className="w-full h-full sm:h-auto sm:max-w-5xl sm:max-h-[92vh] bg-[#111827] border-0 sm:border border-white/15 rounded-none sm:rounded-2xl shadow-2xl text-gray-100 flex flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-white/10 bg-[#0b1120] shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <MessageSquare className="h-5 w-5 text-cyan-400 shrink-0" />
+            <div className="min-w-0">
+              <h2 className="text-base font-bold text-white truncate">{modalTitle}</h2>
+              <p className="text-[11px] text-gray-400">
+                {scopedEntries.length} contact{scopedEntries.length === 1 ? "" : "s"}
+                {openFollowUps.length > 0 ? ` • ${openFollowUps.length} open follow-up${openFollowUps.length === 1 ? "" : "s"}` : ""}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <HealthTooltip content="Export visible correspondence entries as CSV">
+              <button
+                type="button"
+                onClick={() => exportCorrespondenceCsv(filteredEntries, mode === "provider" && provider ? `Correspondence_${provider.name.replace(/[^a-z0-9]+/gi, "_")}` : "Master_Correspondence_Log")}
+                aria-label="Export CSV"
+                className="h-8 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">CSV</span>
+              </button>
+            </HealthTooltip>
+            <HealthTooltip content="Print or save PDF of visible correspondence entries">
+              <button
+                type="button"
+                onClick={() => printCorrespondenceReport(filteredEntries, modalTitle)}
+                aria-label="Print correspondence log"
+                className="h-8 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Print / PDF</span>
+              </button>
+            </HealthTooltip>
+            <HealthTooltip content="Log a new call, portal message, email, or visit contact">
+              <button
+                type="button"
+                onClick={openNewForm}
+                aria-label="Log contact"
+                className="h-8 px-3 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Log contact</span>
+              </button>
+            </HealthTooltip>
+            <HealthTooltip content="Close correspondence log">
+              <button
+                type="button"
+                onClick={() => onCloseRef.current()}
+                aria-label="Close correspondence log"
+                className="h-8 w-8 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white inline-flex items-center justify-center cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </HealthTooltip>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 min-h-0">
+          {/* Open Follow-Ups Section */}
+          {openFollowUps.length > 0 && !showForm && (
+            <div className="p-3 rounded-xl bg-amber-950/25 border border-amber-500/40 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-amber-200 inline-flex items-center gap-1.5">
+                  <AlertCircle className="h-4 w-4 text-amber-400" />
+                  Open Follow-Ups ({openFollowUps.length})
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                {openFollowUps.slice(0, 5).map((fu) => (
+                  <div
+                    key={`fu-${fu.id}`}
+                    className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-black/30 border border-amber-500/25 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <span className="font-semibold text-white">{fu.subject}</span>
+                      {mode === "master" && fu.providerName && (
+                        <span className="ml-1.5 text-cyan-300">({fu.providerName})</span>
+                      )}
+                      <span className="ml-2 text-[11px] text-amber-200/90">
+                        {fu.followUpDate ? `Due ${formatLocalMmDdYyyy(fu.followUpDate)}` : "No date"} · {fu.followUpStatus} · Next: {fu.followUpOwedBy === "me" ? "Me" : "Them"}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <HealthTooltip content="Mark this follow-up Done">
+                        <button
+                          type="button"
+                          onClick={() => handleMarkFollowUpDone(fu)}
+                          className="h-6 px-2 rounded bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Check className="h-3 w-3" /> Done
+                        </button>
+                      </HealthTooltip>
+                      <HealthTooltip content="Edit this entry">
+                        <button
+                          type="button"
+                          onClick={() => openEditForm(fu)}
+                          className="h-6 px-2 rounded bg-white/10 hover:bg-white/20 text-[11px] text-gray-200 cursor-pointer"
+                        >
+                          Edit
+                        </button>
+                      </HealthTooltip>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Add / Edit Form */}
+          {showForm && (
+            <form onSubmit={handleSave} className="p-3.5 sm:p-4 rounded-xl bg-[#0b1120] border border-cyan-500/40 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                <h3 className="text-sm font-bold text-cyan-300">
+                  {editingId ? "Edit Correspondence Entry" : "Log Contact"}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => { setShowForm(false); setEditingId(null) }}
+                  className="text-xs text-gray-400 hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+
+              {/* Quick Templates */}
+              {!editingId && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 inline-flex items-center gap-1">
+                    <Sparkles className="h-3 w-3 text-cyan-400" /> Quick templates:
+                  </span>
+                  {CORRESPONDENCE_QUICK_TEMPLATES.map((tpl) => (
+                    <HealthTooltip key={tpl.id} content={`Prefill form for "${tpl.label}"`}>
+                      <button
+                        type="button"
+                        onClick={() => applyTemplate(tpl)}
+                        className="px-2 py-0.5 rounded-full bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-200 text-[11px] font-medium cursor-pointer"
+                      >
+                        {tpl.label}
+                      </button>
+                    </HealthTooltip>
+                  ))}
+                </div>
+              )}
+
+              {/* Row 1: Date, Time, Direction, Method */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div>
+                  <HealthTooltip content="Date of the call, message, or contact">
+                    <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Date *</label>
+                  </HealthTooltip>
+                  <input
+                    type="date"
+                    required
+                    value={form.date}
+                    onChange={(e) => setForm({ ...form, date: e.target.value })}
+                    className="w-full h-9 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <HealthTooltip content="Time of the contact">
+                    <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Time *</label>
+                  </HealthTooltip>
+                  <input
+                    type="time"
+                    required
+                    value={form.time}
+                    onChange={(e) => setForm({ ...form, time: e.target.value })}
+                    className="w-full h-9 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <HealthTooltip content="Whether you reached out to them or they reached out to you">
+                    <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Direction *</label>
+                  </HealthTooltip>
+                  <select
+                    value={form.direction}
+                    onChange={(e) => setForm({ ...form, direction: e.target.value as CorrespondenceDirection })}
+                    className="w-full h-9 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
+                  >
+                    <option value="outbound">I contacted them</option>
+                    <option value="inbound">They contacted me</option>
+                  </select>
+                </div>
+                <div>
+                  <HealthTooltip content="How this contact took place">
+                    <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Method *</label>
+                  </HealthTooltip>
+                  <select
+                    value={form.method}
+                    onChange={(e) => setForm({ ...form, method: e.target.value as CorrespondenceMethod })}
+                    className="w-full h-9 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
+                  >
+                    {CORRESPONDENCE_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
+                  </select>
+                </div>
+              </div>
+
+              {/* Row 2: Provider, Category, Important */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+                <div>
+                  <HealthTooltip content="Doctor or facility this correspondence belongs to">
+                    <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Provider / facility *</label>
+                  </HealthTooltip>
+                  <select
+                    value={form.providerId}
+                    onChange={(e) => {
+                      const picked = allProviders.find((p) => p.id === e.target.value)
+                      setForm({
+                        ...form,
+                        providerId: picked?.id || "",
+                        providerName: picked?.name || "",
+                        providerType: picked?.type || "doctor",
+                        callbackPhone: form.callbackPhone || picked?.phone || "",
+                      })
+                    }}
+                    className="w-full h-9 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
+                  >
+                    <option value="">Select provider…</option>
+                    {allProviders.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.type === "facility" ? "Facility" : "Doctor"})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <HealthTooltip content="Topic or category of this call/message">
+                    <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Category / topic</label>
+                  </HealthTooltip>
+                  <select
+                    value={form.category}
+                    onChange={(e) => setForm({ ...form, category: e.target.value })}
+                    className="w-full h-9 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
+                  >
+                    {CORRESPONDENCE_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                    <option value="__custom__">Custom…</option>
+                  </select>
+                  {form.category === "__custom__" && (
+                    <input
+                      type="text"
+                      value={customCategory}
+                      onChange={(e) => setCustomCategory(e.target.value)}
+                      placeholder="Enter custom topic..."
+                      className="mt-1 w-full h-8 px-2 rounded bg-[#1e293b] border border-cyan-500/40 text-xs text-white"
+                    />
+                  )}
+                </div>
+                <HealthTooltip content="Star important calls or decisions so they stand out">
+                  <button
+                    type="button"
+                    onClick={() => setForm({ ...form, important: !form.important })}
+                    aria-pressed={form.important}
+                    className={`h-9 px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                      form.important
+                        ? "bg-amber-500/20 border-amber-400/60 text-amber-200"
+                        : "bg-white/5 border-white/10 text-gray-300 hover:bg-white/10"
+                    }`}
+                  >
+                    <Star className={`h-3.5 w-3.5 ${form.important ? "fill-amber-400 text-amber-400" : ""}`} />
+                    <span>{form.important ? "Important" : "Mark important"}</span>
+                  </button>
+                </HealthTooltip>
+              </div>
+
+              {/* Subject + Voice */}
+              <div>
+                <HealthTooltip content="Short title for this call or message">
+                  <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Subject *</label>
+                </HealthTooltip>
+                <div className="relative">
+                  <input
+                    type="text"
+                    required
+                    value={form.subject}
+                    onChange={(e) => setForm({ ...form, subject: e.target.value })}
+                    placeholder="e.g. Requested bloodwork panel with Dr. Kirk's office"
+                    className="w-full h-9 pl-2.5 pr-10 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
+                  />
+                  <div className="absolute right-1.5 top-1/2 -translate-y-1/2">
+                    <VoiceInputButton fieldLabel="Subject" onTranscript={(t) => setForm((p) => ({ ...p, subject: p.subject ? `${p.subject} ${t}` : t }))} />
+                  </div>
+                </div>
+              </div>
+
+              {/* Person spoken to + Role */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <HealthTooltip content="Name of the person you spoke or messaged with">
+                    <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Person spoken to</label>
+                  </HealthTooltip>
+                  <input
+                    type="text"
+                    value={form.personName}
+                    onChange={(e) => setForm({ ...form, personName: e.target.value })}
+                    placeholder="e.g. Sarah, Dr. Kirk..."
+                    className="w-full h-9 px-2.5 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <HealthTooltip content="Role of the person you contacted">
+                    <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Role</label>
+                  </HealthTooltip>
+                  <select
+                    value={form.personRole}
+                    onChange={(e) => setForm({ ...form, personRole: e.target.value as CorrespondencePersonRole })}
+                    className="w-full h-9 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
+                  >
+                    {CORRESPONDENCE_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+                  </select>
+                </div>
+              </div>
+
+              {/* Summary + Voice */}
+              <div>
+                <HealthTooltip content="Overall summary of what was discussed">
+                  <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Summary of what was discussed *</label>
+                </HealthTooltip>
+                <div className="relative">
+                  <textarea
+                    rows={2}
+                    required
+                    value={form.summary}
+                    onChange={(e) => setForm({ ...form, summary: e.target.value })}
+                    placeholder="Key points from the conversation..."
+                    className="w-full p-2.5 pr-10 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
+                  />
+                  <div className="absolute right-2 top-2">
+                    <VoiceInputButton fieldLabel="Summary" onTranscript={(t) => setForm((p) => ({ ...p, summary: p.summary ? `${p.summary} ${t}` : t }))} />
+                  </div>
+                </div>
+              </div>
+
+              {/* What I asked for | What they told me | Outcome */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <HealthTooltip content="Specific requests or questions you asked for">
+                    <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">What I asked for</label>
+                  </HealthTooltip>
+                  <div className="relative">
+                    <textarea
+                      rows={2}
+                      value={form.whatIAskedFor}
+                      onChange={(e) => setForm({ ...form, whatIAskedFor: e.target.value })}
+                      placeholder="What you requested..."
+                      className="w-full p-2 pr-9 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
+                    />
+                    <div className="absolute right-1.5 top-1.5">
+                      <VoiceInputButton fieldLabel="What I asked for" onTranscript={(t) => setForm((p) => ({ ...p, whatIAskedFor: p.whatIAskedFor ? `${p.whatIAskedFor} ${t}` : t }))} />
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <HealthTooltip content="What the provider or office told you">
+                    <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">What they told me</label>
+                  </HealthTooltip>
+                  <div className="relative">
+                    <textarea
+                      rows={2}
+                      value={form.whatTheyToldMe}
+                      onChange={(e) => setForm({ ...form, whatTheyToldMe: e.target.value })}
+                      placeholder="Their response..."
+                      className="w-full p-2 pr-9 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
+                    />
+                    <div className="absolute right-1.5 top-1.5">
+                      <VoiceInputButton fieldLabel="What they told me" onTranscript={(t) => setForm((p) => ({ ...p, whatTheyToldMe: p.whatTheyToldMe ? `${p.whatTheyToldMe} ${t}` : t }))} />
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <HealthTooltip content="Final decision or next step agreed upon">
+                    <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Outcome / decision</label>
+                  </HealthTooltip>
+                  <div className="relative">
+                    <textarea
+                      rows={2}
+                      value={form.outcome}
+                      onChange={(e) => setForm({ ...form, outcome: e.target.value })}
+                      placeholder="Decision or result..."
+                      className="w-full p-2 pr-9 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
+                    />
+                    <div className="absolute right-1.5 top-1.5">
+                      <VoiceInputButton fieldLabel="Outcome" onTranscript={(t) => setForm((p) => ({ ...p, outcome: p.outcome ? `${p.outcome} ${t}` : t }))} />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Requests / orders discussed */}
+              <div className="p-2.5 rounded-lg bg-white/[0.025] border border-white/10 space-y-2">
+                <HealthTooltip content="Track individual tests, orders, referrals, or requests discussed (e.g. Full bloodwork, Lupus panel, Ferritin) and their status">
+                  <label className="inline-block text-[11px] font-semibold text-cyan-200 cursor-help">
+                    Requests / orders discussed ({form.requests.length})
+                  </label>
+                </HealthTooltip>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="relative flex-1 min-w-[160px]">
+                    <input
+                      type="text"
+                      value={newRequestText}
+                      onChange={(e) => setNewRequestText(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addRequestItem() } }}
+                      placeholder="e.g. Full bloodwork, Lupus panel, MS check, Ferritin..."
+                      className="w-full h-8 pl-2.5 pr-9 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
+                    />
+                    <div className="absolute right-1 top-1/2 -translate-y-1/2">
+                      <VoiceInputButton fieldLabel="Request item" onTranscript={(t) => setNewRequestText((p) => (p ? `${p} ${t}` : t))} />
+                    </div>
+                  </div>
+                  <select
+                    value={newRequestStatus}
+                    onChange={(e) => setNewRequestStatus(e.target.value as CorrespondenceRequestStatus)}
+                    className="h-8 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
+                  >
+                    {REQUEST_ITEM_STATUSES.map((st) => <option key={st} value={st}>{st}</option>)}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={addRequestItem}
+                    className="h-8 px-2.5 rounded-lg bg-cyan-600/30 hover:bg-cyan-600/45 border border-cyan-400/50 text-xs font-semibold text-cyan-100 cursor-pointer"
+                  >
+                    + Add item
+                  </button>
+                </div>
+                {form.requests.length > 0 && (
+                  <div className="space-y-1">
+                    {form.requests.map((req) => (
+                      <div key={req.id} className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-black/30 border border-white/10 text-xs">
+                        <span className="text-gray-100 truncate flex-1">{req.text}</span>
+                        <select
+                          value={req.status}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              requests: prev.requests.map((r) =>
+                                r.id === req.id ? { ...r, status: e.target.value as CorrespondenceRequestStatus } : r
+                              ),
+                            }))
+                          }
+                          className="h-6 px-1.5 rounded bg-[#1e293b] border border-white/10 text-[11px] text-cyan-200"
+                        >
+                          {REQUEST_ITEM_STATUSES.map((st) => <option key={st} value={st}>{st}</option>)}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => setForm((prev) => ({ ...prev, requests: prev.requests.filter((r) => r.id !== req.id) }))}
+                          aria-label={`Remove ${req.text}`}
+                          className="text-gray-400 hover:text-red-400 cursor-pointer"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Follow-up */}
+              <div className="p-2.5 rounded-lg bg-white/[0.025] border border-white/10 space-y-2">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-amber-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.followUpNeeded}
+                    onChange={(e) => setForm({ ...form, followUpNeeded: e.target.checked })}
+                    className="rounded accent-amber-500 cursor-pointer"
+                  />
+                  <span>Follow-up needed</span>
+                </label>
+                {form.followUpNeeded && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[11px] text-gray-300 mb-0.5">Follow-up date</label>
+                      <input
+                        type="date"
+                        value={form.followUpDate}
+                        onChange={(e) => setForm({ ...form, followUpDate: e.target.value })}
+                        className="w-full h-8 px-2 rounded bg-[#1e293b] border border-amber-500/40 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-gray-300 mb-0.5">Follow-up status</label>
+                      <select
+                        value={form.followUpStatus}
+                        onChange={(e) => setForm({ ...form, followUpStatus: e.target.value as CorrespondenceFollowUpStatus })}
+                        className="w-full h-8 px-2 rounded bg-[#1e293b] border border-white/15 text-xs text-white"
+                      >
+                        {FOLLOW_UP_STATUSES.map((st) => <option key={st} value={st}>{st}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-gray-300 mb-0.5">Who owes next step?</label>
+                      <select
+                        value={form.followUpOwedBy}
+                        onChange={(e) => setForm({ ...form, followUpOwedBy: e.target.value as CorrespondenceOwedBy })}
+                        className="w-full h-8 px-2 rounded bg-[#1e293b] border border-white/15 text-xs text-white"
+                      >
+                        <option value="me">Me</option>
+                        <option value="them">Them (office / provider)</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Reference #, Callback Phone, Duration */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">Reference / confirmation #</label>
+                  <input
+                    type="text"
+                    value={form.referenceNumber}
+                    onChange={(e) => setForm({ ...form, referenceNumber: e.target.value })}
+                    placeholder="e.g. REF-94821"
+                    className="w-full h-8 px-2.5 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">Call-back phone</label>
+                  <input
+                    type="tel"
+                    value={form.callbackPhone}
+                    onChange={(e) => setForm({ ...form, callbackPhone: e.target.value })}
+                    placeholder="(555) 123-4567"
+                    className="w-full h-8 px-2.5 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">Call duration</label>
+                  <input
+                    type="text"
+                    value={form.duration}
+                    onChange={(e) => setForm({ ...form, duration: e.target.value })}
+                    placeholder="e.g. 12 min"
+                    className="w-full h-8 px-2.5 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              {/* Related Health Issues */}
+              {healthIssues.length > 0 && (
+                <div>
+                  <HealthIssueMultiSelect
+                    selectedIssueIds={form.healthIssueIds}
+                    onChange={(ids) => setForm({ ...form, healthIssueIds: ids })}
+                  />
+                </div>
+              )}
+
+              {/* Linked Records Picker (read-only references) */}
+              {linkableRecords.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <HealthTooltip content="Link existing Lab Results, Appointments, Meds, Notes, Letters, or Referrals as read-only references (never modifies those records)">
+                      <label className="inline-block text-[11px] font-semibold text-gray-300 cursor-help">
+                        Linked records ({form.linkedRecords.length})
+                      </label>
+                    </HealthTooltip>
+                    <input
+                      type="text"
+                      value={linkSearch}
+                      onChange={(e) => setLinkSearch(e.target.value)}
+                      placeholder="Filter records to link..."
+                      className="h-6 w-44 px-2 rounded bg-[#1e293b] border border-white/10 text-[11px] text-white"
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto p-1.5 rounded-lg bg-black/25 border border-white/10">
+                    {filteredLinkableRecords.map((rec) => {
+                      const active = form.linkedRecords.some((l) => l.id === rec.id)
+                      return (
+                        <button
+                          key={rec.id}
+                          type="button"
+                          onClick={() => toggleLinkedRecord(rec)}
+                          className={`px-2 py-0.5 rounded text-[11px] border inline-flex items-center gap-1 cursor-pointer ${
+                            active
+                              ? "bg-cyan-600/30 border-cyan-400/60 text-cyan-100"
+                              : "bg-white/5 border-white/10 text-gray-300 hover:bg-white/10"
+                          }`}
+                        >
+                          {active && <Check className="h-2.5 w-2.5" />}
+                          <span className="opacity-70">{rec.kind}:</span>
+                          <span className="truncate max-w-[160px]">{rec.title}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Tags */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  type="text"
+                  value={tagDraft}
+                  onChange={(e) => setTagDraft(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addTag() } }}
+                  placeholder="Add tag..."
+                  className="h-7 w-36 px-2 rounded bg-[#1e293b] border border-white/15 text-xs text-white"
+                />
+                <button type="button" onClick={addTag} className="h-7 px-2 rounded bg-white/10 hover:bg-white/15 text-[11px] font-semibold text-gray-200 cursor-pointer">
+                  + Tag
+                </button>
+                {form.tags.map((t) => (
+                  <span key={t} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 text-[11px] text-gray-200">
+                    <Tag className="h-2.5 w-2.5" /> {t}
+                    <button type="button" onClick={() => setForm((p) => ({ ...p, tags: p.tags.filter((x) => x !== t) }))} className="hover:text-red-300 cursor-pointer">
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
+                <p className="text-[10px] text-amber-300/90">
+                  Don&apos;t record full card numbers or passwords here. Personal log only — not medical advice.
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => { setShowForm(false); setEditingId(null) }}
+                    className="h-8 px-3 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-gray-200 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="h-8 px-4 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-xs font-bold text-white cursor-pointer"
+                  >
+                    {saving ? "Saving..." : "Save"}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {/* Filters & Search */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[180px]">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search subject, summary, person, requests..."
+                aria-label="Search correspondence"
+                className="w-full h-8 pl-8 pr-3 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-white placeholder-gray-400"
+              />
+            </div>
+            {mode === "master" && (
+              <select
+                aria-label="Filter by provider"
+                value={providerFilter}
+                onChange={(e) => setProviderFilter(e.target.value)}
+                className="h-8 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
+              >
+                <option value="all">All Providers</option>
+                {allProviders.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            )}
+            <select
+              aria-label="Filter by method"
+              value={methodFilter}
+              onChange={(e) => setMethodFilter(e.target.value)}
+              className="h-8 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
+            >
+              <option value="all">All Methods</option>
+              {CORRESPONDENCE_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+            <select
+              aria-label="Filter by category"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="h-8 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
+            >
+              <option value="all">All Topics</option>
+              {allCategoriesInData.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+            <select
+              aria-label="Filter by direction"
+              value={directionFilter}
+              onChange={(e) => setDirectionFilter(e.target.value)}
+              className="h-8 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
+            >
+              <option value="all">Both Directions</option>
+              <option value="outbound">I contacted them</option>
+              <option value="inbound">They contacted me</option>
+            </select>
+            <select
+              aria-label="Filter by follow-up status"
+              value={followUpFilter}
+              onChange={(e) => setFollowUpFilter(e.target.value)}
+              className="h-8 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
+            >
+              <option value="all">All Follow-ups</option>
+              <option value="open">Open follow-ups</option>
+              <option value="waiting">Waiting on them</option>
+              <option value="done">Done</option>
+            </select>
+            <select
+              aria-label="Sort correspondence"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as any)}
+              className="h-8 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
+            >
+              <option value="date_desc">Newest first</option>
+              <option value="date_asc">Oldest first</option>
+              <option value="followup">Follow-up due</option>
+              <option value="subject">Subject A–Z</option>
+              {mode === "master" && <option value="provider">Provider A–Z</option>}
+            </select>
+            <input
+              type="date"
+              aria-label="From date"
+              title="From date"
+              value={dateFrom}
+              onChange={(e) => setDateFrom(e.target.value)}
+              className="h-8 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
+            />
+            <input
+              type="date"
+              aria-label="To date"
+              title="To date"
+              value={dateTo}
+              onChange={(e) => setDateTo(e.target.value)}
+              className="h-8 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
+            />
+          </div>
+
+          {/* Timeline List */}
+          {filteredEntries.length === 0 ? (
+            <div className="text-center py-10 px-4 rounded-xl border border-dashed border-white/15 text-gray-400 text-xs space-y-2">
+              <MessageSquare className="h-8 w-8 mx-auto opacity-30" />
+              <p>
+                {scopedEntries.length === 0
+                  ? "No correspondence logged yet. Tap Log contact to record a call, portal message, or visit."
+                  : "No correspondence entries match your current filters."}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {filteredEntries.map((entry) => {
+                const isOpenFu = isEntryOpenFollowUp(entry)
+                const isHighlighted = initialHighlightId === entry.id
+                return (
+                  <article
+                    key={entry.id}
+                    className={`p-3.5 rounded-xl border space-y-2 transition-colors ${
+                      isHighlighted
+                        ? "bg-cyan-950/35 border-cyan-400/70 ring-1 ring-cyan-400/50"
+                        : isOpenFu
+                          ? "bg-amber-950/15 border-amber-500/35"
+                          : "bg-white/[0.03] border-white/10 hover:border-white/20"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {entry.important && <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400 shrink-0" />}
+                          <h4 className="text-sm font-bold text-white">{entry.subject}</h4>
+                          <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-[10px] font-semibold text-cyan-200">
+                            {entry.method}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-gray-200">
+                            {entry.category}
+                          </span>
+                          {entry.followUpNeeded && (
+                            <span
+                              className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${
+                                isOpenFu
+                                  ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
+                                  : "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+                              }`}
+                            >
+                              Follow-up: {entry.followUpStatus}
+                              {entry.followUpDate ? ` (${formatLocalMmDdYyyy(entry.followUpDate)})` : ""}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-gray-400">
+                          <span className="inline-flex items-center gap-1 text-gray-300">
+                            <CalendarIcon className="h-3 w-3" />
+                            {formatLocalMmDdYyyy(entry.date)} · {formatTime12h(entry.time)}
+                          </span>
+                          {mode === "master" && entry.providerName && (
+                            <span className="font-semibold text-cyan-300">{entry.providerName}</span>
+                          )}
+                          <span className="inline-flex items-center gap-1">
+                            {entry.direction === "outbound" ? (
+                              <><ArrowUpRight className="h-3 w-3 text-blue-300" /> I contacted them</>
+                            ) : (
+                              <><ArrowDownLeft className="h-3 w-3 text-emerald-300" /> They contacted me</>
+                            )}
+                          </span>
+                          {entry.personName && (
+                            <span>Spoke with: <strong className="text-gray-200">{entry.personName}</strong> ({entry.personRole})</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        {isOpenFu && (
+                          <HealthTooltip content="Mark follow-up Done">
+                            <button
+                              type="button"
+                              onClick={() => handleMarkFollowUpDone(entry)}
+                              className="h-7 px-2 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Check className="h-3 w-3" /> Done
+                            </button>
+                          </HealthTooltip>
+                        )}
+                        <HealthTooltip content="Edit entry">
+                          <button
+                            type="button"
+                            onClick={() => openEditForm(entry)}
+                            aria-label={`Edit ${entry.subject}`}
+                            className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 text-blue-300 inline-flex items-center justify-center cursor-pointer"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </button>
+                        </HealthTooltip>
+                        <HealthTooltip content="Duplicate entry">
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicate(entry)}
+                            aria-label={`Duplicate ${entry.subject}`}
+                            className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 text-gray-300 inline-flex items-center justify-center cursor-pointer"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                          </button>
+                        </HealthTooltip>
+                        <HealthTooltip content="Delete entry">
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(entry)}
+                            aria-label={`Delete ${entry.subject}`}
+                            className="h-7 w-7 rounded-lg bg-red-500/10 hover:bg-red-500/25 text-red-400 inline-flex items-center justify-center cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </HealthTooltip>
+                      </div>
+                    </div>
+
+                    {entry.summary && <p className="text-xs text-gray-200 leading-relaxed">{entry.summary}</p>}
+
+                    {(entry.whatIAskedFor || entry.whatTheyToldMe || entry.outcome) && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                        {entry.whatIAskedFor && (
+                          <div className="p-2 rounded bg-black/25 border border-white/5">
+                            <span className="font-bold text-blue-300 block">What I asked for</span>
+                            <span className="text-gray-300">{entry.whatIAskedFor}</span>
+                          </div>
+                        )}
+                        {entry.whatTheyToldMe && (
+                          <div className="p-2 rounded bg-black/25 border border-white/5">
+                            <span className="font-bold text-emerald-300 block">What they told me</span>
+                            <span className="text-gray-300">{entry.whatTheyToldMe}</span>
+                          </div>
+                        )}
+                        {entry.outcome && (
+                          <div className="p-2 rounded bg-black/25 border border-white/5">
+                            <span className="font-bold text-purple-300 block">Outcome</span>
+                            <span className="text-gray-300">{entry.outcome}</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Requests / Orders */}
+                    {entry.requests.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {entry.requests.map((r) => (
+                          <span
+                            key={r.id}
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-medium border ${
+                              r.status === "Results received" || r.status === "Done"
+                                ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-200"
+                                : r.status === "Scheduled"
+                                  ? "bg-blue-500/15 border-blue-500/35 text-blue-200"
+                                  : "bg-amber-500/15 border-amber-500/35 text-amber-200"
+                            }`}
+                          >
+                            {r.text} · <span className="opacity-80">{r.status}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Health Issues + Linked Records */}
+                    {(entry.healthIssueIds.length > 0 || entry.linkedRecords.length > 0) && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        {entry.healthIssueIds.map((issueId) => {
+                          const issue = healthIssues.find((hi) => hi.id === issueId)
+                          if (!issue) return null
+                          return (
+                            <span
+                              key={issueId}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-400/35 text-[11px] font-medium text-rose-200"
+                            >
+                              {issue.title}
+                            </span>
+                          )
+                        })}
+                        {entry.linkedRecords.map((link) => (
+                          <HealthTooltip key={link.id} content={`Open linked ${link.kind}: ${link.title}`}>
+                            <button
+                              type="button"
+                              onClick={() => openLinkedRecord(link)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-[11px] font-medium text-cyan-200 cursor-pointer"
+                            >
+                              <Link2 className="h-3 w-3" />
+                              <span>{link.kind}: {link.title}</span>
+                            </button>
+                          </HealthTooltip>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Reference / Phone / Duration / Tags */}
+                    {(entry.referenceNumber || entry.callbackPhone || entry.duration || entry.tags.length > 0) && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-gray-400 pt-1 border-t border-white/5">
+                        {entry.referenceNumber && <span>Ref: {entry.referenceNumber}</span>}
+                        {entry.callbackPhone && (
+                          <span className="inline-flex items-center gap-1"><Phone className="h-3 w-3" /> {entry.callbackPhone}</span>
+                        )}
+                        {entry.duration && (
+                          <span className="inline-flex items-center gap-1"><Clock className="h-3 w-3" /> {entry.duration}</span>
+                        )}
+                        {entry.tags.map((t) => (
+                          <span key={t} className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] text-gray-300">#{t}</span>
+                        ))}
+                      </div>
+                    )}
+                  </article>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body
+  )
+}

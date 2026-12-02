@@ -21,6 +21,7 @@ import {
   Sparkles,
   Check,
   X,
+  MessageSquare,
 } from "lucide-react"
 import { toast } from "sonner"
 import {
@@ -31,6 +32,16 @@ import {
 } from "./health-ui/health-field-helpers"
 import { SmartSelect } from "./health-ui/smart-select"
 import { HealthTooltip } from "./health-ui/health-tooltip"
+import {
+  CorrespondenceLogModal,
+  type CorrespondenceProviderRef,
+} from "./health-ui/correspondence-log-modal"
+import {
+  extractCorrespondenceEntries,
+  formatLocalMmDdYyyy,
+  getOpenFollowUps,
+  getProviderCorrespondenceStats,
+} from "@/lib/correspondence-utils"
 import {
   getCachedHealthRecords,
   loadSharedHealthRecords,
@@ -82,6 +93,31 @@ export default function Doctors({
   const [expandedFacilities, setExpandedFacilities] = useState<Record<string, boolean>>({})
   const [importingFacilities, setImportingFacilities] = useState(false)
 
+  // Correspondence Log modal state
+  const [correspondenceModal, setCorrespondenceModal] = useState<{
+    open: boolean
+    mode: "provider" | "master"
+    provider?: CorrespondenceProviderRef | null
+    openForm?: boolean
+    highlightId?: string | null
+  }>({ open: false, mode: "master" })
+
+  // Auto-open Master Correspondence Log when navigated via URL (?correspondence=master&corrId=...)
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    const params = new URLSearchParams(window.location.search)
+    if (params.get("correspondence") === "master") {
+      const corrId = params.get("corrId")
+      setCorrespondenceModal({
+        open: true,
+        mode: "master",
+        provider: null,
+        openForm: false,
+        highlightId: corrId || null,
+      })
+    }
+  }, [])
+
   // Reuse shared cached Health Hub store (zero duplicate fetches across tabs)
   const [sharedRecords, setSharedRecords] = useState<any[] | null>(() => getCachedHealthRecords())
 
@@ -93,6 +129,15 @@ export default function Doctors({
 
   const effectiveRecords = sharedRecords && sharedRecords.length > 0 ? sharedRecords : records
   const healthSuggestions = useMemo(() => extractHealthSuggestions(effectiveRecords), [effectiveRecords])
+
+  const correspondenceEntries = useMemo(
+    () => extractCorrespondenceEntries(effectiveRecords),
+    [effectiveRecords]
+  )
+  const openCorrespondenceFollowUps = useMemo(
+    () => getOpenFollowUps(correspondenceEntries),
+    [correspondenceEntries]
+  )
 
   const doctors = useMemo(() => {
     return effectiveRecords
@@ -484,6 +529,34 @@ export default function Doctors({
               Health Hub
             </button>
           </HealthTooltip>
+          <HealthTooltip content="Open Master Correspondence Log across all doctors and facilities">
+            <button
+              type="button"
+              onClick={() =>
+                setCorrespondenceModal({
+                  open: true,
+                  mode: "master",
+                  provider: null,
+                  openForm: false,
+                  highlightId: null,
+                })
+              }
+              className="flex items-center gap-2 px-4 py-3 rounded-2xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-500/30 font-bold text-xs uppercase tracking-wider transition-all cursor-pointer"
+            >
+              <MessageSquare className="h-4 w-4 text-cyan-400" />
+              <span>Master Log</span>
+              {correspondenceEntries.length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-md bg-cyan-500/25 text-cyan-200 text-[10px] font-black">
+                  {correspondenceEntries.length}
+                </span>
+              )}
+              {openCorrespondenceFollowUps.length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-md bg-amber-500/25 text-amber-200 border border-amber-500/40 text-[10px] font-black">
+                  {openCorrespondenceFollowUps.length} open
+                </span>
+              )}
+            </button>
+          </HealthTooltip>
           {subTab === "doctors" ? (
             <HealthTooltip content="Add a new doctor, specialist, or care provider">
               <button
@@ -727,6 +800,81 @@ export default function Doctors({
                           </div>
                         )
                       })()}
+
+                      {/* Correspondence Log Bar */}
+                      {(() => {
+                        const stats = getProviderCorrespondenceStats(correspondenceEntries, dr.id, dr.title)
+                        const providerRef: CorrespondenceProviderRef = {
+                          id: dr.id,
+                          name: dr.title || "Provider",
+                          type: "doctor",
+                          phone: dr.item_metadata?.phone || "",
+                        }
+                        return (
+                          <div className="pt-3 border-t border-white/5 space-y-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <HealthTooltip content="View all logged calls, messages, and follow-ups with this provider">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    setCorrespondenceModal({
+                                      open: true,
+                                      mode: "provider",
+                                      provider: providerRef,
+                                      openForm: false,
+                                      highlightId: null,
+                                    })
+                                  }}
+                                  className="flex-1 min-w-[140px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/25 text-cyan-200 text-xs font-bold transition-colors cursor-pointer"
+                                >
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <MessageSquare className="h-3.5 w-3.5 text-cyan-400" />
+                                    Correspondence
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded bg-cyan-500/25 text-[10px] font-black">
+                                    {stats.count}
+                                  </span>
+                                </button>
+                              </HealthTooltip>
+                              <HealthTooltip content="Quickly log a new call, portal message, or note with this provider">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    setCorrespondenceModal({
+                                      open: true,
+                                      mode: "provider",
+                                      provider: providerRef,
+                                      openForm: true,
+                                      highlightId: null,
+                                    })
+                                  }}
+                                  className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                >
+                                  <Plus className="h-3.5 w-3.5 text-cyan-400" /> Log contact
+                                </button>
+                              </HealthTooltip>
+                            </div>
+                            {(stats.lastContactDate || stats.openFollowUpsCount > 0) && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] px-0.5">
+                                {stats.lastContactDate ? (
+                                  <span className="text-gray-400">
+                                    Last contact: <span className="text-gray-200 font-semibold">{formatLocalMmDdYyyy(stats.lastContactDate)}</span>
+                                  </span>
+                                ) : (
+                                  <span />
+                                )}
+                                {stats.openFollowUpsCount > 0 && (
+                                  <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/35 text-[10px] font-black">
+                                    {stats.openFollowUpsCount} open follow-up{stats.openFollowUpsCount === 1 ? "" : "s"}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })()}
                     </div>
                   </div>
                 )
@@ -842,7 +990,77 @@ export default function Doctors({
                         )}
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                        {(() => {
+                          const fStats = getProviderCorrespondenceStats(correspondenceEntries, fac.id, fac.title)
+                          const facRef: CorrespondenceProviderRef = {
+                            id: fac.id,
+                            name: fac.title || "Facility",
+                            type: "facility",
+                            phone: meta.phone || "",
+                          }
+                          return (
+                            <>
+                              <HealthTooltip
+                                content={
+                                  fStats.lastContactDate
+                                    ? `Correspondence (${fStats.count}) • Last contact ${formatLocalMmDdYyyy(fStats.lastContactDate)}`
+                                    : "View correspondence log for this facility"
+                                }
+                              >
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    setCorrespondenceModal({
+                                      open: true,
+                                      mode: "provider",
+                                      provider: facRef,
+                                      openForm: false,
+                                      highlightId: null,
+                                    })
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/25 text-cyan-200 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                                >
+                                  <MessageSquare className="h-3 w-3 text-cyan-400" />
+                                  <span className="hidden sm:inline">Correspondence</span>
+                                  <span className="px-1 rounded bg-cyan-500/25 text-[10px] font-black">
+                                    {fStats.count}
+                                  </span>
+                                  {fStats.lastContactDate && (
+                                    <span className="hidden lg:inline text-[10px] text-gray-300 font-normal">
+                                      · {formatLocalMmDdYyyy(fStats.lastContactDate)}
+                                    </span>
+                                  )}
+                                  {fStats.openFollowUpsCount > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/35 text-[9px] font-black">
+                                      {fStats.openFollowUpsCount} open follow-up{fStats.openFollowUpsCount === 1 ? "" : "s"}
+                                    </span>
+                                  )}
+                                </button>
+                              </HealthTooltip>
+                              <HealthTooltip content="Log a new contact with this facility">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    setCorrespondenceModal({
+                                      open: true,
+                                      mode: "provider",
+                                      provider: facRef,
+                                      openForm: true,
+                                      highlightId: null,
+                                    })
+                                  }}
+                                  className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Plus className="h-3 w-3 text-cyan-400" />
+                                  <span className="hidden md:inline">Log contact</span>
+                                </button>
+                              </HealthTooltip>
+                            </>
+                          )
+                        })()}
                         <HealthTooltip content="Edit facility">
                           <button
                             type="button"
@@ -1297,6 +1515,22 @@ export default function Doctors({
           </div>
         </div>
       )}
+
+      {/* Shared Correspondence Log Modal (Provider & Master views) */}
+      <CorrespondenceLogModal
+        isOpen={correspondenceModal.open}
+        onClose={() => setCorrespondenceModal((prev) => ({ ...prev, open: false }))}
+        mode={correspondenceModal.mode}
+        provider={correspondenceModal.provider}
+        initialOpenForm={correspondenceModal.openForm}
+        initialHighlightId={correspondenceModal.highlightId}
+        records={effectiveRecords}
+        doctors={doctors}
+        facilities={facilities}
+        addItem={addItem}
+        updateItem={updateItem}
+        deleteItem={deleteItem}
+      />
     </div>
   )
 }
