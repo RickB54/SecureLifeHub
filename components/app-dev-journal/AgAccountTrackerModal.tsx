@@ -23,6 +23,7 @@ import {
   ChevronDown,
   ChevronUp,
   HelpCircle,
+  CreditCard,
   Play,
   CheckCircle,
   Calendar,
@@ -34,6 +35,7 @@ import {
 import { formatDate } from "./journal/dates"
 import AgAccountTrackerReports from "./AgAccountTrackerReports"
 import AgAccountTrackerHelpModal from "./AgAccountTrackerHelpModal"
+import PaidServicesModal from "./PaidServicesModal"
 import TrackerErrorBoundary from "./TrackerErrorBoundary"
 
 // Default row labels from the printable PDF
@@ -2620,6 +2622,7 @@ function AgAccountTrackerModalInner({
   const [quickLogOpen, setQuickLogOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
+  const [paidServicesOpen, setPaidServicesOpen] = useState(false)
   const [currentAppOpen, setCurrentAppOpen] = useState(false)
   const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>(loadExpandedRows)
 
@@ -4478,6 +4481,17 @@ function AgAccountTrackerModalInner({
               </button>
               <button
                 type="button"
+                className="ag-tracker-btn ag-btn-utility"
+                onClick={() => setPaidServicesOpen(true)}
+                title="Track paid accounts & services"
+                aria-label="Track paid accounts & services"
+                style={{ fontSize: "0.75rem", padding: "0.2rem 0.4rem", height: "26px" }}
+              >
+                <CreditCard className="h-3.5 w-3.5 text-emerald-400" />
+                <span>Paid</span>
+              </button>
+              <button
+                type="button"
                 className="ag-tracker-btn font-semibold text-emerald-400 border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20"
                 onClick={() => setHelpOpen(true)}
                 title="Help"
@@ -4581,6 +4595,18 @@ function AgAccountTrackerModalInner({
               >
                 <AppWindow className="h-5 w-5 text-sky-400" />
                 <span style={{ fontSize: "10px", lineHeight: 1 }}>App</span>
+              </button>
+
+              <button
+                type="button"
+                className="ag-tracker-btn ag-btn-utility"
+                style={{ flex: 1, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
+                onClick={() => setPaidServicesOpen(true)}
+                title="Track paid accounts & services"
+                aria-label="Track paid accounts & services"
+              >
+                <CreditCard className="h-5 w-5 text-emerald-400" />
+                <span style={{ fontSize: "10px", lineHeight: 1 }}>Paid</span>
               </button>
 
               <button
@@ -5483,6 +5509,13 @@ function AgAccountTrackerModalInner({
         activeTrackerId={currentTracker.id}
         onDeleteDays={handleDeleteDays}
         theme={theme}
+      />
+
+      {/* SHARED PAID ACCOUNTS & SERVICES MODAL */}
+      <PaidServicesModal
+        isOpen={paidServicesOpen}
+        onClose={() => setPaidServicesOpen(false)}
+        source="ag-tracker"
       />
     </>
   )

@@ -1,6 +1,7 @@
 // @ts-nocheck
 import React, { useState, useEffect, useMemo } from 'react';
-import { Plus, Search, HelpCircle, ArrowUp, ArrowUpDown, RotateCcw, ChevronsDownUp, ChevronDown, ChevronUp } from 'lucide-react';
+import { Plus, Search, HelpCircle, ArrowUp, ArrowUpDown, RotateCcw, ChevronsDownUp, ChevronDown, ChevronUp, CreditCard } from 'lucide-react';
+import PaidServicesModal from '../PaidServicesModal';
 import Settings from './components/Settings';
 import CheckboxFilter from './components/CheckboxFilter';
 import { loadSettings, saveSettings, type JournalSettings } from './settings';
@@ -60,6 +61,7 @@ function App() {
     return new Set(last && projects.some(p => p.id === last) ? [last] : []);
   });
   const [showHelp, setShowHelp] = useState(false);
+  const [showPaidServices, setShowPaidServices] = useState(false);
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
   const [spreadsheetSort, setSpreadsheetSort] = useState<SpreadsheetSort>(() => settings.defaultSort);
   const [filterValues, setFilterValues] = useState<string[]>([]);
@@ -374,6 +376,7 @@ function App() {
                 <span className="sm:hidden text-journal-label text-[10px]" aria-label="Mobile record count">{filteredProjects.length}/{projects.length}</span>
                 <ExportMenu kind="pdf" projects={pageProjects} filtered={filteredProjects} sort={spreadsheetSort} direction={sortDirection} filter={filterLabel} search={searchTerm} defaultScope={settings.exportScope} defaultOrientation={settings.pdfOrientation} />
                 <ExportMenu kind="xlsx" projects={pageProjects} filtered={filteredProjects} sort={spreadsheetSort} direction={sortDirection} filter={filterLabel} search={searchTerm} defaultScope={settings.exportScope} defaultOrientation={settings.pdfOrientation} />
+                <Button variant="secondary" size="icon" aria-label="Track paid accounts & services" title="Track paid accounts & services" onClick={() => setShowPaidServices(true)}><CreditCard size={18} className="text-emerald-400" /></Button>
                 <Button variant="secondary" size="icon" aria-label="Help" title="Help" onClick={() => setShowHelp(true)}><HelpCircle size={18} /></Button>
               </div>
               <div className="journal-header-filters">
@@ -458,6 +461,12 @@ function App() {
             onClose={() => setShowHelp(false)}
           />
         )}
+
+        <PaidServicesModal
+          isOpen={showPaidServices}
+          onClose={() => setShowPaidServices(false)}
+          source="journal"
+        />
       </div>
 
       <Button size="icon" aria-label="Back to top" title="Back to top" className="fixed bottom-24 right-4 z-40 border border-border" onClick={() => window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })}><ArrowUp size={22} /></Button>

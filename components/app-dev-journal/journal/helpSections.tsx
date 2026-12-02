@@ -17,6 +17,10 @@ const topics: [string, string[]][] = [
     'Platforms, AI Agents, AI Tools and Cloud Services keep their checkboxes and offer a multi-select Account… dropdown beside each item. Tick one or more accounts (or add a Custom… account) per item — the button shows the first account plus count (e.g. RB54 +2) and all chosen accounts appear comma-separated on cards, search, print, and exports. Added section choices are available in every record; deleting a shared choice removes it everywhere.',
     'Dates display as MM-DD-YYYY; the calendar icon opens a date picker. Notes track requests, completed work and needed fixes, and can become To-Do items. The italic Modified time changes only for actual record edits and is excluded from reports.',
   ]],
+  ['Paid Accounts & Services', [
+    'Tap the green credit-card icon ("Track paid accounts & services") in either the App Development Journal header or the AG Tracker header to open the shared Paid Accounts & Services modal.',
+    'Both entry points share one data list, summary totals (Active, Est. Monthly, Est. Yearly, Renewing <=30d), and CSV/Print exports. When opened from the AG Tracker, an optional "AI Agents & Platforms" filter chip is pre-applied and clears with one tap to view all services.',
+  ]],
   ['SLH Apps', [
     'Use the SLH toggle on the front of any project card (or inside the expanded editor next to Favorite and Hide) to mark apps that live inside Secure Life Hub. Off shows a grey outline; on turns solid green.',
     'Open the SLH Apps tab in the bottom navigation bar to view all SLH-marked projects with the same search, sort, filters, exports, and actions as Home and Favorites. SLH records stay on Home and can also be favorited at the same time (hidden records are excluded unless Show hidden records is enabled in Settings).',

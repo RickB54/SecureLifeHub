@@ -16,6 +16,7 @@ export const SYNCED_KEYS = [
   "customFields",
   "journal-shared-options",
   "journal-settings",
+  "journal-paid-services",
   "journal-last-record",
   "journal-screenshot-nov-2026-imported",
   "journal-cover-corrections-v1",

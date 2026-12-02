@@ -55,7 +55,7 @@ export function restoreJournalBackup(storage: Pick<Storage, 'setItem' | 'removeI
   // Validate before touching saved data; do not remove unrelated browser storage.
   clearJournalData(storage);
   for (const [key, value] of Object.entries(parsed)) {
-    if (['projects', 'ideas', 'todos', 'customFields', 'journal-shared-options', 'journal-settings', 'journal-last-record', 'securityPin'].includes(key))
+    if (['projects', 'ideas', 'todos', 'customFields', 'journal-shared-options', 'journal-settings', 'journal-paid-services', 'journal-last-record', 'securityPin'].includes(key))
       storage.setItem(key, typeof value === 'string' ? value : JSON.stringify(sanitizeSpelling(value)));
   }
   storage.setItem(BACKUP_VERSION_KEY, 'true');

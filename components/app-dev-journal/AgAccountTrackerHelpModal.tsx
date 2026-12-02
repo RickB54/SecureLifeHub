@@ -397,6 +397,16 @@ export default function AgAccountTrackerHelpModal({
               </div>
 
               <div className="p-3 rounded-lg border border-border bg-card">
+                <div className="font-bold text-sm text-emerald-400 mb-1 flex items-center gap-1.5">
+                  <CheckCircle2 className="h-4 w-4" />
+                  <span>Tip 4: Shared Paid Accounts &amp; Services Tracker</span>
+                </div>
+                <p className="text-gray-400">
+                  Tap <strong>Paid</strong> (credit-card icon, &ldquo;Track paid accounts &amp; services&rdquo;) in the AG Tracker header or the Journal header to manage your paid subscriptions, costs, accounts used, and renewal dates in one shared list. Opening from the AG Tracker pre-applies an <strong>AI Agents &amp; Platforms</strong> filter chip that you can clear with one tap to view all services.
+                </p>
+              </div>
+
+              <div className="p-3 rounded-lg border border-border bg-card">
                 <div className="font-bold text-sm text-purple-400 mb-1 flex items-center gap-1.5">
                   <CheckCircle2 className="h-4 w-4" />
                   <span>Tip 3: Keyboard Shortcuts &amp; Fast Navigation</span>
