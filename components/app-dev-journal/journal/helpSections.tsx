@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 const topics: [string, string[]][] = [
   ['Navigation & menus', [
-    'Home lists your visible records; To-Do manages tasks; Ideas stores app ideas; Favorites and Hidden show those records; Settings manages your preferences and data. The selected navigation button stays cyan.',
+    'Dev Journal lists your visible records; To-Do manages tasks; Ideas stores app ideas; Favorites, SLH Apps and Hidden show those records; Settings manages your preferences and data. The selected navigation button stays cyan.',
     'Choose Platform, App Name, dates, Google Account, AI Agents, Google Keep, Cloud Services or Record Order in the first menu. Use the up/down arrows to reverse the order.',
     'The next menu lists values for the chosen sort. Check several values to show any matching record. Favorites and Hidden Records combine with other checked values, rather than narrowing them.',
     'All apps lets you check several app names to filter, or use Open to view one immediately. Yellow stars identify favorites; crossed-out eyes identify hidden apps. Select all and Clear affect that menu. The reset arrow clears all filters, search and sorting.',

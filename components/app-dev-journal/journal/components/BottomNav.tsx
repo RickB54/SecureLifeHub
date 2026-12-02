@@ -49,17 +49,17 @@ export default function BottomNav({ onNavChange, currentView }: BottomNavProps) 
         className="max-w-6xl mx-auto grid items-center"
         style={{ gridTemplateColumns: 'repeat(8, minmax(0, 1fr))' }}
       >
-        {/* 1. Home */}
+        {/* 1. Dev Journal */}
         <Button
           variant="ghost"
           aria-current={!isTrackerOpen && currentView === 'projects' ? 'page' : undefined}
           onClick={() => handleViewClick('projects')}
           className="flex flex-col items-center justify-center h-auto py-1 text-muted-foreground hover:bg-journal-cover hover:text-journal-label focus-visible:bg-journal-cover px-0.5 min-w-0"
-          title="Home"
-          aria-label="Home"
+          title="Dev Journal"
+          aria-label="Dev Journal"
         >
           <Home size={18} />
-          <span className="text-[10px] sm:text-xs leading-tight mt-0.5 truncate max-w-full">Home</span>
+          <span className="text-[10px] sm:text-xs leading-tight mt-0.5 truncate max-w-full">Dev Journal</span>
         </Button>
 
         {/* 2. AG Account Tracker */}
