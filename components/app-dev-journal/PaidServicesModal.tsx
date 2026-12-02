@@ -384,6 +384,11 @@ export default function PaidServicesModal({
     [isOpen]
   )
 
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+  const showFormRef = useRef(showForm)
+  showFormRef.current = showForm
+
   useEffect(() => {
     if (!isOpen) return
     setServices(loadPaidServices())
@@ -399,7 +404,9 @@ export default function PaidServicesModal({
 
     const onSync = () => setServices(loadPaidServices())
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose()
+      if (e.key === "Escape" && !showFormRef.current) {
+        onCloseRef.current()
+      }
     }
     window.addEventListener(PAID_SERVICES_EVENT, onSync)
     window.addEventListener("keydown", onKey)
@@ -407,7 +414,7 @@ export default function PaidServicesModal({
       window.removeEventListener(PAID_SERVICES_EVENT, onSync)
       window.removeEventListener("keydown", onKey)
     }
-  }, [isOpen, source, onClose])
+  }, [isOpen, source])
 
   const allTypesInList = useMemo(() => {
     const s = new Set<string>(DEFAULT_PAID_SERVICE_TYPES)
@@ -866,7 +873,11 @@ export default function PaidServicesModal({
   return createPortal(
     <div
       className="fixed inset-0 z-[9500] flex items-center justify-center bg-black/80 backdrop-blur-sm sm:p-4"
-      onClick={onClose}
+      onClick={(e) => {
+        if (e.target !== e.currentTarget) return
+        if (showForm) return
+        onCloseRef.current()
+      }}
       role="dialog"
       aria-modal="true"
       aria-label="Paid Accounts and Services"
