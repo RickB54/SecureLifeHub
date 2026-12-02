@@ -19,7 +19,8 @@ const topics: [string, string[]][] = [
   ]],
   ['Paid Accounts & Services', [
     'Tap the green credit-card icon ("Track paid accounts & services") in either the App Development Journal header or the AG Tracker header to open the shared Paid Accounts & Services modal.',
-    'Both entry points share one data list, summary totals (Active, Est. Monthly, Est. Yearly, Renewing <=30d), and CSV/Print exports. When opened from the AG Tracker, an optional "AI Agents & Platforms" filter chip is pre-applied and clears with one tap to view all services.',
+    'Both entry points share one data list, summary totals (Total Monthly, Total Yearly, Active, Renewing <=30d), and CSV/JSON/Print exports. When opened from the AG Tracker, an optional "AI Agents & Platforms" filter chip is pre-applied and clears with one tap to view all services.',
+    'Next renewal date auto-fills from Date initiated and Billing cycle (Monthly, Quarterly, Yearly) without overwriting dates you enter. Cancel-by date starts blank with quick relative options (1 day, 3 days, 1 week before renewal, or Pick date). Notice period calculates a latest cancel date hint only (no separate reminder), while Remind me shows an in-app badge before the renewal date.',
   ]],
   ['SLH Apps', [
     'Use the SLH toggle on the front of any project card (or inside the expanded editor next to Favorite and Hide) to mark apps that live inside Secure Life Hub. Off shows a grey outline; on turns solid green.',

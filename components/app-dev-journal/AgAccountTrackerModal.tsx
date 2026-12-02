@@ -40,7 +40,7 @@ import TrackerErrorBoundary from "./TrackerErrorBoundary"
 
 // Default row labels from the printable PDF
 export const DEFAULT_ROW_LABELS = [
-  "Retro Rick",
+  "RetroRick",
   "RB54",
   "RB",
   "15D",

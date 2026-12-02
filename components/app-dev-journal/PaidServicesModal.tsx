@@ -22,6 +22,7 @@ import {
   History,
   Bell,
 } from "lucide-react"
+import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import DateField from "./journal/components/DateField"
 import { formatDate, toIsoDate } from "./journal/dates"
 import {
@@ -34,6 +35,7 @@ import {
 
 export const PAID_SERVICES_STORAGE_KEY = "journal-paid-services"
 export const PAID_SERVICES_EVENT = "slh_paid_services_changed"
+const RETRO_RICK_MIGRATED_KEY = "slh_retro_rick_migrated_v1"
 
 export const DEFAULT_PAID_SERVICE_TYPES = [
   "AI Agent",
@@ -50,6 +52,7 @@ export const AI_FILTER_TYPES = ["AI Agent", "Platform", "AI Tool"]
 
 export type PaidBillingCycle = "Monthly" | "Quarterly" | "Yearly" | "One-time" | "Custom"
 export type PaidServiceStatus = "Active" | "Free trial" | "Paused" | "Cancelled"
+export type CancelByMode = "none" | "1d" | "3d" | "7d" | "pick"
 
 export interface PaidPriceHistoryEntry {
   cost: number
@@ -74,11 +77,12 @@ export interface PaidServiceItem {
   billingCycle: PaidBillingCycle
   customCycleDays?: number
   status: PaidServiceStatus
-  dateInitiated: string // YYYY-MM-DD
-  renewalDate: string // YYYY-MM-DD
+  dateInitiated: string // YYYY-MM-DD (local)
+  renewalDate: string // YYYY-MM-DD (local)
   autoRenew: boolean
-  trialEndDate?: string // YYYY-MM-DD
-  cancelByDate?: string // YYYY-MM-DD
+  trialEndDate?: string // YYYY-MM-DD (local)
+  cancelByMode?: CancelByMode
+  cancelByDate?: string // YYYY-MM-DD (local)
   cancelNoticeDays?: number
   paymentMethod?: string
   billingEmail?: string
@@ -116,6 +120,99 @@ const CURRENCY_SYMBOL: Record<string, string> = {
   AUD: "A$",
 }
 
+const CANCEL_BY_MODES: Array<{ id: CancelByMode; label: string; offsetDays?: number; tip: string }> = [
+  { id: "none", label: "None", tip: "No cancel-by date set (optional)" },
+  { id: "1d", label: "1 day before", offsetDays: 1, tip: "Auto-sets cancel-by date to 1 day before Next renewal date" },
+  { id: "3d", label: "3 days before", offsetDays: 3, tip: "Auto-sets cancel-by date to 3 days before Next renewal date" },
+  { id: "7d", label: "1 week before", offsetDays: 7, tip: "Auto-sets cancel-by date to 7 days before Next renewal date" },
+  { id: "pick", label: "Pick date", tip: "Choose a specific fixed cancel-by date" },
+]
+
+// ============================================================================
+// LOCAL DATE HELPERS (NEVER USE toISOString() FOR CALENDAR DATES)
+// ============================================================================
+function pad2(n: number): string {
+  return String(n).padStart(2, "0")
+}
+
+function formatLocalIso(d: Date): string {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+}
+
+function getLocalTodayIso(): string {
+  return formatLocalIso(new Date())
+}
+
+function parseLocalIso(val?: string): Date | null {
+  const clean = toIsoDate(val || "")
+  if (!clean) return null
+  const [y, m, d] = clean.split("-").map(Number)
+  if (!y || !m || !d) return null
+  return new Date(y, m - 1, d)
+}
+
+function addMonthsClamped(iso: string, monthsToAdd: number): string {
+  const base = parseLocalIso(iso)
+  if (!base) return ""
+  const origDay = base.getDate()
+  const totalMonths = base.getFullYear() * 12 + base.getMonth() + monthsToAdd
+  const targetYear = Math.floor(totalMonths / 12)
+  const targetMonth = ((totalMonths % 12) + 12) % 12
+  const lastDayOfMonth = new Date(targetYear, targetMonth + 1, 0).getDate()
+  const clampedDay = Math.min(origDay, lastDayOfMonth)
+  return formatLocalIso(new Date(targetYear, targetMonth, clampedDay))
+}
+
+function addDaysLocal(iso: string, deltaDays: number): string {
+  const base = parseLocalIso(iso)
+  if (!base) return ""
+  return formatLocalIso(new Date(base.getFullYear(), base.getMonth(), base.getDate() + deltaDays))
+}
+
+function daysBetweenLocalToday(isoDate?: string): number | null {
+  const target = parseLocalIso(isoDate)
+  if (!target) return null
+  const now = new Date()
+  const todayLocal = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  return Math.round((target.getTime() - todayLocal.getTime()) / 86400000)
+}
+
+/** Auto-fill Next renewal date from Date initiated + Billing cycle (rolling forward to >= today) */
+function computeAutoRenewalDate(initiatedIso: string, cycle: PaidBillingCycle): string {
+  const cleanInit = toIsoDate(initiatedIso)
+  if (!cleanInit) return ""
+  const stepMonths =
+    cycle === "Monthly" ? 1 : cycle === "Quarterly" ? 3 : cycle === "Yearly" ? 12 : 0
+  if (stepMonths === 0) return "" // One-time and Custom stay blank
+
+  const todayIso = getLocalTodayIso()
+  let mult = 1
+  let candidate = addMonthsClamped(cleanInit, stepMonths * mult)
+  while (candidate && candidate < todayIso && mult < 1200) {
+    mult += 1
+    candidate = addMonthsClamped(cleanInit, stepMonths * mult)
+  }
+  return candidate
+}
+
+function advanceDateByCycle(isoDate: string, cycle: PaidBillingCycle, customDays?: number): string {
+  const clean = toIsoDate(isoDate) || getLocalTodayIso()
+  if (cycle === "Monthly") return addMonthsClamped(clean, 1)
+  if (cycle === "Quarterly") return addMonthsClamped(clean, 3)
+  if (cycle === "Yearly") return addMonthsClamped(clean, 12)
+  if (cycle === "Custom" && (customDays || 0) > 0) return addDaysLocal(clean, customDays || 30)
+  return clean
+}
+
+function computeCancelByDate(mode: CancelByMode, renewalIso: string, pickedIso: string): string {
+  if (mode === "none") return ""
+  if (mode === "pick") return toIsoDate(pickedIso)
+  const cleanRen = toIsoDate(renewalIso)
+  if (!cleanRen) return ""
+  const offset = mode === "1d" ? 1 : mode === "3d" ? 3 : 7
+  return addDaysLocal(cleanRen, -offset)
+}
+
 function formatMoney(amount: number, currency = "USD"): string {
   const sym = CURRENCY_SYMBOL[currency] || `${currency} `
   return `${sym}${(Number(amount) || 0).toFixed(2)}`
@@ -143,39 +240,328 @@ function getYearlyEquiv(item: PaidServiceItem): number {
   return 0
 }
 
-function daysBetweenToday(isoDate?: string): number | null {
-  if (!isoDate) return null
-  const clean = toIsoDate(isoDate)
-  if (!clean) return null
-  const today = new Date()
-  const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())
-  const [y, m, d] = clean.split("-").map(Number)
-  const targetUtc = Date.UTC(y, m - 1, d)
-  return Math.round((targetUtc - todayUtc) / 86400000)
-}
-
-function advanceDateByCycle(isoDate: string, cycle: PaidBillingCycle, customDays?: number): string {
-  const clean = toIsoDate(isoDate) || new Date().toISOString().slice(0, 10)
-  const [y, m, d] = clean.split("-").map(Number)
-  const dt = new Date(y, m - 1, d)
-  if (cycle === "Monthly") dt.setMonth(dt.getMonth() + 1)
-  else if (cycle === "Quarterly") dt.setMonth(dt.getMonth() + 3)
-  else if (cycle === "Yearly") dt.setFullYear(dt.getFullYear() + 1)
-  else if (cycle === "Custom" && (customDays || 0) > 0) dt.setDate(dt.getDate() + (customDays || 30))
-  else return clean
-  const ny = dt.getFullYear()
-  const nm = String(dt.getMonth() + 1).padStart(2, "0")
-  const nd = String(dt.getDate()).padStart(2, "0")
-  return `${ny}-${nm}-${nd}`
-}
-
 function getEffectiveCancelDaysLeft(item: PaidServiceItem): number | null {
-  if (item.cancelByDate) return daysBetweenToday(item.cancelByDate)
+  const mode: CancelByMode = item.cancelByMode || (item.cancelByDate ? "pick" : "none")
+  const effCancelDate = computeCancelByDate(mode, item.renewalDate, item.cancelByDate || "")
+  if (effCancelDate) return daysBetweenLocalToday(effCancelDate)
   if (item.renewalDate && typeof item.cancelNoticeDays === "number" && item.cancelNoticeDays > 0) {
-    const renDays = daysBetweenToday(item.renewalDate)
-    if (renDays !== null) return renDays - item.cancelNoticeDays
+    const latest = addDaysLocal(item.renewalDate, -item.cancelNoticeDays)
+    return daysBetweenLocalToday(latest)
   }
   return null
+}
+
+// ============================================================================
+// RETRO RICK -> RETRORICK ONE-TIME MIGRATION & DEDUPLICATION HELPERS
+// ============================================================================
+function isOldRetroRick(name?: string | null): boolean {
+  return typeof name === "string" && /^retro\s+rick$/i.test(name.trim())
+}
+
+function normalizeRetroRickToken(name: string): string {
+  return isOldRetroRick(name) ? "RetroRick" : name
+}
+
+function normalizeAccountKey(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, "")
+}
+
+function dedupeRenameAccountArray(arr: string[]): { next: string[]; changed: boolean } {
+  let changed = false
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const raw of arr) {
+    const renamed = normalizeRetroRickToken(String(raw))
+    if (renamed !== raw) changed = true
+    const key = renamed.trim().toLowerCase()
+    if (!key) continue
+    if (seen.has(key)) {
+      changed = true
+      continue
+    }
+    seen.add(key)
+    out.push(renamed)
+  }
+  return { next: out, changed }
+}
+
+function renameItemAccountEntries(entries: string[]): { next: string[]; changed: boolean } {
+  let changed = false
+  const next = entries.map((entry) => {
+    const parts = String(entry || "").split(",").map((s) => s.trim()).filter(Boolean)
+    if (parts.length <= 1) return entry
+    const item = parts[0]
+    const accts = parts.slice(1)
+    const { next: cleanAccts, changed: c } = dedupeRenameAccountArray(accts)
+    if (!c) return entry
+    changed = true
+    return cleanAccts.length > 0 ? `${item}, ${cleanAccts.join(", ")}` : item
+  })
+  return { next, changed }
+}
+
+interface RetroRickScanReport {
+  totalAffected: number
+  journalProjectCount: number
+  sharedOptionsAffected: boolean
+  paidServicesCount: number
+  agTrackerCount: number
+}
+
+function scanRetroRickRecords(): RetroRickScanReport {
+  const report: RetroRickScanReport = {
+    totalAffected: 0,
+    journalProjectCount: 0,
+    sharedOptionsAffected: false,
+    paidServicesCount: 0,
+    agTrackerCount: 0,
+  }
+  if (typeof window === "undefined") return report
+
+  // 1. Journal projects
+  try {
+    const raw = localStorage.getItem("projects")
+    if (raw) {
+      const projects = JSON.parse(raw)
+      if (Array.isArray(projects)) {
+        for (const p of projects) {
+          let hit = false
+          for (const f of ["userNames", "googleKeepAccounts"]) {
+            if (Array.isArray(p?.[f]) && p[f].some((x: any) => isOldRetroRick(x))) hit = true
+          }
+          for (const f of ["platforms", "aiAgents", "aiTools", "cloudServices"]) {
+            if (Array.isArray(p?.[f]) && renameItemAccountEntries(p[f]).changed) hit = true
+          }
+          if (hit) report.journalProjectCount += 1
+        }
+      }
+    }
+  } catch {}
+
+  // 2. Journal shared options
+  try {
+    const raw = localStorage.getItem("journal-shared-options")
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      const added = parsed?.added?.["Google Account"]
+      if (Array.isArray(added) && added.some((x: any) => isOldRetroRick(x))) {
+        report.sharedOptionsAffected = true
+      }
+    }
+  } catch {}
+
+  // 3. Saved paid services
+  try {
+    const list = loadPaidServices()
+    for (const s of list) {
+      if (s.accounts.some((a) => isOldRetroRick(a))) report.paidServicesCount += 1
+    }
+  } catch {}
+
+  // 4. AG Tracker local data
+  try {
+    const raw = localStorage.getItem("slh-ag-account-tracker-v1")
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      let hits = 0
+      if (Array.isArray(parsed?.options?.customGoogleAccounts) && parsed.options.customGoogleAccounts.some((a: any) => isOldRetroRick(a))) {
+        hits += 1
+      }
+      if (parsed?.options?.accountResetHours && Object.keys(parsed.options.accountResetHours).some((k) => isOldRetroRick(k))) {
+        hits += 1
+      }
+      if (Array.isArray(parsed?.trackers)) {
+        for (const tr of parsed.trackers) {
+          let trHit = false
+          if (Array.isArray(tr?.rows)) {
+            for (const row of tr.rows) {
+              if (isOldRetroRick(row?.label)) trHit = true
+              if (Array.isArray(row?.lines)) {
+                for (const l of row.lines) {
+                  if (isOldRetroRick(l?.googleAccount)) trHit = true
+                }
+              }
+            }
+          }
+          if (trHit) hits += 1
+        }
+      }
+      report.agTrackerCount = hits
+    }
+  } catch {}
+
+  report.totalAffected =
+    report.journalProjectCount +
+    (report.sharedOptionsAffected ? 1 : 0) +
+    report.paidServicesCount +
+    report.agTrackerCount
+
+  return report
+}
+
+function downloadRetroRickBackupSnapshot(): void {
+  if (typeof window === "undefined") return
+  const snapshot: Record<string, unknown> = {}
+  for (const key of ["projects", "journal-shared-options", PAID_SERVICES_STORAGE_KEY, "slh-ag-account-tracker-v1"]) {
+    try {
+      const raw = localStorage.getItem(key)
+      if (raw) snapshot[key] = JSON.parse(raw)
+    } catch {}
+  }
+  const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: "application/json" })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement("a")
+  a.href = url
+  a.download = `SLH_RetroRick_Backup_${getLocalTodayIso()}.json`
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
+}
+
+function runRetroRickMigration(): number {
+  if (typeof window === "undefined") return 0
+  let updatedCount = 0
+
+  // 1. Journal projects (write ONLY if any record actually changed)
+  try {
+    const raw = localStorage.getItem("projects")
+    if (raw) {
+      const projects = JSON.parse(raw)
+      if (Array.isArray(projects)) {
+        let anyProjectChanged = false
+        const nextProjects = projects.map((p: any) => {
+          let changed = false
+          const copy = { ...p }
+          for (const f of ["userNames", "googleKeepAccounts"]) {
+            if (Array.isArray(copy[f])) {
+              const res = dedupeRenameAccountArray(copy[f])
+              if (res.changed) {
+                copy[f] = res.next
+                changed = true
+              }
+            }
+          }
+          for (const f of ["platforms", "aiAgents", "aiTools", "cloudServices"]) {
+            if (Array.isArray(copy[f])) {
+              const res = renameItemAccountEntries(copy[f])
+              if (res.changed) {
+                copy[f] = res.next
+                changed = true
+              }
+            }
+          }
+          if (changed) {
+            anyProjectChanged = true
+            updatedCount += 1
+          }
+          return copy
+        })
+        if (anyProjectChanged) {
+          localStorage.setItem("projects", JSON.stringify(nextProjects))
+        }
+      }
+    }
+  } catch {}
+
+  // 2. Journal shared options
+  try {
+    const raw = localStorage.getItem("journal-shared-options")
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      const added = parsed?.added?.["Google Account"]
+      if (Array.isArray(added)) {
+        const res = dedupeRenameAccountArray(added)
+        if (res.changed) {
+          parsed.added["Google Account"] = res.next
+          localStorage.setItem("journal-shared-options", JSON.stringify(parsed))
+          updatedCount += 1
+        }
+      }
+    }
+  } catch {}
+
+  // 3. Paid services
+  try {
+    const list = loadPaidServices()
+    let anyPaidChanged = false
+    const nextList = list.map((s) => {
+      const res = dedupeRenameAccountArray(s.accounts)
+      if (!res.changed) return s
+      anyPaidChanged = true
+      updatedCount += 1
+      return { ...s, accounts: res.next }
+    })
+    if (anyPaidChanged) {
+      savePaidServices(nextList)
+    }
+  } catch {}
+
+  // 4. AG Tracker local data
+  try {
+    const raw = localStorage.getItem("slh-ag-account-tracker-v1")
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      let agChanged = false
+      if (Array.isArray(parsed?.options?.customGoogleAccounts)) {
+        const res = dedupeRenameAccountArray(parsed.options.customGoogleAccounts)
+        if (res.changed) {
+          parsed.options.customGoogleAccounts = res.next
+          agChanged = true
+          updatedCount += 1
+        }
+      }
+      if (parsed?.options?.accountResetHours && typeof parsed.options.accountResetHours === "object") {
+        const hrs = { ...parsed.options.accountResetHours }
+        let hrsChanged = false
+        for (const k of Object.keys(hrs)) {
+          if (isOldRetroRick(k)) {
+            if (hrs["RetroRick"] === undefined) hrs["RetroRick"] = hrs[k]
+            delete hrs[k]
+            hrsChanged = true
+          }
+        }
+        if (hrsChanged) {
+          parsed.options.accountResetHours = hrs
+          agChanged = true
+          updatedCount += 1
+        }
+      }
+      if (Array.isArray(parsed?.trackers)) {
+        for (const tr of parsed.trackers) {
+          let trHit = false
+          if (Array.isArray(tr?.rows)) {
+            for (const row of tr.rows) {
+              if (isOldRetroRick(row?.label)) {
+                row.label = "RetroRick"
+                trHit = true
+              }
+              if (Array.isArray(row?.lines)) {
+                for (const l of row.lines) {
+                  if (isOldRetroRick(l?.googleAccount)) {
+                    l.googleAccount = "RetroRick"
+                    trHit = true
+                  }
+                }
+              }
+            }
+          }
+          if (trHit) {
+            agChanged = true
+            updatedCount += 1
+          }
+        }
+      }
+      if (agChanged) {
+        localStorage.setItem("slh-ag-account-tracker-v1", JSON.stringify(parsed))
+      }
+    }
+  } catch {}
+
+  try {
+    localStorage.setItem(RETRO_RICK_MIGRATED_KEY, "done")
+  } catch {}
+  return updatedCount
 }
 
 export function loadPaidServices(): PaidServiceItem[] {
@@ -195,6 +581,7 @@ export function loadPaidServices(): PaidServiceItem[] {
         remindDaysBefore: typeof x.remindDaysBefore === "number" ? x.remindDaysBefore : 7,
         dateInitiated: x.dateInitiated || "",
         renewalDate: x.renewalDate || "",
+        cancelByMode: x.cancelByMode || (x.cancelByDate ? "pick" : "none"),
         plan: x.plan || "",
         url: x.url || "",
         notes: x.notes || "",
@@ -215,7 +602,7 @@ export function savePaidServices(items: PaidServiceItem[]): boolean {
   }
 }
 
-/** Read-only suggestions gathered from Journal records/shared options + AG Tracker localStorage */
+/** Read-only suggestions gathered from Journal records/shared options + AG Tracker localStorage (merges Retro Rick -> RetroRick in UI chips) */
 function collectReadOnlyContext(): {
   serviceNames: string[]
   accountNames: string[]
@@ -227,11 +614,19 @@ function collectReadOnlyContext(): {
     ...defaultAiTools,
     ...defaultCloudServices,
   ])
-  const accountSet = new Set<string>([...defaultAccounts])
+  const accountMap = new Map<string, string>()
+  const addAccount = (raw?: string) => {
+    if (typeof raw !== "string") return
+    const clean = normalizeRetroRickToken(raw.trim())
+    if (!clean) return
+    const k = normalizeAccountKey(clean)
+    if (!accountMap.has(k)) accountMap.set(k, clean)
+  }
+  for (const a of defaultAccounts) addAccount(a)
+
   const journalProjects: PaidLinkedProject[] = []
 
   if (typeof window !== "undefined") {
-    // 1. Journal projects (read-only for Linked project(s))
     try {
       const rawProjects = localStorage.getItem("projects")
       if (rawProjects) {
@@ -245,11 +640,8 @@ function collectReadOnlyContext(): {
           journalProjects.sort((a, b) => a.name.localeCompare(b.name))
         }
       }
-    } catch {
-      // ignore
-    }
+    } catch {}
 
-    // 2. Journal shared options (read-only)
     try {
       const rawShared = localStorage.getItem("journal-shared-options")
       if (rawShared) {
@@ -261,14 +653,11 @@ function collectReadOnlyContext(): {
           }
         }
         if (Array.isArray(added["Google Account"])) {
-          for (const a of added["Google Account"]) if (typeof a === "string" && a.trim()) accountSet.add(a.trim())
+          for (const a of added["Google Account"]) addAccount(a)
         }
       }
-    } catch {
-      // ignore
-    }
+    } catch {}
 
-    // 3. AG Tracker agents (read-only)
     try {
       const rawAgents = localStorage.getItem("slh-ag-tracker-agents")
       if (rawAgents) {
@@ -280,45 +669,34 @@ function collectReadOnlyContext(): {
           }
         }
       }
-    } catch {
-      // ignore
-    }
+    } catch {}
 
-    // 4. AG Tracker accounts (read-only)
     try {
       const rawTracker = localStorage.getItem("slh-ag-account-tracker-v1")
       if (rawTracker) {
         const parsed = JSON.parse(rawTracker)
         if (Array.isArray(parsed?.options?.customGoogleAccounts)) {
-          for (const a of parsed.options.customGoogleAccounts) {
-            if (typeof a === "string" && a.trim()) accountSet.add(a.trim())
-          }
+          for (const a of parsed.options.customGoogleAccounts) addAccount(a)
         }
         if (Array.isArray(parsed?.trackers)) {
           for (const tr of parsed.trackers) {
             if (Array.isArray(tr?.rows)) {
               for (const row of tr.rows) {
-                if (typeof row?.label === "string" && row.label.trim()) accountSet.add(row.label.trim())
+                addAccount(row?.label)
                 if (Array.isArray(row?.lines)) {
-                  for (const line of row.lines) {
-                    if (typeof line?.googleAccount === "string" && line.googleAccount.trim()) {
-                      accountSet.add(line.googleAccount.trim())
-                    }
-                  }
+                  for (const line of row.lines) addAccount(line?.googleAccount)
                 }
               }
             }
           }
         }
       }
-    } catch {
-      // ignore
-    }
+    } catch {}
   }
 
   return {
     serviceNames: Array.from(serviceSet).sort((a, b) => a.localeCompare(b)),
-    accountNames: Array.from(accountSet).sort((a, b) => a.localeCompare(b)),
+    accountNames: Array.from(accountMap.values()).sort((a, b) => a.localeCompare(b)),
     journalProjects,
   }
 }
@@ -329,32 +707,36 @@ interface PaidServicesModalProps {
   source: "journal" | "ag-tracker"
 }
 
-const makeEmptyForm = (): Omit<PaidServiceItem, "id" | "updatedAt"> => ({
-  name: "",
-  type: "AI Agent",
-  accounts: [],
-  linkedProjects: [],
-  plan: "",
-  cost: 0,
-  currency: "USD",
-  billingCycle: "Monthly",
-  customCycleDays: 30,
-  status: "Active",
-  dateInitiated: new Date().toISOString().slice(0, 10),
-  renewalDate: "",
-  autoRenew: true,
-  trialEndDate: "",
-  cancelByDate: "",
-  cancelNoticeDays: undefined,
-  paymentMethod: "",
-  billingEmail: "",
-  url: "",
-  usageLimit: "",
-  notes: "",
-  remindDaysBefore: 7,
-  priceHistory: [],
-  renewalHistory: [],
-})
+const makeEmptyForm = (): Omit<PaidServiceItem, "id" | "updatedAt"> => {
+  const todayIso = getLocalTodayIso()
+  return {
+    name: "",
+    type: "AI Agent",
+    accounts: [],
+    linkedProjects: [],
+    plan: "",
+    cost: 0,
+    currency: "USD",
+    billingCycle: "Monthly",
+    customCycleDays: 30,
+    status: "Active",
+    dateInitiated: todayIso,
+    renewalDate: computeAutoRenewalDate(todayIso, "Monthly"),
+    autoRenew: true,
+    trialEndDate: "",
+    cancelByMode: "none",
+    cancelByDate: "",
+    cancelNoticeDays: undefined,
+    paymentMethod: "",
+    billingEmail: "",
+    url: "",
+    usageLimit: "",
+    notes: "",
+    remindDaysBefore: 7,
+    priceHistory: [],
+    renewalHistory: [],
+  }
+}
 
 export default function PaidServicesModal({
   isOpen,
@@ -369,25 +751,31 @@ export default function PaidServicesModal({
   const [aiOnlyChip, setAiOnlyChip] = useState<boolean>(source === "ag-tracker")
   const [statusMessage, setStatusMessage] = useState<string>("")
 
+  // One-time Retro Rick -> RetroRick confirm dialog state
+  const [retroRickScan, setRetroRickScan] = useState<RetroRickScanReport | null>(null)
+  const [showRetroPrompt, setShowRetroPrompt] = useState(false)
+
   // Add/Edit form state
   const [editingId, setEditingId] = useState<string | null>(null)
   const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState<Omit<PaidServiceItem, "id" | "updatedAt">>(makeEmptyForm)
+  const [renewalTouchedByUser, setRenewalTouchedByUser] = useState(false)
   const [customTypeText, setCustomTypeText] = useState("")
   const [costText, setCostText] = useState("")
   const [customAcctInput, setCustomAcctInput] = useState("")
+  const [projectSearch, setProjectSearch] = useState("")
   const [formError, setFormError] = useState("")
   const importInputRef = useRef<HTMLInputElement | null>(null)
-
-  const { serviceNames, accountNames, journalProjects } = useMemo(
-    () => (isOpen ? collectReadOnlyContext() : { serviceNames: [], accountNames: [], journalProjects: [] }),
-    [isOpen]
-  )
 
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
   const showFormRef = useRef(showForm)
   showFormRef.current = showForm
+
+  const { serviceNames, accountNames, journalProjects } = useMemo(
+    () => (isOpen ? collectReadOnlyContext() : { serviceNames: [], accountNames: [], journalProjects: [] }),
+    [isOpen]
+  )
 
   useEffect(() => {
     if (!isOpen) return
@@ -401,6 +789,18 @@ export default function PaidServicesModal({
     setEditingId(null)
     setFormError("")
     setStatusMessage("")
+
+    // Check one-time Retro Rick -> RetroRick migration (only if never completed)
+    try {
+      const done = localStorage.getItem(RETRO_RICK_MIGRATED_KEY)
+      if (!done) {
+        const scan = scanRetroRickRecords()
+        if (scan.totalAffected > 0) {
+          setRetroRickScan(scan)
+          setShowRetroPrompt(true)
+        }
+      }
+    } catch {}
 
     const onSync = () => setServices(loadPaidServices())
     const onKey = (e: KeyboardEvent) => {
@@ -423,12 +823,29 @@ export default function PaidServicesModal({
   }, [services])
 
   const allAccountsInList = useMemo(() => {
-    const s = new Set<string>()
-    for (const item of services) for (const a of item.accounts) s.add(a)
-    return Array.from(s).sort((a, b) => a.localeCompare(b))
+    const map = new Map<string, string>()
+    for (const item of services) {
+      for (const a of item.accounts) {
+        const norm = normalizeRetroRickToken(a)
+        const k = normalizeAccountKey(norm)
+        if (!map.has(k)) map.set(k, norm)
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b))
   }, [services])
 
-  // Sorted by next renewal date (soonest first)
+  const visibleJournalProjects = useMemo(() => {
+    const q = projectSearch.trim().toLowerCase()
+    if (!q) return journalProjects
+    return journalProjects.filter((p) => p.name.toLowerCase().includes(q))
+  }, [journalProjects, projectSearch])
+
+  const allVisibleProjectsSelected = useMemo(() => {
+    if (visibleJournalProjects.length === 0) return false
+    const selectedIds = new Set((form.linkedProjects || []).map((p) => p.id))
+    return visibleJournalProjects.every((p) => selectedIds.has(p.id))
+  }, [visibleJournalProjects, form.linkedProjects])
+
   const filteredServices = useMemo(() => {
     const q = search.trim().toLowerCase()
     return services
@@ -436,7 +853,9 @@ export default function PaidServicesModal({
         if (aiOnlyChip && !AI_FILTER_TYPES.includes(s.type)) return false
         if (typeFilter !== "all" && s.type !== typeFilter) return false
         if (statusFilter !== "all" && s.status !== statusFilter) return false
-        if (accountFilter !== "all" && !s.accounts.includes(accountFilter)) return false
+        if (accountFilter !== "all" && !s.accounts.some((a) => normalizeAccountKey(normalizeRetroRickToken(a)) === normalizeAccountKey(accountFilter))) {
+          return false
+        }
         if (!q) return true
         return (
           s.name.toLowerCase().includes(q) ||
@@ -455,17 +874,16 @@ export default function PaidServicesModal({
       })
   }, [services, aiOnlyChip, typeFilter, statusFilter, accountFilter, search])
 
-  // Summary strip totals (identical across Journal and AG Tracker)
   const totals = useMemo(() => {
     const activeAll = services.filter((s) => s.status === "Active" || s.status === "Free trial")
     const monthly = activeAll.reduce((sum, s) => sum + getMonthlyEquiv(s), 0)
     const yearly = activeAll.reduce((sum, s) => sum + getYearlyEquiv(s), 0)
     const renewing30 = activeAll.filter((s) => {
-      const d = daysBetweenToday(s.renewalDate)
+      const d = daysBetweenLocalToday(s.renewalDate)
       return d !== null && d >= 0 && d <= 30
     }).length
     const reminderAlerts = activeAll.filter((s) => {
-      const d = daysBetweenToday(s.renewalDate)
+      const d = daysBetweenLocalToday(s.renewalDate)
       return d !== null && d <= (s.remindDaysBefore ?? 7)
     }).length
     return {
@@ -483,20 +901,25 @@ export default function PaidServicesModal({
   const openAddForm = () => {
     setEditingId(null)
     setForm(makeEmptyForm())
+    setRenewalTouchedByUser(false)
     setCustomTypeText("")
     setCostText("")
     setCustomAcctInput("")
+    setProjectSearch("")
     setFormError("")
     setShowForm(true)
   }
 
   const openEditForm = (item: PaidServiceItem) => {
     const isBuiltInType = (DEFAULT_PAID_SERVICE_TYPES as readonly string[]).includes(item.type)
+    const derivedCancelMode: CancelByMode = item.cancelByMode || (item.cancelByDate ? "pick" : "none")
+    // Merge Retro Rick -> RetroRick in UI chips only (never writes until user clicks Save)
+    const uiAccounts = dedupeRenameAccountArray(item.accounts).next
     setEditingId(item.id)
     setForm({
       name: item.name,
       type: isBuiltInType ? item.type : "__custom__",
-      accounts: [...item.accounts],
+      accounts: uiAccounts,
       linkedProjects: [...(item.linkedProjects || [])],
       plan: item.plan || "",
       cost: item.cost,
@@ -508,6 +931,7 @@ export default function PaidServicesModal({
       renewalDate: item.renewalDate || "",
       autoRenew: Boolean(item.autoRenew),
       trialEndDate: item.trialEndDate || "",
+      cancelByMode: derivedCancelMode,
       cancelByDate: item.cancelByDate || "",
       cancelNoticeDays: item.cancelNoticeDays,
       paymentMethod: item.paymentMethod || "",
@@ -519,11 +943,72 @@ export default function PaidServicesModal({
       priceHistory: [...(item.priceHistory || [])],
       renewalHistory: [...(item.renewalHistory || [])],
     })
+    setRenewalTouchedByUser(Boolean(item.renewalDate))
     setCustomTypeText(isBuiltInType ? "" : item.type)
     setCostText(String(item.cost))
     setCustomAcctInput("")
+    setProjectSearch("")
     setFormError("")
     setShowForm(true)
+  }
+
+  const handleDateInitiatedChange = (nextInitIso: string) => {
+    setForm((prev) => {
+      const nextRenewal = !renewalTouchedByUser
+        ? computeAutoRenewalDate(nextInitIso, prev.billingCycle)
+        : prev.renewalDate
+      const nextCancel =
+        prev.cancelByMode && prev.cancelByMode !== "none" && prev.cancelByMode !== "pick"
+          ? computeCancelByDate(prev.cancelByMode, nextRenewal, "")
+          : prev.cancelByDate || ""
+      return {
+        ...prev,
+        dateInitiated: nextInitIso,
+        renewalDate: nextRenewal,
+        cancelByDate: nextCancel,
+      }
+    })
+  }
+
+  const handleBillingCycleChange = (nextCycle: PaidBillingCycle) => {
+    setForm((prev) => {
+      const nextRenewal = !renewalTouchedByUser
+        ? computeAutoRenewalDate(prev.dateInitiated, nextCycle)
+        : prev.renewalDate
+      const nextCancel =
+        prev.cancelByMode && prev.cancelByMode !== "none" && prev.cancelByMode !== "pick"
+          ? computeCancelByDate(prev.cancelByMode, nextRenewal, "")
+          : prev.cancelByDate || ""
+      return {
+        ...prev,
+        billingCycle: nextCycle,
+        renewalDate: nextRenewal,
+        cancelByDate: nextCancel,
+      }
+    })
+  }
+
+  const handleRenewalDateChange = (nextRenewalIso: string) => {
+    setRenewalTouchedByUser(Boolean(nextRenewalIso))
+    setForm((prev) => {
+      const nextCancel =
+        prev.cancelByMode && prev.cancelByMode !== "none" && prev.cancelByMode !== "pick"
+          ? computeCancelByDate(prev.cancelByMode, nextRenewalIso, "")
+          : prev.cancelByDate || ""
+      return {
+        ...prev,
+        renewalDate: nextRenewalIso,
+        cancelByDate: nextCancel,
+      }
+    })
+  }
+
+  const handleCancelByModeChange = (mode: CancelByMode) => {
+    setForm((prev) => ({
+      ...prev,
+      cancelByMode: mode,
+      cancelByDate: computeCancelByDate(mode, prev.renewalDate, prev.cancelByDate || ""),
+    }))
   }
 
   const handleDuplicate = (item: PaidServiceItem) => {
@@ -542,10 +1027,16 @@ export default function PaidServicesModal({
 
   const handleMarkRenewed = (item: PaidServiceItem) => {
     const nextDate = advanceDateByCycle(item.renewalDate, item.billingCycle, item.customCycleDays)
-    const todayIso = new Date().toISOString().slice(0, 10)
+    const todayIso = getLocalTodayIso()
+    const mode: CancelByMode = item.cancelByMode || (item.cancelByDate ? "pick" : "none")
+    const nextCancelDate =
+      mode !== "none" && mode !== "pick"
+        ? computeCancelByDate(mode, nextDate, "")
+        : item.cancelByDate || ""
     const updated: PaidServiceItem = {
       ...item,
       renewalDate: nextDate,
+      cancelByDate: nextCancelDate,
       renewalHistory: [...(item.renewalHistory || []), `${todayIso} → ${nextDate}`].slice(-12),
       updatedAt: new Date().toISOString(),
     }
@@ -589,7 +1080,9 @@ export default function PaidServicesModal({
       setFormError("Trial end date must be a valid MM-DD-YYYY date.")
       return
     }
-    if (form.cancelByDate && !toIsoDate(form.cancelByDate)) {
+    const cancelMode: CancelByMode = form.cancelByMode || "none"
+    const resolvedCancelDate = computeCancelByDate(cancelMode, renewIso, form.cancelByDate || "")
+    if (cancelMode === "pick" && form.cancelByDate && !toIsoDate(form.cancelByDate)) {
       setFormError("Cancel-by date must be a valid MM-DD-YYYY date.")
       return
     }
@@ -609,9 +1102,9 @@ export default function PaidServicesModal({
 
     const finalCost = Math.round(parsedCost * 100) / 100
     const nowIso = new Date().toISOString()
+    const todayLocal = getLocalTodayIso()
     const existing = editingId ? services.find((s) => s.id === editingId) : null
 
-    // Lightweight price history when cost changes on edit
     let priceHistory = [...(form.priceHistory || [])]
     if (existing && existing.cost !== finalCost) {
       priceHistory = [
@@ -619,7 +1112,7 @@ export default function PaidServicesModal({
         {
           cost: existing.cost,
           currency: existing.currency || "USD",
-          date: nowIso.slice(0, 10),
+          date: todayLocal,
         },
       ].slice(-10)
     }
@@ -628,8 +1121,8 @@ export default function PaidServicesModal({
       id: editingId || `ps-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       name: cleanName,
       type: finalType,
-      accounts: Array.from(new Set(form.accounts.map((a) => a.trim()).filter(Boolean))),
-      linkedProjects: form.linkedProjects || [],
+      accounts: dedupeRenameAccountArray(form.accounts).next,
+      linkedProjects: (form.linkedProjects || []).filter((p) => p && p.id && p.name),
       plan: form.plan.trim(),
       cost: finalCost,
       currency: form.currency || "USD",
@@ -640,7 +1133,8 @@ export default function PaidServicesModal({
       renewalDate: renewIso,
       autoRenew: Boolean(form.autoRenew),
       trialEndDate: form.status === "Free trial" ? toIsoDate(form.trialEndDate || "") : "",
-      cancelByDate: toIsoDate(form.cancelByDate || ""),
+      cancelByMode: cancelMode,
+      cancelByDate: resolvedCancelDate,
       cancelNoticeDays:
         form.cancelNoticeDays !== undefined && !isNaN(Number(form.cancelNoticeDays)) && Number(form.cancelNoticeDays) > 0
           ? Math.round(Number(form.cancelNoticeDays))
@@ -680,12 +1174,28 @@ export default function PaidServicesModal({
   }
 
   const toggleFormAccount = (acct: string) => {
+    const clean = normalizeRetroRickToken(acct)
     setForm((prev) => ({
       ...prev,
-      accounts: prev.accounts.includes(acct)
-        ? prev.accounts.filter((a) => a !== acct)
-        : [...prev.accounts, acct],
+      accounts: prev.accounts.some((a) => normalizeAccountKey(a) === normalizeAccountKey(clean))
+        ? prev.accounts.filter((a) => normalizeAccountKey(a) !== normalizeAccountKey(clean))
+        : [...prev.accounts, clean],
     }))
+  }
+
+  // Case- and space-insensitive dedupe when adding a custom account
+  const addCustomFormAccount = () => {
+    const raw = customAcctInput.trim()
+    if (!raw) return
+    const normalized = normalizeRetroRickToken(raw)
+    const key = normalizeAccountKey(normalized)
+    const allKnown = Array.from(new Set([...accountNames, ...form.accounts]))
+    const existingMatch = allKnown.find((a) => normalizeAccountKey(a) === key)
+    const target = existingMatch || normalized
+    if (!form.accounts.some((a) => normalizeAccountKey(a) === normalizeAccountKey(target))) {
+      setForm((prev) => ({ ...prev, accounts: [...prev.accounts, target] }))
+    }
+    setCustomAcctInput("")
   }
 
   const toggleFormProject = (proj: PaidLinkedProject) => {
@@ -699,13 +1209,19 @@ export default function PaidServicesModal({
     })
   }
 
-  const addCustomFormAccount = () => {
-    const clean = customAcctInput.trim()
-    if (!clean) return
-    if (!form.accounts.includes(clean)) {
-      setForm((prev) => ({ ...prev, accounts: [...prev.accounts, clean] }))
-    }
-    setCustomAcctInput("")
+  // "Select all" / "Deselect all" button — ticks real project ids only, NEVER stores "ALL"
+  const handleToggleAllVisibleProjects = () => {
+    if (visibleJournalProjects.length === 0) return
+    setForm((prev) => {
+      const current = prev.linkedProjects || []
+      const visibleIds = new Set(visibleJournalProjects.map((p) => p.id))
+      if (allVisibleProjectsSelected) {
+        return { ...prev, linkedProjects: current.filter((p) => !visibleIds.has(p.id)) }
+      }
+      const existingIds = new Set(current.map((p) => p.id))
+      const toAdd = visibleJournalProjects.filter((p) => !existingIds.has(p.id))
+      return { ...prev, linkedProjects: [...current, ...toAdd] }
+    })
   }
 
   const handleExportCsv = () => {
@@ -721,6 +1237,7 @@ export default function PaidServicesModal({
       "Status",
       "Date Initiated",
       "Next Renewal",
+      "Cancel-By Date",
       "Auto-Renew",
       "Accounts",
       "Linked Projects",
@@ -743,6 +1260,7 @@ export default function PaidServicesModal({
         s.status,
         formatDate(s.dateInitiated),
         formatDate(s.renewalDate),
+        formatDate(s.cancelByDate || ""),
         s.autoRenew ? "Yes" : "No",
         s.accounts.join("; "),
         (s.linkedProjects || []).map((p) => p.name).join("; "),
@@ -760,7 +1278,7 @@ export default function PaidServicesModal({
     const url = URL.createObjectURL(blob)
     const a = document.createElement("a")
     a.href = url
-    a.download = `Paid_Accounts_Services_${new Date().toISOString().slice(0, 10)}.csv`
+    a.download = `Paid_Accounts_Services_${getLocalTodayIso()}.csv`
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)
@@ -772,7 +1290,7 @@ export default function PaidServicesModal({
     const url = URL.createObjectURL(blob)
     const a = document.createElement("a")
     a.href = url
-    a.download = `Paid_Accounts_Services_${new Date().toISOString().slice(0, 10)}.json`
+    a.download = `Paid_Accounts_Services_${getLocalTodayIso()}.json`
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)
@@ -795,7 +1313,6 @@ export default function PaidServicesModal({
         setStatusMessage("No paid services found in that JSON file.")
         return
       }
-      // Merge without duplicates (by id or normalized name + accounts)
       const existingIds = new Set(services.map((s) => s.id))
       const existingKeys = new Set(
         services.map((s) => `${s.name.toLowerCase()}__${[...s.accounts].sort().join(",").toLowerCase()}`)
@@ -814,6 +1331,7 @@ export default function PaidServicesModal({
           name: raw.name.trim(),
           accounts: accts,
           cost: Math.max(0, Number(raw.cost) || 0),
+          cancelByMode: raw.cancelByMode || (raw.cancelByDate ? "pick" : "none"),
           updatedAt: raw.updatedAt || new Date().toISOString(),
         })
       }
@@ -870,6 +1388,24 @@ export default function PaidServicesModal({
     win.document.close()
   }
 
+  const formCancelMode: CancelByMode = form.cancelByMode || "none"
+  const computedCancelByIso = computeCancelByDate(formCancelMode, form.renewalDate, form.cancelByDate || "")
+  const noticeLatestCancelIso =
+    formCancelMode === "none" && form.cancelNoticeDays && form.cancelNoticeDays > 0 && form.renewalDate
+      ? addDaysLocal(form.renewalDate, -form.cancelNoticeDays)
+      : ""
+
+  // Merge account chips cleanly (deduping Retro Rick -> RetroRick in UI)
+  const formAccountChips = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const a of [...accountNames, ...form.accounts]) {
+      const clean = normalizeRetroRickToken(a)
+      const k = normalizeAccountKey(clean)
+      if (!map.has(k)) map.set(k, clean)
+    }
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b))
+  }, [accountNames, form.accounts])
+
   return createPortal(
     <div
       className="fixed inset-0 z-[9500] flex items-center justify-center bg-black/80 backdrop-blur-sm sm:p-4"
@@ -905,98 +1441,167 @@ export default function PaidServicesModal({
               onChange={handleImportJson}
               className="hidden"
             />
-            <button
-              type="button"
-              onClick={() => importInputRef.current?.click()}
-              title="Import paid services from JSON (merges without duplicates)"
-              className="h-8 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200 inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Import</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              title="Export visible services as CSV"
-              className="h-8 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200 inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">CSV</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExportJson}
-              title="Export all services as JSON backup"
-              className="h-8 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200 inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">JSON</span>
-            </button>
-            <button
-              type="button"
-              onClick={handlePrint}
-              title="Print visible services"
-              className="h-8 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200 inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Printer className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Print</span>
-            </button>
-            <button
-              type="button"
-              onClick={openAddForm}
-              title="Add a new paid account or service"
-              className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Add service</span>
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close Paid Accounts and Services"
-              title="Close"
-              className="h-8 w-8 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white inline-flex items-center justify-center cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <HealthTooltip content="Import paid services from a JSON file (merges without duplicates)">
+              <button
+                type="button"
+                onClick={() => importInputRef.current?.click()}
+                aria-label="Import paid services JSON"
+                className="h-8 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Import</span>
+              </button>
+            </HealthTooltip>
+            <HealthTooltip content="Export visible paid services as a CSV spreadsheet">
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                aria-label="Export CSV"
+                className="h-8 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">CSV</span>
+              </button>
+            </HealthTooltip>
+            <HealthTooltip content="Export all paid services as a JSON backup">
+              <button
+                type="button"
+                onClick={handleExportJson}
+                aria-label="Export JSON"
+                className="h-8 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">JSON</span>
+              </button>
+            </HealthTooltip>
+            <HealthTooltip content="Print visible paid services">
+              <button
+                type="button"
+                onClick={handlePrint}
+                aria-label="Print paid services"
+                className="h-8 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Print</span>
+              </button>
+            </HealthTooltip>
+            <HealthTooltip content="Add a new paid account or subscription">
+              <button
+                type="button"
+                onClick={openAddForm}
+                aria-label="Add service"
+                className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add service</span>
+              </button>
+            </HealthTooltip>
+            <HealthTooltip content="Close Paid Accounts & Services">
+              <button
+                type="button"
+                onClick={() => onCloseRef.current()}
+                aria-label="Close Paid Accounts and Services"
+                className="h-8 w-8 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white inline-flex items-center justify-center cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </HealthTooltip>
           </div>
         </div>
 
         {/* Summary Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 px-4 py-2.5 bg-[#0f172a] border-b border-white/10 shrink-0">
-          <div className="px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25" title="All active & trial services normalized to monthly cost">
-            <div className="text-[10px] uppercase tracking-wider text-emerald-300/80">Total Monthly</div>
-            <div className="text-sm font-bold text-emerald-300">{formatMoney(totals.monthly)}/mo</div>
-          </div>
-          <div className="px-3 py-1.5 rounded-lg bg-blue-500/10 border border-blue-500/25" title="All active & trial services normalized to yearly cost">
-            <div className="text-[10px] uppercase tracking-wider text-blue-300/80">Total Yearly</div>
-            <div className="text-sm font-bold text-blue-300">{formatMoney(totals.yearly)}/yr</div>
-          </div>
-          <div className="px-3 py-1.5 rounded-lg bg-white/[0.03] border border-white/10" title="Active and Free trial services out of total">
-            <div className="text-[10px] uppercase tracking-wider text-gray-400">Active</div>
-            <div className="text-sm font-bold text-white">
-              {totals.activeCount} <span className="text-xs text-gray-400 font-normal">/ {totals.totalCount}</span>
+          <HealthTooltip content="Total monthly cost across all Active and Free trial services (Quarterly ÷ 3, Yearly ÷ 12)">
+            <div tabIndex={0} className="px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25">
+              <div className="text-[10px] uppercase tracking-wider text-emerald-300/80">Total Monthly</div>
+              <div className="text-sm font-bold text-emerald-300">{formatMoney(totals.monthly)}/mo</div>
             </div>
-          </div>
-          <div className="px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/25" title="Active services renewing within the next 30 days">
-            <div className="text-[10px] uppercase tracking-wider text-amber-300/80">Renewing ≤30d</div>
-            <div className="text-sm font-bold text-amber-200 flex items-center gap-2">
-              <span>{totals.renewing30}</span>
-              {totals.reminderAlerts > 0 && (
-                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-500/25 text-[10px] text-amber-100">
-                  <Bell className="h-2.5 w-2.5" /> {totals.reminderAlerts} due
-                </span>
-              )}
+          </HealthTooltip>
+          <HealthTooltip content="Total yearly cost across all Active and Free trial services (Monthly × 12, Quarterly × 4)">
+            <div tabIndex={0} className="px-3 py-1.5 rounded-lg bg-blue-500/10 border border-blue-500/25">
+              <div className="text-[10px] uppercase tracking-wider text-blue-300/80">Total Yearly</div>
+              <div className="text-sm font-bold text-blue-300">{formatMoney(totals.yearly)}/yr</div>
             </div>
-          </div>
+          </HealthTooltip>
+          <HealthTooltip content="Active and Free trial services out of all tracked services">
+            <div tabIndex={0} className="px-3 py-1.5 rounded-lg bg-white/[0.03] border border-white/10">
+              <div className="text-[10px] uppercase tracking-wider text-gray-400">Active</div>
+              <div className="text-sm font-bold text-white">
+                {totals.activeCount} <span className="text-xs text-gray-400 font-normal">/ {totals.totalCount}</span>
+              </div>
+            </div>
+          </HealthTooltip>
+          <HealthTooltip content="Active services renewing within 30 days, plus count currently inside their Remind-me window">
+            <div tabIndex={0} className="px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/25">
+              <div className="text-[10px] uppercase tracking-wider text-amber-300/80">Renewing ≤30d</div>
+              <div className="text-sm font-bold text-amber-200 flex items-center gap-2">
+                <span>{totals.renewing30}</span>
+                {totals.reminderAlerts > 0 && (
+                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-500/25 text-[10px] text-amber-100">
+                    <Bell className="h-2.5 w-2.5" /> {totals.reminderAlerts} due
+                  </span>
+                )}
+              </div>
+            </div>
+          </HealthTooltip>
         </div>
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 min-h-0">
+          {/* One-time Retro Rick -> RetroRick Confirm Dialog */}
+          {showRetroPrompt && retroRickScan && retroRickScan.totalAffected > 0 && (
+            <div
+              role="alertdialog"
+              aria-label="Account name cleanup confirmation"
+              className="p-3 rounded-xl bg-amber-950/40 border border-amber-400/50 space-y-2"
+            >
+              <div className="flex items-start gap-2 text-xs text-amber-100">
+                <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">
+                    {retroRickScan.totalAffected} record{retroRickScan.totalAffected === 1 ? "" : "s"} will be updated: Retro Rick → RetroRick. Download a backup first?
+                  </p>
+                  <p className="text-[11px] text-amber-200/80 mt-0.5">
+                    Only records containing &ldquo;Retro Rick&rdquo; are touched (duplicates merged into a single RetroRick). Cancel leaves stored data untouched.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={downloadRetroRickBackupSnapshot}
+                  className="h-7 px-2.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>Download backup</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const count = runRetroRickMigration()
+                    setServices(loadPaidServices())
+                    setShowRetroPrompt(false)
+                    setStatusMessage(`Updated ${count} record${count === 1 ? "" : "s"}: Retro Rick → RetroRick.`)
+                  }}
+                  className="h-7 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white cursor-pointer"
+                >
+                  Proceed
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowRetroPrompt(false)}
+                  className="h-7 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs font-semibold text-gray-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
           {statusMessage && (
             <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-xs text-emerald-200">
               <span>{statusMessage}</span>
-              <button type="button" onClick={() => setStatusMessage("")} className="text-emerald-300 hover:text-white cursor-pointer">
+              <button type="button" onClick={() => setStatusMessage("")} aria-label="Dismiss message" className="text-emerald-300 hover:text-white cursor-pointer">
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
@@ -1028,10 +1633,13 @@ export default function PaidServicesModal({
               {/* Row 1: Name, Type, Plan */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1" title="Name of the paid service or subscription">
-                    Service name *
-                  </label>
+                  <HealthTooltip content="Name of the paid service, AI agent, platform, or subscription (suggestions come from your Journal and AG Tracker)">
+                    <label htmlFor="ps-name" className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">
+                      Service name *
+                    </label>
+                  </HealthTooltip>
                   <input
+                    id="ps-name"
                     type="text"
                     required
                     list="paid-service-name-suggestions"
@@ -1045,10 +1653,13 @@ export default function PaidServicesModal({
                   </datalist>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1" title="Category of service">
-                    Type *
-                  </label>
+                  <HealthTooltip content="Category of service. AI Agent, Platform, and AI Tool match the AG Tracker's 'AI Agents & Platforms' quick filter.">
+                    <label htmlFor="ps-type" className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">
+                      Type *
+                    </label>
+                  </HealthTooltip>
                   <select
+                    id="ps-type"
                     value={form.type}
                     onChange={(e) => setForm({ ...form, type: e.target.value })}
                     className="w-full h-9 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
@@ -1067,10 +1678,13 @@ export default function PaidServicesModal({
                   )}
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1" title="Plan or tier name (e.g. Pro, Plus, Team)">
-                    Plan / tier
-                  </label>
+                  <HealthTooltip content="Subscription tier or plan name (e.g. Pro, Plus, Team, Hobby)">
+                    <label htmlFor="ps-plan" className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">
+                      Plan / tier
+                    </label>
+                  </HealthTooltip>
                   <input
+                    id="ps-plan"
                     type="text"
                     value={form.plan}
                     onChange={(e) => setForm({ ...form, plan: e.target.value })}
@@ -1083,10 +1697,13 @@ export default function PaidServicesModal({
               {/* Row 2: Cost, Currency, Billing Cycle, Status */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1" title="Non-negative amount billed per cycle">
-                    Cost *
-                  </label>
+                  <HealthTooltip content="Amount billed per cycle (non-negative). Editing cost saves the previous price in a lightweight price history.">
+                    <label htmlFor="ps-cost" className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">
+                      Cost *
+                    </label>
+                  </HealthTooltip>
                   <input
+                    id="ps-cost"
                     type="number"
                     step="0.01"
                     min="0"
@@ -1098,8 +1715,13 @@ export default function PaidServicesModal({
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">Currency</label>
+                  <HealthTooltip content="Currency for this service's cost">
+                    <label htmlFor="ps-currency" className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">
+                      Currency
+                    </label>
+                  </HealthTooltip>
                   <select
+                    id="ps-currency"
                     value={form.currency}
                     onChange={(e) => setForm({ ...form, currency: e.target.value })}
                     className="w-full h-9 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
@@ -1108,10 +1730,15 @@ export default function PaidServicesModal({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">Billing cycle *</label>
+                  <HealthTooltip content="How often you are billed. Monthly, Quarterly, and Yearly auto-fill Next renewal date until you edit it manually.">
+                    <label htmlFor="ps-cycle" className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">
+                      Billing cycle *
+                    </label>
+                  </HealthTooltip>
                   <select
+                    id="ps-cycle"
                     value={form.billingCycle}
-                    onChange={(e) => setForm({ ...form, billingCycle: e.target.value as PaidBillingCycle })}
+                    onChange={(e) => handleBillingCycleChange(e.target.value as PaidBillingCycle)}
                     className="w-full h-9 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
                   >
                     {PAID_BILLING_CYCLES.map((c) => <option key={c} value={c}>{c}</option>)}
@@ -1128,8 +1755,13 @@ export default function PaidServicesModal({
                   )}
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">Status</label>
+                  <HealthTooltip content="Active and Free trial count toward totals; Paused and Cancelled are excluded from totals">
+                    <label htmlFor="ps-status" className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">
+                      Status
+                    </label>
+                  </HealthTooltip>
                   <select
+                    id="ps-status"
                     value={form.status}
                     onChange={(e) => setForm({ ...form, status: e.target.value as PaidServiceStatus })}
                     className="w-full h-9 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
@@ -1142,26 +1774,38 @@ export default function PaidServicesModal({
               {/* Row 3: Dates (MM-DD-YYYY DateField) */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">Date initiated *</label>
+                  <HealthTooltip content="Start date of the subscription (MM-DD-YYYY). Used to auto-fill Next renewal date if you haven't set one yet.">
+                    <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">
+                      Date initiated *
+                    </label>
+                  </HealthTooltip>
                   <DateField
                     aria-label="Date initiated"
                     value={form.dateInitiated}
-                    onChange={(e) => setForm({ ...form, dateInitiated: e.target.value })}
+                    onChange={(e) => handleDateInitiatedChange(e.target.value)}
                     className="h-9 px-2.5 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">Next renewal date *</label>
+                  <HealthTooltip content="Next scheduled billing/renewal date (MM-DD-YYYY). Auto-filled from Date initiated + Billing cycle unless you edit it manually.">
+                    <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">
+                      Next renewal date *
+                    </label>
+                  </HealthTooltip>
                   <DateField
                     aria-label="Next renewal date"
                     value={form.renewalDate}
-                    onChange={(e) => setForm({ ...form, renewalDate: e.target.value })}
+                    onChange={(e) => handleRenewalDateChange(e.target.value)}
                     className="h-9 px-2.5 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
                   />
                 </div>
                 {form.status === "Free trial" ? (
                   <div>
-                    <label className="block text-[11px] font-semibold text-amber-300 mb-1">Trial end date</label>
+                    <HealthTooltip content="Date when the free trial ends (MM-DD-YYYY). Shows an amber 'Trial ending' badge within 7 days.">
+                      <label className="inline-block text-[11px] font-semibold text-amber-300 mb-1 cursor-help">
+                        Trial end date
+                      </label>
+                    </HealthTooltip>
                     <DateField
                       aria-label="Trial end date"
                       value={form.trialEndDate || ""}
@@ -1171,10 +1815,13 @@ export default function PaidServicesModal({
                   </div>
                 ) : (
                   <div>
-                    <label className="block text-[11px] font-semibold text-gray-300 mb-1" title="Days before renewal to highlight an in-app reminder badge">
-                      Remind me (days before)
-                    </label>
+                    <HealthTooltip content="Remind me: shows an in-app amber badge and summary count this many days before the Next renewal date (does not send emails or push notifications).">
+                      <label htmlFor="ps-remind" className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">
+                        Remind me (days before)
+                      </label>
+                    </HealthTooltip>
                     <input
+                      id="ps-remind"
                       type="number"
                       min="0"
                       max="365"
@@ -1186,56 +1833,104 @@ export default function PaidServicesModal({
                 )}
               </div>
 
-              {/* Row 4: Cancel-by date, notice days, auto-renew */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
-                <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1" title="Optional deadline date to cancel before next charge">
-                    Cancel-by date
-                  </label>
-                  <DateField
-                    aria-label="Cancel-by date"
-                    value={form.cancelByDate || ""}
-                    onChange={(e) => setForm({ ...form, cancelByDate: e.target.value })}
-                    className="h-9 px-2.5 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
-                  />
+              {/* Row 4: Cancel-by quick options + Notice period + Auto-renew */}
+              <div className="space-y-2 p-2.5 rounded-lg bg-white/[0.02] border border-white/10">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <HealthTooltip content="Optional cancel-by deadline. Defaults to None. Relative options recalculate automatically if you change Next renewal date; Pick date stays fixed.">
+                    <span className="text-[11px] font-semibold text-gray-300 cursor-help">
+                      Cancel-by date (optional)
+                    </span>
+                  </HealthTooltip>
+                  {formCancelMode !== "none" && formCancelMode !== "pick" && (
+                    <span className="text-xs font-semibold text-amber-200">
+                      {computedCancelByIso ? formatDate(computedCancelByIso) : "Set a renewal date first"}
+                    </span>
+                  )}
                 </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1" title="Optional notice period in days before renewal">
-                    Notice period (days)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={form.cancelNoticeDays ?? ""}
-                    onChange={(e) => setForm({ ...form, cancelNoticeDays: e.target.value ? Number(e.target.value) : undefined })}
-                    placeholder="e.g. 3"
-                    className="w-full h-9 px-2.5 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
-                  />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {CANCEL_BY_MODES.map((opt) => {
+                    const active = formCancelMode === opt.id
+                    return (
+                      <HealthTooltip key={opt.id} content={opt.tip}>
+                        <button
+                          type="button"
+                          onClick={() => handleCancelByModeChange(opt.id)}
+                          aria-pressed={active}
+                          className={`h-7 px-2.5 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                            active
+                              ? "bg-amber-500/25 border-amber-400/60 text-amber-100"
+                              : "bg-[#1e293b] border-white/10 text-gray-300 hover:bg-white/10"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      </HealthTooltip>
+                    )
+                  })}
+                  {formCancelMode === "pick" && (
+                    <div className="w-40">
+                      <DateField
+                        aria-label="Cancel-by date"
+                        value={form.cancelByDate || ""}
+                        onChange={(e) => setForm({ ...form, cancelByDate: e.target.value })}
+                        className="h-7 px-2 rounded-md bg-[#1e293b] border border-amber-400/50 text-xs text-white"
+                      />
+                    </div>
+                  )}
                 </div>
-                <label className="h-9 px-2.5 rounded-lg bg-white/[0.03] border border-white/10 inline-flex items-center gap-2 text-xs text-gray-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={form.autoRenew}
-                    onChange={(e) => setForm({ ...form, autoRenew: e.target.checked })}
-                    className="rounded accent-emerald-500 cursor-pointer"
-                  />
-                  <span>Auto-renew enabled</span>
-                </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 items-end">
+                  <div>
+                    <HealthTooltip content="Notice period: how many days before renewal the service requires you to cancel. Calculates a latest cancel date hint and 'days left to cancel' — it doesn't send a reminder by itself.">
+                      <label htmlFor="ps-notice" className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">
+                        Notice period (days)
+                      </label>
+                    </HealthTooltip>
+                    <input
+                      id="ps-notice"
+                      type="number"
+                      min="0"
+                      value={form.cancelNoticeDays ?? ""}
+                      onChange={(e) => setForm({ ...form, cancelNoticeDays: e.target.value ? Number(e.target.value) : undefined })}
+                      placeholder="e.g. 3"
+                      className="w-full h-9 px-2.5 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
+                    />
+                    {formCancelMode === "none" && form.cancelNoticeDays && form.cancelNoticeDays > 0 && (
+                      <p className="text-[11px] text-amber-200/90 mt-1">
+                        Latest cancel date: {noticeLatestCancelIso ? formatDate(noticeLatestCancelIso) : "Set a renewal date first"}
+                      </p>
+                    )}
+                  </div>
+                  <HealthTooltip content="When enabled, an overdue renewal shows a one-tap 'Mark renewed' button to roll Next renewal date forward by one cycle.">
+                    <label className="h-9 px-2.5 rounded-lg bg-white/[0.03] border border-white/10 inline-flex items-center gap-2 text-xs text-gray-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={form.autoRenew}
+                        onChange={(e) => setForm({ ...form, autoRenew: e.target.checked })}
+                        className="rounded accent-emerald-500 cursor-pointer"
+                      />
+                      <span>Auto-renew enabled</span>
+                    </label>
+                  </HealthTooltip>
+                </div>
               </div>
 
               {/* Account(s) used */}
               <div>
-                <label className="block text-[11px] font-semibold text-gray-300 mb-1" title="Tick every account used for this paid service (reuses Journal & AG Tracker accounts)">
-                  Account(s) used
-                </label>
+                <HealthTooltip content="Tick every account used for this paid service. Reuses your Journal and AG Tracker accounts; adding a custom name matches existing accounts case- and space-insensitively.">
+                  <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">
+                    Account(s) used
+                  </label>
+                </HealthTooltip>
                 <div className="flex flex-wrap gap-1.5 mb-1.5">
-                  {Array.from(new Set([...accountNames, ...form.accounts])).map((acct) => {
-                    const active = form.accounts.includes(acct)
+                  {formAccountChips.map((acct) => {
+                    const active = form.accounts.some((a) => normalizeAccountKey(normalizeRetroRickToken(a)) === normalizeAccountKey(acct))
                     return (
                       <button
                         key={acct}
                         type="button"
                         onClick={() => toggleFormAccount(acct)}
+                        aria-pressed={active}
                         className={`px-2 py-1 rounded-md text-xs font-medium border inline-flex items-center gap-1 cursor-pointer transition-colors ${
                           active
                             ? "bg-blue-600/30 border-blue-400/60 text-blue-100"
@@ -1257,32 +1952,70 @@ export default function PaidServicesModal({
                       if (e.key === "Enter") { e.preventDefault(); addCustomFormAccount() }
                     }}
                     placeholder="Custom… add another account"
+                    aria-label="Add custom account"
                     className="flex-1 h-8 px-2.5 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
                   />
-                  <button
-                    type="button"
-                    onClick={addCustomFormAccount}
-                    className="h-8 px-2.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-gray-200 cursor-pointer"
-                  >
-                    + Add
-                  </button>
+                  <HealthTooltip content="Add custom account (selects existing account if it matches case- or space-insensitively)">
+                    <button
+                      type="button"
+                      onClick={addCustomFormAccount}
+                      className="h-8 px-2.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-gray-200 cursor-pointer"
+                    >
+                      + Add
+                    </button>
+                  </HealthTooltip>
                 </div>
               </div>
 
-              {/* Linked project(s) (read-only reference to existing Journal records) */}
+              {/* Linked project(s) with Select all / Deselect all + Clear (never stores "ALL") */}
               {journalProjects.length > 0 && (
-                <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1" title="Optional read-only link to Journal project records (never modifies those records)">
-                    Linked project(s)
-                  </label>
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <HealthTooltip content="Optional read-only links to your Journal project records (never modifies those records)">
+                      <label className="inline-block text-[11px] font-semibold text-gray-300 cursor-help">
+                        Linked project(s) {(form.linkedProjects || []).length > 0 ? `(${(form.linkedProjects || []).length})` : ""}
+                      </label>
+                    </HealthTooltip>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={projectSearch}
+                        onChange={(e) => setProjectSearch(e.target.value)}
+                        placeholder="Filter projects..."
+                        aria-label="Filter linked projects"
+                        className="h-6 w-32 sm:w-40 px-2 rounded bg-[#1e293b] border border-white/10 text-[11px] text-white placeholder-gray-500"
+                      />
+                      <HealthTooltip content="Ticks every project in this list. New projects added later aren't included automatically.">
+                        <button
+                          type="button"
+                          onClick={handleToggleAllVisibleProjects}
+                          className="h-6 px-2 rounded bg-purple-600/25 hover:bg-purple-600/40 border border-purple-400/50 text-[11px] font-semibold text-purple-100 cursor-pointer"
+                        >
+                          {allVisibleProjectsSelected ? "Deselect all" : "Select all"}
+                        </button>
+                      </HealthTooltip>
+                      {(form.linkedProjects || []).length > 0 && (
+                        <HealthTooltip content="Clear all ticked projects">
+                          <button
+                            type="button"
+                            onClick={() => setForm((prev) => ({ ...prev, linkedProjects: [] }))}
+                            className="h-6 px-2 rounded bg-white/10 hover:bg-white/15 text-[11px] font-semibold text-gray-300 cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        </HealthTooltip>
+                      )}
+                    </div>
+                  </div>
                   <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto p-1.5 rounded-lg bg-black/25 border border-white/10">
-                    {journalProjects.map((proj) => {
+                    {visibleJournalProjects.map((proj) => {
                       const active = (form.linkedProjects || []).some((p) => p.id === proj.id)
                       return (
                         <button
                           key={proj.id}
                           type="button"
                           onClick={() => toggleFormProject(proj)}
+                          aria-pressed={active}
                           className={`px-2 py-0.5 rounded text-[11px] font-medium border inline-flex items-center gap-1 cursor-pointer ${
                             active
                               ? "bg-purple-600/30 border-purple-400/60 text-purple-100"
@@ -1301,8 +2034,13 @@ export default function PaidServicesModal({
               {/* Payment label + URL + Billing email */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">Payment method label</label>
+                  <HealthTooltip content="Short card/payment label only (e.g. 'Visa ending 1234'). Never enter full card numbers or passwords.">
+                    <label htmlFor="ps-pay" className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">
+                      Payment method label
+                    </label>
+                  </HealthTooltip>
                   <input
+                    id="ps-pay"
                     type="text"
                     value={form.paymentMethod || ""}
                     onChange={(e) => setForm({ ...form, paymentMethod: e.target.value })}
@@ -1314,8 +2052,13 @@ export default function PaidServicesModal({
                   </p>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">Manage / cancel URL</label>
+                  <HealthTooltip content="Direct link to the service's billing or cancellation page (must start with http:// or https://)">
+                    <label htmlFor="ps-url" className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">
+                      Manage / cancel URL
+                    </label>
+                  </HealthTooltip>
                   <input
+                    id="ps-url"
                     type="url"
                     value={form.url}
                     onChange={(e) => setForm({ ...form, url: e.target.value })}
@@ -1324,8 +2067,13 @@ export default function PaidServicesModal({
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">Billing email</label>
+                  <HealthTooltip content="Email address that receives invoices or renewal notices for this service">
+                    <label htmlFor="ps-email" className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">
+                      Billing email
+                    </label>
+                  </HealthTooltip>
                   <input
+                    id="ps-email"
                     type="email"
                     value={form.billingEmail || ""}
                     onChange={(e) => setForm({ ...form, billingEmail: e.target.value })}
@@ -1338,8 +2086,13 @@ export default function PaidServicesModal({
               {/* Usage limit + Notes */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">Usage limit / quota</label>
+                  <HealthTooltip content="Seats, monthly credits, token quota, or storage allowance included in this plan">
+                    <label htmlFor="ps-usage" className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">
+                      Usage limit / quota
+                    </label>
+                  </HealthTooltip>
                   <input
+                    id="ps-usage"
                     type="text"
                     value={form.usageLimit || ""}
                     onChange={(e) => setForm({ ...form, usageLimit: e.target.value })}
@@ -1348,8 +2101,13 @@ export default function PaidServicesModal({
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">Notes</label>
+                  <HealthTooltip content="Free-text notes about this subscription">
+                    <label htmlFor="ps-notes" className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">
+                      Notes
+                    </label>
+                  </HealthTooltip>
                   <input
+                    id="ps-notes"
                     type="text"
                     value={form.notes}
                     onChange={(e) => setForm({ ...form, notes: e.target.value })}
@@ -1377,7 +2135,7 @@ export default function PaidServicesModal({
             </form>
           )}
 
-          {/* Search & Filters (status, type, account) */}
+          {/* Search & Filters */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[160px]">
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400" />
@@ -1386,6 +2144,7 @@ export default function PaidServicesModal({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search service, account, project, notes..."
+                aria-label="Search paid services"
                 className="w-full h-8 pl-8 pr-3 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
@@ -1423,19 +2182,20 @@ export default function PaidServicesModal({
           {/* AG Tracker Context Filter Chip (one-tap clear) */}
           {aiOnlyChip && (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-500/20 border border-indigo-400/50 text-indigo-200 text-xs font-semibold">
-                <Sparkles className="h-3 w-3 shrink-0" />
-                <span>AI Agents &amp; Platforms</span>
-                <button
-                  type="button"
-                  onClick={() => setAiOnlyChip(false)}
-                  aria-label="Clear AI Agents and Platforms filter"
-                  title="Clear filter to view all services"
-                  className="ml-0.5 hover:text-white cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </span>
+              <HealthTooltip content="Pre-applied when opened from AG Tracker (shows AI Agent, Platform, and AI Tool services). Tap × to view all services.">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-500/20 border border-indigo-400/50 text-indigo-200 text-xs font-semibold">
+                  <Sparkles className="h-3 w-3 shrink-0" />
+                  <span>AI Agents &amp; Platforms</span>
+                  <button
+                    type="button"
+                    onClick={() => setAiOnlyChip(false)}
+                    aria-label="Clear AI Agents and Platforms filter"
+                    className="ml-0.5 hover:text-white cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </span>
+              </HealthTooltip>
               <span className="text-[11px] text-gray-400">
                 Showing AI Agent, Platform &amp; AI Tool services — tap × to view all
               </span>
@@ -1457,8 +2217,8 @@ export default function PaidServicesModal({
           ) : (
             <div className="space-y-2">
               {filteredServices.map((item) => {
-                const daysLeft = daysBetweenToday(item.renewalDate)
-                const trialDaysLeft = item.status === "Free trial" ? daysBetweenToday(item.trialEndDate) : null
+                const daysLeft = daysBetweenLocalToday(item.renewalDate)
+                const trialDaysLeft = item.status === "Free trial" ? daysBetweenLocalToday(item.trialEndDate) : null
                 const cancelDaysLeft = getEffectiveCancelDaysLeft(item)
                 const isActive = item.status === "Active" || item.status === "Free trial"
                 const isOverdue = isActive && daysLeft !== null && daysLeft < 0
@@ -1467,6 +2227,7 @@ export default function PaidServicesModal({
                 const isInactive = item.status === "Cancelled" || item.status === "Paused"
                 const moEquiv = getMonthlyEquiv(item)
                 const yrEquiv = getYearlyEquiv(item)
+                const displayAccounts = dedupeRenameAccountArray(item.accounts).next
 
                 return (
                   <div
@@ -1489,24 +2250,32 @@ export default function PaidServicesModal({
                           {item.type}
                         </span>
                         {isInactive && (
-                          <span className="px-2 py-0.5 rounded-full bg-slate-600/35 border border-slate-400/40 text-[10px] font-bold text-slate-200">
-                            {item.status}
-                          </span>
+                          <HealthTooltip content="Paused or Cancelled services are excluded from Monthly and Yearly cost totals">
+                            <span className="px-2 py-0.5 rounded-full bg-slate-600/35 border border-slate-400/40 text-[10px] font-bold text-slate-200">
+                              {item.status}
+                            </span>
+                          </HealthTooltip>
                         )}
                         {isOverdue && (
-                          <span className="px-2 py-0.5 rounded-full bg-red-600/30 border border-red-400/60 text-[10px] font-bold text-red-200">
-                            Overdue ({Math.abs(daysLeft!)}d ago)
-                          </span>
+                          <HealthTooltip content="Next renewal date has passed. Use Mark renewed if auto-renew charged, or edit the date.">
+                            <span className="px-2 py-0.5 rounded-full bg-red-600/30 border border-red-400/60 text-[10px] font-bold text-red-200">
+                              Overdue ({Math.abs(daysLeft!)}d ago)
+                            </span>
+                          </HealthTooltip>
                         )}
                         {isRenewingSoon && (
-                          <span className="px-2 py-0.5 rounded-full bg-amber-500/25 border border-amber-400/55 text-[10px] font-bold text-amber-200">
-                            {daysLeft === 0 ? "Renews today" : `Renewing in ${daysLeft}d`}
-                          </span>
+                          <HealthTooltip content={`In-app reminder badge (${item.remindDaysBefore ?? 7} days before renewal)`}>
+                            <span className="px-2 py-0.5 rounded-full bg-amber-500/25 border border-amber-400/55 text-[10px] font-bold text-amber-200">
+                              {daysLeft === 0 ? "Renews today" : `Renewing in ${daysLeft}d`}
+                            </span>
+                          </HealthTooltip>
                         )}
                         {isTrialEnding && (
-                          <span className="px-2 py-0.5 rounded-full bg-amber-500/25 border border-amber-400/55 text-[10px] font-bold text-amber-100">
-                            Trial ending ({trialDaysLeft! <= 0 ? "today/past" : `${trialDaysLeft}d`})
-                          </span>
+                          <HealthTooltip content="Free trial end date is within 7 days or past">
+                            <span className="px-2 py-0.5 rounded-full bg-amber-500/25 border border-amber-400/55 text-[10px] font-bold text-amber-100">
+                              Trial ending ({trialDaysLeft! <= 0 ? "today/past" : `${trialDaysLeft}d`})
+                            </span>
+                          </HealthTooltip>
                         )}
                       </div>
 
@@ -1528,15 +2297,17 @@ export default function PaidServicesModal({
                           </span>
                         )}
                         {cancelDaysLeft !== null && isActive && (
-                          <span className="text-[11px] text-amber-300">
-                            {cancelDaysLeft < 0 ? "Cancel deadline passed" : `${cancelDaysLeft}d left to cancel`}
-                          </span>
+                          <HealthTooltip content="Computed from your Cancel-by date or Renewal date minus Notice period (days)">
+                            <span className="text-[11px] text-amber-300 cursor-help">
+                              {cancelDaysLeft < 0 ? "Cancel deadline passed" : `${cancelDaysLeft}d left to cancel`}
+                            </span>
+                          </HealthTooltip>
                         )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-gray-400">
-                        {item.accounts.length > 0 && (
-                          <span className="text-blue-300">Accounts: {item.accounts.join(", ")}</span>
+                        {displayAccounts.length > 0 && (
+                          <span className="text-blue-300">Accounts: {displayAccounts.join(", ")}</span>
                         )}
                         {(item.linkedProjects || []).length > 0 && (
                           <span className="text-purple-300">
@@ -1574,43 +2345,47 @@ export default function PaidServicesModal({
 
                     <div className="flex items-center gap-1 shrink-0 self-end sm:self-start">
                       {isOverdue && item.autoRenew && item.billingCycle !== "One-time" && (
+                        <HealthTooltip content="Advance Next renewal date by one billing cycle and log in renewal history">
+                          <button
+                            type="button"
+                            onClick={() => handleMarkRenewed(item)}
+                            className="h-8 px-2.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            <span>Mark renewed</span>
+                          </button>
+                        </HealthTooltip>
+                      )}
+                      <HealthTooltip content={`Edit ${item.name}`}>
                         <button
                           type="button"
-                          onClick={() => handleMarkRenewed(item)}
-                          title="Advance next renewal date by one billing cycle"
-                          className="h-8 px-2.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          onClick={() => openEditForm(item)}
+                          aria-label={`Edit ${item.name}`}
+                          className="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/15 text-blue-300 inline-flex items-center justify-center cursor-pointer"
                         >
-                          <RefreshCw className="h-3 w-3" />
-                          <span>Mark renewed</span>
+                          <Edit2 className="h-3.5 w-3.5" />
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => openEditForm(item)}
-                        title={`Edit ${item.name}`}
-                        aria-label={`Edit ${item.name}`}
-                        className="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/15 text-blue-300 inline-flex items-center justify-center cursor-pointer"
-                      >
-                        <Edit2 className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDuplicate(item)}
-                        title={`Duplicate ${item.name}`}
-                        aria-label={`Duplicate ${item.name}`}
-                        className="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/15 text-gray-300 inline-flex items-center justify-center cursor-pointer"
-                      >
-                        <Copy className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(item)}
-                        title={`Delete ${item.name}`}
-                        aria-label={`Delete ${item.name}`}
-                        className="h-8 w-8 rounded-lg bg-red-500/10 hover:bg-red-500/25 text-red-400 inline-flex items-center justify-center cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      </HealthTooltip>
+                      <HealthTooltip content={`Duplicate ${item.name}`}>
+                        <button
+                          type="button"
+                          onClick={() => handleDuplicate(item)}
+                          aria-label={`Duplicate ${item.name}`}
+                          className="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/15 text-gray-300 inline-flex items-center justify-center cursor-pointer"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </button>
+                      </HealthTooltip>
+                      <HealthTooltip content={`Delete ${item.name}`}>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(item)}
+                          aria-label={`Delete ${item.name}`}
+                          className="h-8 w-8 rounded-lg bg-red-500/10 hover:bg-red-500/25 text-red-400 inline-flex items-center justify-center cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </HealthTooltip>
                     </div>
                   </div>
                 )
