@@ -18,6 +18,7 @@ import {
   MoreHorizontal,
   Pill,
   Search,
+  Settings,
   Share2,
   Sparkles,
   Stethoscope,
@@ -27,6 +28,7 @@ import {
 import { HealthTooltip } from "./health-tooltip"
 import { CalendarShortcut } from "../calendar-shortcut"
 import { HEALTH_LABELS } from "@/lib/health-labels"
+import type { HealthHubSettings } from "@/lib/health-hub-settings"
 
 export type HealthNavTabId =
   | "dashboard"
@@ -257,6 +259,8 @@ const MOBILE_CATEGORY_IDS: HealthNavCategory["id"][] = ["my-health", "care-team"
 export interface HealthHubNavProps {
   activeTab: HealthNavTabId
   theme: string
+  settings?: HealthHubSettings
+  onOpenSettings?: () => void
   onSelectTab: (tab: HealthNavTabId) => void
   onOpenVisitHub: (section?: "notes" | "letters" | "referrals" | "questions" | "summary") => void
   onOpenCorrespondence: () => void
@@ -265,19 +269,55 @@ export interface HealthHubNavProps {
 export function HealthHubNav({
   activeTab,
   theme,
+  settings,
+  onOpenSettings,
   onSelectTab,
   onOpenVisitHub,
   onOpenCorrespondence,
 }: HealthHubNavProps) {
-  const activeCategoryId = useMemo<HealthNavCategory["id"]>(() => {
-    for (const cat of HEALTH_NAV_CATEGORIES) {
+  // Build dynamic visible categories from user settings (order, hidden pages, custom categories)
+  const effectiveCategories = useMemo(() => {
+    if (!settings) return HEALTH_NAV_CATEGORIES
+    const itemById = new Map<string, HealthNavItem>()
+    for (const item of ALL_NAV_ITEMS) itemById.set(item.id, item)
+
+    const baseCats: Array<{ id: string; label: string; tooltip: string; items: HealthNavItem[] }> = [
+      ...HEALTH_NAV_CATEGORIES.map((c) => ({ id: c.id as string, label: c.label, tooltip: c.tooltip, items: [] as HealthNavItem[] })),
+      ...settings.customCategories.map((c) => ({ id: c.id, label: c.label, tooltip: `${c.label} pages`, items: [] as HealthNavItem[] })),
+    ]
+    const catMap = new Map(baseCats.map((c) => [c.id, c]))
+
+    for (const pref of settings.pages) {
+      if (pref.hidden) continue
+      const item = itemById.get(pref.id)
+      if (!item) continue
+      const targetCat = catMap.get(pref.categoryId) || baseCats[0]
+      targetCat.items.push(item)
+    }
+
+    const nonEmpty = baseCats.filter((c) => c.items.length > 0)
+    return nonEmpty.length > 0 ? nonEmpty : HEALTH_NAV_CATEGORIES
+  }, [settings])
+
+  const hiddenPageIdSet = useMemo(() => {
+    const set = new Set<string>()
+    if (settings) {
+      for (const p of settings.pages) {
+        if (p.hidden) set.add(p.id)
+      }
+    }
+    return set
+  }, [settings])
+
+  const activeCategoryId = useMemo<string>(() => {
+    for (const cat of effectiveCategories) {
       if (cat.items.some((item) => item.tab === activeTab)) return cat.id
     }
-    return "today"
-  }, [activeTab])
+    return effectiveCategories[0]?.id || "today"
+  }, [activeTab, effectiveCategories])
 
-  const [selectedDesktopCat, setSelectedDesktopCat] = useState<HealthNavCategory["id"]>(activeCategoryId)
-  const [mobileSheetCat, setMobileSheetCat] = useState<HealthNavCategory["id"] | "more" | null>(null)
+  const [selectedDesktopCat, setSelectedDesktopCat] = useState<string>(activeCategoryId)
+  const [mobileSheetCat, setMobileSheetCat] = useState<string | "more" | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
   const searchInputRef = useRef<HTMLInputElement>(null)
@@ -323,16 +363,16 @@ export function HealthHubNav({
   }
 
   const desktopCategoryObj =
-    HEALTH_NAV_CATEGORIES.find((c) => c.id === selectedDesktopCat) || HEALTH_NAV_CATEGORIES[0]
+    effectiveCategories.find((c) => c.id === selectedDesktopCat) || effectiveCategories[0]
 
   const mobileSheetItems: { title: string; items: HealthNavItem[] } | null = useMemo(() => {
     if (!mobileSheetCat) return null
     if (mobileSheetCat === "more") {
       return { title: "All Health Hub Pages", items: ALL_NAV_ITEMS }
     }
-    const cat = HEALTH_NAV_CATEGORIES.find((c) => c.id === mobileSheetCat)
+    const cat = effectiveCategories.find((c) => c.id === mobileSheetCat)
     return cat ? { title: cat.label, items: cat.items } : null
-  }, [mobileSheetCat])
+  }, [mobileSheetCat, effectiveCategories])
 
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
@@ -347,8 +387,10 @@ export function HealthHubNav({
 
   const mobileQuickItems = useMemo(
     () =>
-      MOBILE_QUICK_IDS.map((id) => ALL_NAV_ITEMS.find((i) => i.id === id)).filter(Boolean) as HealthNavItem[],
-    []
+      MOBILE_QUICK_IDS.filter((id) => !hiddenPageIdSet.has(id))
+        .map((id) => ALL_NAV_ITEMS.find((i) => i.id === id))
+        .filter(Boolean) as HealthNavItem[],
+    [hiddenPageIdSet]
   )
 
   return (
@@ -362,6 +404,18 @@ export function HealthHubNav({
             <span className="text-sm font-bold text-white truncate">Health Hub</span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            {onOpenSettings && (
+              <HealthTooltip content="Health Hub Settings (customize pages, Overview sections, appearance, and Visit Mode)">
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  aria-label="Health Hub Settings"
+                  className="h-9 w-9 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
+                >
+                  <Settings className="h-4 w-4" />
+                </button>
+              </HealthTooltip>
+            )}
             <HealthTooltip content="Search all Health Hub pages">
               <button
                 type="button"
@@ -409,9 +463,9 @@ export function HealthHubNav({
             )
           })}
 
-          {MOBILE_CATEGORY_IDS.map((catId) => {
-            const cat = HEALTH_NAV_CATEGORIES.find((c) => c.id === catId)
-            if (!cat) return null
+          {effectiveCategories
+            .filter((c) => c.id !== "today" && c.id !== "meds")
+            .map((cat) => {
             const containsActive = cat.items.some((i) => i.tab === activeTab)
             return (
               <HealthTooltip key={cat.id} content={cat.tooltip}>
@@ -465,6 +519,18 @@ export function HealthHubNav({
                 </button>
               </HealthTooltip>
             )}
+            {onOpenSettings && (
+              <HealthTooltip content="Health Hub Settings (customize pages, Overview sections, appearance, and Visit Mode)">
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  aria-label="Health Hub Settings"
+                  className="h-9 w-9 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 inline-flex items-center justify-center transition-all cursor-pointer"
+                >
+                  <Settings className="h-4 w-4 text-blue-400" />
+                </button>
+              </HealthTooltip>
+            )}
             <HealthTooltip content="Search and jump to any Health Hub page">
               <button
                 type="button"
@@ -494,7 +560,7 @@ export function HealthHubNav({
             theme === "light" ? "border-gray-200" : "border-white/10"
           } pb-2.5`}
         >
-          {HEALTH_NAV_CATEGORIES.map((cat) => {
+          {effectiveCategories.map((cat) => {
             const isSelected = selectedDesktopCat === cat.id
             const containsActive = cat.items.some((i) => i.tab === activeTab)
             return (
@@ -601,6 +667,11 @@ export function HealthHubNav({
                       <span className="flex items-center gap-2.5 min-w-0">
                         <Icon className="h-4 w-4 shrink-0" />
                         <span className="text-sm truncate">{item.label}</span>
+                        {hiddenPageIdSet.has(item.id) && (
+                          <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-200 text-[10px] font-semibold">
+                            Hidden
+                          </span>
+                        )}
                       </span>
                       {isActive && (
                         <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/20">

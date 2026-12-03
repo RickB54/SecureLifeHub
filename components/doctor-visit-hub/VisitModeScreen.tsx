@@ -54,6 +54,8 @@ import { useHealthIssuesCache } from "@/components/health-ui/health-issue-picker
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import { CollapseAllToggle } from "@/components/health-ui/collapse-all-toggle"
 import { VoiceInputButton } from "@/components/health-ui/voice-input-button"
+import { HealthHubSettingsModal } from "@/components/health-ui/health-hub-settings-modal"
+import { useHealthHubSettings } from "@/lib/health-hub-settings"
 import {
   CorrespondenceLogModal,
   type CorrespondenceProviderRef,
@@ -116,6 +118,35 @@ export function VisitModeScreen({
   const router = useRouter()
   const { user } = useAuth()
   const userId = user?.id
+  const { settings: hubSettings } = useHealthHubSettings(userId)
+  const visitCfg = hubSettings.visitHub
+
+  // Screen Wake Lock API when "Keep screen awake during visit" is enabled (graceful fallback)
+  useEffect(() => {
+    if (!visitCfg.keepScreenAwake) return
+    let sentinel: any = null
+    let cancelled = false
+    const acquire = async () => {
+      try {
+        const nav = navigator as any
+        if (nav?.wakeLock?.request) {
+          const s = await nav.wakeLock.request("screen")
+          if (cancelled) {
+            s.release?.().catch(() => {})
+          } else {
+            sentinel = s
+          }
+        }
+      } catch {
+        // Unsupported or blocked by browser — fail gracefully
+      }
+    }
+    acquire()
+    return () => {
+      cancelled = true
+      sentinel?.release?.().catch(() => {})
+    }
+  }, [visitCfg.keepScreenAwake])
 
   // Reuse shared Health Hub cache (zero extra vault_items queries)
   const [records, setRecords] = useState<any[]>(() => getCachedHealthRecords() || [])
@@ -373,18 +404,19 @@ export function VisitModeScreen({
     return Array.from(byName.values()).slice(0, 6)
   }, [records])
 
-  // Correspondence for this doctor (last 5 + open follow-ups)
+  // Correspondence for this doctor (last N configured + open follow-ups)
   const allCorrespondence = useMemo(() => extractCorrespondenceEntries(records), [records])
   const doctorCorrespondence = useMemo(() => {
-    if (!activeProviderRef?.name) return allCorrespondence.slice(0, 5)
+    const limit = visitCfg.recentCorrespondenceCount || 5
+    if (!activeProviderRef?.name) return allCorrespondence.slice(0, limit)
     const norm = activeProviderRef.name.toLowerCase()
     const matched = allCorrespondence.filter(
       (c) =>
         (activeProviderRef.id && c.providerId === activeProviderRef.id) ||
         c.providerName.toLowerCase().includes(norm)
     )
-    return (matched.length > 0 ? matched : allCorrespondence).slice(0, 5)
-  }, [allCorrespondence, activeProviderRef])
+    return (matched.length > 0 ? matched : allCorrespondence).slice(0, limit)
+  }, [allCorrespondence, activeProviderRef, visitCfg.recentCorrespondenceCount])
 
   const openDoctorFollowUps = useMemo(
     () => doctorCorrespondence.filter(isEntryOpenFollowUp),
@@ -682,9 +714,21 @@ export function VisitModeScreen({
     badge: string | undefined,
     children: React.ReactNode
   ) => {
-    const isOpen = openSections[key] !== false
+    const phaseList =
+      stage === "before"
+        ? visitCfg.phases.before
+        : stage === "during"
+          ? visitCfg.phases.during
+          : visitCfg.phases.after
+    const cfgIdx = phaseList.findIndex((s) => s.id === key)
+    const cfgItem = cfgIdx >= 0 ? phaseList[cfgIdx] : undefined
+    if (cfgItem && !cfgItem.visible) return null
+    const isOpen = key in openSections ? openSections[key] !== false : (cfgItem ? cfgItem.defaultOpen : true)
     return (
-      <section className="rounded-2xl border border-white/10 bg-slate-900/70 overflow-hidden">
+      <section
+        style={{ order: cfgIdx >= 0 ? cfgIdx : 99 }}
+        className="rounded-2xl border border-white/10 bg-slate-900/70 overflow-hidden"
+      >
         <button
           type="button"
           onClick={() => toggleSection(key)}
@@ -825,12 +869,12 @@ export function VisitModeScreen({
         </div>
       </header>
 
-      {/* MAIN CONTENT (Single column on phones, 2 columns on wide screens) */}
-      <main className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-5 pb-24">
+      {/* MAIN CONTENT (Single column on phones, 1 or 2 columns on wide screens per Visit Hub Settings) */}
+      <main className={`flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-5 pb-24 ${visitCfg.largeTextInOffice ? "text-base" : ""}`}>
         <div className="max-w-6xl mx-auto">
           {/* ==================== BEFORE ==================== */}
           {stage === "before" && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+            <div className={`grid grid-cols-1 ${visitCfg.columnsOnWide === 2 ? "lg:grid-cols-2" : ""} gap-3.5`}>
               {/* a) Questions for this visit */}
               {renderSection(
                 "questions",
@@ -1449,6 +1493,14 @@ export function VisitModeScreen({
         addItem={addVaultItem}
         updateItem={updateVaultItem}
         deleteItem={deleteVaultItem}
+      />
+
+      {/* SHARED HEALTH HUB SETTINGS MODAL (scrolled directly to Doctor Visit Hub section) */}
+      <HealthHubSettingsModal
+        isOpen={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        userId={userId}
+        initialSection="visit-hub"
       />
     </div>
   )

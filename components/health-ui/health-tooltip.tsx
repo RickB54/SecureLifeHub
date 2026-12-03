@@ -42,9 +42,21 @@ export function HealthTooltip({
   delayDuration = 200,
 }: HealthTooltipProps) {
   const [touchOpen, setTouchOpen] = React.useState(false)
+  const [tooltipsEnabled, setTooltipsEnabled] = React.useState(true)
   const holdTimerRef = React.useRef<number | null>(null)
   const dismissTimerRef = React.useRef<number | null>(null)
   const triggerElRef = React.useRef<HTMLElement | null>(null)
+
+  React.useEffect(() => {
+    const sync = () => {
+      try {
+        setTooltipsEnabled(localStorage.getItem("slh_show_helper_tooltips_v1") !== "false")
+      } catch {}
+    }
+    sync()
+    window.addEventListener("slh-health-settings-changed", sync)
+    return () => window.removeEventListener("slh-health-settings-changed", sync)
+  }, [])
 
   const clearTimers = React.useCallback(() => {
     if (holdTimerRef.current) {
@@ -104,7 +116,7 @@ export function HealthTooltip({
     }
   }, [touchOpen, closeTouchTooltip])
 
-  if (!content) return children
+  if (!content || !tooltipsEnabled) return children
 
   const derivedLabel =
     ariaLabel || (typeof content === "string" ? content : undefined)

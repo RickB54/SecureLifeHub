@@ -769,4 +769,37 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       },
     ],
   },
+  {
+    id: "health-hub-settings",
+    title: "13. Health Hub Settings",
+    subtitle: "Customize pages, Overview layout, quick links, Visit Mode, and display preferences",
+    badgeColor: "blue",
+    keywords: [
+      "settings",
+      "display",
+      "reorder",
+      "hide",
+      "pages",
+      "layout",
+      "customize",
+      "quick links",
+      "visit hub settings",
+      "wake lock",
+      "reset",
+    ],
+    steps: [
+      {
+        heading: "Pages, Categories & Hidden Pages",
+        body: "Tap the gear icon in the Health Hub header to open Settings. Reorder pages with drag handles or up/down buttons, move pages between categories or create custom categories, and hide pages you rarely use. Hiding never deletes data — hidden pages remain reachable in Search pages and can be restored anytime from the Hidden Pages list.",
+      },
+      {
+        heading: "Overview Sections, Quick Links & Appearance",
+        body: "Show/hide and reorder Overview sections (Summary cards, Open Follow-Ups, Medical History, Meds, Vitals, Lab Results, My Doctors, Appointments, Timeline, Check-in), choose Expanded / Collapsed / Remember last per section, customize Overview Quick Links, and adjust Density, Text Size, and Helper Tooltips.",
+      },
+      {
+        heading: "Doctor Visit Hub Settings & Sync",
+        body: "Customize Before / During / After sections, phase auto-selection, recent correspondence count, Bring with me items, 1 or 2 columns, office large text, and Keep screen awake (Wake Lock). Layout settings sync across devices via your existing account settings (with Export/Import JSON and Reset to defaults), while per-page collapse states stay per-device in localStorage.",
+      },
+    ],
+  },
 ]

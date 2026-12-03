@@ -47,6 +47,12 @@ import { prepareHealthAttachment } from "@/lib/image-downsize"
 import { HealthTooltip } from "./health-ui/health-tooltip"
 import { CollapseAllToggle } from "./health-ui/collapse-all-toggle"
 import { HealthHubNav } from "./health-ui/health-hub-nav"
+import { HealthHubSettingsModal } from "./health-ui/health-hub-settings-modal"
+import {
+    ALL_HEALTH_PAGE_DEFS,
+    HEALTH_HUB_LAST_PAGE_LS_KEY,
+    useHealthHubSettings,
+} from "@/lib/health-hub-settings"
 import { BloodPressureReference } from "./health-ui/blood-pressure-reference"
 import { VitalReferencePanel, VitalVerdictChip } from "./health-ui/vital-reference-panel"
 import { VitalsProfileControl } from "./health-ui/vitals-profile-control"
@@ -328,6 +334,35 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
         issueId?: string
     } | null>(null)
     const [linkedSummaryVisitIds, setLinkedSummaryVisitIds] = useState<Set<string>>(new Set())
+    const [showHubSettings, setShowHubSettings] = useState(false)
+    const { settings: hubSettings } = useHealthHubSettings(user?.id)
+
+    // Persist last-used Health Hub tab and honor Startup landing page preference when no ?tab= param
+    const appliedStartupRef = useRef(false)
+    useEffect(() => {
+        try {
+            localStorage.setItem(HEALTH_HUB_LAST_PAGE_LS_KEY, activeTab)
+        } catch {}
+    }, [activeTab])
+    useEffect(() => {
+        if (appliedStartupRef.current) return
+        if (searchParams?.get("tab")) {
+            appliedStartupRef.current = true
+            return
+        }
+        const pref = hubSettings.startup.landingPage
+        if (!pref || pref === "dashboard") return
+        appliedStartupRef.current = true
+        if (pref === "last") {
+            try {
+                const last = localStorage.getItem(HEALTH_HUB_LAST_PAGE_LS_KEY)
+                if (last && last !== "dashboard") setActiveTab(last as any)
+            } catch {}
+        } else if (["issues", "conditions", "records", "meds", "vitals", "labs", "calendar", "appointments", "ai", "checkin", "doctors"].includes(pref)) {
+            setActiveTab(pref as any)
+        }
+    }, [hubSettings.startup.landingPage, searchParams])
+
     const [expandedApptIds, setExpandedApptIds] = useState<Record<string, boolean>>({})
     const [apptSections, setApptSections] = useState<{ summary: boolean; appointments: boolean; past: boolean }>({
         summary: true,
@@ -1046,9 +1081,21 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
             tabTarget: "records" | "meds" | "ai" | "vitals" | "labs" | "doctors" | "appointments" | "calendar" | "checkin"
             children: React.ReactNode
         }) => {
-            const isOpen = expandedOverviewSections[opts.sectionKey] !== false
+            const secPref = hubSettings.overview.sections.find((s) => s.id === opts.sectionKey)
+            if (secPref && !secPref.visible) return null
+            const orderIdx = hubSettings.overview.sections.findIndex((s) => s.id === opts.sectionKey)
+            const isOpen =
+                opts.sectionKey in expandedOverviewSections
+                    ? expandedOverviewSections[opts.sectionKey] !== false
+                    : secPref?.defaultState === "collapsed"
+                        ? false
+                        : true
             return (
-                <div key={opts.sectionKey} className={`rounded-2xl border overflow-hidden transition-all ${cardBg} shadow-lg`}>
+                <div
+                    key={opts.sectionKey}
+                    style={{ order: orderIdx >= 0 ? orderIdx : 99 }}
+                    className={`rounded-2xl border overflow-hidden transition-all ${cardBg} shadow-lg`}
+                >
                     <div
                         role="button"
                         tabIndex={0}
@@ -1095,9 +1142,42 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
             )
         }
 
+        const summaryPref = hubSettings.overview.sections.find((s) => s.id === "summary")
+        const openFuPref = hubSettings.overview.sections.find((s) => s.id === "openFollowUps")
+
         return (
-            <div className="space-y-6 animate-in fade-in duration-300">
-                {/* Quick Stats - ALWAYS AT TOP */}
+            <div className={`space-y-6 animate-in fade-in duration-300 ${hubSettings.appearance.textSize === "large" ? "text-[15px]" : hubSettings.appearance.textSize === "small" ? "text-xs" : ""}`}>
+                {/* Overview Quick Links Bar */}
+                {hubSettings.quickLinks.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        {hubSettings.quickLinks.map((qlId) => {
+                            const def = ALL_HEALTH_PAGE_DEFS.find((p) => p.id === qlId)
+                            if (!def) return null
+                            return (
+                                <button
+                                    key={`ql-${qlId}`}
+                                    type="button"
+                                    onClick={() => {
+                                        if (qlId === "correspondence") {
+                                            router.push("/?page=type-health-records&tab=doctors&correspondence=master")
+                                            setActiveTab("doctors")
+                                        } else if (["notes", "letters", "referrals", "questions", "summary"].includes(qlId)) {
+                                            router.push(`/doctor-visit-hub?section=${qlId}`)
+                                        } else {
+                                            navigateToTab(qlId as any)
+                                        }
+                                    }}
+                                    className="px-3 py-1.5 rounded-xl bg-white/[0.04] hover:bg-blue-600/20 border border-white/10 hover:border-blue-500/40 text-xs font-semibold text-gray-200 hover:text-white transition-colors cursor-pointer"
+                                >
+                                    {def.label}
+                                </button>
+                            )
+                        })}
+                    </div>
+                )}
+
+                {/* Quick Stats - Summary Cards */}
+                {(!summaryPref || summaryPref.visible) && (
                 <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
                     <div className={`p-5 rounded-2xl ${cardBg} border flex flex-col items-center justify-center text-center shadow-xl`}>
                         <div className="text-3xl sm:text-4xl font-black text-blue-500 mb-1">{upcomingAppts.length}</div>
@@ -1128,8 +1208,10 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                         </div>
                     </div>
                 </div>
+                )}
 
                 {/* Compact Open Correspondence Follow-Ups Card */}
+                {(!openFuPref || openFuPref.visible) && (
                 <div className={`p-4 rounded-2xl ${cardBg} border border-amber-500/25 shadow-xl space-y-2.5`}>
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                         <div className="flex items-center gap-2">
@@ -1199,6 +1281,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                         </div>
                     )}
                 </div>
+                )}
 
                 {/* Overview Sections Header + Collapse / Expand All Toggle */}
                 <div className="flex items-center justify-between gap-3 px-1">
@@ -1224,8 +1307,8 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                     </div>
                 </div>
 
-                {/* Collapsible Accordions for all non-green Health Hub sections (defaulted to expanded) */}
-                <div className="space-y-4">
+                {/* Collapsible Accordions for all Health Hub sections (ordered by Health Hub Settings) */}
+                <div className="flex flex-col gap-4">
                     {/* 1. Medical History */}
                     {renderAccordionSection({
                         sectionKey: 'records',
@@ -3031,6 +3114,8 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
             <HealthHubNav
                 activeTab={activeTab}
                 theme={theme}
+                settings={hubSettings}
+                onOpenSettings={() => setShowHubSettings(true)}
                 onSelectTab={(tab) => navigateToTab(tab as any)}
                 onOpenVisitHub={(section) => {
                     if (section) {
@@ -3043,6 +3128,13 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                     router.push("/?page=type-health-records&tab=doctors&correspondence=master")
                     setActiveTab("doctors")
                 }}
+            />
+            <HealthHubSettingsModal
+                isOpen={showHubSettings}
+                onClose={() => setShowHubSettings(false)}
+                userId={user?.id}
+                currentTabId={activeTab}
+                onOpenHelp={onOpenHelp}
             />
 
             <div className="flex-1 overflow-y-auto custom-scrollbar">

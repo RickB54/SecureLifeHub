@@ -248,13 +248,38 @@ export function isCorrespondenceRecord(rec: any): boolean {
   )
 }
 
+function normalizeStoredTime(rawTime: unknown, fallbackIso?: string): string {
+  const s = String(rawTime || "").trim()
+  if (s) {
+    const m24 = s.match(/^(\d{1,2}):(\d{2})$/)
+    if (m24) return `${pad2(Number(m24[1]))}:${m24[2]}`
+    const m12 = s.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i)
+    if (m12) {
+      let h = Number(m12[1])
+      const min = m12[2]
+      const ampm = m12[3].toUpperCase()
+      if (ampm === "PM" && h < 12) h += 12
+      if (ampm === "AM" && h === 12) h = 0
+      return `${pad2(h)}:${min}`
+    }
+  }
+  if (fallbackIso) {
+    const d = new Date(fallbackIso)
+    if (!isNaN(d.getTime())) {
+      return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+    }
+  }
+  return ""
+}
+
 export function parseCorrespondenceRecord(rec: any): CorrespondenceEntry {
   const m = rec?.item_metadata || {}
+  const resolvedTime = normalizeStoredTime(m.time, m.createdAtMeta || rec.created_at)
   return {
     id: String(rec.id),
     subject: String(rec.title || m.subject || "Correspondence"),
     date: String(m.date || getLocalTodayIso()),
-    time: String(m.time || "09:00"),
+    time: resolvedTime,
     direction: m.direction === "inbound" ? "inbound" : "outbound",
     method: (CORRESPONDENCE_METHODS.includes(m.method) ? m.method : "Phone call") as CorrespondenceMethod,
     providerId: String(m.providerId || ""),

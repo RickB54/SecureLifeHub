@@ -1,6 +1,7 @@
 "use client"
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react"
+import { createPortal } from "react-dom"
 import { useRouter, useSearchParams } from "next/navigation"
 import {
   Calendar as CalendarIcon,
@@ -20,6 +21,7 @@ import {
   AlertTriangle,
   AlertCircle,
   Shield,
+  X,
 } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { supabase } from "@/lib/supabase"
@@ -172,6 +174,88 @@ export default function CentralCalendarPage({
   const [addModalDate, setAddModalDate] = useState<string>(() => toLocalDateKey(new Date()))
   const [pdfModalOpen, setPdfModalOpen] = useState(false)
   const [showCorrespondence, setShowCorrespondence] = useState(true)
+
+  // Compact Filters popover (desktop) / bottom sheet (phone < 640px)
+  const [calFiltersOpen, setCalFiltersOpen] = useState(false)
+  const [calFilterSections, setCalFilterSections] = useState<{ categories: boolean; correspondence: boolean; accounts: boolean }>({
+    categories: true,
+    correspondence: true,
+    accounts: true,
+  })
+  const calFilterAnchorRef = useRef<HTMLButtonElement>(null)
+  const calFilterPanelRef = useRef<HTMLDivElement>(null)
+  const [calIsMobile, setCalIsMobile] = useState(false)
+  const [calPopoverPos, setCalPopoverPos] = useState<{ top: number; left: number; width: number; maxHeight: number } | null>(null)
+
+  useEffect(() => {
+    try {
+      const savedOpen = localStorage.getItem("slh_cal_filters_panel_open_v1")
+      if (savedOpen === "true") setCalFiltersOpen(true)
+    } catch {}
+  }, [])
+
+  const toggleCalFiltersOpen = (next?: boolean) => {
+    setCalFiltersOpen((prev) => {
+      const val = typeof next === "boolean" ? next : !prev
+      try { localStorage.setItem("slh_cal_filters_panel_open_v1", String(val)) } catch {}
+      return val
+    })
+  }
+
+  useEffect(() => {
+    if (!calFiltersOpen) return
+    const updatePos = () => {
+      const vw = window.innerWidth
+      const vh = window.innerHeight
+      const mobile = vw < 640
+      setCalIsMobile(mobile)
+      if (mobile) {
+        setCalPopoverPos(null)
+        return
+      }
+      const anchor = calFilterAnchorRef.current
+      if (!anchor) return
+      const rect = anchor.getBoundingClientRect()
+      const margin = 8
+      const width = Math.min(420, vw - margin * 2)
+      let left = rect.left
+      if (left + width > vw - margin) left = Math.max(margin, vw - margin - width)
+      if (left < margin) left = margin
+      const spaceBelow = vh - rect.bottom - margin - 6
+      const spaceAbove = rect.top - margin - 6
+      const openAbove = spaceBelow < 260 && spaceAbove > spaceBelow
+      const avail = openAbove ? spaceAbove : spaceBelow
+      const maxHeight = Math.max(200, Math.min(Math.floor(vh * 0.7), Math.floor(avail)))
+      const top = openAbove
+        ? Math.max(margin, rect.top - 6 - maxHeight)
+        : Math.min(vh - margin - maxHeight, rect.bottom + 6)
+      setCalPopoverPos({ top, left, width, maxHeight })
+    }
+    updatePos()
+    const onPointerDown = (e: MouseEvent | TouchEvent) => {
+      const t = e.target as Node | null
+      if (!t) return
+      if (calFilterPanelRef.current?.contains(t) || calFilterAnchorRef.current?.contains(t)) return
+      toggleCalFiltersOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") toggleCalFiltersOpen(false)
+    }
+    window.addEventListener("resize", updatePos, { passive: true })
+    window.addEventListener("orientationchange", updatePos, { passive: true })
+    window.addEventListener("scroll", updatePos, { capture: true, passive: true })
+    document.addEventListener("mousedown", onPointerDown)
+    document.addEventListener("touchstart", onPointerDown, { passive: true })
+    window.addEventListener("keydown", onKey)
+    return () => {
+      window.removeEventListener("resize", updatePos)
+      window.removeEventListener("orientationchange", updatePos)
+      window.removeEventListener("scroll", updatePos, { capture: true })
+      document.removeEventListener("mousedown", onPointerDown)
+      document.removeEventListener("touchstart", onPointerDown)
+      window.removeEventListener("keydown", onKey)
+    }
+  }, [calFiltersOpen])
 
   // Hydrate remembered showCorrespondence toggle
   useEffect(() => {
@@ -1150,97 +1234,316 @@ export default function CentralCalendarPage({
           </div>
         </div>
 
-        {/* Section Chips + Calendar Chips + Last Updated */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <button
-              type="button"
-              onClick={handleShowAllCalendars}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
-                !activeSection
-                  ? "bg-blue-600 text-white border-blue-500"
-                  : "bg-white/5 text-gray-400 hover:text-white border-white/10"
-              }`}
-            >
-              All
-            </button>
-            {CALENDAR_SECTIONS.map((sec) => (
-              <button
-                key={sec.key}
-                type="button"
-                onClick={() => setActiveSection(sec.key)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
-                  activeSection === sec.key
-                    ? "bg-blue-600 text-white border-blue-500"
-                    : "bg-white/5 text-gray-400 hover:text-white border-white/10"
-                }`}
-              >
-                {sec.label}
-              </button>
-            ))}
-          </div>
+        {/* Compact Filters Bar (replaces category chips, correspondence toggle, and account chips clutter) */}
+        {(() => {
+          const nonDefaultChips: Array<{ id: string; label: string; onRemove: () => void }> = []
+          if (activeSection) {
+            nonDefaultChips.push({
+              id: "section",
+              label: CALENDAR_SECTION_MAP[activeSection]?.label || activeSection,
+              onRemove: handleShowAllCalendars,
+            })
+          }
+          if (!showCorrespondence) {
+            nonDefaultChips.push({
+              id: "corr",
+              label: "Correspondence hidden",
+              onRemove: toggleShowCorrespondence,
+            })
+          }
+          if (visibleCalendars.length > 0 && selectedCalendarIds.length < visibleCalendars.length) {
+            nonDefaultChips.push({
+              id: "cals",
+              label: `${selectedCalendarIds.length}/${visibleCalendars.length} calendars`,
+              onRemove: () => {
+                const allIds = visibleCalendars.map((c) => c.id)
+                setSelectedCalendarIds(allIds)
+              },
+            })
+          }
 
-          {mounted && lastUpdatedAt && (
-            <span className="text-[11px] text-gray-500">
-              Last updated {new Date(lastUpdatedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
-            </span>
-          )}
-        </div>
+          return (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <HealthTooltip content="Filter by category, correspondence markers, and Google Calendar accounts">
+                    <button
+                      ref={calFilterAnchorRef}
+                      type="button"
+                      onClick={() => toggleCalFiltersOpen()}
+                      aria-expanded={calFiltersOpen}
+                      aria-haspopup="dialog"
+                      className={`h-8 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        calFiltersOpen || nonDefaultChips.length > 0
+                          ? "bg-blue-600/20 border-blue-500/60 text-blue-100"
+                          : "bg-white/5 border-white/10 text-gray-200 hover:bg-white/10"
+                      }`}
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-blue-400" />
+                      <span>Filters</span>
+                      {nonDefaultChips.length > 0 && (
+                        <span className="px-1.5 py-0.2 rounded-full bg-blue-500/35 text-blue-100 text-[10px] font-black">
+                          · {nonDefaultChips.length}
+                        </span>
+                      )}
+                    </button>
+                  </HealthTooltip>
 
-        {/* Correspondence toggle & legend (Health Hub / All view) */}
-        {(!activeSection || activeSection === "health") && (
-          <div className="flex flex-wrap items-center gap-3 text-[11px]">
-            <button
-              type="button"
-              onClick={toggleShowCorrespondence}
-              className={`px-2.5 py-1 rounded-lg font-bold border transition-colors cursor-pointer ${
-                showCorrespondence
-                  ? "bg-cyan-500/15 text-cyan-200 border-cyan-500/35"
-                  : "bg-white/5 text-gray-400 border-white/10 hover:text-white"
-              }`}
-            >
-              {showCorrespondence ? "✓ Show correspondence" : "Show correspondence"}
-            </button>
-            {showCorrespondence && (
-              <div className="flex items-center gap-3 text-gray-400">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-cyan-500 inline-block" />
-                  Contact logged
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-amber-500 inline-block" />
-                  Open follow-up
-                </span>
+                  {nonDefaultChips.map((chip) => (
+                    <span
+                      key={chip.id}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-400/40 text-[11px] font-semibold text-blue-100"
+                    >
+                      <span>{chip.label}</span>
+                      <button
+                        type="button"
+                        onClick={chip.onRemove}
+                        aria-label={`Remove ${chip.label}`}
+                        className="hover:text-white cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+
+                {mounted && lastUpdatedAt && (
+                  <span className="text-[11px] text-gray-500">
+                    Last updated {new Date(lastUpdatedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
+                  </span>
+                )}
               </div>
-            )}
-          </div>
-        )}
 
-        {visibleCalendars.length > 0 && (
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {visibleCalendars.map((cal) => {
-              const active = selectedCalendarIds.includes(cal.id)
-              return (
-                <button
-                  key={cal.id}
-                  type="button"
-                  onClick={() => handleToggleCalendar(cal.id)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer ${
-                    active
-                      ? "bg-blue-500/20 border-blue-500/40 text-blue-200"
-                      : "bg-white/5 border-white/10 text-gray-500 hover:text-gray-200"
-                  }`}
-                >
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: cal.backgroundColor || "#3b82f6" }}
-                  />
-                  <span>{cal.primary ? `${cal.summary} (Primary)` : cal.summary}</span>
-                </button>
-              )
-            })}
-          </div>
-        )}
+              {/* Portaled Filters Popover (desktop) / Bottom Sheet (phone < 640px) */}
+              {calFiltersOpen &&
+                typeof document !== "undefined" &&
+                createPortal(
+                  (() => {
+                    const panelBody = (
+                      <>
+                        {/* Collapsible Categories */}
+                        <div className="rounded-xl border border-white/10 bg-white/[0.02] overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() => setCalFilterSections((p) => ({ ...p, categories: !p.categories }))}
+                            className="w-full px-3 py-2 flex items-center justify-between text-xs font-bold text-gray-200 hover:bg-white/[0.04] cursor-pointer"
+                          >
+                            <span>Categories</span>
+                            {calFilterSections.categories ? <ChevronUp className="h-3.5 w-3.5 text-gray-400" /> : <ChevronDown className="h-3.5 w-3.5 text-gray-400" />}
+                          </button>
+                          {calFilterSections.categories && (
+                            <div className="px-3 pb-3 pt-1 flex flex-wrap gap-1.5 border-t border-white/5">
+                              <button
+                                type="button"
+                                onClick={handleShowAllCalendars}
+                                className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                                  !activeSection
+                                    ? "bg-blue-600 text-white border-blue-500"
+                                    : "bg-white/5 text-gray-400 hover:text-white border-white/10"
+                                }`}
+                              >
+                                All
+                              </button>
+                              {CALENDAR_SECTIONS.map((sec) => (
+                                <button
+                                  key={sec.key}
+                                  type="button"
+                                  onClick={() => setActiveSection(sec.key)}
+                                  className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                                    activeSection === sec.key
+                                      ? "bg-blue-600 text-white border-blue-500"
+                                      : "bg-white/5 text-gray-400 hover:text-white border-white/10"
+                                  }`}
+                                >
+                                  {sec.label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Collapsible Correspondence & Legend */}
+                        <div className="rounded-xl border border-white/10 bg-white/[0.02] overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() => setCalFilterSections((p) => ({ ...p, correspondence: !p.correspondence }))}
+                            className="w-full px-3 py-2 flex items-center justify-between text-xs font-bold text-gray-200 hover:bg-white/[0.04] cursor-pointer"
+                          >
+                            <span>Correspondence Markers</span>
+                            {calFilterSections.correspondence ? <ChevronUp className="h-3.5 w-3.5 text-gray-400" /> : <ChevronDown className="h-3.5 w-3.5 text-gray-400" />}
+                          </button>
+                          {calFilterSections.correspondence && (
+                            <div className="px-3 pb-3 pt-2 space-y-2 border-t border-white/5 text-xs">
+                              <button
+                                type="button"
+                                onClick={toggleShowCorrespondence}
+                                className={`min-h-[36px] px-3 py-1 rounded-lg font-bold border transition-colors cursor-pointer ${
+                                  showCorrespondence
+                                    ? "bg-cyan-500/15 text-cyan-200 border-cyan-500/35"
+                                    : "bg-white/5 text-gray-400 border-white/10 hover:text-white"
+                                }`}
+                              >
+                                {showCorrespondence ? "✓ Show correspondence" : "Show correspondence"}
+                              </button>
+                              <div className="flex flex-wrap items-center gap-3 text-[11px] text-gray-400">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span className="h-2.5 w-2.5 rounded-full bg-cyan-500 inline-block" />
+                                  Contact logged (real time)
+                                </span>
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span className="h-2.5 w-2.5 rounded-full bg-amber-500 inline-block" />
+                                  Open follow-up (all-day)
+                                </span>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Collapsible Google Calendar Accounts */}
+                        {visibleCalendars.length > 0 && (
+                          <div className="rounded-xl border border-white/10 bg-white/[0.02] overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => setCalFilterSections((p) => ({ ...p, accounts: !p.accounts }))}
+                              className="w-full px-3 py-2 flex items-center justify-between text-xs font-bold text-gray-200 hover:bg-white/[0.04] cursor-pointer"
+                            >
+                              <span>Calendar Accounts ({selectedCalendarIds.length}/{visibleCalendars.length})</span>
+                              {calFilterSections.accounts ? <ChevronUp className="h-3.5 w-3.5 text-gray-400" /> : <ChevronDown className="h-3.5 w-3.5 text-gray-400" />}
+                            </button>
+                            {calFilterSections.accounts && (
+                              <div className="px-3 pb-3 pt-2 flex flex-wrap gap-1.5 border-t border-white/5">
+                                {visibleCalendars.map((cal) => {
+                                  const active = selectedCalendarIds.includes(cal.id)
+                                  return (
+                                    <button
+                                      key={cal.id}
+                                      type="button"
+                                      onClick={() => handleToggleCalendar(cal.id)}
+                                      className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer ${
+                                        active
+                                          ? "bg-blue-500/20 border-blue-500/40 text-blue-200"
+                                          : "bg-white/5 border-white/10 text-gray-500 hover:text-gray-200"
+                                      }`}
+                                    >
+                                      <span
+                                        className="h-2 w-2 rounded-full shrink-0"
+                                        style={{ backgroundColor: cal.backgroundColor || "#3b82f6" }}
+                                      />
+                                      <span className="truncate max-w-[180px]">
+                                        {cal.primary ? `${cal.summary} (Primary)` : cal.summary}
+                                      </span>
+                                    </button>
+                                  )
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    )
+
+                    const panelFooter = (
+                      <div className="px-3.5 py-2.5 border-t border-white/10 bg-[#0b1120] flex items-center justify-between gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleShowAllCalendars()
+                            if (!showCorrespondence) toggleShowCorrespondence()
+                            if (visibleCalendars.length > 0) {
+                              setSelectedCalendarIds(visibleCalendars.map((c) => c.id))
+                            }
+                          }}
+                          className="h-8 px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-300 cursor-pointer"
+                        >
+                          Reset
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleCalFiltersOpen(false)}
+                          className="h-8 px-4 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white cursor-pointer"
+                        >
+                          Done
+                        </button>
+                      </div>
+                    )
+
+                    if (calIsMobile) {
+                      return (
+                        <div
+                          className="fixed inset-0 z-[9750] flex items-end bg-black/70 backdrop-blur-[1px]"
+                          onClick={() => toggleCalFiltersOpen(false)}
+                          role="dialog"
+                          aria-modal="true"
+                          aria-label="Calendar filters"
+                        >
+                          <div
+                            ref={calFilterPanelRef}
+                            onClick={(e) => e.stopPropagation()}
+                            className="w-full max-h-[82vh] bg-[#0f172a] border-t border-white/15 rounded-t-2xl shadow-2xl text-gray-100 flex flex-col overflow-hidden"
+                          >
+                            <div className="flex flex-col items-center pt-2 pb-1.5 border-b border-white/10 shrink-0">
+                              <div className="w-10 h-1 rounded-full bg-white/25 mb-1.5" />
+                              <div className="w-full px-4 flex items-center justify-between">
+                                <span className="text-xs font-bold text-white inline-flex items-center gap-1.5">
+                                  <SlidersHorizontal className="h-3.5 w-3.5 text-blue-400" />
+                                  Calendar Filters
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleCalFiltersOpen(false)}
+                                  aria-label="Close calendar filters"
+                                  className="p-1 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white cursor-pointer"
+                                >
+                                  <X className="h-4 w-4" />
+                                </button>
+                              </div>
+                            </div>
+                            <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">{panelBody}</div>
+                            {panelFooter}
+                          </div>
+                        </div>
+                      )
+                    }
+
+                    if (!calPopoverPos) return null
+                    return (
+                      <div
+                        ref={calFilterPanelRef}
+                        role="dialog"
+                        aria-label="Calendar filters"
+                        style={{
+                          position: "fixed",
+                          top: `${calPopoverPos.top}px`,
+                          left: `${calPopoverPos.left}px`,
+                          width: `${calPopoverPos.width}px`,
+                          maxHeight: `${calPopoverPos.maxHeight}px`,
+                        }}
+                        className="z-[9750] bg-[#0f172a] border border-white/15 rounded-2xl shadow-2xl text-gray-100 flex flex-col overflow-hidden"
+                      >
+                        <div className="px-3.5 py-2.5 border-b border-white/10 bg-[#0b1120] flex items-center justify-between shrink-0">
+                          <span className="text-xs font-bold text-white inline-flex items-center gap-1.5">
+                            <SlidersHorizontal className="h-3.5 w-3.5 text-blue-400" />
+                            Calendar Filters
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => toggleCalFiltersOpen(false)}
+                            aria-label="Close calendar filters"
+                            className="p-1 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white cursor-pointer"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">{panelBody}</div>
+                        {panelFooter}
+                      </div>
+                    )
+                  })(),
+                  document.body
+                )}
+            </div>
+          )
+        })()}
 
         {error && (
           <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/30 text-xs text-red-200 flex items-center gap-2">

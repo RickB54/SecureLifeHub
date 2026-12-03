@@ -571,6 +571,23 @@ export function getDateKeyFromIso(raw?: string | null, isAllDay = false): string
   return toLocalDateKey(d)
 }
 
+function parseLocalOrIsoDate(raw: string): Date {
+  const s = raw.trim()
+  const localMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{1,2}):(\d{2})(?::(\d{2}))?$/)
+  if (localMatch) {
+    return new Date(
+      Number(localMatch[1]),
+      Number(localMatch[2]) - 1,
+      Number(localMatch[3]),
+      Number(localMatch[4]),
+      Number(localMatch[5]),
+      Number(localMatch[6] || 0),
+      0
+    )
+  }
+  return new Date(s)
+}
+
 export function getSortTimestamp(raw?: string | null, isAllDay = false): number {
   if (!raw) return 0
   const s = String(raw).trim()
@@ -578,13 +595,13 @@ export function getSortTimestamp(raw?: string | null, isAllDay = false): number 
     const [y, m, d] = s.slice(0, 10).split("-").map(Number)
     return new Date(y, (m || 1) - 1, d || 1, 0, 0, 0, 0).getTime()
   }
-  const t = new Date(s).getTime()
+  const t = parseLocalOrIsoDate(s).getTime()
   return isNaN(t) ? 0 : t
 }
 
 export function formatShortTime(raw?: string | null, isAllDay = false): string {
   if (isAllDay || !raw || /^\d{4}-\d{2}-\d{2}$/.test(String(raw).trim())) return "All day"
-  const d = new Date(raw)
+  const d = parseLocalOrIsoDate(String(raw))
   if (isNaN(d.getTime())) return ""
   return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
 }
@@ -724,10 +741,13 @@ export function mergeCalendarEvents(
     return a.startTs - b.startTs
   })
 
-  // Detect overlapping timed events on the same day
+  // Detect overlapping REAL timed events on the same day (Google Calendar events & Health Appointments only;
+  // never correspondence markers, follow-ups, or all-day events)
   const byDay = new Map<string, UnifiedCalendarEvent[]>()
   for (const ev of unified) {
     if (ev.allDay) continue
+    if (ev.slhItem?.isCorrespondence) continue
+    if (!ev.googleEvent && !ev.isAppointment) continue
     const arr = byDay.get(ev.dateKey) || []
     arr.push(ev)
     byDay.set(ev.dateKey, arr)
