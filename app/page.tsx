@@ -51,10 +51,11 @@ import { sidebarSections } from "@/lib/sidebar-config"
 import HelpModal from "@/components/modals/help-modal"
 import SecureNotes from "@/components/secure-notes"
 import StickyNotes from "@/components/StickyNotes"
-import SecureDatabase from "@/components/secure-database/secure-database"
+import SecureDatabaseExternalShell from "@/components/secure-database/SecureDatabaseExternalShell"
 import GdftShell from "@/components/gdft/GdftShell"
 import SocialSecurityApp from "@/components/social-security/SocialSecurityApp"
 import { SS_ENTRY_URL_KEY } from "@/lib/social-security-settings"
+import { recordExternalAppEntry } from "@/lib/external-app-settings"
 import AppDevJournalShell from "@/components/app-dev-journal/AppDevJournalShell"
 import { HealthAppShell } from "@/components/health-ui/health-app-shell"
 import { isHealthAppPage, rememberSlhReturnPage } from "@/lib/health-route-map"
@@ -120,8 +121,16 @@ function HomeContent() {
     // Allow more vertical wobble for angled swipes
     if (deltaY > 80) return
 
-    // Skip global sidebar swipe when inside standalone apps (Health, GDFT, Journal, Social Security)
-    if (isHealthAppPage(activePage) || activePage === "type-gdft" || activePage === "type-app-dev-journal" || activePage === "type-ag-tracker" || activePage === "type-social-security") {
+    // Skip global sidebar swipe when inside standalone external apps
+    if (
+      isHealthAppPage(activePage) ||
+      activePage === "type-gdft" ||
+      activePage === "type-app-dev-journal" ||
+      activePage === "type-ag-tracker" ||
+      activePage === "type-social-security" ||
+      activePage === "secure-database" ||
+      activePage === "calendar"
+    ) {
       return
     }
     // Open sidebar: swipe right starting within 80px of the left edge, only 40px travel needed
@@ -176,10 +185,18 @@ function HomeContent() {
       }
     }
     if (page === activePage) return
-    if (page === "type-social-security" && activePage !== "type-social-security" && typeof window !== "undefined") {
-      try {
-        sessionStorage.setItem(SS_ENTRY_URL_KEY, window.location.pathname + window.location.search)
-      } catch {}
+    if (typeof window !== "undefined") {
+      const currentFullUrl = window.location.pathname + window.location.search
+      const currentLabel = activePage === "dashboard" ? "Dashboard" : activePage.replace(/^type-/, "").replace(/-/g, " ")
+      if (page === "type-social-security" && activePage !== "type-social-security") {
+        try {
+          sessionStorage.setItem(SS_ENTRY_URL_KEY, currentFullUrl)
+        } catch {}
+      }
+      if (page === "secure-database") recordExternalAppEntry("secure-database", currentFullUrl, currentLabel)
+      if (page === "type-app-dev-journal") recordExternalAppEntry("app-dev-journal", currentFullUrl, currentLabel)
+      if (page === "type-ag-tracker") recordExternalAppEntry("ag-tracker", currentFullUrl, currentLabel)
+      if (page === "calendar") recordExternalAppEntry("calendar", currentFullUrl, currentLabel)
     }
     const mainEl = document.getElementById("main-scroll-container")
     if (mainEl && typeof window !== "undefined") scrollPositions.current[activePage] = mainEl.scrollTop
@@ -591,7 +608,7 @@ function HomeContent() {
       case "generate-password":
         return <GeneratePassword />
       case "secure-database":
-        return <SecureDatabase onOpenHelp={commonProps.onOpenHelp} />
+        return <SecureDatabaseExternalShell setActivePage={handleNavigate} onOpenHelp={commonProps.onOpenHelp} />
       case "settings":
         return <Settings {...commonProps} />
       case "user-settings":
@@ -668,13 +685,13 @@ function HomeContent() {
       case "type-app-dev-journal":
         return (
           <div data-disable-scroll-to-top="true" className="h-full">
-            <AppDevJournalShell key="journal" setActivePage={handleNavigate} theme={theme} initialOpenTracker={false} />
+            <AppDevJournalShell key="journal" setActivePage={handleNavigate} theme={theme} initialOpenTracker={false} onOpenHelp={commonProps.onOpenHelp} />
           </div>
         )
       case "type-ag-tracker":
         return (
           <div data-disable-scroll-to-top="true" className="h-full">
-            <AppDevJournalShell key="ag-tracker" setActivePage={handleNavigate} theme={theme} initialOpenTracker={true} />
+            <AppDevJournalShell key="ag-tracker" setActivePage={handleNavigate} theme={theme} initialOpenTracker={true} onOpenHelp={commonProps.onOpenHelp} />
           </div>
         )
       case "type-medical-snapshot":
@@ -868,7 +885,9 @@ function HomeContent() {
             activePage === "type-gdft" ||
             activePage === "type-app-dev-journal" ||
             activePage === "type-ag-tracker" ||
-            activePage === "type-social-security"
+            activePage === "type-social-security" ||
+            activePage === "secure-database" ||
+            activePage === "calendar"
           return (
             <>
               {!hideGlobalChrome && (

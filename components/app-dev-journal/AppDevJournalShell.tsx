@@ -1,51 +1,120 @@
 "use client"
 
 import dynamic from "next/dynamic"
-import { ArrowLeft } from "lucide-react"
-import { useState, useEffect } from "react"
+import { Activity, BookOpen } from "lucide-react"
+import { useState, useEffect, useMemo } from "react"
 import SyncStatusIndicator from "./sync/SyncStatusIndicator"
+import { ExternalAppShell, type ExternalAppPageItem } from "@/components/shared/ExternalAppShell"
+import { readExternalAppEntry, writeDashboardAppSummary } from "@/lib/external-app-settings"
 
 // Dynamic import with ssr:false — the journal uses localStorage, window, Web Speech API
 const AppDevJournalInner = dynamic(
   () => import("./AppDevJournalInner"),
-  { ssr: false, loading: () => (
-    <div className="flex items-center justify-center h-full bg-[#121212]">
-      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500" />
-    </div>
-  )}
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex items-center justify-center h-full bg-[#121212]">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500" />
+      </div>
+    ),
+  }
 )
 
 interface AppDevJournalShellProps {
   setActivePage?: (page: string) => void
   theme?: string
   initialOpenTracker?: boolean
+  onOpenHelp?: (targetId?: string) => void
 }
 
-export default function AppDevJournalShell({ setActivePage, theme, initialOpenTracker = false }: AppDevJournalShellProps) {
-  const [showExitDialog, setShowExitDialog] = useState(false)
+const JOURNAL_PAGES: ExternalAppPageItem[] = [
+  { id: "home", label: "Home", groupId: "journal", groupLabel: "App Dev Journal", keywords: ["home", "projects", "apps"], lockedVisible: true },
+  { id: "ag-tracker", label: "AG Account Tracker", groupId: "journal", groupLabel: "App Dev Journal", keywords: ["ag", "tracker", "accounts", "quota"] },
+  { id: "favorites", label: "Favorites", groupId: "journal", groupLabel: "App Dev Journal", keywords: ["favorites", "starred"] },
+  { id: "hidden", label: "Hidden", groupId: "journal", groupLabel: "App Dev Journal", keywords: ["hidden", "archived"] },
+  { id: "slh-apps", label: "SLH Apps", groupId: "journal", groupLabel: "App Dev Journal", keywords: ["slh", "secure life hub"] },
+  { id: "todo", label: "To-Do", groupId: "journal", groupLabel: "App Dev Journal", keywords: ["todo", "tasks"] },
+  { id: "ideas", label: "Ideas", groupId: "journal", groupLabel: "App Dev Journal", keywords: ["ideas", "backlog"] },
+  { id: "paid-services", label: "Paid Accounts & Services", groupId: "tools", groupLabel: "Tools & Data", keywords: ["paid", "subscriptions", "services", "billing"] },
+  { id: "import-export", label: "Import / Export", groupId: "tools", groupLabel: "Tools & Data", keywords: ["import", "export", "backup", "json"] },
+  { id: "settings", label: "Settings", groupId: "tools", groupLabel: "Tools & Data", keywords: ["settings", "preferences"], lockedVisible: true },
+]
+
+const TRACKER_PAGES: ExternalAppPageItem[] = [
+  { id: "ag-tracker", label: "AG Account Tracker", groupId: "tracker", groupLabel: "AG Account Tracker", keywords: ["tracker", "accounts", "agents", "usage"], lockedVisible: true },
+  { id: "journal-home", label: "Open App Dev Journal", groupId: "tracker", groupLabel: "AG Account Tracker", keywords: ["journal", "projects"] },
+]
+
+export default function AppDevJournalShell({
+  setActivePage,
+  theme,
+  initialOpenTracker = false,
+  onOpenHelp,
+}: AppDevJournalShellProps) {
   const [isTrackerOpen, setIsTrackerOpen] = useState(Boolean(initialOpenTracker))
+  const [activeSubPage, setActiveSubPage] = useState<string>(initialOpenTracker ? "ag-tracker" : "home")
 
   useEffect(() => {
     if (initialOpenTracker) {
       setIsTrackerOpen(true)
+      setActiveSubPage("ag-tracker")
     }
   }, [initialOpenTracker])
 
+  // Cache lightweight per-device summary for Dashboard quick-view tiles (zero Supabase queries)
   useEffect(() => {
     if (typeof window === "undefined") return
+    try {
+      const raw = localStorage.getItem("app-dev-journal-storage") || localStorage.getItem("app_dev_journal_projects")
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        const apps = Array.isArray(parsed) ? parsed : parsed?.state?.apps || parsed?.apps || []
+        if (Array.isArray(apps)) {
+          const slhCount = apps.filter((a: any) => a?.isSlhApp || a?.isSLHApp).length
+          writeDashboardAppSummary("app-dev-journal", {
+            count: apps.length,
+            badge: `${apps.length} APPS`,
+            lines: [
+              `${apps.length} project(s) tracked`,
+              `${slhCount} SLH-flagged app(s)`,
+              "Tap to view recent requests & paid services",
+            ],
+          })
+        }
+      }
+      const agRaw = localStorage.getItem("ag_tracker_accounts") || localStorage.getItem("slh_ag_tracker_v1")
+      if (agRaw) {
+        const agParsed = JSON.parse(agRaw)
+        const count = Array.isArray(agParsed) ? agParsed.length : Array.isArray(agParsed?.accounts) ? agParsed.accounts.length : 0
+        writeDashboardAppSummary("ag-tracker", {
+          count,
+          badge: `${count} ACCTS`,
+          lines: [`${count} tracked account(s)`, "Local status synced", "Tap to inspect quotas & paid services"],
+        })
+      }
+    } catch {}
+  }, [isTrackerOpen])
 
+  useEffect(() => {
+    if (typeof window === "undefined") return
     const handleTrackerChange = (e: any) => {
       if (typeof e.detail?.isOpen === "boolean") {
         setIsTrackerOpen(e.detail.isOpen)
+        setActiveSubPage(e.detail.isOpen ? "ag-tracker" : "home")
       }
     }
-    const handleTrackerOpen = () => setIsTrackerOpen(true)
-    const handleTrackerClose = () => setIsTrackerOpen(false)
+    const handleTrackerOpen = () => {
+      setIsTrackerOpen(true)
+      setActiveSubPage("ag-tracker")
+    }
+    const handleTrackerClose = () => {
+      setIsTrackerOpen(false)
+      setActiveSubPage("home")
+    }
 
     window.addEventListener("slh_tracker_state_changed", handleTrackerChange)
     window.addEventListener("slh_open_ag_tracker", handleTrackerOpen)
     window.addEventListener("slh_close_ag_tracker", handleTrackerClose)
-
     return () => {
       window.removeEventListener("slh_tracker_state_changed", handleTrackerChange)
       window.removeEventListener("slh_open_ag_tracker", handleTrackerOpen)
@@ -53,101 +122,91 @@ export default function AppDevJournalShell({ setActivePage, theme, initialOpenTr
     }
   }, [])
 
-  const handleExitClick = () => {
+  const appId = initialOpenTracker ? "ag-tracker" : isTrackerOpen ? "ag-tracker" : "app-dev-journal"
+  const entryInfo = useMemo(() => readExternalAppEntry(appId), [appId])
+
+  // NO confirm dialog on Back or Exit in the Journal or AG Tracker — both act immediately
+  const handleBack = () => {
     if (isTrackerOpen && !initialOpenTracker) {
       window.dispatchEvent(new CustomEvent("slh_close_ag_tracker"))
       setIsTrackerOpen(false)
-    } else if (isTrackerOpen && initialOpenTracker) {
-      setActivePage?.("dashboard")
-    } else {
-      setShowExitDialog(true)
+      setActiveSubPage("home")
+      return
+    }
+    if (!isTrackerOpen && activeSubPage !== "home") {
+      setActiveSubPage("home")
+      window.dispatchEvent(new CustomEvent("slh_journal_nav", { detail: { tab: "home" } }))
+      return
+    }
+    if (setActivePage) {
+      const targetPage = entryInfo.url.includes("page=")
+        ? new URL(entryInfo.url, "http://localhost").searchParams.get("page") || "dashboard"
+        : "dashboard"
+      setActivePage(targetPage)
     }
   }
 
+  const handleExit = (targetUrl: string) => {
+    if (setActivePage) {
+      const targetPage = targetUrl.includes("page=")
+        ? new URL(targetUrl, "http://localhost").searchParams.get("page") || "dashboard"
+        : "dashboard"
+      setActivePage(targetPage)
+    }
+  }
+
+  const handleSelectPage = (id: string) => {
+    if (id === "ag-tracker") {
+      setIsTrackerOpen(true)
+      setActiveSubPage("ag-tracker")
+      window.dispatchEvent(new CustomEvent("slh_open_ag_tracker"))
+      return
+    }
+    if (id === "journal-home") {
+      if (initialOpenTracker && setActivePage) {
+        setActivePage("type-app-dev-journal")
+        return
+      }
+      window.dispatchEvent(new CustomEvent("slh_close_ag_tracker"))
+      setIsTrackerOpen(false)
+      setActiveSubPage("home")
+      return
+    }
+    if (isTrackerOpen) {
+      window.dispatchEvent(new CustomEvent("slh_close_ag_tracker"))
+      setIsTrackerOpen(false)
+    }
+    setActiveSubPage(id)
+    window.dispatchEvent(new CustomEvent("slh_journal_nav", { detail: { tab: id } }))
+  }
+
   return (
-    <>
-      {/* Full-height container that fills SLH's main scroll area */}
-      <div
-        className="flex flex-col min-h-full bg-[#121212] text-white relative"
-      >
-        {/* Journal top bar — EXIT button (matches GDFT pattern) */}
-        <header className="sticky top-0 flex items-center justify-between px-4 py-2 border-b border-white/10 bg-[#121212] z-40 shrink-0 select-none">
-          <div className="flex items-center gap-2">
-            <button
-              onClick={handleExitClick}
-              className="flex items-center gap-1.5 text-xs font-bold text-red-400 hover:text-red-300 px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 transition-colors"
-              title={
-                isTrackerOpen
-                  ? "Exit AG Account Tracker and return to Journal"
-                  : "Exit App Dev Journal and return to Secure Life Hub"
-              }
-            >
-              <ArrowLeft className="h-4 w-4" />
-              <span className="tracking-wide uppercase">
-                {isTrackerOpen ? "EXIT TRACKER" : "EXIT Journal"}
-              </span>
-            </button>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs font-black tracking-widest text-violet-400 uppercase">
-              {isTrackerOpen ? "AG ACCOUNT TRACKER" : "App Dev Journal"}
-            </span>
-          </div>
-          <div className="flex items-center justify-end min-w-[90px]">
-            <SyncStatusIndicator />
-          </div>
-        </header>
-
-        {/* Journal app — ssr:false dynamic import */}
-        <div className="flex-1">
-          <AppDevJournalInner initialOpenTracker={initialOpenTracker} />
-        </div>
+    <ExternalAppShell
+      appId={appId}
+      appTitle={isTrackerOpen ? "AG Account Tracker" : "App Dev Journal"}
+      appIcon={
+        isTrackerOpen ? (
+          <Activity className="h-4 w-4 text-cyan-400" />
+        ) : (
+          <BookOpen className="h-4 w-4 text-violet-400" />
+        )
+      }
+      homePageId={initialOpenTracker ? "ag-tracker" : "home"}
+      activePageId={activeSubPage}
+      pages={initialOpenTracker ? TRACKER_PAGES : JOURNAL_PAGES}
+      onSelectPage={handleSelectPage}
+      onBack={handleBack}
+      onExit={handleExit}
+      onOpenHelp={onOpenHelp ? () => onOpenHelp("app-dev-journal") : undefined}
+      headerStatusBadge={<SyncStatusIndicator />}
+      previousPageLabel={isTrackerOpen && !initialOpenTracker ? "App Dev Journal" : entryInfo.label}
+      skipUnsavedPrompt={true}
+    >
+      <div className="flex-1 relative min-h-full bg-[#121212]">
+        <AppDevJournalInner
+          initialOpenTracker={initialOpenTracker}
+        />
       </div>
-
-      {/* Exit confirmation dialog — same pattern as GDFT */}
-      {showExitDialog && (
-        <>
-          <div
-            className="fixed inset-0 z-[200] bg-black/75 backdrop-blur-sm animate-in fade-in duration-150"
-            onClick={() => setShowExitDialog(false)}
-          />
-          <div
-            className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[201] w-[90vw] max-w-sm rounded-2xl border border-white/10 p-6 shadow-2xl animate-in zoom-in-95 duration-150"
-            style={{ background: "linear-gradient(180deg, #0f172a 0%, #080d1a 100%)", boxShadow: "0 10px 40px -10px rgba(0,0,0,0.8), 0 0 20px rgba(239,68,68,0.15)" }}
-          >
-            <div className="flex flex-col items-center text-center">
-              <div className="h-12 w-12 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center mb-3">
-                <ArrowLeft className="h-6 w-6 text-red-400" />
-              </div>
-              <h3 className="text-xl font-black italic tracking-tight text-white uppercase">
-                Exit App Dev Journal?
-              </h3>
-              <p className="text-xs text-gray-400 mt-1 mb-6">
-                You&apos;ll return to Secure Life Hub
-              </p>
-              <div className="grid grid-cols-2 gap-3 w-full">
-                <button
-                  type="button"
-                  onClick={() => setShowExitDialog(false)}
-                  className="py-2.5 px-4 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-white font-bold text-xs uppercase tracking-wider transition-colors"
-                >
-                  Stay
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowExitDialog(false)
-                    if (setActivePage) setActivePage("dashboard")
-                  }}
-                  className="py-2.5 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs uppercase tracking-wider shadow-lg shadow-red-600/20 transition-colors"
-                >
-                  Exit
-                </button>
-              </div>
-            </div>
-          </div>
-        </>
-      )}
-    </>
+    </ExternalAppShell>
   )
 }

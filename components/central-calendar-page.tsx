@@ -52,6 +52,7 @@ import {
 } from "@/lib/calendar-section-config"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import { HealthAppShell } from "@/components/health-ui/health-app-shell"
+import { ExternalAppShell, type ExternalAppPageItem } from "@/components/shared/ExternalAppShell"
 import {
   extractDoctorsFromRecords,
   extractFacilitiesFromRecords,
@@ -1060,21 +1061,9 @@ export default function CentralCalendarPage({
   const calendarContent = (
     <div className={`min-h-screen ${theme === "light" ? "bg-gray-50 text-gray-900" : "bg-[#121212] text-white"} p-3 sm:p-5 md:p-6`}>
       <div className="max-w-[1440px] mx-auto space-y-4">
-        {/* Top Bar */}
+        {/* Top Bar (Back + Exit live in the shared shell header above) */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/10 pb-3">
           <div className="flex items-center gap-2 flex-wrap">
-            {(activeSection || standalone) && (
-              <HealthTooltip content={`Return to ${backLabel}`}>
-                <button
-                  type="button"
-                  onClick={handleBackClick}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 cursor-pointer"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  <span>Back to {backLabel}</span>
-                </button>
-              </HealthTooltip>
-            )}
             <h1 className="text-xl sm:text-2xl font-black tracking-tight flex items-center gap-2">
               <CalendarIcon className="h-6 w-6 text-blue-400" />
               <span>Calendar</span>
@@ -1960,5 +1949,36 @@ export default function CentralCalendarPage({
     )
   }
 
-  return calendarContent
+  const calendarPages: ExternalAppPageItem[] = [
+    { id: "month", label: "Month", groupId: "views", groupLabel: "Calendar Views", keywords: ["month", "calendar"], lockedVisible: true },
+    { id: "week", label: "Week", groupId: "views", groupLabel: "Calendar Views", keywords: ["week"] },
+    { id: "year", label: "Year", groupId: "views", groupLabel: "Calendar Views", keywords: ["year"] },
+    { id: "upcoming", label: "Upcoming", groupId: "views", groupLabel: "Calendar Views", keywords: ["upcoming", "agenda", "list"] },
+    { id: "filters", label: "Filters", groupId: "tools", groupLabel: "Options", keywords: ["filters", "categories", "google"] },
+  ]
+
+  return (
+    <div className="h-screen w-full overflow-hidden">
+      <ExternalAppShell
+        appId="calendar"
+        appTitle="Calendar"
+        appIcon={<CalendarIcon className="h-4 w-4 text-cyan-400" />}
+        homePageId="month"
+        activePageId={viewMode}
+        pages={calendarPages}
+        onSelectPage={(id) => {
+          if (id === "filters") {
+            setShowSettingsDrawer(true)
+          } else if (id === "month" || id === "week" || id === "year" || id === "upcoming") {
+            handleSetViewMode(id)
+          }
+        }}
+        onBack={handleBackClick}
+        onOpenSettings={() => setShowSettingsDrawer(true)}
+        previousPageLabel={backLabel}
+      >
+        {calendarContent}
+      </ExternalAppShell>
+    </div>
+  )
 }
