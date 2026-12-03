@@ -18,6 +18,8 @@ import { ColaTrackerPage, DepositLogPage, KeyFiguresPage } from "./MyBenefitsExt
 import { MedicareDecisionPage } from "./MedicareDecisionPage"
 import { DocumentsPage, FormsPage, NoticesPage } from "./PaperworkPages"
 import { ContactsPage, CorrespondencePage, LinksPage } from "./ContactsAndCommsPages"
+import { HelpCenterPage, InfoCardsPage } from "./HelpAndInfoPages"
+import { NotesPage, SocialSecurityDashboard, TasksPage } from "./DashboardAndToolsPages"
 
 export interface SocialSecurityAppProps {
   records: any[]
@@ -290,15 +292,51 @@ export default function SocialSecurityApp({
             deleteItem={deleteItem}
             onOpenVault={openVault}
           />
+        ) : activePageId === "help-center" ? (
+          <HelpCenterPage
+            initialTopicId={helpTopicHint}
+            onNavigatePage={navigateToPage}
+            onAddTaskFromHelp={async (title) => {
+              await addItem({
+                type: "social-security",
+                category: "Social Security",
+                title,
+                item_metadata: {
+                  ssKind: "task",
+                  task: { title, dueDate: "", done: false, category: "Help Follow-up", checklist: [], notes: "" },
+                },
+              })
+              navigateToPage("tasks")
+            }}
+          />
+        ) : activePageId === "info-cards" ? (
+          <InfoCardsPage
+            profile={profileData}
+            onOpenWalkthrough={openHelpTopic}
+            onNavigatePage={navigateToPage}
+          />
+        ) : activePageId === "tasks" ? (
+          <TasksPage
+            ssRecords={ssRecords}
+            addItem={addItem}
+            updateItem={updateItem}
+            deleteItem={deleteItem}
+          />
+        ) : activePageId === "notes" ? (
+          <NotesPage
+            ssRecords={ssRecords}
+            addItem={addItem}
+            deleteItem={deleteItem}
+            onDirtyChange={handleDirtyChange}
+          />
         ) : (
-          <div className="max-w-4xl mx-auto p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
-            <h1 className="text-lg font-black text-white capitalize">
-              {activePageId.replace(/-/g, " ")}
-            </h1>
-            <p className="text-xs text-slate-400">
-              Building this page in Parts C–D.
-            </p>
-          </div>
+          <SocialSecurityDashboard
+            ssRecords={ssRecords}
+            profile={profileData}
+            settings={settings}
+            onNavigatePage={navigateToPage}
+            onOpenHelpTopic={openHelpTopic}
+          />
         )}
       </SocialSecurityShell>
     </HealthVoiceScope>

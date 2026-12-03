@@ -822,4 +822,41 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       },
     ],
   },
+  {
+    id: "social-security-app",
+    title: "Social Security App Guide",
+    subtitle: "Standalone Social Security benefits, COLA, ledger, notices, Medicare decision file & Help Center",
+    badgeColor: "blue",
+    keywords: [
+      "social security",
+      "COLA",
+      "overpayment",
+      "notice",
+      "appeal",
+      "ledger",
+      "deduction",
+      "Part B",
+      "earnings test",
+      "1099",
+      "medicare",
+      "CMS-1763",
+      "SHINE",
+      "exit",
+      "menu",
+    ],
+    steps: [
+      {
+        heading: "Standalone Shell, Slide-Out Menu & Exit",
+        body: "Open Social Security from the main SLH sidebar or Dashboard. It runs as its own standalone app with its own header, slide-out menu (button, left-edge swipe, or left edge tab), desktop 2-row category tabs, Settings sheet, optional PIN lock (re-locks on Exit), and unsaved-changes prompt on Exit.",
+      },
+      {
+        heading: "Benefits, Change Ledger, COLA, Notices & Medicare Decision File",
+        body: "Track your profile, SSA estimates (62/67/70), monthly payment changes (with Gross vs Net chart and 'Why Did My Check Change?' checker), verified COLA adjustments (2026 = 2.8%, 2027 = 3.6%), 65-day appeal deadlines, overpayment checklists, official forms (including CMS-1763 worksheet & calculator), and your Medicare Decision File (declining Part B, card return tracking, and optional spouse employer coverage 8-month SEP).",
+      },
+      {
+        heading: "Privacy & Built-In Help Center",
+        body: "Only the last 4 digits of SSN and Medicare numbers are stored (masked by default); never store passwords or bank numbers in Social Security (use Passwords & Secrets). Open the built-in Help Center (?) for 21 verified plain-language walkthroughs, a 19-term glossary, Info Cards, and one-page SSA call/visit print summaries.",
+      },
+    ],
+  },
 ]
