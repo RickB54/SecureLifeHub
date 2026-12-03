@@ -29,6 +29,9 @@ import {
   ChevronUp,
   RotateCcw,
   GitBranch,
+  SlidersHorizontal,
+  ChevronsUpDown,
+  ChevronsDownUp,
 } from "lucide-react"
 import { toast } from "sonner"
 import { HealthTooltip } from "./health-tooltip"
@@ -89,6 +92,115 @@ interface CorrespondenceLogModalProps {
   deleteItem: (id: string) => Promise<any>
 }
 
+const EXPAND_PREF_KEY = "slh_corr_expand_all_v1"
+const PAGE_SIZE = 25
+
+function getLocalDateDaysAgoIso(daysAgo: number): string {
+  const d = new Date()
+  d.setDate(d.getDate() - daysAgo)
+  const yyyy = d.getFullYear()
+  const mm = String(d.getMonth() + 1).padStart(2, "0")
+  const dd = String(d.getDate()).padStart(2, "0")
+  return `${yyyy}-${mm}-${dd}`
+}
+
+function getLocalYearStartIso(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-01-01`
+}
+
+const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+]
+
+function getMonthGroup(isoDate?: string): { key: string; label: string } {
+  const m = String(isoDate || "").trim().match(/^(\d{4})-(\d{2})/)
+  if (!m) return { key: "unknown", label: "Undated" }
+  const year = m[1]
+  const monthIdx = Math.max(0, Math.min(11, Number(m[2]) - 1))
+  return { key: `${year}-${m[2]}`, label: `${MONTH_NAMES[monthIdx]} ${year}` }
+}
+
+function MmDdYyyyFilterDate({
+  label,
+  value,
+  onChange,
+  tooltip,
+}: {
+  label: string
+  value: string
+  onChange: (iso: string) => void
+  tooltip: string
+}) {
+  const nativeRef = useRef<HTMLInputElement>(null)
+  const display = value ? formatLocalMmDdYyyy(value) : ""
+  return (
+    <div className="min-w-0">
+      <HealthTooltip content={tooltip}>
+        <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">
+          {label}
+        </label>
+      </HealthTooltip>
+      <div className="relative flex items-center">
+        <input
+          type="text"
+          readOnly
+          value={display}
+          placeholder="MM-DD-YYYY"
+          aria-label={`${label} date (MM-DD-YYYY)`}
+          onClick={() => {
+            const el = nativeRef.current
+            if (!el) return
+            if (typeof (el as any).showPicker === "function") {
+              try { (el as any).showPicker() } catch { el.focus() }
+            } else {
+              el.focus()
+            }
+          }}
+          className="w-full h-8 pl-2.5 pr-12 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white placeholder-gray-500 cursor-pointer"
+        />
+        {value && (
+          <button
+            type="button"
+            onClick={() => onChange("")}
+            aria-label={`Clear ${label} date`}
+            className="absolute right-7 text-gray-400 hover:text-white p-0.5 cursor-pointer"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            const el = nativeRef.current
+            if (!el) return
+            if (typeof (el as any).showPicker === "function") {
+              try { (el as any).showPicker() } catch { el.focus() }
+            } else {
+              el.focus()
+            }
+          }}
+          aria-label={`Pick ${label} date`}
+          className="absolute right-1.5 text-gray-400 hover:text-cyan-300 p-0.5 cursor-pointer"
+        >
+          <CalendarIcon className="h-3.5 w-3.5" />
+        </button>
+        <input
+          ref={nativeRef}
+          type="date"
+          tabIndex={-1}
+          aria-hidden="true"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className="sr-only"
+          style={{ colorScheme: "dark" }}
+        />
+      </div>
+    </div>
+  )
+}
+
 const makeBlankForm = (provider?: CorrespondenceProviderRef | null) => ({
   subject: "",
   date: getLocalTodayIso(),
@@ -147,11 +259,32 @@ export function CorrespondenceLogModal({
   const [followUpFilter, setFollowUpFilter] = useState("all")
   const [dateFrom, setDateFrom] = useState("")
   const [dateTo, setDateTo] = useState("")
-  const [sortBy, setSortBy] = useState<"date_desc" | "date_asc" | "subject" | "followup" | "provider">("date_desc")
+  const [quickRange, setQuickRange] = useState<"all" | "30d" | "90d" | "year" | "custom">("all")
+  const [sortBy, setSortBy] = useState<"date_desc" | "date_asc" | "subject" | "followup" | "starred" | "provider">("date_desc")
+  const [groupBy, setGroupBy] = useState<"month" | "provider" | "topic" | "none">("month")
   const [groupAsThreads, setGroupAsThreads] = useState(false)
   const [expandedThreads, setExpandedThreads] = useState<Record<string, boolean>>({})
-  const [collapsedCards, setCollapsedCards] = useState<Record<string, boolean>>({})
+  const [expandAllMode, setExpandAllMode] = useState<"collapsed" | "expanded">(() => {
+    if (typeof window === "undefined") return "collapsed"
+    try {
+      return localStorage.getItem(EXPAND_PREF_KEY) === "expanded" ? "expanded" : "collapsed"
+    } catch {
+      return "collapsed"
+    }
+  })
+  const [rowExpandOverrides, setRowExpandOverrides] = useState<Record<string, boolean>>({})
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
+  const [openFollowUpsCollapsed, setOpenFollowUpsCollapsed] = useState(false)
+  const [showAllOpenFollowUps, setShowAllOpenFollowUps] = useState(false)
   const [activeHighlightId, setActiveHighlightId] = useState<string | null>(initialHighlightId)
+
+  // Compact Filters panel (desktop anchored popover / mobile bottom sheet)
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const filterAnchorRef = useRef<HTMLButtonElement>(null)
+  const filtersPanelRef = useRef<HTMLDivElement>(null)
+  const [isMobileViewport, setIsMobileViewport] = useState(false)
+  const [popoverPos, setPopoverPos] = useState<{ top: number; left: number; width: number; maxHeight: number } | null>(null)
 
   // Form state
   const [showForm, setShowForm] = useState(false)
@@ -176,6 +309,8 @@ export function CorrespondenceLogModal({
   onCloseRef.current = onClose
   const showFormRef = useRef(showForm)
   showFormRef.current = showForm
+  const filtersOpenRef = useRef(filtersOpen)
+  filtersOpenRef.current = filtersOpen
 
   // Reset UI state ONLY when opening or switching provider/mode
   useEffect(() => {
@@ -188,10 +323,17 @@ export function CorrespondenceLogModal({
     setFollowUpFilter("all")
     setDateFrom("")
     setDateTo("")
+    setQuickRange("all")
     setSortBy("date_desc")
+    setGroupBy("month")
     setGroupAsThreads(false)
+    setFiltersOpen(false)
     setExpandedThreads({})
-    setCollapsedCards({})
+    setRowExpandOverrides({})
+    setCollapsedGroups({})
+    setVisibleCount(PAGE_SIZE)
+    setOpenFollowUpsCollapsed(false)
+    setShowAllOpenFollowUps(false)
     setActiveHighlightId(initialHighlightId)
     setEditingId(null)
     setEditingOriginalSnap(null)
@@ -205,11 +347,74 @@ export function CorrespondenceLogModal({
     setShowForm(Boolean(initialOpenForm))
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !showFormRef.current) onCloseRef.current()
+      if (e.key === "Escape") {
+        if (filtersOpenRef.current) {
+          setFiltersOpen(false)
+          return
+        }
+        if (!showFormRef.current) onCloseRef.current()
+      }
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [isOpen, mode, provider?.id, initialOpenForm])
+
+  // Reset paging whenever filters, search, sort, or grouping change
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE)
+  }, [search, providerFilter, methodFilter, categoryFilter, directionFilter, followUpFilter, dateFrom, dateTo, sortBy, groupBy, groupAsThreads])
+
+  // Position desktop Filters popover clamped with 8px viewport margin, or bottom sheet on phone (<640px)
+  useEffect(() => {
+    if (!filtersOpen) return
+    const updatePosition = () => {
+      const vw = window.innerWidth
+      const vh = window.innerHeight
+      const mobile = vw < 640
+      setIsMobileViewport(mobile)
+      if (mobile) {
+        setPopoverPos(null)
+        return
+      }
+      const anchor = filterAnchorRef.current
+      if (!anchor) return
+      const rect = anchor.getBoundingClientRect()
+      const margin = 8
+      const width = Math.min(420, vw - margin * 2)
+      let left = rect.right - width
+      if (left < margin) left = margin
+      if (left + width > vw - margin) left = Math.max(margin, vw - margin - width)
+      const spaceBelow = vh - rect.bottom - margin - 6
+      const spaceAbove = rect.top - margin - 6
+      const openAbove = spaceBelow < 280 && spaceAbove > spaceBelow
+      const avail = openAbove ? spaceAbove : spaceBelow
+      const maxHeight = Math.max(200, Math.min(Math.floor(vh * 0.7), Math.floor(avail)))
+      const top = openAbove
+        ? Math.max(margin, rect.top - 6 - maxHeight)
+        : Math.min(vh - margin - maxHeight, rect.bottom + 6)
+      setPopoverPos({ top, left, width, maxHeight })
+    }
+    updatePosition()
+    const onPointerDown = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node | null
+      if (!target) return
+      if (filtersPanelRef.current?.contains(target)) return
+      if (filterAnchorRef.current?.contains(target)) return
+      setFiltersOpen(false)
+    }
+    window.addEventListener("resize", updatePosition, { passive: true })
+    window.addEventListener("orientationchange", updatePosition, { passive: true })
+    window.addEventListener("scroll", updatePosition, { capture: true, passive: true })
+    document.addEventListener("mousedown", onPointerDown)
+    document.addEventListener("touchstart", onPointerDown, { passive: true })
+    return () => {
+      window.removeEventListener("resize", updatePosition)
+      window.removeEventListener("orientationchange", updatePosition)
+      window.removeEventListener("scroll", updatePosition, { capture: true })
+      document.removeEventListener("mousedown", onPointerDown)
+      document.removeEventListener("touchstart", onPointerDown)
+    }
+  }, [filtersOpen])
 
   const allProviders = useMemo<CorrespondenceProviderRef[]>(() => {
     const out: CorrespondenceProviderRef[] = []
@@ -280,6 +485,10 @@ export function CorrespondenceLogModal({
         if (sortBy === "date_asc") return `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`)
         if (sortBy === "subject") return a.subject.localeCompare(b.subject)
         if (sortBy === "provider") return a.providerName.localeCompare(b.providerName) || b.date.localeCompare(a.date)
+        if (sortBy === "starred") {
+          if (a.important !== b.important) return a.important ? -1 : 1
+          return `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`)
+        }
         if (sortBy === "followup") {
           const fa = a.followUpNeeded ? a.followUpDate || "9999-12-31" : "9999-12-32"
           const fb = b.followUpNeeded ? b.followUpDate || "9999-12-31" : "9999-12-32"
@@ -337,7 +546,181 @@ export function CorrespondenceLogModal({
     return filteredLinkableRecords.filter((rec) => !linkedIds.has(rec.id))
   }, [filteredLinkableRecords, form.linkedRecords])
 
+  const newestVisibleId = visibleListEntries.length > 0 ? visibleListEntries[0].id : null
+
+  const pagedEntries = useMemo(
+    () => visibleListEntries.slice(0, visibleCount),
+    [visibleListEntries, visibleCount]
+  )
+
+  const groupedEntries = useMemo(() => {
+    const effectiveGroupBy = mode === "master" ? groupBy : "month"
+    if (effectiveGroupBy === "none") {
+      return [{ key: "all", label: "", items: pagedEntries, totalInGroup: visibleListEntries.length }]
+    }
+    const totalCounts = new Map<string, number>()
+    const groupKeyFor = (e: CorrespondenceEntry) => {
+      if (effectiveGroupBy === "provider") {
+        const label = e.providerName || "Unknown provider"
+        return { key: `prov-${label.toLowerCase()}`, label }
+      }
+      if (effectiveGroupBy === "topic") {
+        const label = e.category || "Other"
+        return { key: `topic-${label.toLowerCase()}`, label }
+      }
+      return getMonthGroup(e.date)
+    }
+    for (const e of visibleListEntries) {
+      const { key } = groupKeyFor(e)
+      totalCounts.set(key, (totalCounts.get(key) || 0) + 1)
+    }
+    const groups: Array<{ key: string; label: string; items: CorrespondenceEntry[]; totalInGroup: number }> = []
+    const byKey = new Map<string, { key: string; label: string; items: CorrespondenceEntry[]; totalInGroup: number }>()
+    for (const e of pagedEntries) {
+      const { key, label } = groupKeyFor(e)
+      let grp = byKey.get(key)
+      if (!grp) {
+        grp = { key, label, items: [], totalInGroup: totalCounts.get(key) || 0 }
+        byKey.set(key, grp)
+        groups.push(grp)
+      }
+      grp.items.push(e)
+    }
+    return groups
+  }, [pagedEntries, visibleListEntries, groupBy, mode])
+
+  const activeFilterChips = useMemo(() => {
+    const chips: Array<{ id: string; label: string; onRemove: () => void }> = []
+    if (mode === "master" && providerFilter !== "all") {
+      const provName = allProviders.find((p) => p.id === providerFilter)?.name || providerFilter
+      chips.push({ id: "provider", label: provName, onRemove: () => setProviderFilter("all") })
+    }
+    if (methodFilter !== "all") {
+      chips.push({ id: "method", label: methodFilter, onRemove: () => setMethodFilter("all") })
+    }
+    if (categoryFilter !== "all") {
+      chips.push({ id: "category", label: categoryFilter, onRemove: () => setCategoryFilter("all") })
+    }
+    if (directionFilter !== "all") {
+      chips.push({
+        id: "direction",
+        label: directionFilter === "outbound" ? "I contacted them" : "They contacted me",
+        onRemove: () => setDirectionFilter("all"),
+      })
+    }
+    if (followUpFilter !== "all") {
+      const lbl =
+        followUpFilter === "open"
+          ? "Open follow-ups"
+          : followUpFilter === "waiting"
+            ? "Waiting on them"
+            : "Follow-up Done"
+      chips.push({ id: "followup", label: lbl, onRemove: () => setFollowUpFilter("all") })
+    }
+    if (quickRange === "30d") {
+      chips.push({
+        id: "range",
+        label: "Last 30 days",
+        onRemove: () => { setQuickRange("all"); setDateFrom(""); setDateTo("") },
+      })
+    } else if (quickRange === "90d") {
+      chips.push({
+        id: "range",
+        label: "Last 90 days",
+        onRemove: () => { setQuickRange("all"); setDateFrom(""); setDateTo("") },
+      })
+    } else if (quickRange === "year") {
+      chips.push({
+        id: "range",
+        label: "This year",
+        onRemove: () => { setQuickRange("all"); setDateFrom(""); setDateTo("") },
+      })
+    } else {
+      if (dateFrom) {
+        chips.push({
+          id: "from",
+          label: `From ${formatLocalMmDdYyyy(dateFrom)}`,
+          onRemove: () => { setDateFrom(""); setQuickRange(dateTo ? "custom" : "all") },
+        })
+      }
+      if (dateTo) {
+        chips.push({
+          id: "to",
+          label: `To ${formatLocalMmDdYyyy(dateTo)}`,
+          onRemove: () => { setDateTo(""); setQuickRange(dateFrom ? "custom" : "all") },
+        })
+      }
+    }
+    if (sortBy !== "date_desc") {
+      const sortLabels: Record<string, string> = {
+        date_asc: "Oldest first",
+        followup: "Follow-up due soonest",
+        subject: "Subject A–Z",
+        starred: "Starred first",
+        provider: "Provider A–Z",
+      }
+      chips.push({ id: "sort", label: `Sort: ${sortLabels[sortBy] || sortBy}`, onRemove: () => setSortBy("date_desc") })
+    }
+    if (mode === "master" && groupBy !== "month") {
+      const groupLabels: Record<string, string> = { provider: "Group: Provider", topic: "Group: Topic", none: "No grouping" }
+      chips.push({ id: "group", label: groupLabels[groupBy] || groupBy, onRemove: () => setGroupBy("month") })
+    }
+    return chips
+  }, [mode, providerFilter, allProviders, methodFilter, categoryFilter, directionFilter, followUpFilter, quickRange, dateFrom, dateTo, sortBy, groupBy])
+
   if (!isOpen || typeof document === "undefined") return null
+
+  const applyQuickRange = (range: "all" | "30d" | "90d" | "year") => {
+    setQuickRange(range)
+    if (range === "all") {
+      setDateFrom("")
+      setDateTo("")
+    } else if (range === "30d") {
+      setDateFrom(getLocalDateDaysAgoIso(30))
+      setDateTo(getLocalTodayIso())
+    } else if (range === "90d") {
+      setDateFrom(getLocalDateDaysAgoIso(90))
+      setDateTo(getLocalTodayIso())
+    } else if (range === "year") {
+      setDateFrom(getLocalYearStartIso())
+      setDateTo(getLocalTodayIso())
+    }
+  }
+
+  const clearAllFilters = () => {
+    setProviderFilter("all")
+    setMethodFilter("all")
+    setCategoryFilter("all")
+    setDirectionFilter("all")
+    setFollowUpFilter("all")
+    setDateFrom("")
+    setDateTo("")
+    setQuickRange("all")
+    setSortBy("date_desc")
+    setGroupBy("month")
+  }
+
+  const toggleExpandAll = () => {
+    const next = expandAllMode === "expanded" ? "collapsed" : "expanded"
+    setExpandAllMode(next)
+    setRowExpandOverrides({})
+    try {
+      localStorage.setItem(EXPAND_PREF_KEY, next)
+    } catch {
+      // ignore
+    }
+  }
+
+  const isRowExpanded = (entryId: string) => {
+    if (entryId in rowExpandOverrides) return rowExpandOverrides[entryId]
+    if (expandAllMode === "expanded") return true
+    if (activeHighlightId && entryId === activeHighlightId) return true
+    return entryId === newestVisibleId
+  }
+
+  const toggleRowExpanded = (entryId: string) => {
+    setRowExpandOverrides((prev) => ({ ...prev, [entryId]: !isRowExpanded(entryId) }))
+  }
 
   const applyTemplate = (tpl: CorrespondenceQuickTemplate) => {
     setForm((prev) => ({
@@ -574,10 +957,12 @@ export function CorrespondenceLogModal({
 
   const jumpToEntry = (entryId: string) => {
     setActiveHighlightId(entryId)
-    setCollapsedCards((prev) => ({ ...prev, [entryId]: false }))
+    setRowExpandOverrides((prev) => ({ ...prev, [entryId]: true }))
+    const idx = visibleListEntries.findIndex((e) => e.id === entryId)
+    if (idx >= visibleCount) setVisibleCount(idx + PAGE_SIZE)
     setTimeout(() => {
       document.getElementById(`corr-entry-${entryId}`)?.scrollIntoView({ behavior: "smooth", block: "center" })
-    }, 40)
+    }, 50)
   }
 
   const addRequestItem = () => {
@@ -711,53 +1096,73 @@ export function CorrespondenceLogModal({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-4 space-y-3 min-h-0">
-          {/* Open Follow-Ups Section */}
+          {/* Open Follow-Ups Section (collapsible, capped to 5 most urgent with Show all) */}
           {openFollowUps.length > 0 && !showForm && (
             <div className="p-3 rounded-xl bg-amber-950/25 border border-amber-500/40 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-amber-200 inline-flex items-center gap-1.5">
-                  <AlertCircle className="h-4 w-4 text-amber-400 shrink-0" />
-                  Open Follow-Ups ({openFollowUps.length})
-                </span>
-              </div>
-              <div className="space-y-1.5">
-                {openFollowUps.slice(0, 5).map((fu) => (
-                  <div
-                    key={`fu-${fu.id}`}
-                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-black/30 border border-amber-500/25 text-xs"
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <HealthTooltip content={openFollowUpsCollapsed ? "Expand Open Follow-Ups" : "Collapse Open Follow-Ups"}>
+                  <button
+                    type="button"
+                    onClick={() => setOpenFollowUpsCollapsed((v) => !v)}
+                    className="text-xs font-bold text-amber-200 inline-flex items-center gap-1.5 cursor-pointer hover:text-amber-100"
                   >
-                    <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                      <span className="font-semibold text-white">{fu.subject}</span>
-                      {mode === "master" && fu.providerName && (
-                        <span className="ml-1.5 text-cyan-300">({fu.providerName})</span>
-                      )}
-                      <div className="sm:inline sm:ml-2 text-[11px] text-amber-200/90 mt-0.5 sm:mt-0">
-                        {fu.followUpDate ? `Due ${formatLocalMmDdYyyy(fu.followUpDate)}` : "No date"} · {fu.followUpStatus} · Next: {fu.followUpOwedBy === "me" ? "Me" : "Them"}
+                    {openFollowUpsCollapsed ? <ChevronDown className="h-4 w-4 text-amber-400 shrink-0" /> : <ChevronUp className="h-4 w-4 text-amber-400 shrink-0" />}
+                    <AlertCircle className="h-4 w-4 text-amber-400 shrink-0" />
+                    <span>Open Follow-Ups ({openFollowUps.length})</span>
+                  </button>
+                </HealthTooltip>
+                {!openFollowUpsCollapsed && openFollowUps.length > 5 && (
+                  <HealthTooltip content={showAllOpenFollowUps ? "Show only the 5 most urgent follow-ups" : "Show all open follow-ups"}>
+                    <button
+                      type="button"
+                      onClick={() => setShowAllOpenFollowUps((v) => !v)}
+                      className="text-[11px] font-semibold text-amber-300 hover:text-amber-100 underline cursor-pointer"
+                    >
+                      {showAllOpenFollowUps ? "Show top 5" : `Show all (${openFollowUps.length})`}
+                    </button>
+                  </HealthTooltip>
+                )}
+              </div>
+              {!openFollowUpsCollapsed && (
+                <div className="space-y-1.5">
+                  {(showAllOpenFollowUps ? openFollowUps : openFollowUps.slice(0, 5)).map((fu) => (
+                    <div
+                      key={`fu-${fu.id}`}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-black/30 border border-amber-500/25 text-xs"
+                    >
+                      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                        <span className="font-semibold text-white">{fu.subject}</span>
+                        {mode === "master" && fu.providerName && (
+                          <span className="ml-1.5 text-cyan-300">({fu.providerName})</span>
+                        )}
+                        <div className="sm:inline sm:ml-2 text-[11px] text-amber-200/90 mt-0.5 sm:mt-0">
+                          {fu.followUpDate ? `Due ${formatLocalMmDdYyyy(fu.followUpDate)}` : "No date"} · {fu.followUpStatus} · Next: {fu.followUpOwedBy === "me" ? "Me" : "Them"}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-auto">
+                        <HealthTooltip content="Mark this follow-up Done">
+                          <button
+                            type="button"
+                            onClick={() => handleMarkFollowUpDone(fu)}
+                            className="h-6 px-2 rounded bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Check className="h-3 w-3" /> Done
+                          </button>
+                        </HealthTooltip>
+                        <HealthTooltip content="Edit this entry">
+                          <button
+                            type="button"
+                            onClick={() => openEditForm(fu)}
+                            className="h-6 px-2 rounded bg-white/10 hover:bg-white/20 text-[11px] text-gray-200 cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                        </HealthTooltip>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-auto">
-                      <HealthTooltip content="Mark this follow-up Done">
-                        <button
-                          type="button"
-                          onClick={() => handleMarkFollowUpDone(fu)}
-                          className="h-6 px-2 rounded bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Check className="h-3 w-3" /> Done
-                        </button>
-                      </HealthTooltip>
-                      <HealthTooltip content="Edit this entry">
-                        <button
-                          type="button"
-                          onClick={() => openEditForm(fu)}
-                          className="h-6 px-2 rounded bg-white/10 hover:bg-white/20 text-[11px] text-gray-200 cursor-pointer"
-                        >
-                          Edit
-                        </button>
-                      </HealthTooltip>
-                    </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -961,11 +1366,20 @@ export function CorrespondenceLogModal({
                 </div>
               )}
 
-              {/* Subject + Voice */}
+              {/* Subject + Voice (with 80-char hint) */}
               <div>
-                <HealthTooltip content="Short title for this call or message">
-                  <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Subject *</label>
-                </HealthTooltip>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <HealthTooltip content="Short title for this call or message (keep under 80 chars; put longer details in Summary)">
+                    <label className="inline-block text-[11px] font-semibold text-gray-300 cursor-help">Subject *</label>
+                  </HealthTooltip>
+                  <span
+                    className={`text-[10px] font-semibold ${
+                      form.subject.length > 80 ? "text-amber-300" : "text-gray-500"
+                    }`}
+                  >
+                    {form.subject.length}/80{form.subject.length > 80 ? " — put long details in Summary" : ""}
+                  </span>
+                </div>
                 <div className="relative">
                   <input
                     type="text"
@@ -1380,115 +1794,133 @@ export function CorrespondenceLogModal({
             </form>
           )}
 
-          {/* Filters & Search: mobile = search full width, selects 2/row, dates side-by-side; desktop = flex wrap */}
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2">
-            <div className="relative col-span-2 sm:flex-1 sm:min-w-[180px] min-w-0">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search subject, summary, person, requests..."
-                aria-label="Search correspondence"
-                className="w-full h-8 pl-8 pr-3 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-white placeholder-gray-400"
-              />
+          {/* Compact Filter Bar: 1 line on desktop, at most 2 lines on phones */}
+          <div className="space-y-2">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <div className="relative flex-1 min-w-0">
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search subject, summary, person, requests..."
+                  aria-label="Search correspondence"
+                  className="w-full h-8 pl-8 pr-3 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-white placeholder-gray-400"
+                />
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0 justify-end">
+                <HealthTooltip content="Filter, sort, and pick date ranges for correspondence entries">
+                  <button
+                    ref={filterAnchorRef}
+                    type="button"
+                    onClick={() => setFiltersOpen((v) => !v)}
+                    aria-expanded={filtersOpen}
+                    aria-haspopup="dialog"
+                    className={`h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      filtersOpen || activeFilterChips.length > 0
+                        ? "bg-cyan-500/20 border-cyan-400/60 text-cyan-100"
+                        : "bg-[#1e293b] border-white/10 text-gray-200 hover:bg-white/10"
+                    }`}
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-cyan-300" />
+                    <span>Filters</span>
+                    {activeFilterChips.length > 0 && (
+                      <HealthTooltip content={`${activeFilterChips.length} active filter${activeFilterChips.length === 1 ? "" : "s"}`}>
+                        <span className="px-1.5 py-0.2 rounded-full bg-cyan-500/35 text-cyan-100 text-[10px] font-black">
+                          · {activeFilterChips.length}
+                        </span>
+                      </HealthTooltip>
+                    )}
+                  </button>
+                </HealthTooltip>
+                <HealthTooltip content={groupAsThreads ? "Showing replies grouped under original entries (tap to ungroup)" : "Group replies and callbacks under their original entry"}>
+                  <button
+                    type="button"
+                    onClick={() => setGroupAsThreads((v) => !v)}
+                    aria-pressed={groupAsThreads}
+                    aria-label="Group as threads"
+                    className={`h-8 w-8 rounded-lg border inline-flex items-center justify-center cursor-pointer transition-colors ${
+                      groupAsThreads
+                        ? "bg-indigo-500/25 border-indigo-400/60 text-indigo-100"
+                        : "bg-[#1e293b] border-white/10 text-gray-300 hover:bg-white/10"
+                    }`}
+                  >
+                    <GitBranch className="h-3.5 w-3.5" />
+                  </button>
+                </HealthTooltip>
+              </div>
             </div>
-            {mode === "master" && (
-              <select
-                aria-label="Filter by provider"
-                value={providerFilter}
-                onChange={(e) => setProviderFilter(e.target.value)}
-                className="h-8 w-full sm:w-auto min-w-0 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
-              >
-                <option value="all">All Providers</option>
-                {allProviders.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
+
+            {/* Active Filter Chips (hidden when none active) */}
+            {activeFilterChips.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activeFilterChips.map((chip) => (
+                  <span
+                    key={chip.id}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-[11px] font-medium text-cyan-100"
+                  >
+                    <span>{chip.label}</span>
+                    <button
+                      type="button"
+                      onClick={chip.onRemove}
+                      aria-label={`Remove filter ${chip.label}`}
+                      className="hover:text-white cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+                <HealthTooltip content="Clear all active filters, date range, and sort">
+                  <button
+                    type="button"
+                    onClick={clearAllFilters}
+                    className="text-[11px] font-semibold text-gray-400 hover:text-white underline px-1 cursor-pointer"
+                  >
+                    Clear all
+                  </button>
+                </HealthTooltip>
+              </div>
             )}
-            <select
-              aria-label="Filter by method"
-              value={methodFilter}
-              onChange={(e) => setMethodFilter(e.target.value)}
-              className="h-8 w-full sm:w-auto min-w-0 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
-            >
-              <option value="all">All Methods</option>
-              {CORRESPONDENCE_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
-            </select>
-            <select
-              aria-label="Filter by category"
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-              className="h-8 w-full sm:w-auto min-w-0 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
-            >
-              <option value="all">All Topics</option>
-              {allCategoriesInData.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
-            <select
-              aria-label="Filter by direction"
-              value={directionFilter}
-              onChange={(e) => setDirectionFilter(e.target.value)}
-              className="h-8 w-full sm:w-auto min-w-0 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
-            >
-              <option value="all">Both Directions</option>
-              <option value="outbound">I contacted them</option>
-              <option value="inbound">They contacted me</option>
-            </select>
-            <select
-              aria-label="Filter by follow-up status"
-              value={followUpFilter}
-              onChange={(e) => setFollowUpFilter(e.target.value)}
-              className="h-8 w-full sm:w-auto min-w-0 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
-            >
-              <option value="all">All Follow-ups</option>
-              <option value="open">Open follow-ups</option>
-              <option value="waiting">Waiting on them</option>
-              <option value="done">Done</option>
-            </select>
-            <select
-              aria-label="Sort correspondence"
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as any)}
-              className="h-8 w-full sm:w-auto min-w-0 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
-            >
-              <option value="date_desc">Newest first</option>
-              <option value="date_asc">Oldest first</option>
-              <option value="followup">Follow-up due</option>
-              <option value="subject">Subject A–Z</option>
-              {mode === "master" && <option value="provider">Provider A–Z</option>}
-            </select>
-            <input
-              type="date"
-              aria-label="From date"
-              title="From date"
-              value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-              className="h-8 w-full sm:w-auto min-w-0 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
-            />
-            <input
-              type="date"
-              aria-label="To date"
-              title="To date"
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-              className="h-8 w-full sm:w-auto min-w-0 px-2 rounded-lg bg-[#1e293b] border border-white/10 text-xs text-gray-200"
-            />
-            <HealthTooltip content="Group replies and callbacks under their original conversation entry (default off)">
-              <button
-                type="button"
-                onClick={() => setGroupAsThreads((v) => !v)}
-                aria-pressed={groupAsThreads}
-                className={`col-span-2 sm:col-span-1 h-8 w-full sm:w-auto px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                  groupAsThreads
-                    ? "bg-indigo-500/25 border-indigo-400/60 text-indigo-100"
-                    : "bg-[#1e293b] border-white/10 text-gray-300 hover:bg-white/10"
-                }`}
-              >
-                <GitBranch className="h-3.5 w-3.5" />
-                <span>Group as threads</span>
-              </button>
-            </HealthTooltip>
+
+            {/* Live Count + Expand all / Collapse all */}
+            {visibleListEntries.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-400 px-0.5">
+                <span>
+                  Showing <strong className="text-gray-200">{Math.min(visibleCount, visibleListEntries.length)}</strong> of{" "}
+                  <strong className="text-gray-200">{visibleListEntries.length}</strong>{" "}
+                  {visibleListEntries.length === 1 ? "entry" : "entries"}
+                  {filteredEntries.length !== scopedEntries.length ? ` (${scopedEntries.length} total)` : ""}
+                </span>
+                <HealthTooltip
+                  content={
+                    expandAllMode === "expanded"
+                      ? "Collapse all entries to compact one-line rows (saved across sessions)"
+                      : "Expand all entries to show full details (saved across sessions)"
+                  }
+                >
+                  <button
+                    type="button"
+                    onClick={toggleExpandAll}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white text-[11px] font-semibold cursor-pointer"
+                  >
+                    {expandAllMode === "expanded" ? (
+                      <>
+                        <ChevronsDownUp className="h-3 w-3" />
+                        <span>Collapse all</span>
+                      </>
+                    ) : (
+                      <>
+                        <ChevronsUpDown className="h-3 w-3" />
+                        <span>Expand all</span>
+                      </>
+                    )}
+                  </button>
+                </HealthTooltip>
+              </div>
+            )}
           </div>
 
-          {/* Timeline List */}
+          {/* Timeline List (grouped with sticky collapsible headers + paged 25 at a time) */}
           {visibleListEntries.length === 0 ? (
             <div className="text-center py-10 px-4 rounded-xl border border-dashed border-white/15 text-gray-400 text-xs space-y-2">
               <MessageSquare className="h-8 w-8 mx-auto opacity-30" />
@@ -1499,279 +1931,447 @@ export function CorrespondenceLogModal({
               </p>
             </div>
           ) : (
-            <div className="space-y-2.5">
-              {visibleListEntries.map((entry) => {
-                const isOpenFu = isEntryOpenFollowUp(entry)
-                const isDoneFu = entry.followUpNeeded && entry.followUpStatus === "Done"
-                const isHighlighted = activeHighlightId === entry.id
-                const isCollapsed = Boolean(collapsedCards[entry.id])
-                const parentEntry = entry.replyToId ? entryById.get(entry.replyToId) : undefined
-                const threadRootId = getThreadRootId(entry, entryById)
-                const threadMembers = threadMembersByRootId.get(threadRootId) || [entry]
-                const hasThread = threadMembers.length > 1 && (!entry.replyToId || threadMembers.some((m) => m.replyToId === entry.id))
-                const isThreadExpanded = groupAsThreads ? hasThread : Boolean(expandedThreads[entry.id])
-                const createdLabel = formatLocalDateTimeStamp(entry.createdAtMeta || entry.createdAt)
-                const editedLabel = formatLocalDateTimeStamp(entry.lastEditedAt)
-                const showEdited = Boolean(editedLabel && editedLabel !== createdLabel)
-
+            <div className="space-y-3">
+              {groupedEntries.map((grp) => {
+                const isGroupCollapsed = Boolean(collapsedGroups[grp.key])
                 return (
-                  <article
-                    id={`corr-entry-${entry.id}`}
-                    key={entry.id}
-                    className={`p-3 sm:p-3.5 rounded-xl border space-y-2 transition-colors min-w-0 ${
-                      isHighlighted
-                        ? "bg-cyan-950/35 border-cyan-400/70 ring-1 ring-cyan-400/50"
-                        : isOpenFu
-                          ? "bg-amber-950/15 border-amber-500/35"
-                          : "bg-white/[0.03] border-white/10 hover:border-white/20"
-                    }`}
-                  >
-                    {/* Header: Mobile stacks Row 1 (chevron+star | actions), Row 2 (full-width title), Row 3 (badges); Desktop keeps inline layout */}
-                    <div className="space-y-1.5 sm:space-y-1 min-w-0">
-                      {/* Mobile Row 1: chevron + star left, action buttons right */}
-                      <div className="flex sm:hidden flex-wrap items-center justify-between gap-1.5">
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <HealthTooltip content={isCollapsed ? "Expand entry details" : "Collapse entry details"}>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setCollapsedCards((prev) => ({ ...prev, [entry.id]: !prev[entry.id] }))
-                              }
-                              aria-label={isCollapsed ? `Expand ${entry.subject}` : `Collapse ${entry.subject}`}
-                              className="h-6 w-6 rounded bg-white/5 hover:bg-white/15 text-gray-400 hover:text-white inline-flex items-center justify-center shrink-0 cursor-pointer"
-                            >
-                              {isCollapsed ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
-                            </button>
-                          </HealthTooltip>
-                          {entry.important && <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400 shrink-0" />}
-                        </div>
-                        <div className="flex flex-wrap items-center justify-end gap-1">
-                          <HealthTooltip content="Log a new callback or follow-up linked to this entry without modifying the original">
-                            <button
-                              type="button"
-                              onClick={() => openFollowUpForm(entry)}
-                              className="h-7 px-2 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-400/50 text-indigo-100 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <CornerDownRight className="h-3 w-3" /> Log follow-up
-                            </button>
-                          </HealthTooltip>
-                          {isOpenFu && (
-                            <HealthTooltip content="Mark follow-up Done">
-                              <button
-                                type="button"
-                                onClick={() => handleMarkFollowUpDone(entry)}
-                                className="h-7 px-2 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <Check className="h-3 w-3" /> Done
-                              </button>
-                            </HealthTooltip>
-                          )}
-                          {isDoneFu && (
-                            <HealthTooltip content="Reopen this follow-up so it appears in Open Follow-Ups again">
-                              <button
-                                type="button"
-                                onClick={() => handleReopenFollowUp(entry)}
-                                className="h-7 px-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <RotateCcw className="h-3 w-3" /> Reopen
-                              </button>
-                            </HealthTooltip>
-                          )}
-                          <HealthTooltip content="Edit entry">
-                            <button
-                              type="button"
-                              onClick={() => openEditForm(entry)}
-                              aria-label={`Edit ${entry.subject}`}
-                              className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 text-blue-300 inline-flex items-center justify-center cursor-pointer"
-                            >
-                              <Edit3 className="h-3.5 w-3.5" />
-                            </button>
-                          </HealthTooltip>
-                          <HealthTooltip content="Duplicate entry">
-                            <button
-                              type="button"
-                              onClick={() => handleDuplicate(entry)}
-                              aria-label={`Duplicate ${entry.subject}`}
-                              className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 text-gray-300 inline-flex items-center justify-center cursor-pointer"
-                            >
-                              <Copy className="h-3.5 w-3.5" />
-                            </button>
-                          </HealthTooltip>
-                          <HealthTooltip content="Delete entry">
-                            <button
-                              type="button"
-                              onClick={() => handleDelete(entry)}
-                              aria-label={`Delete ${entry.subject}`}
-                              className="h-7 w-7 rounded-lg bg-red-500/10 hover:bg-red-500/25 text-red-400 inline-flex items-center justify-center cursor-pointer"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </HealthTooltip>
-                        </div>
-                      </div>
-
-                      {/* Mobile Row 2: Full-width Title (clamped to 2 lines when collapsed, full when expanded) */}
-                      <h4
-                        className={`sm:hidden w-full min-w-0 text-[15px] font-bold text-white leading-snug [overflow-wrap:anywhere] ${
-                          isCollapsed ? "line-clamp-2" : ""
-                        }`}
-                      >
-                        {entry.subject}
-                      </h4>
-
-                      {/* Mobile Row 3: Badges wrapping naturally */}
-                      <div className="flex sm:hidden flex-wrap items-center gap-1.5">
-                        <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-[10px] font-semibold text-cyan-200">
-                          {entry.method}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-gray-200">
-                          {entry.category}
-                        </span>
-                        {hasThread && (
-                          <HealthTooltip content={isThreadExpanded ? "Hide thread timeline" : "Expand conversation thread in date order"}>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedThreads((prev) => ({ ...prev, [entry.id]: !prev[entry.id] }))
-                              }
-                              className="px-2 py-0.5 rounded-full bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-400/55 text-[10px] font-bold text-indigo-100 inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <GitBranch className="h-2.5 w-2.5" />
-                              <span>Thread ({threadMembers.length})</span>
-                            </button>
-                          </HealthTooltip>
-                        )}
-                        {entry.followUpNeeded && (
-                          <span
-                            className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${
-                              isOpenFu
-                                ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
-                                : "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
-                            }`}
+                  <div key={grp.key} className="space-y-2">
+                    {grp.label && (
+                      <div className="sticky top-0 z-10 -mx-1 px-1 py-1 bg-[#111827]/95 backdrop-blur-sm">
+                        <HealthTooltip content={isGroupCollapsed ? `Expand ${grp.label}` : `Collapse ${grp.label}`}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCollapsedGroups((prev) => ({ ...prev, [grp.key]: !prev[grp.key] }))
+                            }
+                            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs font-bold text-gray-200 cursor-pointer"
                           >
-                            Follow-up: {entry.followUpStatus}
-                            {entry.followUpDate ? ` (${formatLocalMmDdYyyy(entry.followUpDate)})` : ""}
-                          </span>
-                        )}
+                            <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                              {isGroupCollapsed ? (
+                                <ChevronDown className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+                              ) : (
+                                <ChevronUp className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+                              )}
+                              <span className="truncate">{grp.label}</span>
+                            </span>
+                            <span className="px-1.5 py-0.2 rounded-full bg-white/10 text-[10px] font-bold text-gray-300 shrink-0">
+                              {grp.totalInGroup}
+                            </span>
+                          </button>
+                        </HealthTooltip>
                       </div>
+                    )}
+                    {!isGroupCollapsed && (
+                      <div className="space-y-2">
+                        {grp.items.map((entry) => {
+                          const isOpenFu = isEntryOpenFollowUp(entry)
+                          const isDoneFu = entry.followUpNeeded && entry.followUpStatus === "Done"
+                          const isHighlighted = activeHighlightId === entry.id
+                          const isCollapsed = !isRowExpanded(entry.id)
+                          const parentEntry = entry.replyToId ? entryById.get(entry.replyToId) : undefined
+                          const threadRootId = getThreadRootId(entry, entryById)
+                          const threadMembers = threadMembersByRootId.get(threadRootId) || [entry]
+                          const hasThread = threadMembers.length > 1 && (!entry.replyToId || threadMembers.some((m) => m.replyToId === entry.id))
+                          const isThreadExpanded = groupAsThreads ? hasThread : Boolean(expandedThreads[entry.id])
+                          const createdLabel = formatLocalDateTimeStamp(entry.createdAtMeta || entry.createdAt)
+                          const editedLabel = formatLocalDateTimeStamp(entry.lastEditedAt)
+                          const showEdited = Boolean(editedLabel && editedLabel !== createdLabel)
+                          const linkedCount = entry.linkedRecords.length + entry.requests.length + entry.healthIssueIds.length
 
-                      {/* Desktop (sm+) Header Row — unchanged layout */}
-                      <div className="hidden sm:flex flex-wrap items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <HealthTooltip content={isCollapsed ? "Expand entry details" : "Collapse entry details"}>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setCollapsedCards((prev) => ({ ...prev, [entry.id]: !prev[entry.id] }))
-                                }
-                                aria-label={isCollapsed ? `Expand ${entry.subject}` : `Collapse ${entry.subject}`}
-                                className="h-5 w-5 rounded bg-white/5 hover:bg-white/15 text-gray-400 hover:text-white inline-flex items-center justify-center shrink-0 cursor-pointer"
-                              >
-                                {isCollapsed ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
-                              </button>
-                            </HealthTooltip>
-                            {entry.important && <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400 shrink-0" />}
-                            <h4 className="text-sm font-bold text-white [overflow-wrap:anywhere]">{entry.subject}</h4>
-                            <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-[10px] font-semibold text-cyan-200">
-                              {entry.method}
-                            </span>
-                            <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-gray-200">
-                              {entry.category}
-                            </span>
-                            {hasThread && (
-                              <HealthTooltip content={isThreadExpanded ? "Hide thread timeline" : "Expand conversation thread in date order"}>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setExpandedThreads((prev) => ({ ...prev, [entry.id]: !prev[entry.id] }))
-                                  }
-                                  className="px-2 py-0.5 rounded-full bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-400/55 text-[10px] font-bold text-indigo-100 inline-flex items-center gap-1 cursor-pointer"
-                                >
-                                  <GitBranch className="h-2.5 w-2.5" />
-                                  <span>Thread ({threadMembers.length})</span>
-                                </button>
-                              </HealthTooltip>
-                            )}
-                            {entry.followUpNeeded && (
-                              <span
-                                className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${
-                                  isOpenFu
-                                    ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
-                                    : "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+                          if (isCollapsed) {
+                            return (
+                              <article
+                                id={`corr-entry-${entry.id}`}
+                                key={entry.id}
+                                onClick={() => toggleRowExpanded(entry.id)}
+                                className={`px-3 py-2.5 rounded-xl border transition-colors min-w-0 cursor-pointer ${
+                                  isHighlighted
+                                    ? "bg-cyan-950/35 border-cyan-400/70 ring-1 ring-cyan-400/50"
+                                    : isOpenFu
+                                      ? "bg-amber-950/15 border-amber-500/35 hover:border-amber-400/60"
+                                      : "bg-white/[0.03] border-white/10 hover:border-white/25"
                                 }`}
                               >
-                                Follow-up: {entry.followUpStatus}
-                                {entry.followUpDate ? ` (${formatLocalMmDdYyyy(entry.followUpDate)})` : ""}
-                              </span>
-                            )}
-                          </div>
-                        </div>
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 min-w-0">
+                                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                    <HealthTooltip content="Expand entry">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation()
+                                          toggleRowExpanded(entry.id)
+                                        }}
+                                        aria-label={`Expand ${entry.subject}`}
+                                        className="h-5 w-5 rounded bg-white/5 hover:bg-white/15 text-gray-400 hover:text-white inline-flex items-center justify-center shrink-0 cursor-pointer"
+                                      >
+                                        <ChevronDown className="h-3.5 w-3.5" />
+                                      </button>
+                                    </HealthTooltip>
+                                    {entry.important && <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400 shrink-0" />}
+                                    <h4 className="text-[14px] sm:text-xs font-bold text-white truncate min-w-0 flex-1">
+                                      {entry.subject}
+                                    </h4>
+                                  </div>
+                                  <div
+                                    className="flex flex-wrap items-center gap-1 shrink-0 justify-end"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <HealthTooltip content="Log a new callback or follow-up linked to this entry">
+                                      <button
+                                        type="button"
+                                        onClick={() => openFollowUpForm(entry)}
+                                        className="h-6 px-1.5 rounded bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-400/50 text-indigo-100 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <CornerDownRight className="h-2.5 w-2.5" /> Follow-up
+                                      </button>
+                                    </HealthTooltip>
+                                    {isOpenFu && (
+                                      <HealthTooltip content="Mark follow-up Done">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleMarkFollowUpDone(entry)}
+                                          className="h-6 px-1.5 rounded bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-[10px] font-semibold inline-flex items-center gap-0.5 cursor-pointer"
+                                        >
+                                          <Check className="h-2.5 w-2.5" /> Done
+                                        </button>
+                                      </HealthTooltip>
+                                    )}
+                                    {isDoneFu && (
+                                      <HealthTooltip content="Reopen follow-up">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleReopenFollowUp(entry)}
+                                          className="h-6 px-1.5 rounded bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 text-[10px] font-semibold inline-flex items-center gap-0.5 cursor-pointer"
+                                        >
+                                          <RotateCcw className="h-2.5 w-2.5" /> Reopen
+                                        </button>
+                                      </HealthTooltip>
+                                    )}
+                                    <HealthTooltip content="Edit entry">
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditForm(entry)}
+                                        aria-label={`Edit ${entry.subject}`}
+                                        className="h-6 w-6 rounded bg-white/5 hover:bg-white/15 text-blue-300 inline-flex items-center justify-center cursor-pointer"
+                                      >
+                                        <Edit3 className="h-3 w-3" />
+                                      </button>
+                                    </HealthTooltip>
+                                    <HealthTooltip content="Duplicate entry">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDuplicate(entry)}
+                                        aria-label={`Duplicate ${entry.subject}`}
+                                        className="h-6 w-6 rounded bg-white/5 hover:bg-white/15 text-gray-300 inline-flex items-center justify-center cursor-pointer"
+                                      >
+                                        <Copy className="h-3 w-3" />
+                                      </button>
+                                    </HealthTooltip>
+                                    <HealthTooltip content="Delete entry">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDelete(entry)}
+                                        aria-label={`Delete ${entry.subject}`}
+                                        className="h-6 w-6 rounded bg-red-500/10 hover:bg-red-500/25 text-red-400 inline-flex items-center justify-center cursor-pointer"
+                                      >
+                                        <Trash2 className="h-3 w-3" />
+                                      </button>
+                                    </HealthTooltip>
+                                  </div>
+                                </div>
+                                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-gray-400 pl-6">
+                                  <span className="px-1.5 py-0.2 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-200 font-semibold">
+                                    {entry.method}
+                                  </span>
+                                  <span className="text-gray-300">
+                                    {formatLocalMmDdYyyy(entry.date)} · {formatTime12h(entry.time)}
+                                  </span>
+                                  {mode === "master" && entry.providerName && (
+                                    <span className="text-cyan-300 font-semibold truncate max-w-[140px]">{entry.providerName}</span>
+                                  )}
+                                  <span className="inline-flex items-center gap-0.5">
+                                    {entry.direction === "outbound" ? (
+                                      <><ArrowUpRight className="h-2.5 w-2.5 text-blue-300" /> Out</>
+                                    ) : (
+                                      <><ArrowDownLeft className="h-2.5 w-2.5 text-emerald-300" /> In</>
+                                    )}
+                                  </span>
+                                  {hasThread && (
+                                    <span className="px-1.5 py-0.2 rounded-full bg-indigo-500/25 border border-indigo-400/50 text-indigo-100 font-bold">
+                                      Thread ({threadMembers.length})
+                                    </span>
+                                  )}
+                                  {entry.followUpNeeded && (
+                                    <span
+                                      className={`px-1.5 py-0.2 rounded-full border font-bold ${
+                                        isOpenFu
+                                          ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
+                                          : "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+                                      }`}
+                                    >
+                                      {entry.followUpStatus}
+                                    </span>
+                                  )}
+                                  {linkedCount > 0 && (
+                                    <span className="inline-flex items-center gap-0.5 text-cyan-300">
+                                      <Link2 className="h-2.5 w-2.5" /> {linkedCount} linked
+                                    </span>
+                                  )}
+                                </div>
+                              </article>
+                            )
+                          }
 
-                        <div className="flex flex-wrap items-center gap-1 shrink-0">
-                          <HealthTooltip content="Log a new callback or follow-up linked to this entry without modifying the original">
-                            <button
-                              type="button"
-                              onClick={() => openFollowUpForm(entry)}
-                              className="h-7 px-2 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-400/50 text-indigo-100 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          return (
+                            <article
+                              id={`corr-entry-${entry.id}`}
+                              key={entry.id}
+                              className={`p-3 sm:p-3.5 rounded-xl border space-y-2 transition-colors min-w-0 ${
+                                isHighlighted
+                                  ? "bg-cyan-950/35 border-cyan-400/70 ring-1 ring-cyan-400/50"
+                                  : isOpenFu
+                                    ? "bg-amber-950/15 border-amber-500/35"
+                                    : "bg-white/[0.03] border-white/10 hover:border-white/20"
+                              }`}
                             >
-                              <CornerDownRight className="h-3 w-3" /> Log follow-up
-                            </button>
-                          </HealthTooltip>
-                          {isOpenFu && (
-                            <HealthTooltip content="Mark follow-up Done">
-                              <button
-                                type="button"
-                                onClick={() => handleMarkFollowUpDone(entry)}
-                                className="h-7 px-2 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <Check className="h-3 w-3" /> Done
-                              </button>
-                            </HealthTooltip>
-                          )}
-                          {isDoneFu && (
-                            <HealthTooltip content="Reopen this follow-up so it appears in Open Follow-Ups again">
-                              <button
-                                type="button"
-                                onClick={() => handleReopenFollowUp(entry)}
-                                className="h-7 px-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <RotateCcw className="h-3 w-3" /> Reopen
-                              </button>
-                            </HealthTooltip>
-                          )}
-                          <HealthTooltip content="Edit entry">
-                            <button
-                              type="button"
-                              onClick={() => openEditForm(entry)}
-                              aria-label={`Edit ${entry.subject}`}
-                              className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 text-blue-300 inline-flex items-center justify-center cursor-pointer"
-                            >
-                              <Edit3 className="h-3.5 w-3.5" />
-                            </button>
-                          </HealthTooltip>
-                          <HealthTooltip content="Duplicate entry">
-                            <button
-                              type="button"
-                              onClick={() => handleDuplicate(entry)}
-                              aria-label={`Duplicate ${entry.subject}`}
-                              className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 text-gray-300 inline-flex items-center justify-center cursor-pointer"
-                            >
-                              <Copy className="h-3.5 w-3.5" />
-                            </button>
-                          </HealthTooltip>
-                          <HealthTooltip content="Delete entry">
-                            <button
-                              type="button"
-                              onClick={() => handleDelete(entry)}
-                              aria-label={`Delete ${entry.subject}`}
-                              className="h-7 w-7 rounded-lg bg-red-500/10 hover:bg-red-500/25 text-red-400 inline-flex items-center justify-center cursor-pointer"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </HealthTooltip>
-                        </div>
-                      </div>
+                              {/* Header: Mobile stacks Row 1 (chevron+star | actions), Row 2 (full-width title), Row 3 (badges); Desktop keeps inline layout */}
+                              <div className="space-y-1.5 sm:space-y-1 min-w-0">
+                                {/* Mobile Row 1: chevron + star left, action buttons right */}
+                                <div className="flex sm:hidden flex-wrap items-center justify-between gap-1.5">
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <HealthTooltip content="Collapse entry details">
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleRowExpanded(entry.id)}
+                                        aria-label={`Collapse ${entry.subject}`}
+                                        className="h-6 w-6 rounded bg-white/5 hover:bg-white/15 text-gray-400 hover:text-white inline-flex items-center justify-center shrink-0 cursor-pointer"
+                                      >
+                                        <ChevronUp className="h-3.5 w-3.5" />
+                                      </button>
+                                    </HealthTooltip>
+                                    {entry.important && <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400 shrink-0" />}
+                                  </div>
+                                  <div className="flex flex-wrap items-center justify-end gap-1">
+                                    <HealthTooltip content="Log a new callback or follow-up linked to this entry without modifying the original">
+                                      <button
+                                        type="button"
+                                        onClick={() => openFollowUpForm(entry)}
+                                        className="h-7 px-2 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-400/50 text-indigo-100 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <CornerDownRight className="h-3 w-3" /> Log follow-up
+                                      </button>
+                                    </HealthTooltip>
+                                    {isOpenFu && (
+                                      <HealthTooltip content="Mark follow-up Done">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleMarkFollowUpDone(entry)}
+                                          className="h-7 px-2 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                        >
+                                          <Check className="h-3 w-3" /> Done
+                                        </button>
+                                      </HealthTooltip>
+                                    )}
+                                    {isDoneFu && (
+                                      <HealthTooltip content="Reopen this follow-up so it appears in Open Follow-Ups again">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleReopenFollowUp(entry)}
+                                          className="h-7 px-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                        >
+                                          <RotateCcw className="h-3 w-3" /> Reopen
+                                        </button>
+                                      </HealthTooltip>
+                                    )}
+                                    <HealthTooltip content="Edit entry">
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditForm(entry)}
+                                        aria-label={`Edit ${entry.subject}`}
+                                        className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 text-blue-300 inline-flex items-center justify-center cursor-pointer"
+                                      >
+                                        <Edit3 className="h-3.5 w-3.5" />
+                                      </button>
+                                    </HealthTooltip>
+                                    <HealthTooltip content="Duplicate entry">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDuplicate(entry)}
+                                        aria-label={`Duplicate ${entry.subject}`}
+                                        className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 text-gray-300 inline-flex items-center justify-center cursor-pointer"
+                                      >
+                                        <Copy className="h-3.5 w-3.5" />
+                                      </button>
+                                    </HealthTooltip>
+                                    <HealthTooltip content="Delete entry">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDelete(entry)}
+                                        aria-label={`Delete ${entry.subject}`}
+                                        className="h-7 w-7 rounded-lg bg-red-500/10 hover:bg-red-500/25 text-red-400 inline-flex items-center justify-center cursor-pointer"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </button>
+                                    </HealthTooltip>
+                                  </div>
+                                </div>
+
+                                {/* Mobile Row 2: Full-width Title */}
+                                <h4 className="sm:hidden w-full min-w-0 text-[15px] font-bold text-white leading-snug [overflow-wrap:anywhere]">
+                                  {entry.subject}
+                                </h4>
+
+                                {/* Mobile Row 3: Badges wrapping naturally */}
+                                <div className="flex sm:hidden flex-wrap items-center gap-1.5">
+                                  <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-[10px] font-semibold text-cyan-200">
+                                    {entry.method}
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-gray-200">
+                                    {entry.category}
+                                  </span>
+                                  {hasThread && (
+                                    <HealthTooltip content={isThreadExpanded ? "Hide thread timeline" : "Expand conversation thread in date order"}>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setExpandedThreads((prev) => ({ ...prev, [entry.id]: !prev[entry.id] }))
+                                        }
+                                        className="px-2 py-0.5 rounded-full bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-400/55 text-[10px] font-bold text-indigo-100 inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <GitBranch className="h-2.5 w-2.5" />
+                                        <span>Thread ({threadMembers.length})</span>
+                                      </button>
+                                    </HealthTooltip>
+                                  )}
+                                  {entry.followUpNeeded && (
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${
+                                        isOpenFu
+                                          ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
+                                          : "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+                                      }`}
+                                    >
+                                      Follow-up: {entry.followUpStatus}
+                                      {entry.followUpDate ? ` (${formatLocalMmDdYyyy(entry.followUpDate)})` : ""}
+                                    </span>
+                                  )}
+                                </div>
+
+                                {/* Desktop (sm+) Header Row */}
+                                <div className="hidden sm:flex flex-wrap items-start justify-between gap-2">
+                                  <div className="min-w-0 flex-1 space-y-1">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <HealthTooltip content="Collapse entry details">
+                                        <button
+                                          type="button"
+                                          onClick={() => toggleRowExpanded(entry.id)}
+                                          aria-label={`Collapse ${entry.subject}`}
+                                          className="h-5 w-5 rounded bg-white/5 hover:bg-white/15 text-gray-400 hover:text-white inline-flex items-center justify-center shrink-0 cursor-pointer"
+                                        >
+                                          <ChevronUp className="h-3.5 w-3.5" />
+                                        </button>
+                                      </HealthTooltip>
+                                      {entry.important && <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400 shrink-0" />}
+                                      <h4 className="text-sm font-bold text-white [overflow-wrap:anywhere]">{entry.subject}</h4>
+                                      <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-[10px] font-semibold text-cyan-200">
+                                        {entry.method}
+                                      </span>
+                                      <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-gray-200">
+                                        {entry.category}
+                                      </span>
+                                      {hasThread && (
+                                        <HealthTooltip content={isThreadExpanded ? "Hide thread timeline" : "Expand conversation thread in date order"}>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setExpandedThreads((prev) => ({ ...prev, [entry.id]: !prev[entry.id] }))
+                                            }
+                                            className="px-2 py-0.5 rounded-full bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-400/55 text-[10px] font-bold text-indigo-100 inline-flex items-center gap-1 cursor-pointer"
+                                          >
+                                            <GitBranch className="h-2.5 w-2.5" />
+                                            <span>Thread ({threadMembers.length})</span>
+                                          </button>
+                                        </HealthTooltip>
+                                      )}
+                                      {entry.followUpNeeded && (
+                                        <span
+                                          className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${
+                                            isOpenFu
+                                              ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
+                                              : "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+                                          }`}
+                                        >
+                                          Follow-up: {entry.followUpStatus}
+                                          {entry.followUpDate ? ` (${formatLocalMmDdYyyy(entry.followUpDate)})` : ""}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-1 shrink-0">
+                                    <HealthTooltip content="Log a new callback or follow-up linked to this entry without modifying the original">
+                                      <button
+                                        type="button"
+                                        onClick={() => openFollowUpForm(entry)}
+                                        className="h-7 px-2 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-400/50 text-indigo-100 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <CornerDownRight className="h-3 w-3" /> Log follow-up
+                                      </button>
+                                    </HealthTooltip>
+                                    {isOpenFu && (
+                                      <HealthTooltip content="Mark follow-up Done">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleMarkFollowUpDone(entry)}
+                                          className="h-7 px-2 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/50 text-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                        >
+                                          <Check className="h-3 w-3" /> Done
+                                        </button>
+                                      </HealthTooltip>
+                                    )}
+                                    {isDoneFu && (
+                                      <HealthTooltip content="Reopen this follow-up so it appears in Open Follow-Ups again">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleReopenFollowUp(entry)}
+                                          className="h-7 px-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                        >
+                                          <RotateCcw className="h-3 w-3" /> Reopen
+                                        </button>
+                                      </HealthTooltip>
+                                    )}
+                                    <HealthTooltip content="Edit entry">
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditForm(entry)}
+                                        aria-label={`Edit ${entry.subject}`}
+                                        className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 text-blue-300 inline-flex items-center justify-center cursor-pointer"
+                                      >
+                                        <Edit3 className="h-3.5 w-3.5" />
+                                      </button>
+                                    </HealthTooltip>
+                                    <HealthTooltip content="Duplicate entry">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDuplicate(entry)}
+                                        aria-label={`Duplicate ${entry.subject}`}
+                                        className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 text-gray-300 inline-flex items-center justify-center cursor-pointer"
+                                      >
+                                        <Copy className="h-3.5 w-3.5" />
+                                      </button>
+                                    </HealthTooltip>
+                                    <HealthTooltip content="Delete entry">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDelete(entry)}
+                                        aria-label={`Delete ${entry.subject}`}
+                                        className="h-7 w-7 rounded-lg bg-red-500/10 hover:bg-red-500/25 text-red-400 inline-flex items-center justify-center cursor-pointer"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </button>
+                                    </HealthTooltip>
+                                  </div>
+                                </div>
 
                       {parentEntry && (
                         <div className="min-w-0">
@@ -1978,11 +2578,468 @@ export function CorrespondenceLogModal({
                       </div>
                     )}
                   </article>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
                 )
               })}
+
+              {/* Load More (in-memory paging, zero fetches) */}
+              {visibleListEntries.length > visibleCount && (
+                <div className="pt-2 flex justify-center">
+                  <HealthTooltip content="Show the next 25 entries from already-loaded correspondence (no network fetch)">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
+                      className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-cyan-200 cursor-pointer"
+                    >
+                      Load more ({visibleListEntries.length - visibleCount} remaining)
+                    </button>
+                  </HealthTooltip>
+                </div>
+              )}
             </div>
           )}
         </div>
+
+        {/* Filters Panel: Desktop clamped popover / Phone full-width bottom sheet */}
+        {filtersOpen &&
+          createPortal(
+            isMobileViewport ? (
+              <div
+                className="fixed inset-0 z-[9750] flex items-end bg-black/70 backdrop-blur-[1px]"
+                onClick={() => setFiltersOpen(false)}
+                role="dialog"
+                aria-modal="true"
+                aria-label="Filter correspondence"
+              >
+                <div
+                  ref={filtersPanelRef}
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-h-[82vh] bg-[#0f172a] border-t border-white/15 rounded-t-2xl shadow-2xl text-gray-100 flex flex-col overflow-hidden"
+                >
+                  {/* Drag / close handle */}
+                  <div className="flex flex-col items-center pt-2 pb-1.5 border-b border-white/10 shrink-0">
+                    <div className="w-10 h-1 rounded-full bg-white/25 mb-1.5" />
+                    <div className="w-full px-4 flex items-center justify-between">
+                      <span className="text-xs font-bold text-white inline-flex items-center gap-1.5">
+                        <SlidersHorizontal className="h-3.5 w-3.5 text-cyan-400" />
+                        Filters &amp; Sort
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setFiltersOpen(false)}
+                        aria-label="Close filters"
+                        className="p-1 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white cursor-pointer"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex-1 overflow-y-auto p-4 space-y-3">
+                    {mode === "master" && (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div className="min-w-0">
+                          <HealthTooltip content="Show contacts for a specific doctor or facility">
+                            <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Provider</label>
+                          </HealthTooltip>
+                          <select
+                            aria-label="Filter by provider"
+                            value={providerFilter}
+                            onChange={(e) => setProviderFilter(e.target.value)}
+                            className="w-full h-8 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-gray-200"
+                          >
+                            <option value="all">All Providers</option>
+                            {allProviders.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                          </select>
+                        </div>
+                        <div className="min-w-0">
+                          <HealthTooltip content="Group Master Log entries under sticky collapsible headers">
+                            <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Group by</label>
+                          </HealthTooltip>
+                          <select
+                            aria-label="Group entries by"
+                            value={groupBy}
+                            onChange={(e) => setGroupBy(e.target.value as any)}
+                            className="w-full h-8 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-gray-200"
+                          >
+                            <option value="month">Month</option>
+                            <option value="provider">Provider</option>
+                            <option value="topic">Topic</option>
+                            <option value="none">None</option>
+                          </select>
+                        </div>
+                      </div>
+                    )}
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="min-w-0">
+                        <HealthTooltip content="Filter by contact method (phone, portal, email, etc.)">
+                          <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Method</label>
+                        </HealthTooltip>
+                        <select
+                          aria-label="Filter by method"
+                          value={methodFilter}
+                          onChange={(e) => setMethodFilter(e.target.value)}
+                          className="w-full h-8 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-gray-200"
+                        >
+                          <option value="all">All Methods</option>
+                          {CORRESPONDENCE_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
+                        </select>
+                      </div>
+                      <div className="min-w-0">
+                        <HealthTooltip content="Filter by topic or category">
+                          <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Topic</label>
+                        </HealthTooltip>
+                        <select
+                          aria-label="Filter by topic"
+                          value={categoryFilter}
+                          onChange={(e) => setCategoryFilter(e.target.value)}
+                          className="w-full h-8 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-gray-200"
+                        >
+                          <option value="all">All Topics</option>
+                          {allCategoriesInData.map((c) => <option key={c} value={c}>{c}</option>)}
+                        </select>
+                      </div>
+                      <div className="min-w-0">
+                        <HealthTooltip content="Filter by who initiated the contact">
+                          <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Direction</label>
+                        </HealthTooltip>
+                        <select
+                          aria-label="Filter by direction"
+                          value={directionFilter}
+                          onChange={(e) => setDirectionFilter(e.target.value)}
+                          className="w-full h-8 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-gray-200"
+                        >
+                          <option value="all">Both Directions</option>
+                          <option value="outbound">I contacted them</option>
+                          <option value="inbound">They contacted me</option>
+                        </select>
+                      </div>
+                      <div className="min-w-0">
+                        <HealthTooltip content="Filter by follow-up status">
+                          <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Follow-up status</label>
+                        </HealthTooltip>
+                        <select
+                          aria-label="Filter by follow-up status"
+                          value={followUpFilter}
+                          onChange={(e) => setFollowUpFilter(e.target.value)}
+                          className="w-full h-8 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-gray-200"
+                        >
+                          <option value="all">All Follow-ups</option>
+                          <option value="open">Open follow-ups</option>
+                          <option value="waiting">Waiting on them</option>
+                          <option value="done">Done</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <HealthTooltip content="Choose how entries are ordered">
+                        <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Sort</label>
+                      </HealthTooltip>
+                      <select
+                        aria-label="Sort correspondence"
+                        value={sortBy}
+                        onChange={(e) => setSortBy(e.target.value as any)}
+                        className="w-full h-8 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-gray-200"
+                      >
+                        <option value="date_desc">Newest first</option>
+                        <option value="date_asc">Oldest first</option>
+                        <option value="followup">Follow-up due soonest</option>
+                        <option value="subject">Subject A–Z</option>
+                        <option value="starred">Starred first</option>
+                        {mode === "master" && <option value="provider">Provider A–Z</option>}
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <MmDdYyyyFilterDate
+                        label="From"
+                        value={dateFrom}
+                        onChange={(iso) => {
+                          setDateFrom(iso)
+                          setQuickRange(iso || dateTo ? "custom" : "all")
+                        }}
+                        tooltip="Show contacts on or after this date (MM-DD-YYYY)"
+                      />
+                      <MmDdYyyyFilterDate
+                        label="To"
+                        value={dateTo}
+                        onChange={(iso) => {
+                          setDateTo(iso)
+                          setQuickRange(dateFrom || iso ? "custom" : "all")
+                        }}
+                        tooltip="Show contacts on or before this date (MM-DD-YYYY)"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-[11px] font-semibold text-gray-300">Quick range</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {([
+                          ["30d", "Last 30 days", "Show contacts from the last 30 days"],
+                          ["90d", "Last 90 days", "Show contacts from the last 90 days"],
+                          ["year", "This year", "Show contacts from January 1 of this year to today"],
+                          ["all", "All time", "Show contacts from all dates"],
+                        ] as const).map(([key, label, tip]) => (
+                          <HealthTooltip key={key} content={tip}>
+                            <button
+                              type="button"
+                              onClick={() => applyQuickRange(key)}
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer ${
+                                quickRange === key
+                                  ? "bg-cyan-500/25 border-cyan-400/60 text-cyan-100"
+                                  : "bg-white/5 border-white/15 text-gray-300 hover:bg-white/10"
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          </HealthTooltip>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="px-4 py-3 border-t border-white/10 bg-[#0b1120] flex items-center justify-between gap-2 shrink-0">
+                    <span className="text-[11px] text-gray-400">
+                      <strong className="text-white">{filteredEntries.length}</strong> of {scopedEntries.length} entries
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <HealthTooltip content="Reset all filters, date range, and sort to defaults">
+                        <button
+                          type="button"
+                          onClick={clearAllFilters}
+                          className="h-8 px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-300 cursor-pointer"
+                        >
+                          Clear all
+                        </button>
+                      </HealthTooltip>
+                      <button
+                        type="button"
+                        onClick={() => setFiltersOpen(false)}
+                        className="h-8 px-4 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-xs font-bold text-white cursor-pointer"
+                      >
+                        Done
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              popoverPos && (
+                <div
+                  ref={filtersPanelRef}
+                  role="dialog"
+                  aria-label="Filter correspondence"
+                  style={{
+                    position: "fixed",
+                    top: `${popoverPos.top}px`,
+                    left: `${popoverPos.left}px`,
+                    width: `${popoverPos.width}px`,
+                    maxHeight: `${popoverPos.maxHeight}px`,
+                  }}
+                  className="z-[9750] bg-[#0f172a] border border-white/15 rounded-2xl shadow-2xl text-gray-100 flex flex-col overflow-hidden"
+                >
+                  <div className="px-3.5 py-2.5 border-b border-white/10 bg-[#0b1120] flex items-center justify-between shrink-0">
+                    <span className="text-xs font-bold text-white inline-flex items-center gap-1.5">
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-cyan-400" />
+                      Filters &amp; Sort
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setFiltersOpen(false)}
+                      aria-label="Close filters"
+                      className="p-1 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+                    {mode === "master" && (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div className="min-w-0">
+                          <HealthTooltip content="Show contacts for a specific doctor or facility">
+                            <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Provider</label>
+                          </HealthTooltip>
+                          <select
+                            aria-label="Filter by provider"
+                            value={providerFilter}
+                            onChange={(e) => setProviderFilter(e.target.value)}
+                            className="w-full h-8 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-gray-200"
+                          >
+                            <option value="all">All Providers</option>
+                            {allProviders.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                          </select>
+                        </div>
+                        <div className="min-w-0">
+                          <HealthTooltip content="Group Master Log entries under sticky collapsible headers">
+                            <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Group by</label>
+                          </HealthTooltip>
+                          <select
+                            aria-label="Group entries by"
+                            value={groupBy}
+                            onChange={(e) => setGroupBy(e.target.value as any)}
+                            className="w-full h-8 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-gray-200"
+                          >
+                            <option value="month">Month</option>
+                            <option value="provider">Provider</option>
+                            <option value="topic">Topic</option>
+                            <option value="none">None</option>
+                          </select>
+                        </div>
+                      </div>
+                    )}
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="min-w-0">
+                        <HealthTooltip content="Filter by contact method (phone, portal, email, etc.)">
+                          <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Method</label>
+                        </HealthTooltip>
+                        <select
+                          aria-label="Filter by method"
+                          value={methodFilter}
+                          onChange={(e) => setMethodFilter(e.target.value)}
+                          className="w-full h-8 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-gray-200"
+                        >
+                          <option value="all">All Methods</option>
+                          {CORRESPONDENCE_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
+                        </select>
+                      </div>
+                      <div className="min-w-0">
+                        <HealthTooltip content="Filter by topic or category">
+                          <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Topic</label>
+                        </HealthTooltip>
+                        <select
+                          aria-label="Filter by topic"
+                          value={categoryFilter}
+                          onChange={(e) => setCategoryFilter(e.target.value)}
+                          className="w-full h-8 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-gray-200"
+                        >
+                          <option value="all">All Topics</option>
+                          {allCategoriesInData.map((c) => <option key={c} value={c}>{c}</option>)}
+                        </select>
+                      </div>
+                      <div className="min-w-0">
+                        <HealthTooltip content="Filter by who initiated the contact">
+                          <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Direction</label>
+                        </HealthTooltip>
+                        <select
+                          aria-label="Filter by direction"
+                          value={directionFilter}
+                          onChange={(e) => setDirectionFilter(e.target.value)}
+                          className="w-full h-8 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-gray-200"
+                        >
+                          <option value="all">Both Directions</option>
+                          <option value="outbound">I contacted them</option>
+                          <option value="inbound">They contacted me</option>
+                        </select>
+                      </div>
+                      <div className="min-w-0">
+                        <HealthTooltip content="Filter by follow-up status">
+                          <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Follow-up status</label>
+                        </HealthTooltip>
+                        <select
+                          aria-label="Filter by follow-up status"
+                          value={followUpFilter}
+                          onChange={(e) => setFollowUpFilter(e.target.value)}
+                          className="w-full h-8 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-gray-200"
+                        >
+                          <option value="all">All Follow-ups</option>
+                          <option value="open">Open follow-ups</option>
+                          <option value="waiting">Waiting on them</option>
+                          <option value="done">Done</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <HealthTooltip content="Choose how entries are ordered">
+                        <label className="inline-block text-[11px] font-semibold text-gray-300 mb-1 cursor-help">Sort</label>
+                      </HealthTooltip>
+                      <select
+                        aria-label="Sort correspondence"
+                        value={sortBy}
+                        onChange={(e) => setSortBy(e.target.value as any)}
+                        className="w-full h-8 px-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-gray-200"
+                      >
+                        <option value="date_desc">Newest first</option>
+                        <option value="date_asc">Oldest first</option>
+                        <option value="followup">Follow-up due soonest</option>
+                        <option value="subject">Subject A–Z</option>
+                        <option value="starred">Starred first</option>
+                        {mode === "master" && <option value="provider">Provider A–Z</option>}
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <MmDdYyyyFilterDate
+                        label="From"
+                        value={dateFrom}
+                        onChange={(iso) => {
+                          setDateFrom(iso)
+                          setQuickRange(iso || dateTo ? "custom" : "all")
+                        }}
+                        tooltip="Show contacts on or after this date (MM-DD-YYYY)"
+                      />
+                      <MmDdYyyyFilterDate
+                        label="To"
+                        value={dateTo}
+                        onChange={(iso) => {
+                          setDateTo(iso)
+                          setQuickRange(dateFrom || iso ? "custom" : "all")
+                        }}
+                        tooltip="Show contacts on or before this date (MM-DD-YYYY)"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-[11px] font-semibold text-gray-300">Quick range</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {([
+                          ["30d", "Last 30 days", "Show contacts from the last 30 days"],
+                          ["90d", "Last 90 days", "Show contacts from the last 90 days"],
+                          ["year", "This year", "Show contacts from January 1 of this year to today"],
+                          ["all", "All time", "Show contacts from all dates"],
+                        ] as const).map(([key, label, tip]) => (
+                          <HealthTooltip key={key} content={tip}>
+                            <button
+                              type="button"
+                              onClick={() => applyQuickRange(key)}
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer ${
+                                quickRange === key
+                                  ? "bg-cyan-500/25 border-cyan-400/60 text-cyan-100"
+                                  : "bg-white/5 border-white/15 text-gray-300 hover:bg-white/10"
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          </HealthTooltip>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="px-3.5 py-2.5 border-t border-white/10 bg-[#0b1120] flex items-center justify-between gap-2 shrink-0">
+                    <span className="text-[11px] text-gray-400">
+                      <strong className="text-white">{filteredEntries.length}</strong> of {scopedEntries.length} entries
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <HealthTooltip content="Reset all filters, date range, and sort to defaults">
+                        <button
+                          type="button"
+                          onClick={clearAllFilters}
+                          className="h-7 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-300 cursor-pointer"
+                        >
+                          Clear all
+                        </button>
+                      </HealthTooltip>
+                      <button
+                        type="button"
+                        onClick={() => setFiltersOpen(false)}
+                        className="h-7 px-3.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-xs font-bold text-white cursor-pointer"
+                      >
+                        Done
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )
+            ),
+            document.body
+          )}
 
         {/* Follow-up Close-Out Prompt when saving a reply to an entry with an open follow-up */}
         {closeOutPrompt && (

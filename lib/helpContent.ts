@@ -685,6 +685,13 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       "thread",
       "reply",
       "continue",
+      "filter",
+      "sort",
+      "date range",
+      "from",
+      "to",
+      "group",
+      "collapse",
     ],
     steps: [
       {
@@ -693,7 +700,15 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       },
       {
         heading: "Master Correspondence Log",
-        body: "Click Master Log in the My Doctors header (or open it from the Open Follow-Ups card on Health Hub Overview) to search, filter by provider, method, category, direction, follow-up status, or date range across every office at once.",
+        body: "Click Master Log in the My Doctors header (or open it from the Open Follow-Ups card on Health Hub Overview) to search, filter, sort, and group contacts across every office at once.",
+      },
+      {
+        heading: "Filtering and sorting the log",
+        body: "Use the full-width Search box to find text across subjects, summaries, people, and requests. Tap the compact Filters button (with its active-count badge) to open the Filters panel for Method, Topic, Direction, Follow-up status, Sort (Newest, Oldest, Follow-up due soonest, Subject A–Z, Starred first), From/To dates (MM-DD-YYYY), quick-range chips (Last 30 days, Last 90 days, This year, All time), and Provider or Group by (Month / Provider / Topic / None) in the Master Log. Active filters appear as removable chips below the bar, and CSV / Print exports respect your current filters.",
+      },
+      {
+        heading: "Browsing large logs (Collapse, Month Groups & Load More)",
+        body: "Entries start collapsed to compact one-line rows (with the newest entry expanded on open) — tap any row or chevron to expand it, or use Expand all / Collapse all (remembered across visits). Contacts are grouped under sticky collapsible month headers (e.g. December 2026) and paged 25 at a time with Load more so hundreds of entries stay fast. The Open Follow-Ups banner is also collapsible and shows the 5 most urgent with a Show all toggle.",
       },
       {
         heading: "Logging a callback",
