@@ -58,6 +58,7 @@ import { VaultItem } from "@/hooks/use-vault"
 import BackupRecovery from "./settings/backup-recovery"
 import ExportData from "./settings/export-data"
 import TwoFactorAuthModal from "@/components/modals/two-factor-auth-modal"
+import { DashboardSettingsPanel } from "@/components/dashboard/DashboardSettingsPanel"
 import { MOCKED_HEALTH, MOCKED_BUDGET, MOCKED_PASSWORDS, MOCKED_SUBSCRIPTIONS, MOCKED_GOALS, MOCKED_TASKS } from "@/lib/mock-data"
 
 // Robust mock identification logic helper
@@ -528,6 +529,18 @@ export default function Settings({
           ⚙️ Settings
         </h1>
         <p className="text-gray-400">Manage security, automation, and data</p>
+      </div>
+
+      {/* Dashboard Layout & Privacy Settings */}
+      <div className="p-4 sm:p-6 rounded-3xl bg-slate-900/80 border border-white/10 space-y-3">
+        <div className="flex items-center gap-2">
+          <Grid className="h-5 w-5 text-blue-400" />
+          <div>
+            <h2 className="text-base font-black text-white">Dashboard Layout &amp; Privacy</h2>
+            <p className="text-xs text-gray-400">Show/hide tiles, reorder within Native or External Apps, compact mode, and privacy defaults</p>
+          </div>
+        </div>
+        <DashboardSettingsPanel userId={user?.id} />
       </div>
 
       {/* Notification */}

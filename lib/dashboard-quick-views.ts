@@ -1,0 +1,326 @@
+"use client"
+
+import { readDashboardAppSummary } from "./external-app-settings"
+import type { DashboardSettings, DashboardTileId } from "./dashboard-settings"
+import { computeAppealDeadline, daysUntilDate, formatUsDate } from "./social-security-types"
+
+export interface TileQuickView {
+  badge: string
+  sectionLabel: string
+  subheading: string
+  lines: string[]
+  bigNumber: number
+  emptyText?: string
+}
+
+function fmtShortDate(raw?: string | null): string {
+  if (!raw) return ""
+  const d = new Date(raw)
+  if (isNaN(d.getTime())) return String(raw).slice(0, 10)
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+}
+
+function asOfLabel(iso?: string): string {
+  if (!iso) return ""
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return ""
+  return `as of ${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
+}
+
+/**
+ * Computes all Dashboard tile quick-views strictly from ALREADY-LOADED records
+ * and per-device cached summaries (zero new Supabase queries, zero media thumbnails).
+ */
+export function computeTileQuickView(
+  tileId: DashboardTileId,
+  records: any[],
+  settings: DashboardSettings,
+  hideAllDetails: boolean,
+  extras?: {
+    calendarNext7?: Array<{ id: string; summary?: string }>
+    calendarCacheLoaded?: boolean
+    dbCount?: number
+    journalCount?: number
+  }
+): TileQuickView {
+  const all = records || []
+  const isSensitive =
+    tileId === "passwords" ||
+    tileId === "financial-cards" ||
+    tileId === "type-social-security" ||
+    tileId === "type-health-records"
+  const detailsAllowed = !hideAllDetails && (!isSensitive || Boolean(settings.sensitiveDetails[tileId]))
+
+  // ==================== EXTERNAL APPS ====================
+  if (tileId === "calendar") {
+    const evs = extras?.calendarNext7 || []
+    const loaded = Boolean(extras?.calendarCacheLoaded)
+    return {
+      badge: loaded ? `${evs.length} NEXT 7D` : "SCHEDULE",
+      sectionLabel: "SCHEDULE & DATES",
+      subheading: "NEXT 7 DAYS",
+      bigNumber: evs.length,
+      lines: !detailsAllowed
+        ? ["Details hidden"]
+        : loaded
+        ? evs.slice(0, 3).map((e) => e.summary || "(No title)")
+        : ["Tap to open or load upcoming"],
+      emptyText: "No upcoming events",
+    }
+  }
+
+  if (tileId === "type-health-records") {
+    const health = all.filter((r) => r.type === "health-record" || r.category === "Health Records" || r.category === "Medications")
+    const now = new Date()
+    const appts = health
+      .filter((r) => r.item_metadata?.recordType === "Appointment" && r.item_metadata?.date && new Date(r.item_metadata.date) >= now)
+      .sort((a, b) => new Date(a.item_metadata.date).getTime() - new Date(b.item_metadata.date).getTime())
+    const meds = health.filter((r) => r.category === "Medications" || r.item_metadata?.isMedication)
+    const followUps = health.filter((r) => r.item_metadata?.correspondence && r.item_metadata?.followUpStatus === "Open")
+    const lines: string[] = []
+    if (appts[0]) lines.push(`Next appt: ${appts[0].item_metadata?.doctor || appts[0].title} (${fmtShortDate(appts[0].item_metadata.date)})`)
+    if (meds.length > 0) lines.push(`${meds.length} saved medication(s)`)
+    if (followUps.length > 0) lines.push(`${followUps.length} open follow-up(s)`)
+    return {
+      badge: `${appts.length} UPCOMING`,
+      sectionLabel: "MEDICAL & CARE",
+      subheading: "HEALTH SNAPSHOT",
+      bigNumber: health.length,
+      lines: detailsAllowed ? lines.slice(0, 3) : [`${appts.length} upcoming · ${meds.length} meds`, "Details hidden (Settings > Dashboard)"],
+      emptyText: "No upcoming items",
+    }
+  }
+
+  if (tileId === "type-social-security") {
+    const ss = all.filter((r) => r.type === "social-security")
+    const notices = ss.filter((r) => r.item_metadata?.ssKind === "notice")
+    const actionNotices = notices.filter((n) => n.item_metadata?.notice?.status === "New" || n.item_metadata?.notice?.status === "Action needed")
+    const medicare = ss.find((r) => r.item_metadata?.ssKind === "medicare_decision")?.item_metadata?.medicareDecision
+    const ledgers = ss.filter((r) => r.item_metadata?.ssKind === "ledger")
+    const tasksDue = ss.filter((r) => r.item_metadata?.ssKind === "task" && !r.item_metadata?.task?.done)
+    const attention = actionNotices.length + tasksDue.length
+    const lines: string[] = []
+    if (actionNotices[0]) {
+      const n = actionNotices[0].item_metadata.notice
+      const app = computeAppealDeadline(n.datePrinted, n.appealOverrideDate)
+      lines.push(`Notice: ${n.noticeType}${app ? ` (by ${formatUsDate(app.deadlineIso)})` : ""}`)
+    }
+    lines.push(`Medicare file: ${medicare?.status ? medicare.status.replace(/_/g, " ") : "Not recorded"}`)
+    if (ledgers[0]) lines.push(`Last change: ${ledgers[0].item_metadata?.ledger?.changeType || "Recorded"}`)
+    return {
+      badge: `${attention} NEEDS ATTN`,
+      sectionLabel: "BENEFITS & MEDICARE",
+      subheading: "STATUS & DEADLINES",
+      bigNumber: ss.length,
+      lines: detailsAllowed ? lines.slice(0, 3) : [`${actionNotices.length} notice(s) · ${tasksDue.length} open task(s)`, "Details hidden (Settings > Dashboard)"],
+      emptyText: "No upcoming items",
+    }
+  }
+
+  if (tileId === "secure-database") {
+    const cached = readDashboardAppSummary("secure-database")
+    const count = extras?.dbCount ?? cached?.count ?? 0
+    return {
+      badge: cached?.badge || `${count} TABLES`,
+      sectionLabel: "CUSTOM DATABASES",
+      subheading: cached ? `CACHED (${asOfLabel(cached.updatedAt)})` : "LOCAL SCHEMA",
+      bigNumber: count,
+      lines: hideAllDetails ? ["Details hidden"] : cached?.lines?.slice(0, 3) || (count > 0 ? [`${count} database table(s) available`] : ["Open to load"]),
+      emptyText: "Open to load",
+    }
+  }
+
+  if (tileId === "type-app-dev-journal") {
+    const cached = readDashboardAppSummary("app-dev-journal")
+    const count = extras?.journalCount ?? cached?.count ?? 0
+    return {
+      badge: cached?.badge || `${count} PROJECTS`,
+      sectionLabel: "DEVELOPMENT LOG",
+      subheading: cached ? `SUMMARY (${asOfLabel(cached.updatedAt)})` : "PROJECTS & REQUESTS",
+      bigNumber: count,
+      lines: hideAllDetails ? ["Details hidden"] : cached?.lines?.slice(0, 3) || ["Open to load project summary"],
+      emptyText: "Open to load",
+    }
+  }
+
+  if (tileId === "type-ag-tracker") {
+    const cached = readDashboardAppSummary("ag-tracker")
+    const count = cached?.count ?? 0
+    return {
+      badge: cached?.badge || `${count} ACCOUNTS`,
+      sectionLabel: "AGENT QUOTAS",
+      subheading: cached ? `STATUS (${asOfLabel(cached.updatedAt)})` : "LOCAL TRACKER",
+      bigNumber: count,
+      lines: hideAllDetails ? ["Details hidden"] : cached?.lines?.slice(0, 3) || ["Open to load account status"],
+      emptyText: "Open to load",
+    }
+  }
+
+  // ==================== NATIVE APPS ====================
+  if (tileId === "passwords") {
+    const vault = all.filter((r) => r.type === "password" || r.type === "note" || r.category === "Passwords")
+    const pw = vault.filter((r) => r.type === "password").length
+    const notes = vault.filter((r) => r.type === "note").length
+    return {
+      badge: `${vault.length} ITEMS`,
+      sectionLabel: "CREDENTIALS",
+      subheading: "COUNTS ONLY (NO SECRETS)",
+      bigNumber: vault.length,
+      lines: detailsAllowed ? [`${pw} login(s) · ${notes} secure note(s)`, "Never displays secrets on dashboard"] : [`${vault.length} protected item(s)`, "Details hidden"],
+      emptyText: "No vault items",
+    }
+  }
+
+  if (tileId === "financial-cards") {
+    const cards = all.filter((r) => r.type === "financial-card")
+    const dueDates = cards
+      .map((c) => ({ title: c.title, due: c.item_metadata?.dueDate || c.item_metadata?.paymentDueDate }))
+      .filter((c) => c.due)
+    return {
+      badge: `${cards.length} CARDS`,
+      sectionLabel: "PAYMENT CARDS",
+      subheading: "CARD SUMMARY",
+      bigNumber: cards.length,
+      lines: detailsAllowed
+        ? dueDates.length > 0
+          ? dueDates.slice(0, 3).map((d) => `${d.title}: due ${fmtShortDate(d.due)}`)
+          : [`${cards.length} saved card(s) (numbers hidden)`]
+        : [`${cards.length} card(s) saved`, "Details hidden"],
+      emptyText: "No cards saved",
+    }
+  }
+
+  if (tileId === "type-subscriptions") {
+    const subs = all.filter((r) => r.category === "Subscriptions" || r.type === "subscription")
+    const upcoming = subs
+      .map((s) => ({
+        title: s.title,
+        date: s.item_metadata?.nextBillingDate || s.item_metadata?.renewalDate || s.item_metadata?.dueDate,
+        cost: Number(s.item_metadata?.cost || s.item_metadata?.amount || 0),
+      }))
+      .sort((a, b) => String(a.date || "9999").localeCompare(String(b.date || "9999")))
+    const due7 = upcoming.filter((u) => {
+      const d = daysUntilDate(String(u.date || "").slice(0, 10))
+      return d !== null && d >= 0 && d <= 7
+    })
+    const monthlyTotal = upcoming.reduce((sum, u) => sum + (isNaN(u.cost) ? 0 : u.cost), 0)
+    const lines = upcoming.slice(0, 3).map((u) => `${u.title}${u.date ? ` (${fmtShortDate(u.date)})` : ""}${settings.showAmounts && u.cost ? ` · $${u.cost.toFixed(2)}` : ""}`)
+    if (settings.showAmounts && monthlyTotal > 0 && lines.length < 3) {
+      lines.push(`Est. total: $${monthlyTotal.toFixed(2)}/mo`)
+    }
+    return {
+      badge: `${due7.length} DUE 7D`,
+      sectionLabel: "RECURRING BILLS",
+      subheading: "NEXT RENEWALS",
+      bigNumber: subs.length,
+      lines: hideAllDetails ? ["Details hidden"] : lines,
+      emptyText: "No upcoming renewals",
+    }
+  }
+
+  if (tileId === "type-vehicles") {
+    const vehicles = all.filter((r) => r.category === "Vehicles" || r.type === "vehicle")
+    const lines = vehicles.slice(0, 3).map((v) => `${v.title}${v.item_metadata?.nextServiceDate ? ` · svc ${fmtShortDate(v.item_metadata.nextServiceDate)}` : ""}`)
+    return {
+      badge: `${vehicles.length} FLEET`,
+      sectionLabel: "FLEET & SERVICE",
+      subheading: "VEHICLES & DUE DATES",
+      bigNumber: vehicles.length,
+      lines: hideAllDetails ? ["Details hidden"] : lines,
+      emptyText: "No vehicles added",
+    }
+  }
+
+  if (tileId === "type-business") {
+    const biz = all.filter((r) => r.category === "Business" || r.type === "business")
+    return {
+      badge: `${biz.length} ITEMS`,
+      sectionLabel: "PROJECTS & CLIENTS",
+      subheading: "RECENT BUSINESS",
+      bigNumber: biz.length,
+      lines: hideAllDetails ? ["Details hidden"] : biz.slice(0, 3).map((b) => b.title || "Business item"),
+      emptyText: "No open business items",
+    }
+  }
+
+  if (tileId === "type-digital-life") {
+    const soc = all.filter((r) => r.category === "Digital Life" || r.type === "digital-life")
+    return {
+      badge: `${soc.length} ITEMS`,
+      sectionLabel: "ONLINE & EVENTS",
+      subheading: "LATEST ITEMS",
+      bigNumber: soc.length,
+      lines: hideAllDetails ? ["Details hidden"] : soc.slice(0, 3).map((s) => s.title || "Digital item"),
+      emptyText: "No upcoming items",
+    }
+  }
+
+  if (tileId === "type-diary") {
+    const entries = all
+      .filter((r) => r.category === "Diary" || r.type === "diary")
+      .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+    const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
+    const thisWeek = entries.filter((e) => new Date(e.created_at || 0).getTime() >= weekAgo).length
+    const lines = entries.length > 0 ? [`${thisWeek} entry(s) this week`, `Last entry: ${fmtShortDate(entries[0].created_at)}`] : []
+    return {
+      badge: `${thisWeek} THIS WK`,
+      sectionLabel: "PERSONAL JOURNAL",
+      subheading: "RECENT ACTIVITY",
+      bigNumber: entries.length,
+      lines: hideAllDetails ? ["Details hidden"] : lines,
+      emptyText: "No diary entries yet",
+    }
+  }
+
+  if (tileId === "type-goals") {
+    const goals = all.filter((r) => r.category === "Goals" || r.type === "goal")
+    const active = goals.filter((g) => !g.item_metadata?.completed)
+    const avg =
+      active.length > 0
+        ? Math.round(active.reduce((s, g) => s + Number(g.item_metadata?.progress || 0), 0) / active.length)
+        : 0
+    const lines = active.length > 0 ? [`${active.length} active goal(s)`, `Avg progress: ${avg}%`, active[0]?.title ? `Top: ${active[0].title}` : ""].filter(Boolean) : []
+    return {
+      badge: `${active.length} ACTIVE`,
+      sectionLabel: "OBJECTIVES",
+      subheading: "GOAL PROGRESS",
+      bigNumber: goals.length,
+      lines: hideAllDetails ? ["Details hidden"] : lines.slice(0, 3),
+      emptyText: "No active goals",
+    }
+  }
+
+  if (tileId === "type-media") {
+    // NEVER load thumbnails or media on the dashboard — counts only!
+    const media = all.filter((r) => r.category === "Media" || r.type === "media")
+    return {
+      badge: `${media.length} FILES`,
+      sectionLabel: "VISUAL VAULT",
+      subheading: "COUNTS ONLY",
+      bigNumber: media.length,
+      lines: [`${media.length} saved media item(s)`, "Thumbnails load only when opened"],
+      emptyText: "No media saved",
+    }
+  }
+
+  // type-travel
+  const trips = all
+    .filter((r) => r.category === "Travel" || r.type === "travel")
+    .sort((a, b) => String(a.item_metadata?.startDate || "9999").localeCompare(String(b.item_metadata?.startDate || "9999")))
+  const nextTrip = trips.find((t) => {
+    const d = daysUntilDate(String(t.item_metadata?.startDate || "").slice(0, 10))
+    return d === null || d >= 0
+  })
+  const days = nextTrip ? daysUntilDate(String(nextTrip.item_metadata?.startDate || "").slice(0, 10)) : null
+  const lines = nextTrip
+    ? [`Next: ${nextTrip.title}${days !== null ? ` (in ${days}d)` : ""}`, `${trips.length} trip(s) saved`]
+    : []
+  return {
+    badge: `${trips.length} TRIPS`,
+    sectionLabel: "ITINERARY",
+    subheading: "UPCOMING TRAVEL",
+    bigNumber: trips.length,
+    lines: hideAllDetails ? ["Details hidden"] : lines,
+    emptyText: "No upcoming trips",
+  }
+}

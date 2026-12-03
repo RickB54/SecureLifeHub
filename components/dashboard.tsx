@@ -19,6 +19,7 @@ import {
 } from 'recharts'
 import { toast } from "sonner"
 import { useRouter } from "next/navigation"
+import { DashboardTileGrid } from "./dashboard/DashboardTileGrid"
 import { useAuth } from "@/components/auth-provider"
 import { getSharedCalendarCache, setSharedCalendarCache } from "@/lib/calendar-section-config"
 import type { GoogleCalendarEventItem } from "@/lib/google-calendar"
@@ -368,61 +369,22 @@ export default function Dashboard({
       </div>
 
       {viewMode === 'grid' ? (
-        <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 md:gap-6 animate-in slide-in-from-bottom-4 duration-700">
-            <ModuleCard
-                title="Calendar"
-                count={calendarCacheLoaded ? next7DaysEvents.length : 0}
-                countLabel={calendarCacheLoaded ? `${next7DaysEvents.length} Next 7d` : "Schedule"}
-                description="Schedule & dates"
-                icon={<CalendarIcon />}
-                color="cyan"
-                onClick={() => router.push('/calendar')}
-                onHelp={() => onOpenHelp?.('calendar')}
-                extraContent={
-                    calendarCacheLoaded ? (
-                        <div className="mt-3 space-y-1 text-left">
-                            <div className="text-[9px] font-black uppercase tracking-widest text-cyan-400">Next 7 days</div>
-                            {next7DaysEvents.length === 0 ? (
-                                <p className="text-[10px] text-gray-500">No upcoming events</p>
-                            ) : (
-                                next7DaysEvents.map((ev) => (
-                                    <div key={ev.id} className="text-[10px] text-gray-300 truncate">
-                                        • {ev.summary || "(No Title)"}
-                                    </div>
-                                ))
-                            )}
-                        </div>
-                    ) : (
-                        <div className="mt-3">
-                            <button
-                                type="button"
-                                onClick={handleLoadUpcomingCalendar}
-                                disabled={loadingCalUpcoming}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-[10px] font-bold text-cyan-300 cursor-pointer disabled:opacity-50"
-                            >
-                                <RefreshCw className={`h-3 w-3 ${loadingCalUpcoming ? 'animate-spin' : ''}`} />
-                                <span>{loadingCalUpcoming ? 'Loading...' : 'Load upcoming'}</span>
-                            </button>
-                        </div>
-                    )
-                }
-            />
-            <ModuleCard title="Vault" count={vaultCount} description="Secure credentials & sync" icon={<Key />} color="purple" onClick={() => setActivePage('passwords')} isLocked={securitySettings['passwords']?.isLocked} onHelp={() => onOpenHelp?.('passwords')} />
-            <ModuleCard title="Health" count={healthCount} description="Vital signals & medical hub" icon={<Heart />} color="red" onClick={() => setActivePage('type-health-records')} isLocked={securitySettings['type-health-records']?.isLocked} onHelp={() => onOpenHelp?.('health')} />
-            <ModuleCard title="Social Security" count={records.filter((r: any) => r.type === "social-security").length} description="Benefits, COLA, notices & Medicare file" icon={<Shield />} color="blue" onClick={() => setActivePage('type-social-security')} isLocked={securitySettings['type-social-security']?.isLocked} onHelp={() => onOpenHelp?.('social-security')} />
-            <ModuleCard title="Financial Cards" count={records.filter((r: any) => r.type === "financial-card").length} description="Manage credit & debit cards" icon={<CreditCard />} color="emerald" onClick={() => setActivePage('financial-cards')} isLocked={securitySettings['financial-cards']?.isLocked} onHelp={() => onOpenHelp?.('finance')} />
-            <ModuleCard title="Subscriptions" count={subCount} description="Recurring load monitoring" icon={<Zap />} color="amber" onClick={() => setActivePage('type-subscriptions')} onHelp={() => onOpenHelp?.('subscriptions')} />
-            <ModuleCard title="Vehicles" count={vehicleCount} description="Fleet & transport terminal" icon={<Car />} color="blue" onClick={() => setActivePage('type-vehicles')} onHelp={() => onOpenHelp?.('mobility')} />
-            <ModuleCard title="Business" count={bizCount} description="Strategic project management" icon={<Briefcase />} color="orange" onClick={() => setActivePage('type-business')} onHelp={() => onOpenHelp?.('finance')} />
-            <ModuleCard title="Social" count={digitalCount} description="Online presence audit" icon={<Globe />} color="pink" onClick={() => setActivePage('type-digital-life')} onHelp={() => onOpenHelp?.('social')} />
-            <ModuleCard title="Databases" count={dbCount} description="Custom schema kolektions" icon={<Database />} color="indigo" onClick={() => setActivePage('secure-database')} onHelp={() => onOpenHelp?.('secure-database')} />
-            <ModuleCard title="Diary" count={diaryCount} description="Temporal consciousness log" icon={<Book />} color="rose" onClick={() => setActivePage('type-diary')} onHelp={() => onOpenHelp?.('social')} />
-            <ModuleCard title="Goals" count={goalsCount} description="Objective & habit architecture" icon={<Target />} color="teal" onClick={() => setActivePage('type-goals')} onHelp={() => onOpenHelp?.('goals')} />
-            <ModuleCard title="Media" count={mediaCount} description="High-fidelity visual vault" icon={<Image />} color="cyan" onClick={() => setActivePage('type-media')} onHelp={() => onOpenHelp?.('media')} />
-            <ModuleCard title="Travel" count={travelCount} description="Itinerary & mobility hub" icon={<Plane />} color="indigo" onClick={() => setActivePage('type-travel')} onHelp={() => onOpenHelp?.('mobility')} />
-            <ModuleCard title="App Dev Journal" count={journalCount} description="App project dev tracker" icon={<BookOpen />} color="violet" onClick={() => setActivePage('type-app-dev-journal')} onHelp={() => onOpenHelp?.('app-dev-journal')} />
-            <ModuleCard title="AG Account Tracker" count={0} description="Direct AG usage & account tracker" icon={<Activity />} color="cyan" onClick={() => setActivePage('type-ag-tracker')} onHelp={() => onOpenHelp?.('app-dev-journal')} />
-        </div>
+        <DashboardTileGrid
+          records={records}
+          securitySettings={securitySettings}
+          onOpenTile={(tileId) => {
+            if (tileId === "calendar") {
+              router.push("/calendar")
+            } else {
+              setActivePage(tileId)
+            }
+          }}
+          onOpenHelp={onOpenHelp}
+          calendarNext7={next7DaysEvents}
+          calendarCacheLoaded={calendarCacheLoaded}
+          dbCount={dbCount}
+          journalCount={journalCount}
+        />
       ) : (
         <div className={`p-10 rounded-[3rem] ${glassPanel} animate-in zoom-in-95 duration-700`}>
              <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
