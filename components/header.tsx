@@ -78,13 +78,17 @@ export default function Header({
     >
       <div className="flex items-center justify-between px-4 py-3">
         <div className="flex items-center">
-          <button
-            onClick={toggleSidebar}
-            className={`mr-3 ${theme === "light" ? "text-gray-800 hover:text-[#007bff]" : "text-white hover:text-[#007bff]"}`}
-            aria-label="Toggle sidebar"
-          >
-            <Menu className="h-6 w-6" />
-          </button>
+          {activePage === "dashboard" && (
+            <HealthTooltip content="Open Secure Life Hub menu">
+              <button
+                onClick={toggleSidebar}
+                className={`mr-3 ${theme === "light" ? "text-gray-800 hover:text-[#007bff]" : "text-white hover:text-[#007bff]"} cursor-pointer`}
+                aria-label="Toggle sidebar"
+              >
+                <Menu className="h-6 w-6" />
+              </button>
+            </HealthTooltip>
+          )}
 
           {activePage !== "dashboard" && (
             <HealthTooltip content="Back to previous page (or SLH Dashboard)">
@@ -105,15 +109,23 @@ export default function Header({
           )}
 
           <div className="flex items-center">
-            <Logo
-              size="sm"
-              className="mr-2 cursor-pointer"
-              onClick={() => onNavigate("dashboard")}
-              showText={false}
-            />
-            <h1 className={`text-lg md:text-xl font-bold ${theme === "light" ? "text-gray-800" : "text-white"} transition-all duration-300 ${timeLeft !== null && timeLeft > 0 ? 'hidden md:block' : 'block'}`}>
-              Secure Life Hub
-            </h1>
+            <HealthTooltip content="Return to SLH Dashboard">
+              <button
+                type="button"
+                onClick={() => onNavigate("dashboard")}
+                className="flex items-center cursor-pointer text-left"
+                aria-label="Go to Secure Life Hub Dashboard"
+              >
+                <Logo
+                  size="sm"
+                  className="mr-2"
+                  showText={false}
+                />
+                <h1 className={`text-lg md:text-xl font-bold ${theme === "light" ? "text-gray-800" : "text-white"} transition-all duration-300 ${timeLeft !== null && timeLeft > 0 ? 'hidden md:block' : 'block'}`}>
+                  Secure Life Hub
+                </h1>
+              </button>
+            </HealthTooltip>
 
             {/* Auto-lock countdown timer - Now in center-left for better visibility */}
             {timeLeft !== null && timeLeft > 0 && (

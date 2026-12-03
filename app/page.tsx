@@ -121,16 +121,8 @@ function HomeContent() {
     // Allow more vertical wobble for angled swipes
     if (deltaY > 80) return
 
-    // Skip global sidebar swipe when inside standalone external apps
-    if (
-      isHealthAppPage(activePage) ||
-      activePage === "type-gdft" ||
-      activePage === "type-app-dev-journal" ||
-      activePage === "type-ag-tracker" ||
-      activePage === "type-social-security" ||
-      activePage === "secure-database" ||
-      activePage === "calendar"
-    ) {
+    // Global sidebar edge swipe ONLY on SLH Dashboard
+    if (activePage !== "dashboard") {
       return
     }
     // Open sidebar: swipe right starting within 80px of the left edge, only 40px travel needed
@@ -906,7 +898,7 @@ function HomeContent() {
                 />
               )}
               <div className={`flex flex-1 overflow-hidden ${hideGlobalChrome ? "pt-0" : "pt-16"}`}>
-                {!hideGlobalChrome && (
+                {!hideGlobalChrome && activePage === "dashboard" && (
                   <Sidebar
                     activePage={activePage}
                     setActivePage={handleNavigate}
