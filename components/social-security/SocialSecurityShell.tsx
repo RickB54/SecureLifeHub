@@ -11,8 +11,11 @@ import {
   Menu,
   Search,
   Settings,
+  User,
   X,
 } from "lucide-react"
+import { useRouter } from "next/navigation"
+import { useSmartBack } from "@/hooks/use-smart-back"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import { CollapseAllToggle } from "@/components/health-ui/collapse-all-toggle"
 import { useAuth } from "@/components/auth-provider"
@@ -58,6 +61,8 @@ export function SocialSecurityShell({
   children,
 }: SocialSecurityShellProps) {
   const { user } = useAuth()
+  const router = useRouter()
+  const { smartBack } = useSmartBack()
   const { settings } = useSocialSecuritySettings(user?.id)
 
   const [menuOpen, setMenuOpen] = useState(false)
@@ -248,6 +253,20 @@ export function SocialSecurityShell({
     onExitToSlh(dest)
   }
 
+  const handleBack = () => {
+    setMenuOpen(false)
+    if (activePageId !== "dashboard") {
+      onSelectPage("dashboard")
+      return
+    }
+    let fallback = "/?page=dashboard"
+    try {
+      const entry = sessionStorage.getItem(SS_ENTRY_URL_KEY)
+      if (entry && !entry.includes("type-social-security")) fallback = entry
+    } catch {}
+    smartBack(fallback)
+  }
+
   const handleRequestExit = () => {
     if (hasUnsavedChanges) {
       setExitPromptOpen(true)
@@ -292,19 +311,19 @@ export function SocialSecurityShell({
       : "text-sm"
 
   return (
-    <div className={`h-screen w-full max-w-full overflow-hidden flex flex-col bg-slate-950 text-slate-100 ${textSizeClass}`}>
-      {/* COMPACT SINGLE-ROW STANDALONE HEADER */}
-      <header className="shrink-0 bg-slate-900/95 border-b border-slate-800 px-2 sm:px-3 py-1.5 flex items-center justify-between gap-1.5 pt-[max(0.375rem,env(safe-area-inset-top))]">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <HealthTooltip content="Leave Social Security and return to Secure Life Hub.">
+    <div className={`h-full w-full max-w-full box-border overflow-hidden flex flex-col bg-slate-950 text-slate-100 ${textSizeClass}`}>
+      {/* COMPACT SINGLE-ROW STANDALONE HEADER (matches Health 751f0ad, zero clipping 320–1280px) */}
+      <header className="shrink-0 w-full max-w-full box-border bg-slate-900/95 border-b border-slate-800 px-1.5 sm:px-3 py-1.5 flex flex-nowrap items-center justify-between gap-1 sm:gap-1.5 pt-[max(0.375rem,env(safe-area-inset-top))]">
+        <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1 overflow-hidden">
+          <HealthTooltip content={activePageId !== "dashboard" ? "Back to Social Security Dashboard" : "Back to the previous page"}>
             <button
               type="button"
-              onClick={handleRequestExit}
-              aria-label="Exit Social Security"
-              className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+              onClick={handleBack}
+              aria-label="Back to the previous page"
+              className="min-h-[40px] min-w-[38px] px-2 sm:px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-slate-100 text-xs font-bold inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer"
             >
               <ArrowLeft className="h-4 w-4 shrink-0" />
-              <span className="hidden min-[360px]:inline">Exit</span>
+              <span className="hidden sm:inline">Back</span>
             </button>
           </HealthTooltip>
 
@@ -313,7 +332,7 @@ export function SocialSecurityShell({
               type="button"
               onClick={() => setMenuOpen(true)}
               aria-label="Open Social Security menu"
-              className="min-h-[44px] px-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700/70 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 min-w-0 cursor-pointer"
+              className="min-h-[40px] px-2 sm:px-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700/70 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 min-w-0 max-w-full cursor-pointer"
             >
               <Menu className="h-4 w-4 text-blue-400 shrink-0" />
               <span className="truncate">{currentRoute.label}</span>
@@ -326,7 +345,7 @@ export function SocialSecurityShell({
           </HealthTooltip>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex flex-nowrap items-center gap-1 shrink-0">
           <HealthTooltip content="Search all Social Security pages">
             <button
               type="button"
@@ -335,7 +354,7 @@ export function SocialSecurityShell({
                 setSearchOpen(true)
               }}
               aria-label="Search Social Security pages"
-              className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700/70 text-slate-200 flex items-center justify-center cursor-pointer"
+              className="min-h-[40px] min-w-[36px] sm:min-w-[40px] rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700/70 text-slate-200 flex items-center justify-center cursor-pointer"
             >
               <Search className="h-4 w-4" />
             </button>
@@ -346,7 +365,7 @@ export function SocialSecurityShell({
               type="button"
               onClick={() => onOpenHelp(activePageId)}
               aria-label="Social Security Help Center"
-              className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700/70 text-slate-200 flex items-center justify-center cursor-pointer"
+              className="min-h-[40px] min-w-[36px] sm:min-w-[40px] rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700/70 text-slate-200 flex items-center justify-center cursor-pointer"
             >
               <HelpCircle className="h-4 w-4" />
             </button>
@@ -357,9 +376,21 @@ export function SocialSecurityShell({
               type="button"
               onClick={() => setSettingsOpen(true)}
               aria-label="Social Security Settings"
-              className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700/70 text-slate-200 flex items-center justify-center cursor-pointer"
+              className="min-h-[40px] min-w-[36px] sm:min-w-[40px] rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700/70 text-slate-200 flex items-center justify-center cursor-pointer"
             >
-              <Settings className="h-4 w-4" />
+              <Settings className="h-4 w-4 text-blue-400" />
+            </button>
+          </HealthTooltip>
+
+          <HealthTooltip content="Exit Social Security">
+            <button
+              type="button"
+              onClick={handleRequestExit}
+              aria-label="Exit Social Security"
+              className="min-h-[40px] min-w-[38px] px-2 sm:px-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 hover:text-white text-xs font-bold inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer"
+            >
+              <LogOut className="h-4 w-4 shrink-0" />
+              <span className="hidden sm:inline">Exit</span>
             </button>
           </HealthTooltip>
         </div>
@@ -620,9 +651,28 @@ export function SocialSecurityShell({
               <button
                 type="button"
                 onClick={handleRequestExit}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-white flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[42px] px-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-xs font-bold text-red-200 hover:text-white flex items-center justify-center gap-2 cursor-pointer"
               >
                 <LogOut className="h-4 w-4" /> Exit Social Security
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false)
+                  router.push("/?page=user-settings")
+                }}
+                className="w-full min-h-[42px] px-3 py-1.5 rounded-xl bg-slate-950/80 hover:bg-slate-800 border border-slate-800 flex items-center gap-2.5 text-left cursor-pointer"
+              >
+                <div className="h-7 w-7 rounded-full bg-blue-600/30 border border-blue-500/40 flex items-center justify-center text-blue-300 shrink-0">
+                  <User className="h-3.5 w-3.5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] font-bold text-white truncate">
+                    {(user?.user_metadata as any)?.full_name || (user?.user_metadata as any)?.name || (user?.email ? user.email.split("@")[0] : "Account")}
+                  </div>
+                  {user?.email && <div className="text-[10px] text-slate-400 truncate">{user.email}</div>}
+                </div>
               </button>
             </div>
           </aside>

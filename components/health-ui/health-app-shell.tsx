@@ -16,6 +16,7 @@ import {
   Search,
   Settings,
   Stethoscope,
+  User,
   X,
 } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
@@ -254,9 +255,9 @@ export function HealthAppShell({
   }, [searchQuery])
 
   return (
-    <div className="flex flex-col h-full min-h-0 w-full bg-[#121212] text-white overflow-hidden">
+    <div className="flex flex-col h-full min-h-0 w-full max-w-full box-border bg-[#121212] text-white overflow-hidden">
       {/* STANDALONE HEALTH APP HEADER (one compact line, safe-area aware, no wrap on phones) */}
-      <header className="shrink-0 sticky top-0 z-40 bg-slate-950/95 backdrop-blur-md border-b border-white/10 px-1.5 sm:px-4 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))]">
+      <header className="shrink-0 w-full max-w-full box-border sticky top-0 z-40 bg-slate-950/95 backdrop-blur-md border-b border-white/10 px-1.5 sm:px-3 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))]">
         <div className="flex flex-nowrap items-center justify-between gap-1 sm:gap-1.5 min-w-0">
           {/* Left: Back + Health Menu (hamburger + current page name) */}
           <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1">
@@ -559,10 +560,29 @@ export function HealthAppShell({
                     onClick={handleExitHealth}
                     className="w-full min-h-[42px] px-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 hover:text-white text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <ArrowLeft className="h-4 w-4" />
+                    <LogOut className="h-4 w-4" />
                     <span>Exit Health</span>
                   </button>
                 </HealthTooltip>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false)
+                    router.push("/?page=user-settings")
+                  }}
+                  className="w-full min-h-[42px] px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/10 flex items-center gap-2.5 text-left cursor-pointer"
+                >
+                  <div className="h-7 w-7 rounded-full bg-blue-600/30 border border-blue-500/40 flex items-center justify-center text-blue-300 shrink-0">
+                    <User className="h-3.5 w-3.5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[11px] font-bold text-white truncate">
+                      {(user?.user_metadata as any)?.full_name || (user?.user_metadata as any)?.name || (user?.email ? user.email.split("@")[0] : "Account")}
+                    </div>
+                    {user?.email && <div className="text-[10px] text-gray-400 truncate">{user.email}</div>}
+                  </div>
+                </button>
               </div>
             </nav>
           </div>,
