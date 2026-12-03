@@ -24,6 +24,13 @@ export const sidebarSections = [
         isTopLevel: true,
     },
     {
+        id: "social-security",
+        title: "Social Security",
+        color: "blue",
+        items: [{ id: "type-social-security", label: "Social Security", icon: <Shield className="h-5 w-5" /> }],
+        isTopLevel: true,
+    },
+    {
         id: "app-dev-journal",
         title: "App Dev Journal",
         color: "violet",

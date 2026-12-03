@@ -53,6 +53,8 @@ import SecureNotes from "@/components/secure-notes"
 import StickyNotes from "@/components/StickyNotes"
 import SecureDatabase from "@/components/secure-database/secure-database"
 import GdftShell from "@/components/gdft/GdftShell"
+import SocialSecurityApp from "@/components/social-security/SocialSecurityApp"
+import { SS_ENTRY_URL_KEY } from "@/lib/social-security-settings"
 import AppDevJournalShell from "@/components/app-dev-journal/AppDevJournalShell"
 import { HealthAppShell } from "@/components/health-ui/health-app-shell"
 import { isHealthAppPage, rememberSlhReturnPage } from "@/lib/health-route-map"
@@ -118,8 +120,8 @@ function HomeContent() {
     // Allow more vertical wobble for angled swipes
     if (deltaY > 80) return
 
-    // Skip global sidebar swipe when inside standalone apps (Health, GDFT, Journal)
-    if (isHealthAppPage(activePage) || activePage === "type-gdft" || activePage === "type-app-dev-journal" || activePage === "type-ag-tracker") {
+    // Skip global sidebar swipe when inside standalone apps (Health, GDFT, Journal, Social Security)
+    if (isHealthAppPage(activePage) || activePage === "type-gdft" || activePage === "type-app-dev-journal" || activePage === "type-ag-tracker" || activePage === "type-social-security") {
       return
     }
     // Open sidebar: swipe right starting within 80px of the left edge, only 40px travel needed
@@ -174,6 +176,11 @@ function HomeContent() {
       }
     }
     if (page === activePage) return
+    if (page === "type-social-security" && activePage !== "type-social-security" && typeof window !== "undefined") {
+      try {
+        sessionStorage.setItem(SS_ENTRY_URL_KEY, window.location.pathname + window.location.search)
+      } catch {}
+    }
     const mainEl = document.getElementById("main-scroll-container")
     if (mainEl && typeof window !== "undefined") scrollPositions.current[activePage] = mainEl.scrollTop
     setNavHistory(prev => [...prev, activePage])
@@ -652,6 +659,12 @@ function HomeContent() {
             <GdftShell {...commonProps} />
           </div>
         )
+      case "type-social-security":
+        return (
+          <div data-disable-scroll-to-top="true" className="h-full">
+            <SocialSecurityApp {...commonProps} />
+          </div>
+        )
       case "type-app-dev-journal":
         return (
           <div data-disable-scroll-to-top="true" className="h-full">
@@ -854,7 +867,8 @@ function HomeContent() {
             isHealthAppPage(activePage) ||
             activePage === "type-gdft" ||
             activePage === "type-app-dev-journal" ||
-            activePage === "type-ag-tracker"
+            activePage === "type-ag-tracker" ||
+            activePage === "type-social-security"
           return (
             <>
               {!hideGlobalChrome && (
