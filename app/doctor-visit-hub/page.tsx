@@ -3,48 +3,57 @@
 import React, { Suspense, useState, useEffect } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import DoctorVisitHub from "@/components/doctor-visit-hub/DoctorVisitHub"
+import { VisitModeScreen } from "@/components/doctor-visit-hub/VisitModeScreen"
 import { HealthVoiceScope } from "@/components/health-ui/health-voice-scope"
 import { VisitHubSectionId } from "@/components/doctor-visit-hub/doctor-visit-types"
 import PinAuthScreen from "@/components/security/pin-auth-screen"
 import { ensurePinReset1234 } from "@/lib/pin-security"
 import { useSmartBack } from "@/hooks/use-smart-back"
 
+const DEFAULT_VISIT_SCREEN_KEY = "slh_default_visit_screen_v1"
+
 function DoctorVisitHubContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const sectionParam = searchParams.get("section") as VisitHubSectionId | null
+  const viewParam = searchParams.get("view") as "visit_mode" | "classic" | null
   const issueParam = searchParams.get("issue") || undefined
   const { smartBack } = useSmartBack()
 
-  const [isUnlocked, setIsUnlocked] = useState<boolean>(() => {
-    if (typeof window === "undefined") return true
-    try {
-      ensurePinReset1234()
-      const raw = localStorage.getItem("hub_security_settings")
-      if (!raw) return true
-      const settings = JSON.parse(raw)
-      const healthLock = settings["type-health-records"]
-      if (!healthLock?.isLocked) return true
-      return sessionStorage.getItem("slh_unlocked_type-health-records") === "true"
-    } catch (e) {
-      return true
-    }
-  })
+  const [defaultVisitScreen, setDefaultVisitScreen] = useState<"visit_mode" | "classic">("visit_mode")
+  const [activeView, setActiveView] = useState<"visit_mode" | "classic">(
+    sectionParam ? "classic" : viewParam === "classic" ? "classic" : "visit_mode"
+  )
+  const [classicSection, setClassicSection] = useState<VisitHubSectionId | undefined>(
+    sectionParam || undefined
+  )
 
-  const [lockPin, setLockPin] = useState<string>("1234")
-  const [isLocked, setIsLocked] = useState<boolean>(() => {
-    if (typeof window === "undefined") return false
+  useEffect(() => {
     try {
-      ensurePinReset1234()
-      const raw = localStorage.getItem("hub_security_settings")
-      if (!raw) return false
-      const settings = JSON.parse(raw)
-      const healthLock = settings["type-health-records"]
-      return !!healthLock?.isLocked
-    } catch (e) {
-      return false
+      const saved = localStorage.getItem(DEFAULT_VISIT_SCREEN_KEY) as "visit_mode" | "classic" | null
+      if (saved === "visit_mode" || saved === "classic") {
+        setDefaultVisitScreen(saved)
+        if (!sectionParam && !viewParam) {
+          setActiveView(saved)
+        }
+      }
+    } catch {
+      // ignore
     }
-  })
+  }, [sectionParam, viewParam])
+
+  const handleChangeDefaultVisitScreen = (val: "visit_mode" | "classic") => {
+    setDefaultVisitScreen(val)
+    try {
+      localStorage.setItem(DEFAULT_VISIT_SCREEN_KEY, val)
+    } catch {
+      // ignore
+    }
+  }
+
+  const [isUnlocked, setIsUnlocked] = useState<boolean>(true)
+  const [lockPin, setLockPin] = useState<string>("1234")
+  const [isLocked, setIsLocked] = useState<boolean>(false)
 
   useEffect(() => {
     try {
@@ -93,15 +102,28 @@ function DoctorVisitHubContent() {
   return (
     <main className="w-full h-screen bg-slate-950 overflow-hidden">
       <HealthVoiceScope>
-        <DoctorVisitHub
-          initialSection={sectionParam || undefined}
-          initialIssueId={issueParam}
-          onClose={() => smartBack("/?page=type-health-records&tab=dashboard")}
-          onNavigateTab={(tab) => {
-            router.push(`/?page=type-health-records&tab=${tab}`)
-          }}
-          theme="dark"
-        />
+        {activeView === "visit_mode" ? (
+          <VisitModeScreen
+            onExit={() => smartBack("/?page=type-health-records&tab=dashboard")}
+            onSwitchToClassic={(sec) => {
+              setClassicSection((sec as VisitHubSectionId) || undefined)
+              setActiveView("classic")
+            }}
+            defaultVisitScreen={defaultVisitScreen}
+            onChangeDefaultVisitScreen={handleChangeDefaultVisitScreen}
+          />
+        ) : (
+          <DoctorVisitHub
+            initialSection={classicSection || sectionParam || undefined}
+            initialIssueId={issueParam}
+            onClose={() => smartBack("/?page=type-health-records&tab=dashboard")}
+            onSwitchToVisitMode={() => setActiveView("visit_mode")}
+            onNavigateTab={(tab) => {
+              router.push(`/?page=type-health-records&tab=${tab}`)
+            }}
+            theme="dark"
+          />
+        )}
       </HealthVoiceScope>
     </main>
   )

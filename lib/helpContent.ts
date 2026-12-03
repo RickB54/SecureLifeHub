@@ -179,19 +179,23 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       "appointments",
       "timeline",
       "check-in",
+      "navigation",
+      "menu",
+      "categories",
+      "search pages",
     ],
     steps: [
       {
-        heading: "Top Tab Bar & Mobile Menu",
-        body: "On desktop, use the horizontal tab bar to jump between sections. On phones, use the compact dropdown at the top-left next to the green Doctor Visit Hub button.",
+        heading: "Categorized Navigation (Desktop & Phone)",
+        body: "All Health Hub pages are organized into 6 consistent blue/neutral categories: Today (Overview, Check-in), My Health (Health Issues, Conditions, Medical History, Vitals, Lab Results, Timeline), Meds (Meds), Care Team (My Doctors, Appointments, Correspondence, Referrals, Letters), Visit Records (Notes, Questions, Visit Summary), and Tools (Dr. AI). On desktop, pick a category in row 1 to view its pages in row 2. On phones, use the compact scrollable chip bar (Overview, Meds, Appointments, My Doctors, Check-in) plus category buttons (My Health, Care Team, Visit Records, Tools, More) that open small bottom sheets. Use Search pages anytime to jump straight to any screen.",
       },
       {
-        heading: "Visit Hub & Quick Section Shortcuts",
-        body: "The green Visit Hub chip opens the full-screen consultation workspace. The teal shortcut chips (Notes, Letters, Referrals, Questions, Visit Summary) open Visit Hub directly to that specific section.",
+        heading: "Doctor Visit Hub Button",
+        body: "The green Doctor Visit Hub button in the top-right is the single dedicated entry point into Visit Mode and Classic Visit Hub. No other navigation item is green.",
       },
       {
         heading: "Core Health Tabs",
-        body: "Overview shows summary cards; Medical History stores lab/clinic records; Meds tracks prescriptions, categories, pill counts, and PDF exports; Dr. AI answers health questions; Vitals charts blood pressure, weight, and glucose; My Doctors manages doctors and facilities; Appointments manages upcoming and past visits; Timeline shows a monthly calendar; Check-in logs daily mood and symptoms.",
+        body: "Overview shows summary cards; Medical History stores lab/clinic records; Meds tracks prescriptions, categories, pill counts, and PDF exports; Dr. AI answers health questions; Vitals charts blood pressure, weight, and glucose; My Doctors manages doctors, facilities, and correspondence; Appointments manages upcoming and past visits; Timeline shows a monthly calendar; Check-in logs daily mood and symptoms.",
       },
     ],
   },
@@ -725,6 +729,43 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       {
         heading: "Follow-Ups, Calendar Markers & Export",
         body: "Open follow-ups appear at the top of the log with a one-tap Done button, on the Health Hub Overview card, and on the Health Calendar as distinct cyan (contact) and amber (follow-up) markers you can toggle on/off. Export any filtered view to CSV or Print/PDF. Note: correspondence is for your own tracking only (not medical advice) and never syncs to Google Calendar.",
+      },
+    ],
+  },
+  {
+    id: "visit-mode",
+    title: "12. Visit Mode (At the Doctor)",
+    subtitle: "Before, During, and After workflow alongside Classic Visit Hub",
+    badgeColor: "emerald",
+    keywords: [
+      "visit",
+      "visit mode",
+      "doctor",
+      "before",
+      "during",
+      "after",
+      "questions",
+      "summary",
+      "classic",
+      "navigation",
+      "menu",
+    ],
+    steps: [
+      {
+        heading: "Opening Visit Mode & Switching to Classic",
+        body: "Tap the green Doctor Visit Hub button to open Visit Mode by default. Use Classic Visit Hub in the header to switch back to the classic workspace anytime, or tap Try Visit Mode from Classic. Use the gear icon in Visit Mode to set your Default visit screen (Visit Mode or Classic).",
+      },
+      {
+        heading: "Before Your Visit",
+        body: "Auto-selects your next upcoming appointment (or Quick visit). Review collapsible sections for Questions to ask (type or dictate with the mic, tick off), Current saved meds (with Check interactions and Show doctor Print/PDF), Recent contact with this doctor (+ Log contact), Latest labs & vitals, Health issues & What changed since last visit (autosaved locally), and Bring with me (referrals, letters, and a printable Visit Snapshot).",
+      },
+      {
+        heading: "During & After Your Visit",
+        body: "Switch the bottom bar to DURING for a large live notes box with timestamps, voice mic, quick-add buttons (Medication change, Test / order requested, Next step / follow-up, Next appointment), and your tickable question checklist. Switch to AFTER to plainly assemble your Visit Summary from your notes and answered questions, log orders/follow-ups in Correspondence, and tap Finish visit to save the summary and mark the appointment Completed.",
+      },
+      {
+        heading: "Look Anything Up Without Losing Your Draft",
+        body: "Tap the search icon in the Visit Mode header to search across meds, issues, doctors, notes, correspondence, and questions in memory, or tap any quick-link chip. Your typed notes and draft autosave locally and restore automatically when you return.",
       },
     ],
   },

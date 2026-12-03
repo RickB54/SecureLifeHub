@@ -309,6 +309,7 @@ function AttachmentThumbnail({ pathOrUrl, name, onOpenFull }: AttachmentThumbnai
 interface DoctorVisitHubProps {
   onClose: () => void
   onNavigateTab?: (tab: string) => void
+  onSwitchToVisitMode?: () => void
   theme?: string
   initialSection?: VisitHubSectionId
   initialIssueId?: string
@@ -317,6 +318,7 @@ interface DoctorVisitHubProps {
 export default function DoctorVisitHub({
   onClose,
   onNavigateTab,
+  onSwitchToVisitMode,
   theme = "dark",
   initialSection,
   initialIssueId,
@@ -1832,6 +1834,20 @@ export default function DoctorVisitHub({
               )}
             </button>
           </HealthTooltip>
+
+          {/* Try Visit Mode Button (new Before / During / After doctor screen) */}
+          {onSwitchToVisitMode && (
+            <HealthTooltip content="Switch to the streamlined Before / During / After Visit Mode screen">
+              <button
+                type="button"
+                onClick={onSwitchToVisitMode}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-600/25 hover:bg-teal-600/40 text-teal-200 border border-teal-500/40 font-bold text-xs md:text-sm transition-all cursor-pointer"
+              >
+                <Stethoscope className="h-4 w-4" />
+                <span>Try Visit Mode</span>
+              </button>
+            </HealthTooltip>
+          )}
 
           {/* Visit Mode Toggle Button */}
           <HealthTooltip content="Open large-text, high-contrast Visit Mode to hand to your doctor, print, or copy as text">

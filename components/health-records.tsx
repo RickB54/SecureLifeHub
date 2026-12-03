@@ -46,6 +46,7 @@ import { fetchVisitSummaries } from "./doctor-visit-hub/doctor-visit-api"
 import { prepareHealthAttachment } from "@/lib/image-downsize"
 import { HealthTooltip } from "./health-ui/health-tooltip"
 import { CollapseAllToggle } from "./health-ui/collapse-all-toggle"
+import { HealthHubNav } from "./health-ui/health-hub-nav"
 import { BloodPressureReference } from "./health-ui/blood-pressure-reference"
 import { VitalReferencePanel, VitalVerdictChip } from "./health-ui/vital-reference-panel"
 import { VitalsProfileControl } from "./health-ui/vitals-profile-control"
@@ -3026,140 +3027,23 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                 </div>
             )}
 
-            {/* 1. MOBILE ONLY STICKY HEADER: Exact ONE-line layout with Dropdown + Doctor Visit Hub button */}
-            <div className="md:hidden sticky top-0 z-30 bg-slate-950/95 backdrop-blur-md px-3 py-2 border-b border-white/10 flex items-center justify-between gap-2">
-                <div className="relative flex-1 min-w-0">
-                    <select
-                        value={activeTab}
-                        onChange={(e) => {
-                            const val = e.target.value
-                            if (val === 'visit-hub') {
-                                router.push("/doctor-visit-hub")
-                                return
-                            }
-                            if (val.startsWith('section:')) {
-                                const sec = val.replace('section:', '')
-                                router.push(`/doctor-visit-hub?section=${sec}`)
-                                return
-                            }
-                            navigateToTab(val as any)
-                        }}
-                        className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-3 pr-8 py-2 text-xs font-bold text-white focus:outline-none focus:border-blue-500 appearance-none cursor-pointer truncate shadow-sm"
-                        style={{ colorScheme: 'dark' }}
-                    >
-                        <option value="dashboard">Overview</option>
-                        <option value="visit-hub">Visit Hub (Full)</option>
-                        <option value="section:notes">Notes (Visit Hub)</option>
-                        <option value="section:letters">Letters (Visit Hub)</option>
-                        <option value="section:referrals">Referrals (Visit Hub)</option>
-                        <option value="section:questions">Questions (Visit Hub)</option>
-                        <option value="section:summary">Visit Summary (Visit Hub)</option>
-                        <option value="records">Medical History</option>
-                        <option value="meds">Meds</option>
-                        <option value="ai">Dr. AI</option>
-                        <option value="vitals">Vitals</option>
-                        <option value="labs">Lab Results</option>
-                        <option value="doctors">My Doctors</option>
-                        <option value="appointments">Appointments</option>
-                        <option value="calendar">Timeline</option>
-                        <option value="checkin">Check-in</option>
-                    </select>
-                    <ChevronDown className="h-4 w-4 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                </div>
-
-                {activeTab !== 'ai' && (
-                    <CalendarShortcut section="health" fromLabel="Health Hub" compact />
-                )}
-                <button
-                    type="button"
-                    onClick={() => router.push("/doctor-visit-hub")}
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-600 hover:to-emerald-700 text-white font-bold text-xs uppercase tracking-wider shrink-0 shadow-md shadow-teal-500/20 transition-all cursor-pointer"
-                    title="Open full-screen Doctor Visit Hub"
-                >
-                    <Stethoscope className="h-4 w-4" />
-                    <span>Doctor Visit Hub</span>
-                </button>
-            </div>
-
-            {/* 2. TABLET / DESKTOP HEADER: Full title and horizontal tabs */}
-            <div className="hidden md:block p-4 md:p-8 pb-4">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
-                    <h1 className="text-2xl md:text-3xl font-bold flex items-center gap-3 bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-indigo-400">
-                        <Activity className="h-8 w-8 text-blue-400" /> Health Hub
-                    </h1>
-                    <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto">
-                        {activeTab !== 'dashboard' && (
-                            <button
-                                onClick={() => navigateToTab('dashboard')}
-                                className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 font-bold text-xs uppercase tracking-wider transition-all cursor-pointer"
-                                title="Back to Health Hub Overview"
-                            >
-                                <Hospital className="h-4 w-4 text-rose-400" />
-                                Health Hub
-                            </button>
-                        )}
-                        {activeTab !== 'ai' && (
-                            <CalendarShortcut section="health" fromLabel="Health Hub" />
-                        )}
-                        <button
-                            onClick={() => router.push("/doctor-visit-hub")}
-                            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-600 hover:to-emerald-700 text-white font-bold text-xs uppercase tracking-wider shadow-lg shadow-teal-500/20 transition-all cursor-pointer"
-                            title="Open full-screen Doctor Visit Hub"
-                        >
-                            <Stethoscope className="h-4 w-4" /> Doctor Visit Hub
-                        </button>
-                    </div>
-                </div>
-
-                <div className={`flex flex-wrap gap-1.5 border-b ${theme === 'light' ? 'border-gray-200' : 'border-white/10'} pb-3`}>
-                    {[
-                        { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
-                        { id: 'visit-hub', label: 'Visit Hub', icon: Stethoscope },
-                        { id: 'issues', label: HEALTH_LABELS.HEALTH_ISSUES, icon: Activity },
-                        { id: 'conditions', label: HEALTH_LABELS.CONDITION_EXPLORER_TAB, icon: Stethoscope },
-                        { id: 'visit-hub-notes', label: 'Notes', icon: FileText, section: 'notes' },
-                        { id: 'visit-hub-letters', label: 'Letters', icon: Mail, section: 'letters' },
-                        { id: 'visit-hub-referrals', label: 'Referrals', icon: Share2, section: 'referrals' },
-                        { id: 'visit-hub-questions', label: 'Questions', icon: HelpCircle, section: 'questions' },
-                        { id: 'visit-hub-summary', label: 'Visit Summary', icon: FileCheck2, section: 'summary' },
-                        { id: 'records', label: 'Medical History', icon: FileText },
-                        { id: 'meds', label: 'Meds', icon: Pill },
-                        { id: 'ai', label: 'Dr. AI', icon: Sparkles },
-                        { id: 'vitals', label: 'Vitals', icon: Activity },
-                        { id: 'labs', label: 'Lab Results', icon: FlaskConical },
-                        { id: 'doctors', label: 'My Doctors', icon: User },
-                        { id: 'appointments', label: 'Appointments', icon: Clock },
-                        { id: 'calendar', label: 'Timeline', icon: CalendarIcon },
-                        { id: 'checkin', label: 'Check-in', icon: Activity }
-                    ].map((tab) => (
-                        <button
-                            key={tab.id}
-                            onClick={() => {
-                                if (tab.id === 'visit-hub') {
-                                    router.push("/doctor-visit-hub")
-                                    return
-                                }
-                                if ((tab as any).section) {
-                                    const sec = (tab as any).section
-                                    router.push(`/doctor-visit-hub?section=${sec}`)
-                                    return
-                                }
-                                navigateToTab(tab.id as any)
-                            }}
-                            className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-1.5 whitespace-nowrap ${tab.id === 'visit-hub'
-                                ? "bg-teal-600/25 text-teal-300 hover:bg-teal-600/40 border border-teal-500/30"
-                                : (tab as any).section
-                                    ? "bg-teal-600/15 text-teal-300/90 hover:bg-teal-600/30 border border-teal-500/20"
-                                    : activeTab === tab.id
-                                        ? "bg-blue-600 text-white shadow-lg shadow-blue-500/20"
-                                        : theme === 'light' ? "bg-gray-100 text-gray-500 hover:bg-gray-200" : "text-gray-400 hover:text-white hover:bg-white/5"
-                                }`}
-                        >
-                            <tab.icon className="h-3.5 w-3.5" /> {tab.label}
-                        </button>
-                    ))}
-                </div>
-            </div>
+            {/* Categorized Health Hub Navigation (Desktop 2-row categories + Mobile compact chip bar & category sheets) */}
+            <HealthHubNav
+                activeTab={activeTab}
+                theme={theme}
+                onSelectTab={(tab) => navigateToTab(tab as any)}
+                onOpenVisitHub={(section) => {
+                    if (section) {
+                        router.push(`/doctor-visit-hub?section=${section}`)
+                    } else {
+                        router.push("/doctor-visit-hub")
+                    }
+                }}
+                onOpenCorrespondence={() => {
+                    router.push("/?page=type-health-records&tab=doctors&correspondence=master")
+                    setActiveTab("doctors")
+                }}
+            />
 
             <div className="flex-1 overflow-y-auto custom-scrollbar">
                 {activeTab === 'dashboard' && <div className="px-4 md:px-8 pb-8">{renderDashboard()}</div>}

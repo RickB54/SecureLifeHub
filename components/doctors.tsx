@@ -93,10 +93,25 @@ export default function Doctors({
   const [facilitySort, setFacilitySort] = useState<"name_asc" | "newest" | "type">("name_asc")
   const [expandedFacilities, setExpandedFacilities] = useState<Record<string, boolean>>({})
   const [importingFacilities, setImportingFacilities] = useState(false)
+  const [docSections, setDocSections] = useState<{ summary: boolean; doctors: boolean; facilities: boolean }>({
+    summary: true,
+    doctors: true,
+    facilities: false,
+  })
+  const [specialtyFilter, setSpecialtyFilter] = useState("all")
 
-  // Hydrate remembered expanded facilities state after mount
+  // Hydrate remembered sections & expanded facilities state after mount
   useEffect(() => {
     try {
+      const rawSec = localStorage.getItem("slh_doctors_sections_v1")
+      if (rawSec) {
+        const parsed = JSON.parse(rawSec)
+        setDocSections({
+          summary: parsed.summary !== false,
+          doctors: parsed.doctors !== false,
+          facilities: Boolean(parsed.facilities),
+        })
+      }
       const raw = localStorage.getItem("slh_facilities_expanded_v1")
       if (raw) {
         const parsed = JSON.parse(raw)
@@ -106,6 +121,24 @@ export default function Doctors({
       // ignore
     }
   }, [])
+
+  const updateDocSections = (
+    updater: (prev: { summary: boolean; doctors: boolean; facilities: boolean }) => {
+      summary: boolean
+      doctors: boolean
+      facilities: boolean
+    }
+  ) => {
+    setDocSections((prev) => {
+      const next = updater(prev)
+      try {
+        localStorage.setItem("slh_doctors_sections_v1", JSON.stringify(next))
+      } catch {
+        // ignore
+      }
+      return next
+    })
+  }
 
   const updateExpandedFacilities = (updater: (prev: Record<string, boolean>) => Record<string, boolean>) => {
     setExpandedFacilities((prev) => {
@@ -189,12 +222,27 @@ export default function Doctors({
       )
   }, [effectiveRecords])
 
-  const filteredDoctors = doctors.filter(
-    (dr) =>
-      dr.title?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      dr.item_metadata?.specialty?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      dr.item_metadata?.facility?.toLowerCase().includes(searchQuery.toLowerCase())
-  )
+  const distinctSpecialties = useMemo(() => {
+    const set = new Set<string>()
+    for (const d of doctors) {
+      const s = String(d.item_metadata?.specialty || "").trim()
+      if (s) set.add(s)
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b))
+  }, [doctors])
+
+  const filteredDoctors = doctors.filter((dr) => {
+    if (specialtyFilter !== "all" && String(dr.item_metadata?.specialty || "").trim() !== specialtyFilter) {
+      return false
+    }
+    const q = searchQuery.trim().toLowerCase()
+    if (!q) return true
+    return (
+      dr.title?.toLowerCase().includes(q) ||
+      dr.item_metadata?.specialty?.toLowerCase().includes(q) ||
+      dr.item_metadata?.facility?.toLowerCase().includes(q)
+    )
+  })
 
   const filteredFacilities = useMemo(() => {
     const q = facilitySearch.toLowerCase().trim()
@@ -516,45 +564,33 @@ export default function Doctors({
     }
   }
 
+  const anyDocSectionOpen = docSections.summary || docSections.doctors || docSections.facilities
+
   return (
-    <div className={`p-4 md:p-8 space-y-6 animate-in fade-in duration-500 ${theme === "light" ? "text-gray-900" : "text-white"}`}>
-      {/* Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-black flex items-center gap-3">
-            {subTab === "doctors" ? (
-              <Users className="h-8 w-8 text-blue-500" />
-            ) : (
-              <Building2 className="h-8 w-8 text-teal-400" />
-            )}
-            {subTab === "doctors" ? "My Medical Team" : "Medical Facilities"}
-          </h1>
-          <p className="text-gray-500 text-sm mt-1">
-            {subTab === "doctors"
-              ? "Directory of specialists, facilities, and care providers."
-              : "Hospitals, clinics, labs, imaging centers, and pharmacies."}
+    <div className={`px-4 md:px-8 pb-8 space-y-3 animate-in fade-in duration-300 ${theme === "light" ? "text-gray-900" : "text-white"}`}>
+      {/* Row 1: Compact Header (mirrors Appointments page) */}
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+        <div className="min-w-0">
+          <h1 className="text-xl md:text-2xl font-bold text-blue-300 leading-tight">My Doctors</h1>
+          <p className="text-xs text-gray-400">
+            Directory of doctors, specialists, medical facilities, and provider correspondence
           </p>
         </div>
-        <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
-          <HealthTooltip content="Return to Health Hub Overview">
-            <button
-              type="button"
-              onClick={() => {
-                if (typeof window !== "undefined") {
-                  localStorage.setItem("slh-health-target-tab", "dashboard")
+        <div className="flex flex-wrap items-center gap-1.5">
+          <CollapseAllToggle
+            allExpanded={anyDocSectionOpen}
+            onToggle={() => {
+              const nextOpen = !anyDocSectionOpen
+              updateDocSections(() => ({ summary: nextOpen, doctors: nextOpen, facilities: nextOpen }))
+              updateExpandedFacilities(() => {
+                const next: Record<string, boolean> = {}
+                if (nextOpen) {
+                  for (const f of facilities) next[f.id] = true
                 }
-                if (setActivePage) {
-                  setActivePage("type-health-records")
-                } else if (typeof window !== "undefined") {
-                  window.location.href = "/?page=type-health-records"
-                }
-              }}
-              className="flex items-center gap-2 px-4 py-3 rounded-2xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 font-bold text-xs uppercase tracking-wider transition-all cursor-pointer"
-            >
-              <Hospital className="h-4 w-4 text-rose-400" />
-              Health Hub
-            </button>
-          </HealthTooltip>
+                return next
+              })
+            }}
+          />
           <HealthTooltip content="Open Master Correspondence Log across all doctors and facilities">
             <button
               type="button"
@@ -567,152 +603,201 @@ export default function Doctors({
                   highlightId: null,
                 })
               }
-              className="flex items-center gap-2 px-4 py-3 rounded-2xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-500/30 font-bold text-xs uppercase tracking-wider transition-all cursor-pointer"
+              className="h-8 px-3 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-500/30 font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
-              <MessageSquare className="h-4 w-4 text-cyan-400" />
+              <MessageSquare className="h-3.5 w-3.5 text-cyan-400" />
               <span>Master Log</span>
               {correspondenceEntries.length > 0 && (
-                <span className="px-1.5 py-0.5 rounded-md bg-cyan-500/25 text-cyan-200 text-[10px] font-black">
+                <span className="px-1.5 py-0.2 rounded bg-cyan-500/25 text-cyan-200 text-[10px] font-bold">
                   {correspondenceEntries.length}
                 </span>
               )}
               {openCorrespondenceFollowUps.length > 0 && (
-                <span className="px-1.5 py-0.5 rounded-md bg-amber-500/25 text-amber-200 border border-amber-500/40 text-[10px] font-black">
+                <span className="px-1.5 py-0.2 rounded bg-amber-500/25 text-amber-200 border border-amber-500/40 text-[10px] font-bold">
                   {openCorrespondenceFollowUps.length} open
                 </span>
               )}
             </button>
           </HealthTooltip>
-          {subTab === "doctors" ? (
-            <HealthTooltip content="Add a new doctor, specialist, or care provider">
-              <button
-                type="button"
-                onClick={() => {
-                  resetForm()
-                  setShowAddModal(true)
-                }}
-                className="bg-rose-600 hover:bg-rose-500 text-white px-6 py-3 rounded-2xl shadow-xl shadow-rose-500/20 transition-all font-bold flex items-center gap-2 cursor-pointer"
-              >
-                <Plus className="h-5 w-5" /> Add Provider
-              </button>
-            </HealthTooltip>
-          ) : (
-            <HealthTooltip content="Add a hospital, clinic, lab, imaging center, or pharmacy">
-              <button
-                type="button"
-                onClick={() => {
-                  resetFacilityForm()
-                  setShowFacilityModal(true)
-                }}
-                className="bg-teal-600 hover:bg-teal-500 text-white px-6 py-3 rounded-2xl shadow-xl shadow-teal-500/20 transition-all font-bold flex items-center gap-2 cursor-pointer"
-              >
-                <Plus className="h-5 w-5" /> Add Facility
-              </button>
-            </HealthTooltip>
-          )}
+          <HealthTooltip content="Add a hospital, clinic, lab, imaging center, or pharmacy">
+            <button
+              type="button"
+              onClick={() => {
+                resetFacilityForm()
+                setShowFacilityModal(true)
+              }}
+              className="h-8 px-3 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-gray-100 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Building2 className="h-3.5 w-3.5 text-teal-400" />
+              <span>Add Facility</span>
+            </button>
+          </HealthTooltip>
+          <HealthTooltip content="Add a new doctor, specialist, or care provider">
+            <button
+              type="button"
+              onClick={() => {
+                resetForm()
+                setShowAddModal(true)
+              }}
+              className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Add Provider</span>
+            </button>
+          </HealthTooltip>
         </div>
       </div>
 
-      {/* Two Sub-Tabs: Doctors | Facilities */}
-      <div className="flex items-center gap-2 border-b border-white/10 pb-3">
-        <HealthTooltip content="View and manage your doctors and specialists">
-          <button
-            type="button"
-            onClick={() => setSubTab("doctors")}
-            className={`px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ${
-              subTab === "doctors"
-                ? "bg-rose-600 text-white shadow-md shadow-rose-600/20"
-                : "bg-white/5 text-gray-400 hover:text-white hover:bg-white/10"
-            }`}
-          >
-            <Stethoscope className="h-4 w-4" />
-            Doctors ({doctors.length})
-          </button>
-        </HealthTooltip>
-        <HealthTooltip content="View and manage hospitals, clinics, labs, imaging centers, and pharmacies">
-          <button
-            type="button"
-            onClick={() => setSubTab("facilities")}
-            className={`px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ${
-              subTab === "facilities"
-                ? "bg-teal-600 text-white shadow-md shadow-teal-600/20"
-                : "bg-white/5 text-gray-400 hover:text-white hover:bg-white/10"
-            }`}
-          >
-            <Building2 className="h-4 w-4" />
-            Facilities ({facilities.length})
-          </button>
-        </HealthTooltip>
+      {/* 1. Collapsible Summary Cards (FIRST — mirrors Appointments) */}
+      <div className="rounded-xl border border-white/10 bg-white/[0.02] overflow-hidden">
+        <button
+          type="button"
+          onClick={() => updateDocSections((p) => ({ ...p, summary: !p.summary }))}
+          aria-expanded={docSections.summary}
+          className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-white/[0.03] transition-colors cursor-pointer"
+        >
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gray-300">
+            {docSections.summary ? <ChevronUp className="h-3.5 w-3.5 text-gray-400" /> : <ChevronDown className="h-3.5 w-3.5 text-gray-400" />}
+            Summary
+          </span>
+          <span className="text-[11px] text-gray-400">
+            {doctors.length} doctors · {facilities.length} facilities · {openCorrespondenceFollowUps.length} open follow-ups
+          </span>
+        </button>
+        {docSections.summary && (
+          <div className="px-3 pb-3 pt-1 grid grid-cols-3 gap-2.5">
+            <div className="px-3 py-2 rounded-lg bg-blue-500/10 border border-blue-500/25">
+              <div className="text-lg md:text-xl font-bold text-blue-400 leading-tight">{doctors.length}</div>
+              <div className="text-[10px] text-gray-400 uppercase tracking-wider">Doctors</div>
+            </div>
+            <div className="px-3 py-2 rounded-lg bg-teal-500/10 border border-teal-500/25">
+              <div className="text-lg md:text-xl font-bold text-teal-400 leading-tight">{facilities.length}</div>
+              <div className="text-[10px] text-gray-400 uppercase tracking-wider">Facilities</div>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setCorrespondenceModal({
+                  open: true,
+                  mode: "master",
+                  provider: null,
+                  openForm: false,
+                  highlightId: null,
+                })
+              }
+              className="text-left px-3 py-2 rounded-lg bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/25 transition-colors cursor-pointer"
+            >
+              <div className="text-lg md:text-xl font-bold text-amber-400 leading-tight">
+                {openCorrespondenceFollowUps.length}
+              </div>
+              <div className="text-[10px] text-gray-400 uppercase tracking-wider">Open Follow-Ups</div>
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* ==================== DOCTORS TAB ==================== */}
-      {subTab === "doctors" && (
-        <>
-          <div className="relative group max-w-2xl">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-500 group-focus-within:text-rose-400 transition-colors" />
-            <input
-              type="text"
-              placeholder="Search by name, specialty, or facility..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className={`w-full py-4 pl-12 pr-4 rounded-2xl border ${
-                theme === "light" ? "bg-white border-gray-200" : "bg-white/5 border-white/10"
-              } focus:outline-none focus:ring-2 focus:ring-rose-500/50 transition-all font-medium`}
-            />
-          </div>
+      {/* 2. Collapsible Doctors Section (Search + Filters + Compact Cards) */}
+      <div className="rounded-xl border border-white/10 bg-white/[0.02] overflow-hidden">
+        <button
+          type="button"
+          onClick={() => updateDocSections((p) => ({ ...p, doctors: !p.doctors }))}
+          aria-expanded={docSections.doctors}
+          className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-white/[0.03] transition-colors cursor-pointer"
+        >
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gray-300">
+            {docSections.doctors ? <ChevronUp className="h-3.5 w-3.5 text-gray-400" /> : <ChevronDown className="h-3.5 w-3.5 text-gray-400" />}
+            Doctors ({filteredDoctors.length})
+          </span>
+          <span className="text-[11px] text-gray-500">
+            {specialtyFilter === "all" ? "All specialties" : specialtyFilter}
+          </span>
+        </button>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredDoctors.length === 0 ? (
-              <div className="col-span-full py-20 text-center border-2 border-dashed border-white/10 rounded-3xl">
-                <Users className="h-16 w-16 text-gray-700 mx-auto mb-4 opacity-20" />
-                <p className="text-gray-500 font-bold uppercase tracking-widest text-xs">No providers found</p>
-                <button
-                  type="button"
-                  onClick={() => setShowAddModal(true)}
-                  className="mt-4 text-rose-400 hover:text-rose-300 font-black text-xs uppercase underline"
-                >
-                  Add your first doctor
-                </button>
+        {docSections.doctors && (
+          <div className="px-3 pb-3 pt-2 space-y-3 border-t border-white/5">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[180px]">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+                <input
+                  type="text"
+                  placeholder="Search doctors by name, specialty, or facility..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full h-9 pl-9 pr-3 bg-[#1e1e1e] border border-white/10 rounded-lg text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
               </div>
-            ) : (
-              filteredDoctors.map((dr) => {
-                const linkedFacs = getLinkedFacilitiesForDoctor(dr)
-                return (
-                  <div
-                    key={dr.id}
-                    className={`group p-6 rounded-3xl border transition-all duration-300 hover:scale-[1.02] hover:shadow-2xl relative overflow-hidden ${
-                      theme === "light" ? "bg-white border-gray-200" : "bg-[#1a1a1a] border-white/5"
-                    }`}
+              {distinctSpecialties.length > 0 && (
+                <select
+                  aria-label="Filter by specialty"
+                  value={specialtyFilter}
+                  onChange={(e) => setSpecialtyFilter(e.target.value)}
+                  className="h-9 px-2.5 bg-[#1e1e1e] border border-white/10 rounded-lg text-xs text-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                >
+                  <option value="all">Specialty: All</option>
+                  {distinctSpecialties.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <div
+              className="grid gap-3"
+              style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}
+            >
+              {filteredDoctors.length === 0 ? (
+                <div className="col-span-full py-10 text-center bg-black/20 rounded-xl border border-dashed border-white/10">
+                  <Users className="h-10 w-10 text-gray-700 mx-auto mb-2" />
+                  <p className="text-gray-500 text-sm italic">No providers found.</p>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddModal(true)}
+                    className="mt-2 text-blue-400 hover:text-blue-300 font-semibold text-xs underline cursor-pointer"
                   >
-                    <div className="flex items-start justify-between mb-4">
-                      <div className="p-3 rounded-2xl bg-rose-500/10 text-rose-400 shadow-inner">
-                        <Stethoscope className="h-6 w-6" />
-                      </div>
-                      <div className="flex gap-1">
-                        <HealthTooltip content="Edit provider">
-                          <button
-                            type="button"
-                            onClick={() => handleEditDoctor(dr)}
-                            aria-label={`Edit ${dr.title}`}
-                            className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-400 hover:text-blue-400 cursor-pointer"
-                          >
-                            <Edit3 className="h-4 w-4" />
-                          </button>
-                        </HealthTooltip>
-                        <HealthTooltip content="Delete provider">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              if (confirm("Delete this provider?")) {
-                                await deleteItem(dr.id)
-                                removeSharedHealthRecord(dr.id)
-                                toast.success("Provider deleted")
-                              }
-                            }}
-                            aria-label={`Delete ${dr.title}`}
-                            className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-400 hover:text-rose-400 cursor-pointer"
-                          >
-                            <Trash2 className="h-4 w-4" />
+                    Add your first doctor
+                  </button>
+                </div>
+              ) : (
+                filteredDoctors.map((dr) => {
+                  const linkedFacs = getLinkedFacilitiesForDoctor(dr)
+                  return (
+                    <div
+                      key={dr.id}
+                      className={`group p-3.5 rounded-xl border transition-all relative overflow-hidden ${
+                        theme === "light"
+                          ? "bg-white border-gray-200"
+                          : "bg-[#1a1a1a] border-white/10 hover:border-blue-500/35"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2 mb-2.5">
+                        <div className="p-2 rounded-lg bg-blue-500/10 text-blue-400 shrink-0">
+                          <Stethoscope className="h-4 w-4" />
+                        </div>
+                        <div className="flex gap-1">
+                          <HealthTooltip content="Edit provider">
+                            <button
+                              type="button"
+                              onClick={() => handleEditDoctor(dr)}
+                              aria-label={`Edit ${dr.title}`}
+                              className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/10 text-gray-400 hover:text-blue-400 inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                          </HealthTooltip>
+                          <HealthTooltip content="Delete provider">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (confirm("Delete this provider?")) {
+                                  await deleteItem(dr.id)
+                                  removeSharedHealthRecord(dr.id)
+                                  toast.success("Provider deleted")
+                                }
+                              }}
+                              aria-label={`Delete ${dr.title}`}
+                              className="h-7 w-7 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-gray-400 hover:text-rose-400 inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </HealthTooltip>
                       </div>
@@ -903,16 +988,31 @@ export default function Doctors({
                       })()}
                     </div>
                   </div>
-                )
-              })
-            )}
+                  )
+                })
+              )}
+            </div>
           </div>
-        </>
-      )}
+        )}
+      </div>
 
-      {/* ==================== FACILITIES TAB ==================== */}
-      {subTab === "facilities" && (
-        <div className="space-y-4">
+      {/* 3. Collapsible Facilities Section (BELOW Doctors, collapsed by default) */}
+      <div className="rounded-xl border border-white/10 bg-white/[0.02] overflow-hidden">
+        <button
+          type="button"
+          onClick={() => updateDocSections((p) => ({ ...p, facilities: !p.facilities }))}
+          aria-expanded={docSections.facilities}
+          className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-white/[0.03] transition-colors cursor-pointer"
+        >
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gray-300">
+            {docSections.facilities ? <ChevronUp className="h-3.5 w-3.5 text-gray-400" /> : <ChevronDown className="h-3.5 w-3.5 text-gray-400" />}
+            Medical Facilities ({facilities.length})
+          </span>
+          <span className="text-[11px] text-gray-500">Hospitals, clinics, labs &amp; pharmacies</span>
+        </button>
+
+        {docSections.facilities && (
+          <div className="px-3 pb-3 pt-2 space-y-3 border-t border-white/5">
           {/* Toolbar: Search, Type Filter, Sort, One-Time Import */}
           <div className="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
             <div className="flex flex-col sm:flex-row gap-2 flex-1">
@@ -1225,8 +1325,9 @@ export default function Doctors({
               })
             )}
           </div>
-        </div>
-      )}
+          </div>
+        )}
+      </div>
 
       {/* ==================== ADD / EDIT DOCTOR MODAL ==================== */}
       {showAddModal && (
