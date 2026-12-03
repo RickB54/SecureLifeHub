@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react"
 import {
   ArrowLeft,
+  LogOut,
   Calendar,
   Clock,
   Pill,
@@ -122,6 +123,7 @@ import HealthIssuesPage from "@/components/health-issues"
 import { useHealthIssuesCache, HealthIssueChips, HealthIssueMultiSelect } from "@/components/health-ui/health-issue-picker"
 import { syncItemIssueLinks } from "@/lib/health-issues-api"
 import { HEALTH_LABELS } from "@/lib/health-labels"
+import { getSlhReturnUrl } from "@/lib/health-route-map"
 import { isAppointmentDateInPast } from "@/lib/health-appointments"
 
 interface SectionToolbarProps {
@@ -1858,16 +1860,16 @@ export default function DoctorVisitHub({
       {/* 1. TOP HEADER (Doctor Visit Hub only) */}
       {!standaloneSection && (
       <header className="flex-shrink-0 bg-slate-900/90 border-b border-slate-800 px-4 py-3 flex items-center justify-between gap-3 backdrop-blur-md">
-        <div className="flex items-center gap-3 min-w-0">
-          <HealthTooltip content="Return to Health Hub Overview">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <HealthTooltip content="Back to the previous page">
             <button
               type="button"
               onClick={onClose}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 hover:text-white text-xs md:text-sm font-semibold transition-all cursor-pointer border border-slate-700/60"
+              aria-label="Back to the previous page"
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 hover:text-white text-xs md:text-sm font-semibold transition-all cursor-pointer border border-slate-700/60 shrink-0"
             >
-              <ArrowLeft className="h-4 w-4" />
-              <span className="hidden sm:inline">Health Hub</span>
-              <span className="sm:hidden">Back</span>
+              <ArrowLeft className="h-4 w-4 shrink-0" />
+              <span className="hidden sm:inline">Back</span>
             </button>
           </HealthTooltip>
           <div className="flex items-center gap-2 min-w-0">
@@ -1920,7 +1922,22 @@ export default function DoctorVisitHub({
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs md:text-sm shadow-md shadow-emerald-600/20 transition-all cursor-pointer"
             >
               <Eye className="h-4 w-4" />
-              <span>Visit Mode</span>
+              <span className="hidden sm:inline">Visit Mode</span>
+            </button>
+          </HealthTooltip>
+
+          {/* Exit Health Hub Button */}
+          <HealthTooltip content="Exit Health Hub">
+            <button
+              type="button"
+              onClick={() => {
+                window.location.href = getSlhReturnUrl()
+              }}
+              aria-label="Exit Health Hub"
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 hover:text-white font-bold text-xs transition-all cursor-pointer shrink-0"
+            >
+              <LogOut className="h-4 w-4 shrink-0" />
+              <span className="hidden sm:inline">Exit</span>
             </button>
           </HealthTooltip>
         </div>

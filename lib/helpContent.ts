@@ -198,8 +198,8 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
     ],
     steps: [
       {
-        heading: "Standalone Health App & Exit Button",
-        body: "Health Hub runs as its own standalone app inside Secure Life Hub (just like GDFT and App Dev Journal), hiding the global SLH header and sidebar so every control belongs to your health. Tap Exit on the top-left (or Exit Health in the menu footer) to return to the SLH dashboard or the page you came from. Letters, Referrals, Health Notes, Questions, Visit Summary, and Medical Snapshot each open as their own standalone Health page backed by the exact same records as Doctor Visit Hub (with a 'Use in a visit' link when you want to bring them into an appointment), while the Doctor Visit Hub stays separate via the green DOCTOR VISIT HUB button.",
+        heading: "Standalone Health App, Back & Exit Buttons",
+        body: "Health Hub runs as its own standalone app inside Secure Life Hub (just like GDFT and App Dev Journal), hiding the global SLH header and sidebar so every control belongs to your health. Tap Back on the far left of the top bar to return to the previous page (or Health Hub Overview / SLH Dashboard if opened directly), and tap the red Exit button on the right after Settings (or Exit Health in the menu footer) to leave Health Hub and return to Secure Life Hub. Letters, Referrals, Health Notes, Questions, Visit Summary, and Medical Snapshot each open as their own standalone Health page backed by the exact same records as Doctor Visit Hub (with a 'Use in a visit' link when you want to bring them into an appointment), while the Doctor Visit Hub stays separate via the green DOCTOR VISIT HUB button.",
       },
       {
         heading: "Leaving Doctor Visit Hub & No Auto-Open Panels",

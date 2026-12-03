@@ -11,6 +11,7 @@ import {
   ChevronRight,
   ChevronUp,
   HelpCircle,
+  LogOut,
   Menu,
   Search,
   Settings,
@@ -64,7 +65,7 @@ export function HealthAppShell({
   children,
 }: HealthAppShellProps) {
   const router = useRouter()
-  useSmartBack()
+  const { smartBack } = useSmartBack()
   const { user } = useAuth()
   const { settings } = useHealthHubSettings(user?.id)
 
@@ -204,6 +205,15 @@ export function HealthAppShell({
     return baseCats.filter((c) => c.items.length > 0)
   }, [menuSearch, settings.pages, settings.customCategories, hiddenPageSet])
 
+  const handleBack = () => {
+    setMenuOpen(false)
+    const fallback =
+      activeItemId === "dashboard"
+        ? "/?page=dashboard"
+        : "/?page=type-health-records&tab=dashboard"
+    smartBack(fallback)
+  }
+
   const handleExitHealth = () => {
     setMenuOpen(false)
     if (onExit) {
@@ -245,20 +255,20 @@ export function HealthAppShell({
 
   return (
     <div className="flex flex-col h-full min-h-0 w-full bg-[#121212] text-white overflow-hidden">
-      {/* STANDALONE HEALTH APP HEADER (one compact line, safe-area aware, 44px tap targets) */}
-      <header className="shrink-0 sticky top-0 z-40 bg-slate-950/95 backdrop-blur-md border-b border-white/10 px-2 sm:px-4 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))]">
-        <div className="flex items-center justify-between gap-1.5 min-w-0">
-          {/* Left: Exit + Health Menu (hamburger + current page name) */}
-          <div className="flex items-center gap-1.5 min-w-0 flex-1">
-            <HealthTooltip content="Exit Health app and return to Secure Life Hub">
+      {/* STANDALONE HEALTH APP HEADER (one compact line, safe-area aware, no wrap on phones) */}
+      <header className="shrink-0 sticky top-0 z-40 bg-slate-950/95 backdrop-blur-md border-b border-white/10 px-1.5 sm:px-4 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))]">
+        <div className="flex flex-nowrap items-center justify-between gap-1 sm:gap-1.5 min-w-0">
+          {/* Left: Back + Health Menu (hamburger + current page name) */}
+          <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1">
+            <HealthTooltip content="Back to the previous page">
               <button
                 type="button"
-                onClick={handleExitHealth}
-                aria-label="Exit Health"
-                className="min-h-[40px] px-2 sm:px-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 hover:text-white text-xs font-bold inline-flex items-center gap-1 shrink-0 transition-colors cursor-pointer"
+                onClick={handleBack}
+                aria-label="Back to the previous page"
+                className="min-h-[40px] min-w-[38px] px-2 sm:px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-gray-100 hover:text-white text-xs font-bold inline-flex items-center justify-center gap-1 shrink-0 transition-colors cursor-pointer"
               >
                 <ArrowLeft className="h-4 w-4 shrink-0" />
-                <span className="hidden sm:inline">Exit</span>
+                <span className="hidden sm:inline">Back</span>
               </button>
             </HealthTooltip>
 
@@ -268,7 +278,7 @@ export function HealthAppShell({
                 onClick={() => setMenuOpen(true)}
                 aria-label="Open Health menu"
                 aria-expanded={menuOpen}
-                className="min-h-[40px] px-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 min-w-0 max-w-full cursor-pointer"
+                className="min-h-[40px] px-2 sm:px-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 sm:gap-2 min-w-0 max-w-full cursor-pointer"
               >
                 <Menu className="h-4 w-4 text-blue-400 shrink-0" />
                 <span className="truncate">{displayTitle}</span>
@@ -281,15 +291,15 @@ export function HealthAppShell({
             </HealthTooltip>
           </div>
 
-          {/* Right: Search + Calendar + Help + Settings gear + Green DOCTOR VISIT HUB */}
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          {/* Right: Search + Calendar + Help + Settings + Exit + Green DOCTOR VISIT HUB */}
+          <div className="flex flex-nowrap items-center gap-1 sm:gap-1.5 shrink-0">
             {extraRightActions}
             <HealthTooltip content="Search all Health Hub pages">
               <button
                 type="button"
                 onClick={() => setSearchOpen(true)}
                 aria-label="Search Health pages"
-                className="min-h-[40px] min-w-[40px] sm:px-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 inline-flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer"
+                className="min-h-[40px] min-w-[36px] sm:min-w-[40px] sm:px-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 inline-flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer"
               >
                 <Search className="h-4 w-4 text-blue-400 shrink-0" />
                 <span className="hidden lg:inline">Search</span>
@@ -301,7 +311,7 @@ export function HealthAppShell({
                 type="button"
                 onClick={() => router.push("/calendar?section=health&from=Health%20Hub")}
                 aria-label="Health Calendar"
-                className="min-h-[40px] min-w-[40px] sm:px-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 inline-flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer"
+                className="min-h-[40px] min-w-[36px] sm:min-w-[40px] sm:px-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 inline-flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer"
               >
                 <CalendarIcon className="h-4 w-4 text-cyan-400 shrink-0" />
                 <span className="hidden lg:inline">Calendar</span>
@@ -314,7 +324,7 @@ export function HealthAppShell({
                   type="button"
                   onClick={() => onOpenHelp("type-health-records")}
                   aria-label="Health Hub Help"
-                  className="min-h-[40px] min-w-[40px] rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
+                  className="min-h-[40px] min-w-[36px] sm:min-w-[40px] rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
                 >
                   <HelpCircle className="h-4 w-4" />
                 </button>
@@ -329,9 +339,21 @@ export function HealthAppShell({
                   setSettingsOpen(true)
                 }}
                 aria-label="Health Hub Settings"
-                className="min-h-[40px] min-w-[40px] rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
+                className="min-h-[40px] min-w-[36px] sm:min-w-[40px] rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
               >
                 <Settings className="h-4 w-4 text-blue-400" />
+              </button>
+            </HealthTooltip>
+
+            <HealthTooltip content="Exit Health Hub">
+              <button
+                type="button"
+                onClick={handleExitHealth}
+                aria-label="Exit Health Hub"
+                className="min-h-[40px] min-w-[38px] px-2 sm:px-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 hover:text-white text-xs font-bold inline-flex items-center justify-center gap-1 shrink-0 transition-colors cursor-pointer"
+              >
+                <LogOut className="h-4 w-4 shrink-0" />
+                <span className="hidden sm:inline">Exit</span>
               </button>
             </HealthTooltip>
 
@@ -340,7 +362,7 @@ export function HealthAppShell({
                 type="button"
                 onClick={() => router.push("/doctor-visit-hub")}
                 aria-label="Doctor Visit Hub"
-                className="min-h-[40px] px-2.5 sm:px-3 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-600 hover:to-emerald-700 text-white font-bold text-[11px] uppercase tracking-wider inline-flex items-center gap-1.5 shadow-md shadow-teal-500/20 cursor-pointer shrink-0"
+                className="min-h-[40px] px-2 sm:px-3 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-600 hover:to-emerald-700 text-white font-bold text-[11px] uppercase tracking-wider inline-flex items-center gap-1.5 shadow-md shadow-teal-500/20 cursor-pointer shrink-0"
               >
                 <Stethoscope className="h-4 w-4 shrink-0" />
                 <span className="hidden md:inline">Doctor Visit Hub</span>

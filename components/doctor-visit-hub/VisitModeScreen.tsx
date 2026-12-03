@@ -757,14 +757,15 @@ export function VisitModeScreen({
       <header className="shrink-0 bg-slate-900/95 border-b border-white/10 px-3 sm:px-5 py-2.5 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <HealthTooltip content="Return to Health Hub">
+            <HealthTooltip content="Back to the previous page">
               <button
                 type="button"
                 onClick={onExit}
-                className="min-h-[36px] px-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200 inline-flex items-center gap-1.5 cursor-pointer"
+                aria-label="Back to the previous page"
+                className="min-h-[36px] px-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
               >
-                <ArrowLeft className="h-4 w-4" />
-                <span>Exit</span>
+                <ArrowLeft className="h-4 w-4 shrink-0" />
+                <span className="hidden sm:inline">Back</span>
               </button>
             </HealthTooltip>
             <div className="min-w-0">
