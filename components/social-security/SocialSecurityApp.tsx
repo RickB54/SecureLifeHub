@@ -9,9 +9,12 @@ import {
   SS_LAST_PAGE_LS_KEY,
   useSocialSecuritySettings,
 } from "@/lib/social-security-settings"
-import type { SSPageId } from "@/lib/social-security-types"
+import type { SSLedgerEntry, SSPageId } from "@/lib/social-security-types"
 import { SocialSecurityShell, type SSNavBadges } from "./SocialSecurityShell"
 import { SocialSecuritySettingsView } from "./SocialSecuritySettingsView"
+import { BenefitSummaryPage } from "./BenefitSummaryPage"
+import { ChangeLedgerPage } from "./ChangeLedgerPage"
+import { ColaTrackerPage, DepositLogPage, KeyFiguresPage } from "./MyBenefitsExtrasPages"
 
 export interface SocialSecurityAppProps {
   records: any[]
@@ -38,6 +41,7 @@ export default function SocialSecurityApp({
   const tabParam = searchParams?.get("sstab")
   const [activePageId, setActivePageId] = useState<SSPageId>(() => normalizeSSPageId(tabParam))
   const [helpTopicHint, setHelpTopicHint] = useState<string | undefined>(undefined)
+  const [ledgerPrefill, setLedgerPrefill] = useState<Partial<SSLedgerEntry> | null>(null)
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false)
   const saveUnsavedRef = useRef<(() => Promise<void> | void) | null>(null)
   const discardUnsavedRef = useRef<(() => void) | null>(null)
@@ -117,10 +121,30 @@ export default function SocialSecurityApp({
     return { correspondence, notices, tasks }
   }, [ssRecords])
 
-  // Suppress unused vars until Parts B/C/D wire them
-  void addItem
-  void updateItem
-  void deleteItem
+  const profileRecord = useMemo(
+    () => ssRecords.find((r) => r?.item_metadata?.ssKind === "profile") || null,
+    [ssRecords]
+  )
+
+  const openVault = () => {
+    handleExitToSlh("/?page=passwords")
+  }
+
+  const openHelpTopic = (topicId: string) => {
+    setHelpTopicHint(topicId)
+    navigateToPage("help-center")
+  }
+
+  const handleDirtyChange = (
+    dirty: boolean,
+    saveFn?: () => Promise<void>,
+    discardFn?: () => void
+  ) => {
+    setHasUnsavedChanges(dirty)
+    saveUnsavedRef.current = saveFn || null
+    discardUnsavedRef.current = discardFn || null
+  }
+
   void helpTopicHint
 
   return (
@@ -147,13 +171,60 @@ export default function SocialSecurityApp({
             currentPageId={activePageId}
             onNavigatePage={navigateToPage}
           />
+        ) : activePageId === "benefit-summary" ? (
+          <BenefitSummaryPage
+            profileRecord={profileRecord}
+            addItem={addItem}
+            updateItem={updateItem}
+            onOpenVault={openVault}
+            onDirtyChange={handleDirtyChange}
+            rememberCollapse={settings.rememberCollapse}
+          />
+        ) : activePageId === "change-ledger" ? (
+          <ChangeLedgerPage
+            ssRecords={ssRecords}
+            addItem={addItem}
+            updateItem={updateItem}
+            deleteItem={deleteItem}
+            prefillEntry={ledgerPrefill}
+            onClearPrefill={() => setLedgerPrefill(null)}
+            onNavigatePage={navigateToPage}
+            onOpenHelpTopic={openHelpTopic}
+          />
+        ) : activePageId === "cola-tracker" ? (
+          <ColaTrackerPage
+            ssRecords={ssRecords}
+            addItem={addItem}
+            deleteItem={deleteItem}
+            onCreateLedgerFromCola={(prefill) => {
+              setLedgerPrefill(prefill)
+              navigateToPage("change-ledger")
+            }}
+          />
+        ) : activePageId === "deposit-log" ? (
+          <DepositLogPage
+            ssRecords={ssRecords}
+            addItem={addItem}
+            deleteItem={deleteItem}
+            onPrefillLedger={(prefill) => {
+              setLedgerPrefill(prefill)
+              navigateToPage("change-ledger")
+            }}
+          />
+        ) : activePageId === "key-figures" ? (
+          <KeyFiguresPage
+            ssRecords={ssRecords}
+            addItem={addItem}
+            updateItem={updateItem}
+            deleteItem={deleteItem}
+          />
         ) : (
           <div className="max-w-4xl mx-auto p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
             <h1 className="text-lg font-black text-white capitalize">
               {activePageId.replace(/-/g, " ")}
             </h1>
             <p className="text-xs text-slate-400">
-              Social Security standalone shell active. Building page content in Parts B–D.
+              Building this page in Parts C–D.
             </p>
           </div>
         )}
