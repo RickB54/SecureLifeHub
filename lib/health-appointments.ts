@@ -11,11 +11,13 @@ import {
 import type { DoctorOption, FacilityOption } from "@/components/health-ui/health-field-helpers"
 
 export const APPOINTMENT_STATUS_OPTIONS = [
+  "Scheduled",
+  "Confirmed",
+  "Rescheduled",
+  "Done",
   "Completed",
   "Cancelled",
   "No-show",
-  "Rescheduled",
-  "Scheduled",
 ] as const
 
 export type AppointmentStatus = (typeof APPOINTMENT_STATUS_OPTIONS)[number]
@@ -71,6 +73,41 @@ export function formatAppointmentDateFriendly(dateStr?: string | null, dateAppro
 export function getAppointmentStatus(item: any): string {
   const raw = item?.item_metadata?.status || item?.status
   return raw && String(raw).trim() ? String(raw).trim() : "Scheduled"
+}
+
+export function isAppointmentArchived(item: any): boolean {
+  return Boolean(item?.item_metadata?.archived)
+}
+
+export function isAppointmentCancelled(itemOrStatus: any): boolean {
+  const st = (typeof itemOrStatus === "string" ? itemOrStatus : getAppointmentStatus(itemOrStatus)).toLowerCase()
+  return st === "cancelled" || st === "canceled"
+}
+
+export function isAppointmentDoneOrCancelled(itemOrStatus: any): boolean {
+  const st = (typeof itemOrStatus === "string" ? itemOrStatus : getAppointmentStatus(itemOrStatus)).toLowerCase()
+  return st === "done" || st === "completed" || st === "cancelled" || st === "canceled" || st === "no-show"
+}
+
+/**
+ * Shared Upcoming selector used everywhere (Appointments, Overview, Visit Mode, Calendar, Dashboard):
+ * Upcoming = Scheduled/Confirmed/Rescheduled (not Done/Completed/Cancelled/No-show)
+ * AND date/time not past (all-day today counts) AND not archived.
+ */
+export function isAppointmentUpcoming(item: any): boolean {
+  if (!item || isAppointmentArchived(item)) return false
+  if (isAppointmentDoneOrCancelled(item)) return false
+  const dateStr = item?.item_metadata?.date || item?.date
+  if (!dateStr) return false
+  return !isAppointmentDateInPast(dateStr)
+}
+
+export function isAppointmentPast(item: any): boolean {
+  if (!item || isAppointmentArchived(item)) return false
+  if (isAppointmentDoneOrCancelled(item)) return true
+  const dateStr = item?.item_metadata?.date || item?.date
+  if (!dateStr) return true
+  return isAppointmentDateInPast(dateStr)
 }
 
 export interface CreateHealthAppointmentInput {

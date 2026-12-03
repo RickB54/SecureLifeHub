@@ -49,6 +49,7 @@ export type HealthNavTabId =
   | "questions"
   | "summary"
   | "snapshot"
+  | "archived"
 
 export interface HealthNavItem {
   id: string
@@ -260,6 +261,14 @@ export const HEALTH_NAV_CATEGORIES: HealthNavCategory[] = [
         tab: "ai",
         tooltip: "Ask Dr. AI health questions",
         keywords: ["dr ai", "ai", "assistant", "tools"],
+      },
+      {
+        id: "archived",
+        label: "Archived Items",
+        icon: FileCheck2,
+        tab: "archived",
+        tooltip: "View and unarchive archived Health Hub items",
+        keywords: ["archived", "archive", "restore", "declutter"],
       },
     ],
   },

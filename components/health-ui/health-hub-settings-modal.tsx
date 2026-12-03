@@ -952,6 +952,55 @@ export function HealthHubSettingsModal({
                     />
                   </label>
                 </HealthTooltip>
+                {/* Archiving Settings */}
+                <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 space-y-2.5">
+                  <div className="text-xs font-bold text-amber-300">Archiving</div>
+                  <HealthTooltip content="When ON, archived items appear muted across all Health Hub lists">
+                    <label className="flex items-center justify-between gap-2 text-xs text-gray-200 cursor-pointer">
+                      <span>Show archived items everywhere</span>
+                      <input
+                        type="checkbox"
+                        checked={settings.archiving.showArchivedEverywhere}
+                        onChange={(e) =>
+                          applySetting(
+                            (p) => ({
+                              ...p,
+                              archiving: { ...p.archiving, showArchivedEverywhere: e.target.checked },
+                            }),
+                            e.target.checked ? "Showing archived everywhere" : "Hiding archived by default"
+                          )
+                        }
+                        className="h-4 w-4 accent-amber-500"
+                      />
+                    </label>
+                  </HealthTooltip>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-gray-300 block">
+                      Suggest archiving Done/Cancelled appointments older than:
+                    </label>
+                    <select
+                      value={settings.archiving.suggestArchiveApptsDays}
+                      onChange={(e) =>
+                        applySetting(
+                          (p) => ({
+                            ...p,
+                            archiving: {
+                              ...p.archiving,
+                              suggestArchiveApptsDays: Number(e.target.value) as 0 | 30 | 60 | 90,
+                            },
+                          }),
+                          "Archive suggestion interval updated"
+                        )
+                      }
+                      className="w-full h-9 px-2.5 rounded-lg bg-slate-800 border border-white/15 text-xs text-white"
+                    >
+                      <option value={0}>Never (default)</option>
+                      <option value={30}>30 days</option>
+                      <option value={60}>60 days</option>
+                      <option value={90}>90 days</option>
+                    </select>
+                  </div>
+                </div>
               </div>
             )}
 

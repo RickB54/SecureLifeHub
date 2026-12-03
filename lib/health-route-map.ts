@@ -71,7 +71,7 @@ export const HEALTH_ROUTE_MAP: HealthRouteEntry[] = [
   { id: "health-insurance", label: "Health Insurance", categoryId: "care-team", href: "/?page=type-medical", standalonePageId: "type-medical", keywords: ["insurance", "policy", "coverage"] },
 
   // Visit Records (standalone pages backed by the same Visit Hub data)
-  { id: "notes", label: "Health Notes", categoryId: "visit-records", href: "/?page=type-health-records&tab=notes", tabId: "notes", keywords: ["notes", "visit notes"] },
+  { id: "notes", label: "Notes", categoryId: "visit-records", href: "/?page=type-health-records&tab=notes", tabId: "notes", keywords: ["notes", "health notes", "visit notes"] },
   { id: "questions", label: "Questions", categoryId: "visit-records", href: "/?page=type-health-records&tab=questions", tabId: "questions", keywords: ["questions", "ask doctor"] },
   { id: "summary", label: "Visit Summary", categoryId: "visit-records", href: "/?page=type-health-records&tab=summary", tabId: "summary", keywords: ["summary", "after visit"] },
 
@@ -82,6 +82,7 @@ export const HEALTH_ROUTE_MAP: HealthRouteEntry[] = [
 
   // Tools
   { id: "ai", label: "Dr. AI", categoryId: "tools", href: "/?page=type-health-records&tab=ai", tabId: "ai", keywords: ["dr ai", "ai", "assistant"] },
+  { id: "archived", label: "Archived Items", categoryId: "tools", href: "/?page=type-health-records&tab=archived", tabId: "archived", keywords: ["archived", "archive", "hidden", "declutter", "restore"] },
   { id: "health-calendar", label: "Calendar", categoryId: "tools", href: "/calendar?section=health&from=Health%20Hub", keywords: ["calendar", "google calendar", "schedule"] },
   { id: "health-settings", label: "Health Hub Settings", categoryId: "tools", href: "#settings", isSettings: true, keywords: ["settings", "display", "customize", "preferences"] },
 ]

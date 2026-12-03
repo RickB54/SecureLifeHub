@@ -27,6 +27,7 @@ export const ALL_HEALTH_PAGE_DEFS = [
   { id: "summary", label: "Visit Summary", defaultCategory: "visit-records" },
   { id: "snapshot", label: "Medical Snapshot", defaultCategory: "my-health" },
   { id: "ai", label: "Dr. AI", defaultCategory: "tools" },
+  { id: "archived", label: "Archived Items", defaultCategory: "tools" },
 ] as const
 
 export const VALID_PAGE_IDS = new Set<string>(ALL_HEALTH_PAGE_DEFS.map((p) => p.id))
@@ -102,6 +103,10 @@ export interface HealthHubSettings {
   }
   quickLinks: string[]
   rememberCollapse: boolean
+  archiving: {
+    showArchivedEverywhere: boolean
+    suggestArchiveApptsDays: 0 | 30 | 60 | 90
+  }
   startup: {
     landingPage: string // "dashboard" | "last" | pageId
     defaultVisitScreen: "visit_mode" | "classic"
@@ -206,8 +211,12 @@ export function getDefaultHealthHubSettings(): HealthHubSettings {
       phoneNavMode: "slideout",
       categoryTapBehavior: "last_used",
     },
-    quickLinks: ["meds", "appointments", "doctors", "labs", "vitals", "correspondence"],
+    quickLinks: ["meds", "appointments", "doctors", "notes", "labs", "vitals", "correspondence"],
     rememberCollapse: true,
+    archiving: {
+      showArchivedEverywhere: false,
+      suggestArchiveApptsDays: 0,
+    },
     startup: {
       landingPage: "dashboard",
       defaultVisitScreen: "visit_mode",
@@ -346,6 +355,15 @@ export function sanitizeHealthHubSettings(raw: unknown): HealthHubSettings {
     },
     quickLinks,
     rememberCollapse: r.rememberCollapse !== false,
+    archiving: {
+      showArchivedEverywhere: Boolean(r.archiving?.showArchivedEverywhere),
+      suggestArchiveApptsDays:
+        r.archiving?.suggestArchiveApptsDays === 30 ||
+        r.archiving?.suggestArchiveApptsDays === 60 ||
+        r.archiving?.suggestArchiveApptsDays === 90
+          ? r.archiving.suggestArchiveApptsDays
+          : 0,
+    },
     startup: {
       landingPage:
         typeof r.startup?.landingPage === "string" &&

@@ -3,6 +3,7 @@
 import { readDashboardAppSummary } from "./external-app-settings"
 import type { DashboardSettings, DashboardTileId } from "./dashboard-settings"
 import { computeAppealDeadline, daysUntilDate, formatUsDate } from "./social-security-types"
+import { isAppointmentUpcoming } from "./health-appointments"
 
 export interface TileQuickView {
   badge: string
@@ -70,11 +71,14 @@ export function computeTileQuickView(
   }
 
   if (tileId === "type-health-records") {
-    const health = all.filter((r) => r.type === "health-record" || r.category === "Health Records" || r.category === "Medications")
-    const now = new Date()
+    const health = all.filter(
+      (r) =>
+        !r.item_metadata?.archived &&
+        (r.type === "health-record" || r.category === "Health Records" || r.category === "Medications")
+    )
     const appts = health
-      .filter((r) => r.item_metadata?.recordType === "Appointment" && r.item_metadata?.date && new Date(r.item_metadata.date) >= now)
-      .sort((a, b) => new Date(a.item_metadata.date).getTime() - new Date(b.item_metadata.date).getTime())
+      .filter((r) => (r.item_metadata?.recordType === "Appointment" || r.item_metadata?.isAppointment) && isAppointmentUpcoming(r))
+      .sort((a, b) => new Date(a.item_metadata?.date || 0).getTime() - new Date(b.item_metadata?.date || 0).getTime())
     const meds = health.filter((r) => r.category === "Medications" || r.item_metadata?.isMedication)
     const followUps = health.filter((r) => r.item_metadata?.correspondence && r.item_metadata?.followUpStatus === "Open")
     const lines: string[] = []
@@ -85,7 +89,7 @@ export function computeTileQuickView(
       badge: `${appts.length} UPCOMING`,
       sectionLabel: "MEDICAL & CARE",
       subheading: "HEALTH SNAPSHOT",
-      bigNumber: health.length,
+      bigNumber: appts.length,
       lines: detailsAllowed ? lines.slice(0, 3) : [`${appts.length} upcoming · ${meds.length} meds`, "Details hidden (Settings > Dashboard)"],
       emptyText: "No upcoming items",
     }

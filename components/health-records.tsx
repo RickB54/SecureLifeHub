@@ -41,12 +41,28 @@ import {
     formatAppointmentDateFriendly,
     getAppointmentStatus,
     isAppointmentDateInPast,
+    isAppointmentDoneOrCancelled,
+    isAppointmentCancelled,
+    isAppointmentUpcoming,
+    isAppointmentPast,
 } from "@/lib/health-appointments"
 import { fetchVisitSummaries } from "./doctor-visit-hub/doctor-visit-api"
 import DoctorVisitHub from "./doctor-visit-hub/DoctorVisitHub"
 import { prepareHealthAttachment } from "@/lib/image-downsize"
 import { HealthTooltip } from "./health-ui/health-tooltip"
 import { CollapseAllToggle } from "./health-ui/collapse-all-toggle"
+import {
+    ArchivedBadge,
+    ArchivedItemsPage,
+    ArchiveActionButton,
+    ShowArchivedToggle,
+} from "./health-ui/health-archive-controls"
+import {
+    batchSetArchived,
+    countArchivedRecords,
+    isRecordArchived,
+    useShowArchived,
+} from "@/lib/health-archive"
 import { HealthAppShell } from "./health-ui/health-app-shell"
 import { HealthHubNav } from "./health-ui/health-hub-nav"
 import { HealthHubSettingsModal } from "./health-ui/health-hub-settings-modal"
@@ -154,9 +170,11 @@ export const normalizeHealthTab = (tabStr?: string | null): any => {
         "visit-summary": "summary",
         "snapshot": "snapshot",
         "medical-snapshot": "snapshot",
+        "archived": "archived",
+        "archived-items": "archived",
     }
     const target = map[lower] || lower
-    const valid = ["dashboard", "issues", "conditions", "records", "meds", "vitals", "labs", "calendar", "appointments", "ai", "checkin", "doctors", "letters", "referrals", "notes", "questions", "summary", "snapshot"]
+    const valid = ["dashboard", "issues", "conditions", "records", "meds", "vitals", "labs", "calendar", "appointments", "ai", "checkin", "doctors", "letters", "referrals", "notes", "questions", "summary", "snapshot", "archived"]
     return valid.includes(target) ? target : null
 }
 
@@ -194,14 +212,14 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     const router = useRouter()
     const searchParams = useSearchParams()
     const tabParam = searchParams.get("tab")
-    const [activeTab, setActiveTab] = useState<"dashboard" | "issues" | "conditions" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors" | "letters" | "referrals" | "notes" | "questions" | "summary" | "snapshot">(() => {
+    const [activeTab, setActiveTab] = useState<"dashboard" | "issues" | "conditions" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors" | "letters" | "referrals" | "notes" | "questions" | "summary" | "snapshot" | "archived">(() => {
         const fromParam = normalizeHealthTab(tabParam)
         if (fromParam) return fromParam
         return (normalizeHealthTab(initialTab) || "dashboard") as any
     })
 
     // Navigate between Health Hub tabs with real browser history entries so Back returns to the previous tab
-    const navigateToTab = (nextTab: "dashboard" | "issues" | "conditions" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors" | "letters" | "referrals" | "notes" | "questions" | "summary" | "snapshot") => {
+    const navigateToTab = (nextTab: "dashboard" | "issues" | "conditions" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors" | "letters" | "referrals" | "notes" | "questions" | "summary" | "snapshot" | "archived") => {
         setActiveTab(nextTab)
         if (typeof document !== "undefined") {
             document.getElementById("health-hub-scroll-pane")?.scrollTo({ top: 0, behavior: "auto" })
@@ -286,7 +304,21 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     const [lightboxIndex, setLightboxIndex] = useState(0)
     const [isListening, setIsListening] = useState(false)
     const [activeField, setActiveField] = useState<string | null>(null)
-    const [apptFormData, setApptFormData] = useState({
+    const [apptFormData, setApptFormData] = useState<{
+        title: string
+        notes: string
+        doctor: string
+        doctor_id: string | null
+        facility_id: string | null
+        facility_name: string
+        location: string
+        specialty: string
+        date: string
+        status: string
+        date_approx: boolean
+        google_event_id?: string | null
+        google_calendar_id?: string | null
+    }>({
         title: "",
         notes: "",
         doctor: "",
@@ -298,6 +330,8 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
         date: formatForDateTimeInput(new Date()),
         status: "Scheduled",
         date_approx: false,
+        google_event_id: null,
+        google_calendar_id: null,
     })
     const [manualRecordForm, setManualRecordForm] = useState({
         title: "",
@@ -351,6 +385,11 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     const [linkedSummaryVisitIds, setLinkedSummaryVisitIds] = useState<Set<string>>(new Set())
     const [showHubSettings, setShowHubSettings] = useState(false)
     const { settings: hubSettings } = useHealthHubSettings(user?.id)
+    const { showArchived: showArchivedAppts, setShowArchived: setShowArchivedAppts } = useShowArchived(
+        "appointments",
+        hubSettings.archiving.showArchivedEverywhere
+    )
+    const [dismissedArchiveBanner, setDismissedArchiveBanner] = useState(false)
 
     // Persist last-used Health Hub tab and honor Startup landing page preference when no ?tab= param
     const appliedStartupRef = useRef(false)
@@ -495,14 +534,17 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     const [alsoDeleteGoogleEvent, setAlsoDeleteGoogleEvent] = useState(false)
     const [deletingAppt, setDeletingAppt] = useState(false)
 
-    // Check for scheduling conflict with Google Calendar events
+    // Check for scheduling conflict with Google Calendar events (skip if Cancelled/Done or already linked to same event)
     const schedulingConflict = useMemo(() => {
         if (!isGCalConnected || !apptFormData.date || googleCalendarEvents.length === 0) return null
+        if (isAppointmentDoneOrCancelled(apptFormData.status || "Scheduled")) return null
+        const linkedEventId = apptFormData.google_event_id
         const apptStart = new Date(apptFormData.date).getTime()
         if (isNaN(apptStart)) return null
         const apptEnd = apptStart + 60 * 60 * 1000 // 1 hour duration
 
         for (const ev of googleCalendarEvents) {
+            if (linkedEventId && ev.id === linkedEventId) continue
             const evStartStr = ev.start?.dateTime || ev.start?.date
             const evEndStr = ev.end?.dateTime || ev.end?.date
             if (!evStartStr) continue
@@ -512,6 +554,9 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
 
             if (apptStart < evEnd && apptEnd > evStart) {
                 return {
+                    eventId: ev.id,
+                    calendarId: ev.calendarId || "primary",
+                    htmlLink: ev.htmlLink || "",
                     eventTitle: ev.summary || "(No Title)",
                     calendarName: ev.calendarName || "Google Calendar",
                     timeStr: ev.start.dateTime
@@ -521,7 +566,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
             }
         }
         return null
-    }, [isGCalConnected, apptFormData.date, googleCalendarEvents])
+    }, [isGCalConnected, apptFormData.date, apptFormData.status, apptFormData.google_event_id, googleCalendarEvents])
 
     // Mock data state
     const [showMockData, setShowMockData] = useState(false)
@@ -708,22 +753,12 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     }, [healthRecords])
 
     const upcomingAppts = useMemo(() => {
-        const todayStart = new Date()
-        todayStart.setHours(0, 0, 0, 0)
-        return allAppointments.filter(r => {
-            const d = r.item_metadata?.date ? new Date(r.item_metadata.date) : null
-            return d && d >= todayStart
-        })
+        return allAppointments.filter((r) => isAppointmentUpcoming(r))
     }, [allAppointments])
 
     const pastAppts = useMemo(() => {
-        const todayStart = new Date()
-        todayStart.setHours(0, 0, 0, 0)
         return allAppointments
-            .filter(r => {
-                const d = r.item_metadata?.date ? new Date(r.item_metadata.date) : null
-                return !d || d < todayStart
-            })
+            .filter((r) => isAppointmentPast(r))
             .sort((a, b) => new Date(b.item_metadata?.date || 0).getTime() - new Date(a.item_metadata?.date || 0).getTime())
     }, [allAppointments])
 
@@ -2475,11 +2510,14 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                             <div key={i} className={`min-h-[100px] border p-2 rounded-lg ${!isCurrent ? 'opacity-30' : ''} ${theme === 'light' ? 'border-gray-200' : 'border-white/10 bg-black/20'}`}>
                                 <div className="text-right text-xs mb-2 opacity-50">{safeFormat(day, 'd')}</div>
                                 <div className="space-y-1">
-                                    {dayEvents.slice(0, 3).map(ev => (
-                                        <div key={ev.id} className="text-[10px] p-1 rounded bg-blue-500/20 text-blue-500 truncate">
-                                            {ev.title}
-                                        </div>
-                                    ))}
+                                    {dayEvents.slice(0, 3).map(ev => {
+                                        const cancelled = isAppointmentCancelled(ev)
+                                        return (
+                                            <div key={ev.id} className={`text-[10px] p-1 rounded truncate ${cancelled ? 'bg-rose-500/15 text-rose-300 line-through' : 'bg-blue-500/20 text-blue-500'}`}>
+                                                {cancelled ? 'Cancelled: ' : ''}{ev.title}
+                                            </div>
+                                        )
+                                    })}
                                 </div>
                             </div>
                         )
@@ -2572,7 +2610,10 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
         }
 
         const filteredUpcoming = sortAppts(upcomingAppts.filter(matchesSearch))
-        const filteredPast = sortAppts(pastAppts.filter(matchesSearch))
+        const archivedApptsList = showArchivedAppts
+            ? sortAppts(allAppointments.filter((a) => isRecordArchived(a) && matchesSearch(a)))
+            : []
+        const filteredPast = sortAppts([...pastAppts.filter(matchesSearch), ...archivedApptsList])
 
         const renderApptCard = (apt: any) => {
             const docInfo = resolveDoctorInfo(apt.item_metadata?.doctor_id, { name: apt.item_metadata?.doctor }, savedDoctors)
@@ -2756,6 +2797,12 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                 <Edit className="h-4 w-4" />
                             </button>
                         </HealthTooltip>
+                        <ArchiveActionButton
+                            item={apt}
+                            kind="general"
+                            updateItem={updateItem}
+                            compact
+                        />
                         <HealthTooltip content="Delete appointment">
                             <button
                                 type="button"
@@ -2796,6 +2843,26 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                             allExpanded={anyApptSectionOpen}
                             onToggle={handleToggleAllApptSections}
                         />
+                        <ShowArchivedToggle
+                            showArchived={showArchivedAppts}
+                            archivedCount={countArchivedRecords(allAppointments)}
+                            onToggle={() => setShowArchivedAppts((v) => !v)}
+                        />
+                        {pastAppts.length > 0 && (
+                            <HealthTooltip content="Archive all past Done/Cancelled/completed appointments">
+                                <button
+                                    type="button"
+                                    onClick={async () => {
+                                        if (!window.confirm(`Archive all ${pastAppts.length} past appointment(s)? You can unarchive them anytime in Archived Items.`)) return
+                                        await batchSetArchived(pastAppts, true, updateItem)
+                                        toast.success(`Archived ${pastAppts.length} past appointment(s)`)
+                                    }}
+                                    className="h-8 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-amber-200 inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                    <span>Archive all past</span>
+                                </button>
+                            </HealthTooltip>
+                        )}
                         {apptsWithLegacyReminders.length > 0 && (
                             <HealthTooltip content="Cancel any previously scheduled email reminders and clear legacy reminder metadata">
                                 <button
@@ -3287,6 +3354,14 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                         />
                     </div>
                 )}
+                {activeTab === 'archived' && (
+                    <div className="px-4 md:px-8 pb-8">
+                        <ArchivedItemsPage
+                            records={effectiveRecords}
+                            updateItem={updateItem}
+                        />
+                    </div>
+                )}
                 {(activeTab === 'letters' || activeTab === 'referrals' || activeTab === 'notes' || activeTab === 'questions' || activeTab === 'summary' || activeTab === 'snapshot') && (
                     <div className="px-2 md:px-6 pb-8">
                         <DoctorVisitHub
@@ -3736,11 +3811,27 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                     </div>
 
                                     {schedulingConflict && (
-                                        <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-3 text-amber-300">
-                                            <AlertTriangle className="h-5 w-5 text-amber-400 flex-shrink-0 mt-0.5" />
-                                            <div className="text-xs leading-relaxed">
-                                                <span className="font-bold">⚠️ Scheduling Conflict:</span> You already have an event (<span className="font-semibold text-white">"{schedulingConflict.eventTitle}"</span> at {schedulingConflict.timeStr}) on this date in your <span className="font-semibold">{schedulingConflict.calendarName}</span> calendar.
+                                        <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-2 text-amber-300">
+                                            <div className="flex items-start gap-3">
+                                                <AlertTriangle className="h-5 w-5 text-amber-400 flex-shrink-0 mt-0.5" />
+                                                <div className="text-xs leading-relaxed">
+                                                    <span className="font-bold">⚠️ Scheduling Conflict:</span> You already have an event (<span className="font-semibold text-white">"{schedulingConflict.eventTitle}"</span> at {schedulingConflict.timeStr}) on this date in your <span className="font-semibold">{schedulingConflict.calendarName}</span> calendar.
+                                                </div>
                                             </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setApptFormData((prev: any) => ({
+                                                        ...prev,
+                                                        google_event_id: schedulingConflict.eventId,
+                                                        google_calendar_id: schedulingConflict.calendarId,
+                                                    }))
+                                                    setAddToGoogleCalendar(false)
+                                                }}
+                                                className="ml-8 px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 text-xs font-bold cursor-pointer"
+                                            >
+                                                This is the same visit: link it
+                                            </button>
                                         </div>
                                     )}
 
@@ -3748,31 +3839,52 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                         fieldKey="health_appointment_status"
                                         label="Visit Status"
                                         value={apptFormData.status || (apptPastMode ? "Completed" : "Scheduled")}
-                                        onChange={(val) => setApptFormData({ ...apptFormData, status: val })}
+                                        onChange={(val) => {
+                                            setApptFormData({ ...apptFormData, status: val })
+                                            if (isAppointmentDoneOrCancelled(val)) setAddToGoogleCalendar(false)
+                                        }}
                                         defaults={[...APPOINTMENT_STATUS_OPTIONS]}
                                         compact
                                     />
 
-                                    {isGCalConnected && (
-                                        <label className="flex items-center gap-3 p-3.5 rounded-2xl bg-white/5 border border-white/10 cursor-pointer hover:bg-white/10 transition-all">
-                                            <input
-                                                type="checkbox"
-                                                checked={addToGoogleCalendar}
-                                                onChange={(e) => setAddToGoogleCalendar(e.target.checked)}
-                                                className="rounded border-slate-700 text-blue-600 focus:ring-0 cursor-pointer"
-                                            />
-                                            <div className="flex-1">
-                                                <div className="text-xs font-bold text-white flex items-center gap-2">
-                                                    <CalendarIcon className="h-3.5 w-3.5 text-blue-400" />
-                                                    {apptPastMode ? "Also add to Google Calendar" : "Add to Google Calendar"}
-                                                </div>
-                                                <p className="text-[10px] text-gray-400 mt-0.5">
-                                                    {apptPastMode
-                                                        ? "Off by default for past visits — tick only if you want it on Google Calendar"
-                                                        : 'Generic title: "Doctor appointment" (no medical details in Google)'}
-                                                </p>
+                                    {isAppointmentDoneOrCancelled(apptFormData.status || "Scheduled") ? (
+                                        <div className="p-3.5 rounded-2xl bg-slate-900/80 border border-white/10 text-xs text-slate-300 space-y-1.5">
+                                            <div>
+                                                Marking this {isAppointmentCancelled(apptFormData.status) ? "cancelled" : "done"} does not cancel it with your doctor or delete the Google Calendar event.
                                             </div>
-                                        </label>
+                                            {apptFormData.google_event_id && (
+                                                <a
+                                                    href="https://calendar.google.com/calendar/u/0/r"
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                    className="inline-flex items-center gap-1 text-blue-400 hover:underline font-bold"
+                                                >
+                                                    Open in Google Calendar →
+                                                </a>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        isGCalConnected && (
+                                            <label className="flex items-center gap-3 p-3.5 rounded-2xl bg-white/5 border border-white/10 cursor-pointer hover:bg-white/10 transition-all">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={addToGoogleCalendar}
+                                                    onChange={(e) => setAddToGoogleCalendar(e.target.checked)}
+                                                    className="rounded border-slate-700 text-blue-600 focus:ring-0 cursor-pointer"
+                                                />
+                                                <div className="flex-1">
+                                                    <div className="text-xs font-bold text-white flex items-center gap-2">
+                                                        <CalendarIcon className="h-3.5 w-3.5 text-blue-400" />
+                                                        {apptPastMode ? "Also add to Google Calendar" : "Add to Google Calendar"}
+                                                    </div>
+                                                    <p className="text-[10px] text-gray-400 mt-0.5">
+                                                        {apptPastMode
+                                                            ? "Off by default for past visits — tick only if you want it on Google Calendar"
+                                                            : 'Generic title: "Doctor appointment" (no medical details in Google)'}
+                                                    </p>
+                                                </div>
+                                            </label>
+                                        )
                                     )}
 
                                     <HealthIssueMultiSelect

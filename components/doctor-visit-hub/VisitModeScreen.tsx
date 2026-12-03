@@ -56,6 +56,9 @@ import { CollapseAllToggle } from "@/components/health-ui/collapse-all-toggle"
 import { VoiceInputButton } from "@/components/health-ui/voice-input-button"
 import { HealthHubSettingsModal } from "@/components/health-ui/health-hub-settings-modal"
 import { useHealthHubSettings } from "@/lib/health-hub-settings"
+import { isAppointmentUpcoming } from "@/lib/health-appointments"
+import { isRecordArchived } from "@/lib/health-archive"
+import DoctorVisitHub from "./DoctorVisitHub"
 import {
   CorrespondenceLogModal,
   type CorrespondenceProviderRef,
@@ -169,6 +172,7 @@ export function VisitModeScreen({
 
   // UI overlays
   const [searchOpen, setSearchOpen] = useState(false)
+  const [notesDrawerOpen, setNotesDrawerOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [correspondenceOpen, setCorrespondenceOpen] = useState<{ open: boolean; openForm: boolean }>({
@@ -248,7 +252,8 @@ export function VisitModeScreen({
   }, [userId])
 
   // Derived Health Hub lists from loaded records
-  const doctors = useMemo(() => extractDoctorsFromRecords(records), [records])
+  const activeRecords = useMemo(() => records.filter((r) => !isRecordArchived(r)), [records])
+  const doctors = useMemo(() => extractDoctorsFromRecords(activeRecords), [activeRecords])
   const facilities = useMemo(() => extractFacilitiesFromRecords(records), [records])
   const rawDoctors = useMemo(
     () =>
@@ -289,11 +294,7 @@ export function VisitModeScreen({
   }, [records])
 
   const upcomingAppointments = useMemo(() => {
-    const todayIso = getLocalTodayIso()
-    return appointments.filter((a) => {
-      const d = String(a.item_metadata?.date || "").slice(0, 10)
-      return d >= todayIso
-    })
+    return appointments.filter((a) => isAppointmentUpcoming(a))
   }, [appointments])
 
   // Auto-select next upcoming appointment on first load
@@ -788,6 +789,17 @@ export function VisitModeScreen({
                 className="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 inline-flex items-center justify-center cursor-pointer"
               >
                 <Search className="h-4 w-4" />
+              </button>
+            </HealthTooltip>
+            <HealthTooltip content="Open Notes drawer without losing your visit draft">
+              <button
+                type="button"
+                onClick={() => setNotesDrawerOpen(true)}
+                aria-label="Open Health Notes"
+                className="h-8 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <FileText className="h-3.5 w-3.5 text-amber-400" />
+                <span className="hidden sm:inline">Notes</span>
               </button>
             </HealthTooltip>
             <CollapseAllToggle allExpanded={allSectionsOpen} onToggle={toggleAllSections} showLabel={false} />
@@ -1495,6 +1507,33 @@ export function VisitModeScreen({
         updateItem={updateVaultItem}
         deleteItem={deleteVaultItem}
       />
+
+      {/* INLINE NOTES DRAWER (keeps Visit Mode mounted so typed draft stays intact) */}
+      {notesDrawerOpen && (
+        <div className="fixed inset-0 z-[100050] bg-slate-950/95 backdrop-blur-md flex flex-col overflow-hidden">
+          <div className="shrink-0 px-3 sm:px-5 py-2.5 bg-slate-900 border-b border-white/10 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setNotesDrawerOpen(false)}
+              className="min-h-[38px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4" /> Back to visit
+            </button>
+            <span className="text-xs font-bold text-slate-300">Health Notes (your visit draft is preserved)</span>
+          </div>
+          <div className="flex-1 overflow-y-auto px-3 sm:px-6 pb-8">
+            <DoctorVisitHub
+              standaloneSection="notes"
+              onClose={() => setNotesDrawerOpen(false)}
+              onNavigateTab={(tab) => {
+                setNotesDrawerOpen(false)
+                router.push(`/?page=type-health-records&tab=${tab}`)
+              }}
+              theme="dark"
+            />
+          </div>
+        </div>
+      )}
 
       {/* SHARED HEALTH HUB SETTINGS MODAL (scrolled directly to Doctor Visit Hub section) */}
       <HealthHubSettingsModal

@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useMemo, useEffect } from "react"
+import { isRecordArchived } from "@/lib/health-archive"
 import {
   Users,
   Plus,
@@ -198,7 +199,7 @@ export default function Doctors({
   const healthSuggestions = useMemo(() => extractHealthSuggestions(effectiveRecords), [effectiveRecords])
 
   const correspondenceEntries = useMemo(
-    () => extractCorrespondenceEntries(effectiveRecords),
+    () => extractCorrespondenceEntries(effectiveRecords).filter((c) => !isRecordArchived(c)),
     [effectiveRecords]
   )
   const openCorrespondenceFollowUps = useMemo(
@@ -210,11 +211,12 @@ export default function Doctors({
     return effectiveRecords
       .filter(
         (r) =>
-          r.type === "doctor-record" ||
+          !isRecordArchived(r) &&
+          (r.type === "doctor-record" ||
           r.category === "My Doctors" ||
           r.category === "Doctors" ||
           r.item_metadata?.is_doctor === true ||
-          r.item_metadata?.custom_type === "doctor-record"
+          r.item_metadata?.custom_type === "doctor-record")
       )
       .sort((a, b) => (a.title || "").localeCompare(b.title || ""))
   }, [effectiveRecords])
