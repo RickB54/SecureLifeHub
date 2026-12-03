@@ -45,6 +45,7 @@ import {
 import { fetchVisitSummaries } from "./doctor-visit-hub/doctor-visit-api"
 import { prepareHealthAttachment } from "@/lib/image-downsize"
 import { HealthTooltip } from "./health-ui/health-tooltip"
+import { CollapseAllToggle } from "./health-ui/collapse-all-toggle"
 import { BloodPressureReference } from "./health-ui/blood-pressure-reference"
 import { VitalReferencePanel, VitalVerdictChip } from "./health-ui/vital-reference-panel"
 import { VitalsProfileControl } from "./health-ui/vitals-profile-control"
@@ -327,7 +328,47 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     } | null>(null)
     const [linkedSummaryVisitIds, setLinkedSummaryVisitIds] = useState<Set<string>>(new Set())
     const [expandedApptIds, setExpandedApptIds] = useState<Record<string, boolean>>({})
-    const [showPastAppts, setShowPastAppts] = useState(false)
+    const [apptSections, setApptSections] = useState<{ summary: boolean; appointments: boolean; past: boolean }>({
+        summary: true,
+        appointments: true,
+        past: false,
+    })
+    const [apptGcalCollapseCmd, setApptGcalCollapseCmd] = useState<{ action: "collapse" | "expand"; seq: number } | null>(null)
+    const showPastAppts = apptSections.past
+    const setShowPastAppts = (updater: boolean | ((prev: boolean) => boolean)) => {
+        setApptSections((prev) => {
+            const nextPast = typeof updater === "function" ? updater(prev.past) : updater
+            const next = { ...prev, past: nextPast }
+            try { localStorage.setItem("slh_appt_sections_v1", JSON.stringify(next)) } catch {}
+            return next
+        })
+    }
+    const updateApptSections = (updater: (prev: { summary: boolean; appointments: boolean; past: boolean }) => { summary: boolean; appointments: boolean; past: boolean }) => {
+        setApptSections((prev) => {
+            const next = updater(prev)
+            try { localStorage.setItem("slh_appt_sections_v1", JSON.stringify(next)) } catch {}
+            return next
+        })
+    }
+    useEffect(() => {
+        try {
+            const raw = localStorage.getItem("slh_appt_sections_v1")
+            if (raw) {
+                const parsed = JSON.parse(raw)
+                setApptSections({
+                    summary: parsed.summary !== false,
+                    appointments: parsed.appointments !== false,
+                    past: Boolean(parsed.past),
+                })
+            }
+        } catch {}
+    }, [])
+    const anyApptSectionOpen = apptSections.summary || apptSections.appointments || apptSections.past
+    const handleToggleAllApptSections = () => {
+        const nextOpen = !anyApptSectionOpen
+        updateApptSections(() => ({ summary: nextOpen, appointments: nextOpen, past: nextOpen }))
+        setApptGcalCollapseCmd((prev) => ({ action: nextOpen ? "expand" : "collapse", seq: (prev?.seq || 0) + 1 }))
+    }
     const [savingAppt, setSavingAppt] = useState(false)
     const [apptIssueIds, setApptIssueIds] = useState<string[]>([])
     const { issues: healthIssuesForFilter, links: healthIssueLinks } = useHealthIssuesCache(user?.id)
@@ -2652,6 +2693,10 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                         <p className="text-xs text-gray-400">Schedule visits, track providers, and keep your care plan organized</p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
+                        <CollapseAllToggle
+                            allExpanded={anyApptSectionOpen}
+                            onToggle={handleToggleAllApptSections}
+                        />
                         {apptsWithLegacyReminders.length > 0 && (
                             <HealthTooltip content="Cancel any previously scheduled email reminders and clear legacy reminder metadata">
                                 <button
@@ -2727,190 +2772,230 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                     </div>
                 )}
 
-                {/* Compact Google Calendar Bar */}
+                {/* 1. Collapsible Summary Cards (FIRST) */}
+                <div className="rounded-xl border border-white/10 bg-white/[0.02] overflow-hidden">
+                    <button
+                        type="button"
+                        onClick={() => updateApptSections((p) => ({ ...p, summary: !p.summary }))}
+                        aria-expanded={apptSections.summary}
+                        className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-white/[0.03] transition-colors cursor-pointer"
+                    >
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gray-300">
+                            {apptSections.summary ? <ChevronUp className="h-3.5 w-3.5 text-gray-400" /> : <ChevronDown className="h-3.5 w-3.5 text-gray-400" />}
+                            Summary
+                        </span>
+                        <span className="text-[11px] text-gray-400">
+                            {upcomingAppts.length} upcoming · {thisWeekCount} this week · {pastAppts.length} past
+                        </span>
+                    </button>
+                    {apptSections.summary && (
+                        <div className="px-3 pb-3 pt-1 grid grid-cols-3 gap-2.5">
+                            <div className="px-3 py-2 rounded-lg bg-blue-500/10 border border-blue-500/25">
+                                <div className="text-lg md:text-xl font-bold text-blue-400 leading-tight">{upcomingAppts.length}</div>
+                                <div className="text-[10px] text-gray-400 uppercase tracking-wider">Upcoming</div>
+                            </div>
+                            <div className="px-3 py-2 rounded-lg bg-purple-500/10 border border-purple-500/25">
+                                <div className="text-lg md:text-xl font-bold text-purple-400 leading-tight">{thisWeekCount}</div>
+                                <div className="text-[10px] text-gray-400 uppercase tracking-wider">This Week</div>
+                            </div>
+                            <div className="px-3 py-2 rounded-lg bg-white/[0.04] border border-white/10">
+                                <div className="text-lg md:text-xl font-bold text-gray-300 leading-tight">{pastAppts.length}</div>
+                                <div className="text-[10px] text-gray-400 uppercase tracking-wider">Past</div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+
+                {/* 2. Collapsible Appointments Section (Search + Filters + Appointment Cards) */}
+                <div className="rounded-xl border border-white/10 bg-white/[0.02] overflow-hidden">
+                    <button
+                        type="button"
+                        onClick={() => updateApptSections((p) => ({ ...p, appointments: !p.appointments }))}
+                        aria-expanded={apptSections.appointments}
+                        className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-white/[0.03] transition-colors cursor-pointer"
+                    >
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gray-300">
+                            {apptSections.appointments ? <ChevronUp className="h-3.5 w-3.5 text-gray-400" /> : <ChevronDown className="h-3.5 w-3.5 text-gray-400" />}
+                            My Appointments ({apptFilter === "past" ? filteredPast.length : filteredUpcoming.length})
+                        </span>
+                        <span className="text-[11px] text-gray-500">
+                            {apptFilter === "all" ? "Upcoming + Past" : apptFilter === "upcoming" ? "Upcoming" : "Past"}
+                        </span>
+                    </button>
+                    {apptSections.appointments && (
+                        <div className="px-3 pb-3 pt-1 space-y-3 border-t border-white/5">
+                            {/* Toolbar Row: Search + All / Upcoming / Past + Sort */}
+                            <div className="flex flex-wrap items-center gap-2 pt-2">
+                                <div className="relative flex-1 min-w-[180px]">
+                                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 h-4 w-4" />
+                                    <input
+                                        type="text"
+                                        placeholder="Search appointments..."
+                                        value={apptSearch}
+                                        onChange={(e) => setApptSearch(e.target.value)}
+                                        className="w-full h-9 pl-9 pr-3 bg-[#1e1e1e] border border-white/10 rounded-lg text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors"
+                                    />
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    <div className="h-8 p-0.5 bg-[#1e1e1e] border border-white/10 rounded-lg inline-flex items-center">
+                                        {(
+                                            [
+                                                { id: "all", label: "All", tip: "Show upcoming appointments with collapsible past visits below" },
+                                                { id: "upcoming", label: "Upcoming", tip: "Show upcoming appointments" },
+                                                { id: "past", label: "Past", tip: "Show past appointments only" },
+                                            ] as const
+                                        ).map((tab) => (
+                                            <HealthTooltip key={tab.id} content={tab.tip}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setApptFilter(tab.id)}
+                                                    className={`h-full px-3 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                                                        apptFilter === tab.id ? "bg-blue-600 text-white" : "text-gray-400 hover:text-white"
+                                                    }`}
+                                                >
+                                                    {tab.label}
+                                                </button>
+                                            </HealthTooltip>
+                                        ))}
+                                    </div>
+                                    <HealthTooltip content="Sort appointments by date, doctor, or status">
+                                        <select
+                                            value={apptSort}
+                                            onChange={(e) => setApptSort(e.target.value as "soonest" | "latest" | "doctor" | "status")}
+                                            className="h-8 px-2.5 bg-[#1e1e1e] border border-white/10 rounded-lg text-xs text-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                                            aria-label="Sort appointments"
+                                        >
+                                            <option value="latest">Newest first</option>
+                                            <option value="soonest">Oldest / Soonest</option>
+                                            <option value="doctor">Doctor A–Z</option>
+                                            <option value="status">Status</option>
+                                        </select>
+                                    </HealthTooltip>
+                                </div>
+                            </div>
+
+                            {/* Secondary Filters Row: Year, Doctor, Facility, Status, Health Issue */}
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                                <select
+                                    value={apptYearFilter}
+                                    onChange={(e) => setApptYearFilter(e.target.value)}
+                                    className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
+                                >
+                                    <option value="all">Year: All</option>
+                                    {distinctApptYears.map((y) => (
+                                        <option key={y} value={y}>{y}</option>
+                                    ))}
+                                </select>
+                                <select
+                                    value={apptDoctorFilter}
+                                    onChange={(e) => setApptDoctorFilter(e.target.value)}
+                                    className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
+                                >
+                                    <option value="all">Doctor: All</option>
+                                    {savedDoctors.map((d) => (
+                                        <option key={d.id} value={d.id}>{d.name}</option>
+                                    ))}
+                                </select>
+                                <select
+                                    value={apptFacilityFilter}
+                                    onChange={(e) => setApptFacilityFilter(e.target.value)}
+                                    className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
+                                >
+                                    <option value="all">Facility: All</option>
+                                    {savedFacilities.map((f) => (
+                                        <option key={f.id} value={f.id}>{f.name}</option>
+                                    ))}
+                                </select>
+                                <select
+                                    value={apptStatusFilter}
+                                    onChange={(e) => setApptStatusFilter(e.target.value)}
+                                    className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
+                                >
+                                    <option value="all">Status: All</option>
+                                    {APPOINTMENT_STATUS_OPTIONS.map((s) => (
+                                        <option key={s} value={s}>{s}</option>
+                                    ))}
+                                </select>
+                                {healthIssuesForFilter.length > 0 && (
+                                    <select
+                                        value={apptIssueFilter}
+                                        onChange={(e) => setApptIssueFilter(e.target.value)}
+                                        className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
+                                    >
+                                        <option value="all">Issue: All</option>
+                                        {healthIssuesForFilter.map((iss) => (
+                                            <option key={iss.id} value={iss.id}>{iss.title}</option>
+                                        ))}
+                                    </select>
+                                )}
+                            </div>
+
+                            {/* Main Appointments Grid (Upcoming or Past depending on toggle) */}
+                            {apptFilter === "past" ? (
+                                filteredPast.length === 0 ? (
+                                    <div className="text-center py-10 bg-black/20 rounded-xl border border-dashed border-white/10 text-gray-500 text-sm italic">
+                                        No past appointments found.
+                                    </div>
+                                ) : (
+                                    <div
+                                        className="grid gap-3"
+                                        style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}
+                                    >
+                                        {filteredPast.map(renderApptCard)}
+                                    </div>
+                                )
+                            ) : (
+                                <>
+                                    {filteredUpcoming.length === 0 ? (
+                                        <div className="text-center py-10 bg-black/20 rounded-xl border border-dashed border-white/10">
+                                            <CalendarIcon className="h-10 w-10 text-gray-700 mx-auto mb-2" />
+                                            <p className="text-gray-500 text-sm italic">No upcoming appointments scheduled.</p>
+                                        </div>
+                                    ) : (
+                                        <div
+                                            className="grid gap-3"
+                                            style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}
+                                        >
+                                            {filteredUpcoming.map(renderApptCard)}
+                                        </div>
+                                    )}
+
+                                    {/* Collapsed Past Appointments section below */}
+                                    {filteredPast.length > 0 && (
+                                        <div className="pt-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowPastAppts(prev => !prev)}
+                                                className="flex items-center gap-2 text-xs font-semibold text-gray-400 hover:text-white transition-colors cursor-pointer mb-2"
+                                            >
+                                                {showPastAppts ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                                                <span>Past appointments ({filteredPast.length})</span>
+                                            </button>
+                                            {showPastAppts && (
+                                                <div
+                                                    className="grid gap-3 opacity-80"
+                                                    style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}
+                                                >
+                                                    {filteredPast.map(renderApptCard)}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+                                </>
+                            )}
+                        </div>
+                    )}
+                </div>
+
+                {/* 3. Google Calendar Block (BELOW Appointments, collapsed by default) */}
                 <GoogleCalendarIntegration
                     theme={theme}
                     existingAppointments={upcomingAppts}
                     onScheduleAppointment={openNewAppointmentModal}
                     onEventsLoaded={setGoogleCalendarEvents}
                     onConnectionChange={setIsGCalConnected}
+                    collapseCommand={apptGcalCollapseCmd}
                 />
-
-                {/* Compact Stat Row */}
-                <div className="grid grid-cols-3 gap-2.5">
-                    <div className="px-3 py-2.5 rounded-lg bg-blue-500/10 border border-blue-500/25">
-                        <div className="text-lg md:text-xl font-bold text-blue-400 leading-tight">{upcomingAppts.length}</div>
-                        <div className="text-[10px] text-gray-400 uppercase tracking-wider">Upcoming</div>
-                    </div>
-                    <div className="px-3 py-2.5 rounded-lg bg-purple-500/10 border border-purple-500/25">
-                        <div className="text-lg md:text-xl font-bold text-purple-400 leading-tight">{thisWeekCount}</div>
-                        <div className="text-[10px] text-gray-400 uppercase tracking-wider">This Week</div>
-                    </div>
-                    <div className="px-3 py-2.5 rounded-lg bg-white/[0.04] border border-white/10">
-                        <div className="text-lg md:text-xl font-bold text-gray-300 leading-tight">{pastAppts.length}</div>
-                        <div className="text-[10px] text-gray-400 uppercase tracking-wider">Past</div>
-                    </div>
-                </div>
-
-                {/* Toolbar Row: Search + All / Upcoming / Past + Sort */}
-                <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative flex-1 min-w-[180px]">
-                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 h-4 w-4" />
-                        <input
-                            type="text"
-                            placeholder="Search appointments..."
-                            value={apptSearch}
-                            onChange={(e) => setApptSearch(e.target.value)}
-                            className="w-full h-9 pl-9 pr-3 bg-[#1e1e1e] border border-white/10 rounded-lg text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors"
-                        />
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                        <div className="h-8 p-0.5 bg-[#1e1e1e] border border-white/10 rounded-lg inline-flex items-center">
-                            {(
-                                [
-                                    { id: "all", label: "All", tip: "Show upcoming appointments with collapsible past visits below" },
-                                    { id: "upcoming", label: "Upcoming", tip: "Show upcoming appointments" },
-                                    { id: "past", label: "Past", tip: "Show past appointments only" },
-                                ] as const
-                            ).map((tab) => (
-                                <HealthTooltip key={tab.id} content={tab.tip}>
-                                    <button
-                                        type="button"
-                                        onClick={() => setApptFilter(tab.id)}
-                                        className={`h-full px-3 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                                            apptFilter === tab.id ? "bg-blue-600 text-white" : "text-gray-400 hover:text-white"
-                                        }`}
-                                    >
-                                        {tab.label}
-                                    </button>
-                                </HealthTooltip>
-                            ))}
-                        </div>
-                        <HealthTooltip content="Sort appointments by date, doctor, or status">
-                            <select
-                                value={apptSort}
-                                onChange={(e) => setApptSort(e.target.value as "soonest" | "latest" | "doctor" | "status")}
-                                className="h-8 px-2.5 bg-[#1e1e1e] border border-white/10 rounded-lg text-xs text-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
-                                aria-label="Sort appointments"
-                            >
-                                <option value="latest">Newest first</option>
-                                <option value="soonest">Oldest / Soonest</option>
-                                <option value="doctor">Doctor A–Z</option>
-                                <option value="status">Status</option>
-                            </select>
-                        </HealthTooltip>
-                    </div>
-                </div>
-
-                {/* Secondary Filters Row: Year, Doctor, Facility, Status, Health Issue */}
-                <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                    <select
-                        value={apptYearFilter}
-                        onChange={(e) => setApptYearFilter(e.target.value)}
-                        className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
-                    >
-                        <option value="all">Year: All</option>
-                        {distinctApptYears.map((y) => (
-                            <option key={y} value={y}>{y}</option>
-                        ))}
-                    </select>
-                    <select
-                        value={apptDoctorFilter}
-                        onChange={(e) => setApptDoctorFilter(e.target.value)}
-                        className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
-                    >
-                        <option value="all">Doctor: All</option>
-                        {savedDoctors.map((d) => (
-                            <option key={d.id} value={d.id}>{d.name}</option>
-                        ))}
-                    </select>
-                    <select
-                        value={apptFacilityFilter}
-                        onChange={(e) => setApptFacilityFilter(e.target.value)}
-                        className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
-                    >
-                        <option value="all">Facility: All</option>
-                        {savedFacilities.map((f) => (
-                            <option key={f.id} value={f.id}>{f.name}</option>
-                        ))}
-                    </select>
-                    <select
-                        value={apptStatusFilter}
-                        onChange={(e) => setApptStatusFilter(e.target.value)}
-                        className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
-                    >
-                        <option value="all">Status: All</option>
-                        {APPOINTMENT_STATUS_OPTIONS.map((s) => (
-                            <option key={s} value={s}>{s}</option>
-                        ))}
-                    </select>
-                    {healthIssuesForFilter.length > 0 && (
-                        <select
-                            value={apptIssueFilter}
-                            onChange={(e) => setApptIssueFilter(e.target.value)}
-                            className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
-                        >
-                            <option value="all">Issue: All</option>
-                            {healthIssuesForFilter.map((iss) => (
-                                <option key={iss.id} value={iss.id}>{iss.title}</option>
-                            ))}
-                        </select>
-                    )}
-                </div>
-
-                {/* Main Appointments Grid (Upcoming or Past depending on toggle) */}
-                {apptFilter === "past" ? (
-                    filteredPast.length === 0 ? (
-                        <div className="text-center py-12 bg-black/20 rounded-xl border border-dashed border-white/10 text-gray-500 text-sm italic">
-                            No past appointments found.
-                        </div>
-                    ) : (
-                        <div
-                            className="grid gap-3"
-                            style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}
-                        >
-                            {filteredPast.map(renderApptCard)}
-                        </div>
-                    )
-                ) : (
-                    <>
-                        {filteredUpcoming.length === 0 ? (
-                            <div className="text-center py-12 bg-black/20 rounded-xl border border-dashed border-white/10">
-                                <CalendarIcon className="h-10 w-10 text-gray-700 mx-auto mb-2" />
-                                <p className="text-gray-500 text-sm italic">No upcoming appointments scheduled.</p>
-                            </div>
-                        ) : (
-                            <div
-                                className="grid gap-3"
-                                style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}
-                            >
-                                {filteredUpcoming.map(renderApptCard)}
-                            </div>
-                        )}
-
-                        {/* Collapsed Past Appointments section below */}
-                        {filteredPast.length > 0 && (
-                            <div className="pt-2">
-                                <button
-                                    type="button"
-                                    onClick={() => setShowPastAppts(prev => !prev)}
-                                    className="flex items-center gap-2 text-xs font-semibold text-gray-400 hover:text-white transition-colors cursor-pointer mb-2"
-                                >
-                                    {showPastAppts ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                                    <span>Past appointments ({filteredPast.length})</span>
-                                </button>
-                                {showPastAppts && (
-                                    <div
-                                        className="grid gap-3 opacity-80"
-                                        style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}
-                                    >
-                                        {filteredPast.map(renderApptCard)}
-                                    </div>
-                                )}
-                            </div>
-                        )}
-                    </>
-                )}
             </div>
         )
     }

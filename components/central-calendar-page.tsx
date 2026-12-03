@@ -142,19 +142,29 @@ export default function CentralCalendarPage({
   const [isLoadingEvents, setIsLoadingEvents] = useState(false)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [calendars, setCalendars] = useState<GoogleCalendarItem[]>(
-    () => getSharedCalendarCache()?.calendars || []
-  )
+  const [mounted, setMounted] = useState(false)
+  const [calendars, setCalendars] = useState<GoogleCalendarItem[]>([])
   const [selectedCalendarIds, setSelectedCalendarIds] = useState<string[]>([])
-  const [googleEvents, setGoogleEvents] = useState<GoogleCalendarEventItem[]>(
-    () => getSharedCalendarCache()?.events || []
-  )
-  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(
-    () => getSharedCalendarCache()?.cachedAt || null
-  )
+  const [googleEvents, setGoogleEvents] = useState<GoogleCalendarEventItem[]>([])
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null)
 
   // Lightweight SLH appointments + doctors + facilities (reuses shared Health Hub cache, zero extra queries)
-  const [extraSlhRecords, setExtraSlhRecords] = useState<any[]>(() => getCachedHealthRecords() || [])
+  const [extraSlhRecords, setExtraSlhRecords] = useState<any[]>([])
+
+  // Hydrate cached calendar & health data strictly after mount so SSR and client initial HTML always match
+  useEffect(() => {
+    setMounted(true)
+    const cached = getSharedCalendarCache()
+    if (cached) {
+      if (Array.isArray(cached.calendars) && cached.calendars.length > 0) setCalendars(cached.calendars)
+      if (Array.isArray(cached.events) && cached.events.length > 0) setGoogleEvents(cached.events)
+      if (cached.cachedAt) setLastUpdatedAt(cached.cachedAt)
+    }
+    const cachedHealth = getCachedHealthRecords()
+    if (Array.isArray(cachedHealth) && cachedHealth.length > 0) {
+      setExtraSlhRecords(cachedHealth)
+    }
+  }, [])
 
   // Modals
   const [activeEvent, setActiveEvent] = useState<UnifiedCalendarEvent | null>(null)
@@ -1170,7 +1180,7 @@ export default function CentralCalendarPage({
             ))}
           </div>
 
-          {lastUpdatedAt && (
+          {mounted && lastUpdatedAt && (
             <span className="text-[11px] text-gray-500">
               Last updated {new Date(lastUpdatedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
             </span>

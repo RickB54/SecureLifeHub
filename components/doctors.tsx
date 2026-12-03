@@ -32,6 +32,7 @@ import {
 } from "./health-ui/health-field-helpers"
 import { SmartSelect } from "./health-ui/smart-select"
 import { HealthTooltip } from "./health-ui/health-tooltip"
+import { CollapseAllToggle } from "./health-ui/collapse-all-toggle"
 import {
   CorrespondenceLogModal,
   type CorrespondenceProviderRef,
@@ -92,6 +93,31 @@ export default function Doctors({
   const [facilitySort, setFacilitySort] = useState<"name_asc" | "newest" | "type">("name_asc")
   const [expandedFacilities, setExpandedFacilities] = useState<Record<string, boolean>>({})
   const [importingFacilities, setImportingFacilities] = useState(false)
+
+  // Hydrate remembered expanded facilities state after mount
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("slh_facilities_expanded_v1")
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (parsed && typeof parsed === "object") setExpandedFacilities(parsed)
+      }
+    } catch {
+      // ignore
+    }
+  }, [])
+
+  const updateExpandedFacilities = (updater: (prev: Record<string, boolean>) => Record<string, boolean>) => {
+    setExpandedFacilities((prev) => {
+      const next = updater(prev)
+      try {
+        localStorage.setItem("slh_facilities_expanded_v1", JSON.stringify(next))
+      } catch {
+        // ignore
+      }
+      return next
+    })
+  }
 
   // Correspondence Log modal state
   const [correspondenceModal, setCorrespondenceModal] = useState<{
@@ -923,17 +949,34 @@ export default function Doctors({
               </select>
             </div>
 
-            <HealthTooltip content="Automatically build facility records from hospital/clinic names already entered on your doctors and link them together">
-              <button
-                type="button"
-                disabled={importingFacilities}
-                onClick={handleImportFacilitiesFromDoctors}
-                className="px-4 py-2.5 rounded-xl bg-teal-600/20 hover:bg-teal-600/30 text-teal-300 border border-teal-500/30 text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50 shrink-0"
-              >
-                <Sparkles className="h-4 w-4" />
-                {importingFacilities ? "Importing..." : "Create facilities from existing doctors"}
-              </button>
-            </HealthTooltip>
+            <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+              {filteredFacilities.length > 0 && (
+                <CollapseAllToggle
+                  allExpanded={filteredFacilities.some((f) => expandedFacilities[f.id] === true)}
+                  onToggle={() => {
+                    const anyOpen = filteredFacilities.some((f) => expandedFacilities[f.id] === true)
+                    updateExpandedFacilities(() => {
+                      const next: Record<string, boolean> = {}
+                      if (!anyOpen) {
+                        for (const f of filteredFacilities) next[f.id] = true
+                      }
+                      return next
+                    })
+                  }}
+                />
+              )}
+              <HealthTooltip content="Automatically build facility records from hospital/clinic names already entered on your doctors and link them together">
+                <button
+                  type="button"
+                  disabled={importingFacilities}
+                  onClick={handleImportFacilitiesFromDoctors}
+                  className="px-4 py-2.5 rounded-xl bg-teal-600/20 hover:bg-teal-600/30 text-teal-300 border border-teal-500/30 text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  {importingFacilities ? "Importing..." : "Create facilities from existing doctors"}
+                </button>
+              </HealthTooltip>
+            </div>
           </div>
 
           {/* Facilities Collapsed List */}
@@ -968,7 +1011,7 @@ export default function Doctors({
                     {/* Collapsed compact bar */}
                     <div
                       onClick={() =>
-                        setExpandedFacilities((prev) => ({ ...prev, [fac.id]: !isExpanded }))
+                        updateExpandedFacilities((prev) => ({ ...prev, [fac.id]: !isExpanded }))
                       }
                       className="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.02] select-none"
                     >

@@ -28,9 +28,23 @@ interface GoogleCalendarIntegrationProps {
   onScheduleAppointment: () => void
   onEventsLoaded?: (events: GoogleCalendarEventItem[]) => void
   onConnectionChange?: (connected: boolean) => void
+  collapseCommand?: { action: "collapse" | "expand"; seq: number } | null
 }
 
 const STORAGE_KEY_SELECTED_CALS = "slh_gcal_selected_calendars"
+const STORAGE_KEY_GCAL_SECTIONS = "slh_gcal_sections_v1"
+
+interface GcalSectionsState {
+  blockOpen: boolean
+  chooseCalendarsOpen: boolean
+  upcomingEventsOpen: boolean
+}
+
+const DEFAULT_GCAL_SECTIONS: GcalSectionsState = {
+  blockOpen: false,
+  chooseCalendarsOpen: false,
+  upcomingEventsOpen: true,
+}
 
 export default function GoogleCalendarIntegration({
   theme,
@@ -38,15 +52,58 @@ export default function GoogleCalendarIntegration({
   onScheduleAppointment,
   onEventsLoaded,
   onConnectionChange,
+  collapseCommand = null,
 }: GoogleCalendarIntegrationProps) {
   const { session } = useAuth()
   const accessToken = session?.access_token
 
+  const [mounted, setMounted] = useState(false)
   const [isConnected, setIsConnected] = useState(false)
   const [isExpired, setIsExpired] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [gcalSections, setGcalSections] = useState<GcalSectionsState>(DEFAULT_GCAL_SECTIONS)
+  const [showAllUpcoming, setShowAllUpcoming] = useState(false)
+
+  useEffect(() => {
+    setMounted(true)
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_GCAL_SECTIONS)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        setGcalSections({
+          blockOpen: Boolean(parsed.blockOpen),
+          chooseCalendarsOpen: Boolean(parsed.chooseCalendarsOpen),
+          upcomingEventsOpen: parsed.upcomingEventsOpen !== false,
+        })
+      }
+    } catch {
+      // ignore
+    }
+  }, [])
+
+  const updateGcalSections = useCallback((updater: (prev: GcalSectionsState) => GcalSectionsState) => {
+    setGcalSections((prev) => {
+      const next = updater(prev)
+      try {
+        localStorage.setItem(STORAGE_KEY_GCAL_SECTIONS, JSON.stringify(next))
+      } catch {
+        // ignore
+      }
+      return next
+    })
+  }, [])
+
+  useEffect(() => {
+    if (!collapseCommand) return
+    const open = collapseCommand.action === "expand"
+    updateGcalSections(() => ({
+      blockOpen: open,
+      chooseCalendarsOpen: open,
+      upcomingEventsOpen: open,
+    }))
+  }, [collapseCommand, updateGcalSections])
 
   const [calendars, setCalendars] = useState<GoogleCalendarItem[]>([])
   const [selectedCalendarIds, setSelectedCalendarIds] = useState<string[]>(() => {
@@ -440,224 +497,280 @@ export default function GoogleCalendarIntegration({
   }
 
   // Connected view
+  const visibleUpcomingEvents = useMemo(
+    () => (showAllUpcoming ? events : events.slice(0, 5)),
+    [events, showAllUpcoming]
+  )
+
+  const compactGroupedEvents = useMemo(() => {
+    const groups: { label: string; items: GoogleCalendarEventItem[] }[] = []
+    const byLabel = new Map<string, GoogleCalendarEventItem[]>()
+    for (const ev of visibleUpcomingEvents) {
+      const rawDate = ev.start?.dateTime || ev.start?.date || ""
+      let label = "Upcoming"
+      if (rawDate) {
+        const d = new Date(rawDate.length === 10 ? `${rawDate}T00:00:00` : rawDate)
+        if (!isNaN(d.getTime())) {
+          label = d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })
+        }
+      }
+      let arr = byLabel.get(label)
+      if (!arr) {
+        arr = []
+        byLabel.set(label, arr)
+        groups.push({ label, items: arr })
+      }
+      arr.push(ev)
+    }
+    return groups
+  }, [visibleUpcomingEvents])
+
+  const cachedTimeLabel =
+    mounted && cachedAt
+      ? new Date(cachedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+      : null
+
   return (
     <div
-      className={`rounded-3xl border p-5 md:p-6 space-y-6 transition-all ${
+      className={`rounded-2xl border transition-all overflow-hidden ${
         theme === "light"
           ? "bg-white border-gray-200 shadow-sm"
           : "bg-slate-900/60 border-slate-800 backdrop-blur-md"
       }`}
     >
-      {/* 1. Header Toolbar */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-800/80 pb-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-            <h3 className="text-lg md:text-xl font-bold text-slate-100 flex items-center gap-2">
-              Google Calendar
-            </h3>
-            {isExpired && (
-              <span className="px-2 py-0.5 rounded-md bg-red-500/20 text-red-400 text-[10px] font-bold uppercase tracking-wider border border-red-500/30">
-                Session Expired
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-slate-400 mt-1">
-            {selectedCalendarIds.length} of {calendars.length} calendars selected • Next 60 days
-            {cachedAt && (
-              <span className="opacity-70 ml-1">
-                (cached {new Date(cachedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })})
-              </span>
-            )}
-          </p>
-        </div>
+      {/* 1. One-Line Collapsible Header ("Google Calendar · N upcoming · cached 8:14 PM · Refresh") */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-slate-950/40">
+        <button
+          type="button"
+          onClick={() => updateGcalSections((p) => ({ ...p, blockOpen: !p.blockOpen }))}
+          aria-expanded={gcalSections.blockOpen}
+          className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-left min-w-0 flex-1 cursor-pointer group"
+        >
+          {gcalSections.blockOpen ? (
+            <ChevronUp className="h-4 w-4 text-slate-400 group-hover:text-white shrink-0" />
+          ) : (
+            <ChevronDown className="h-4 w-4 text-slate-400 group-hover:text-white shrink-0" />
+          )}
+          <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+          <span className="text-xs sm:text-sm font-bold text-slate-100">Google Calendar</span>
+          <span className="text-[11px] text-slate-400">
+            · {events.length} upcoming
+            {cachedTimeLabel ? ` · cached ${cachedTimeLabel}` : ""}
+          </span>
+          {isExpired && (
+            <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-400 text-[10px] font-bold uppercase border border-red-500/30">
+              Session Expired
+            </span>
+          )}
+        </button>
 
-        <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto justify-end">
-          {/* Reconnect button if expired */}
+        <div className="flex items-center gap-1.5 shrink-0">
           {isExpired && (
             <button
+              type="button"
               onClick={handleConnect}
               disabled={isLoading}
-              className="px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-bold uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer"
+              className="h-7 px-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
             >
-              <RefreshCw className="h-3.5 w-3.5" /> Reconnect
+              <RefreshCw className="h-3 w-3" /> Reconnect
             </button>
           )}
-
-          {/* Refresh on-demand */}
           <HealthTooltip content="Refresh calendar events from Google (cached for 10 minutes)">
             <button
               type="button"
               onClick={() => loadEvents(true)}
               disabled={isRefreshing || isLoading}
-              className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer border border-slate-700"
+              className="h-7 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer border border-slate-700"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin text-blue-400" : ""}`} />
+              <RefreshCw className={`h-3 w-3 ${isRefreshing ? "animate-spin text-blue-400" : ""}`} />
               <span>Refresh</span>
             </button>
           </HealthTooltip>
-
-          {/* Schedule button */}
-          <HealthTooltip content="Schedule a new appointment in Health Hub">
-            <button
-              type="button"
-              onClick={onScheduleAppointment}
-              className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold uppercase tracking-wider transition-all flex items-center gap-1.5 shadow-md shadow-blue-500/20 cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" /> Schedule Visit
-            </button>
-          </HealthTooltip>
-
-          {/* Disconnect button */}
-          <HealthTooltip content="Disconnect Google Calendar and revoke saved tokens">
-            <button
-              type="button"
-              onClick={handleDisconnect}
-              disabled={isLoading}
-              className="px-3 py-2 rounded-xl bg-slate-800/80 hover:bg-red-500/10 text-slate-400 hover:text-red-400 border border-slate-700 hover:border-red-500/30 text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer"
-            >
-              <LogOut className="h-3.5 w-3.5" /> Disconnect
-            </button>
-          </HealthTooltip>
-        </div>
-      </div>
-
-      {/* 2. Calendars Selector with Checkboxes */}
-      <div className="bg-slate-950/50 rounded-2xl p-4 border border-slate-800">
-        <div className="flex justify-between items-center mb-3">
-          <span className="text-xs font-black uppercase tracking-wider text-slate-400">
-            Choose Calendars to Display
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => {
-                const allIds = calendars.map((c) => c.id)
-                setSelectedCalendarIds(allIds)
-                if (typeof window !== "undefined") {
-                  localStorage.setItem(STORAGE_KEY_SELECTED_CALS, JSON.stringify(allIds))
-                }
-              }}
-              className="text-[11px] text-blue-400 hover:text-blue-300 font-semibold cursor-pointer"
-            >
-              Select All
-            </button>
-            <span className="text-slate-600">•</span>
-            <button
-              onClick={() => {
-                setSelectedCalendarIds([])
-                if (typeof window !== "undefined") {
-                  localStorage.setItem(STORAGE_KEY_SELECTED_CALS, JSON.stringify([]))
-                }
-              }}
-              className="text-[11px] text-slate-400 hover:text-slate-300 font-semibold cursor-pointer"
-            >
-              Clear
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
-          {calendars.map((cal) => {
-            const isSelected = selectedCalendarIds.includes(cal.id)
-            const color = cal.backgroundColor || "#3b82f6"
-
-            return (
-              <label
-                key={cal.id}
-                className={`flex items-center gap-3 p-2.5 rounded-xl border transition-all cursor-pointer ${
-                  isSelected
-                    ? "bg-slate-900 border-slate-700"
-                    : "bg-slate-950/40 border-slate-900 opacity-60 hover:opacity-90"
-                }`}
+          {gcalSections.blockOpen && (
+            <HealthTooltip content="Disconnect Google Calendar and revoke saved tokens">
+              <button
+                type="button"
+                onClick={handleDisconnect}
+                disabled={isLoading}
+                className="h-7 px-2 rounded-lg bg-slate-800/80 hover:bg-red-500/10 text-slate-400 hover:text-red-400 border border-slate-700 hover:border-red-500/30 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
               >
-                <input
-                  type="checkbox"
-                  checked={isSelected}
-                  onChange={() => handleToggleCalendar(cal.id)}
-                  className="rounded border-slate-700 text-blue-600 focus:ring-0 cursor-pointer"
-                />
-                <div className="w-3 h-3 rounded-full flex-shrink-0" style={{ backgroundColor: color }} />
-                <span className="text-xs font-semibold text-slate-200 truncate flex-1">
-                  {cal.summary}
-                  {cal.primary && <span className="ml-1 text-[10px] text-blue-400">(Primary)</span>}
-                </span>
-              </label>
-            )
-          })}
+                <LogOut className="h-3 w-3" />
+                <span className="hidden sm:inline">Disconnect</span>
+              </button>
+            </HealthTooltip>
+          )}
         </div>
       </div>
 
-      {/* 3. Upcoming Events Area (Next 60 days, grouped by date, color-coded) */}
-      <div className="space-y-4">
-        <div className="flex justify-between items-center">
-          <h4 className="text-sm font-bold uppercase tracking-wider text-slate-300">
-            Upcoming Events ({events.length})
-          </h4>
-          <span className="text-xs text-slate-500">Next 60 days</span>
-        </div>
-
-        {isLoading ? (
-          <div className="py-12 text-center text-slate-500 flex items-center justify-center gap-2">
-            <RefreshCw className="h-5 w-5 animate-spin text-blue-500" />
-            <span>Loading calendar events...</span>
-          </div>
-        ) : events.length === 0 ? (
-          <div className="py-12 text-center text-slate-500 rounded-2xl border border-dashed border-slate-800">
-            <CalendarIcon className="h-10 w-10 mx-auto mb-2 opacity-30" />
-            <p className="text-sm">No upcoming events found in selected calendars.</p>
-          </div>
-        ) : (
-          <div className="space-y-5 max-h-[500px] overflow-y-auto custom-scrollbar pr-1">
-            {groupedEvents.map((group) => (
-              <div key={group.label} className="space-y-2">
-                {/* Date Header */}
-                <div className="sticky top-0 z-10 bg-slate-900/90 backdrop-blur-md px-3 py-1.5 rounded-lg border border-slate-800 text-xs font-black uppercase tracking-wider text-slate-300 flex items-center justify-between">
-                  <span>{group.label}</span>
-                  <span className="text-[10px] text-slate-500 font-bold">
-                    {group.items.length} event{group.items.length !== 1 ? "s" : ""}
-                  </span>
+      {gcalSections.blockOpen && (
+        <div className="p-3.5 space-y-3 border-t border-slate-800/80">
+          {/* 2. Collapsible Calendars Selector (collapsed by default) */}
+          <div className="bg-slate-950/50 rounded-xl border border-slate-800 overflow-hidden">
+            <div className="flex items-center justify-between gap-2 px-3 py-2">
+              <button
+                type="button"
+                onClick={() => updateGcalSections((p) => ({ ...p, chooseCalendarsOpen: !p.chooseCalendarsOpen }))}
+                aria-expanded={gcalSections.chooseCalendarsOpen}
+                className="flex items-center gap-1.5 text-left min-w-0 flex-1 cursor-pointer"
+              >
+                {gcalSections.chooseCalendarsOpen ? (
+                  <ChevronUp className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                )}
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
+                  Choose Calendars to Display
+                </span>
+                <span className="text-[10px] text-slate-500">
+                  ({selectedCalendarIds.length}/{calendars.length})
+                </span>
+              </button>
+              {gcalSections.chooseCalendarsOpen && (
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allIds = calendars.map((c) => c.id)
+                      setSelectedCalendarIds(allIds)
+                      if (typeof window !== "undefined") {
+                        localStorage.setItem(STORAGE_KEY_SELECTED_CALS, JSON.stringify(allIds))
+                      }
+                    }}
+                    className="text-[11px] text-blue-400 hover:text-blue-300 font-semibold cursor-pointer"
+                  >
+                    Select All
+                  </button>
+                  <span className="text-slate-600">•</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCalendarIds([])
+                      if (typeof window !== "undefined") {
+                        localStorage.setItem(STORAGE_KEY_SELECTED_CALS, JSON.stringify([]))
+                      }
+                    }}
+                    className="text-[11px] text-slate-400 hover:text-slate-300 font-semibold cursor-pointer"
+                  >
+                    Clear
+                  </button>
                 </div>
+              )}
+            </div>
 
-                {/* Event Cards */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                  {group.items.map((ev) => (
-                    <div
-                      key={ev.id}
-                      className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800/80 hover:border-slate-700 transition-all flex items-start gap-3 relative overflow-hidden"
-                      style={{ borderLeftWidth: "4px", borderLeftColor: ev.calendarColor }}
+            {gcalSections.chooseCalendarsOpen && (
+              <div className="px-3 pb-3 pt-1 border-t border-slate-800/70 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1.5">
+                {calendars.map((cal) => {
+                  const isSelected = selectedCalendarIds.includes(cal.id)
+                  const color = cal.backgroundColor || "#3b82f6"
+                  return (
+                    <label
+                      key={cal.id}
+                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border transition-all cursor-pointer ${
+                        isSelected
+                          ? "bg-slate-900 border-slate-700"
+                          : "bg-slate-950/40 border-slate-900 opacity-60 hover:opacity-90"
+                      }`}
                     >
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap mb-1">
-                          <span
-                            className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider"
-                            style={{
-                              backgroundColor: `${ev.calendarColor}25`,
-                              color: ev.calendarColor,
-                            }}
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => handleToggleCalendar(cal.id)}
+                        className="rounded border-slate-700 text-blue-600 focus:ring-0 cursor-pointer"
+                      />
+                      <div className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: color }} />
+                      <span className="text-xs font-medium text-slate-200 truncate flex-1">
+                        {cal.summary}
+                        {cal.primary && <span className="ml-1 text-[10px] text-blue-400">(Primary)</span>}
+                      </span>
+                    </label>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* 3. Collapsible Compact Upcoming Events (next 5 + Show all) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => updateGcalSections((p) => ({ ...p, upcomingEventsOpen: !p.upcomingEventsOpen }))}
+                aria-expanded={gcalSections.upcomingEventsOpen}
+                className="flex items-center gap-1.5 text-left cursor-pointer"
+              >
+                {gcalSections.upcomingEventsOpen ? (
+                  <ChevronUp className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                )}
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                  Upcoming Events ({events.length})
+                </h4>
+              </button>
+              <div className="flex items-center gap-2">
+                {gcalSections.upcomingEventsOpen && events.length > 5 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllUpcoming((v) => !v)}
+                    className="text-[11px] font-semibold text-blue-400 hover:text-blue-300 underline cursor-pointer"
+                  >
+                    {showAllUpcoming ? "Show top 5" : `Show all (${events.length})`}
+                  </button>
+                )}
+                <span className="text-[10px] text-slate-500">Next 60 days</span>
+              </div>
+            </div>
+
+            {gcalSections.upcomingEventsOpen && (
+              isLoading ? (
+                <div className="py-5 text-center text-slate-500 text-xs flex items-center justify-center gap-2">
+                  <RefreshCw className="h-4 w-4 animate-spin text-blue-500" />
+                  <span>Loading calendar events...</span>
+                </div>
+              ) : events.length === 0 ? (
+                <div className="py-5 text-center text-slate-500 rounded-xl border border-dashed border-slate-800 text-xs">
+                  No upcoming events found in selected calendars.
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-[340px] overflow-y-auto custom-scrollbar pr-0.5">
+                  {compactGroupedEvents.map((group) => (
+                    <div key={group.label} className="space-y-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1.5 py-0.5 bg-slate-950/60 rounded">
+                        {group.label}
+                      </div>
+                      <div className="space-y-1">
+                        {group.items.map((ev) => (
+                          <div
+                            key={ev.id}
+                            className="flex items-center gap-2 px-2 py-1 rounded-lg bg-slate-950/70 border border-slate-800/80 text-[11px] min-w-0"
+                            style={{ borderLeftWidth: "3px", borderLeftColor: ev.calendarColor }}
                           >
-                            {ev.calendarName}
-                          </span>
-                          <span className="text-xs text-slate-400 font-mono flex items-center gap-1">
-                            <Clock className="h-3 w-3" />
-                            {formatEventTime(ev)}
-                          </span>
-                        </div>
-                        <h5 className="font-bold text-sm text-slate-100 truncate">{ev.summary}</h5>
-                        {ev.location && (
-                          <p className="text-xs text-slate-400 mt-1 flex items-center gap-1 truncate">
-                            <MapPin className="h-3 w-3 text-slate-500 flex-shrink-0" />
-                            {ev.location}
-                          </p>
-                        )}
+                            <span className="text-[10px] text-slate-400 font-mono shrink-0 w-[72px] truncate">
+                              {formatEventTime(ev)}
+                            </span>
+                            <span className="font-medium text-slate-100 truncate flex-1 min-w-0">
+                              {ev.summary}
+                            </span>
+                            <span
+                              className="px-1.5 py-0.2 rounded text-[9px] font-bold truncate max-w-[110px] shrink-0"
+                              style={{
+                                backgroundColor: `${ev.calendarColor}22`,
+                                color: ev.calendarColor,
+                              }}
+                            >
+                              {ev.calendarName}
+                            </span>
+                          </div>
+                        ))}
                       </div>
                     </div>
                   ))}
                 </div>
-              </div>
-            ))}
+              )
+            )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   )
 }
