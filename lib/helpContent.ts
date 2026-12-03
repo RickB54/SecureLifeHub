@@ -877,12 +877,41 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
     ],
     steps: [
       {
-        heading: "Favorites Bar & Collapsible Sections",
-        body: "The Dashboard features a top Favorites bar (tap the star on any tile to pin or unpin it) and two collapsible sections: Native Apps (keeping the global SLH header with the upgraded Back button) and External Apps (Calendar, Health, Social Security, Database, App Dev Journal, and AG Account Tracker, which use the shared standalone header with Back on the far left, Menu, Search, Help, Settings, and red Exit on the right, plus your account row in the slide-out footer).",
+        heading: "Favorites Bar, Recents Log & Collapsible Sections",
+        body: "The Dashboard starts with a reorderable top Favorites bar (drag-and-drop or tap Edit order; auto switches to icon-only when favorites exceed 2 rows, configurable in Settings > Dashboard) followed by two collapsible sections: Native Apps and External Apps (including GDFT, Calendar, Health, Social Security, Database, App Dev Journal, and AG Account Tracker). The global SLH hamburger and slide-out menu appear ONLY on the Dashboard; inside native apps, tap Back or the SLH logo to return to the Dashboard. Recents Log starts collapsed, groups activity into Today / Yesterday / Earlier, excludes sensitive apps by default, and Clear resets only the recents view without deleting any records.",
       },
       {
         heading: "Quick-View Tiles & Privacy Defaults",
         body: "Each tile displays a live quick view computed strictly from already-loaded data or per-device cached summaries (zero extra network queries). By default, dollar amounts, balances, and sensitive tile details (Vault, Financial Cards, Social Security, Health) stay hidden — toggle Hide Details on the Dashboard bar or customize tiles, compact mode, and privacy in Settings > Dashboard Layout & Privacy.",
+      },
+    ],
+  },
+  {
+    id: "health-archiving",
+    title: "Archiving & Appointment Statuses",
+    subtitle: "Declutter Health Hub lists without deleting data, and how Upcoming vs Past appointments work",
+    badgeColor: "amber",
+    keywords: [
+      "archive",
+      "unarchive",
+      "hide",
+      "declutter",
+      "show archived",
+      "archived items",
+      "appointment",
+      "cancelled",
+      "done",
+      "upcoming",
+      "recents log",
+    ],
+    steps: [
+      {
+        heading: "Archiving & Unarchiving Health Records",
+        body: "Use the Archive button on Health Hub items (or 'Archive all past' on Appointments) to hide old items from active lists, search, Overview, Open Follow-Ups, Visit Mode, and Dr. AI without deleting any data. Toggle 'Archived (N)' in a page header to view archived items on that page, or open Tools > Archived Items to search and bulk-unarchive across all categories. Safety prompts warn before archiving active meds, correspondence with open follow-ups, or doctors with upcoming visits.",
+      },
+      {
+        heading: "Appointment Status Rules & Google Calendar",
+        body: "Upcoming appointments include only Scheduled, Confirmed, or Rescheduled visits whose date/time is not past (all-day today counts) and that are not archived. Marking a visit Done/Completed or Cancelled moves it out of Upcoming into Past immediately across Appointments, Overview, Visit Mode, and the Health Dashboard tile. Cancelled/Done visits skip scheduling conflict warnings and hide the Add to Google Calendar checkbox (with a reminder that cancelling in SLH does not cancel with your doctor or delete your Google event).",
       },
     ],
   },
