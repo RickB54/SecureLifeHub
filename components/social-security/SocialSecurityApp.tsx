@@ -15,6 +15,9 @@ import { SocialSecuritySettingsView } from "./SocialSecuritySettingsView"
 import { BenefitSummaryPage } from "./BenefitSummaryPage"
 import { ChangeLedgerPage } from "./ChangeLedgerPage"
 import { ColaTrackerPage, DepositLogPage, KeyFiguresPage } from "./MyBenefitsExtrasPages"
+import { MedicareDecisionPage } from "./MedicareDecisionPage"
+import { DocumentsPage, FormsPage, NoticesPage } from "./PaperworkPages"
+import { ContactsPage, CorrespondencePage, LinksPage } from "./ContactsAndCommsPages"
 
 export interface SocialSecurityAppProps {
   records: any[]
@@ -42,6 +45,7 @@ export default function SocialSecurityApp({
   const [activePageId, setActivePageId] = useState<SSPageId>(() => normalizeSSPageId(tabParam))
   const [helpTopicHint, setHelpTopicHint] = useState<string | undefined>(undefined)
   const [ledgerPrefill, setLedgerPrefill] = useState<Partial<SSLedgerEntry> | null>(null)
+  const [formTemplateHint, setFormTemplateHint] = useState<string | null>(null)
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false)
   const saveUnsavedRef = useRef<(() => Promise<void> | void) | null>(null)
   const discardUnsavedRef = useRef<(() => void) | null>(null)
@@ -125,6 +129,11 @@ export default function SocialSecurityApp({
     () => ssRecords.find((r) => r?.item_metadata?.ssKind === "profile") || null,
     [ssRecords]
   )
+  const medicareRecord = useMemo(
+    () => ssRecords.find((r) => r?.item_metadata?.ssKind === "medicare_decision") || null,
+    [ssRecords]
+  )
+  const profileData = profileRecord?.item_metadata?.profile || null
 
   const openVault = () => {
     handleExitToSlh("/?page=passwords")
@@ -217,6 +226,69 @@ export default function SocialSecurityApp({
             addItem={addItem}
             updateItem={updateItem}
             deleteItem={deleteItem}
+          />
+        ) : activePageId === "medicare-decision" ? (
+          <MedicareDecisionPage
+            decisionRecord={medicareRecord}
+            profile={profileData}
+            showWifeCoverage={settings.features.showWifeCoverage}
+            addItem={addItem}
+            updateItem={updateItem}
+            onNavigatePage={navigateToPage}
+            onOpenCms1763={() => {
+              setFormTemplateHint("CMS-1763")
+              navigateToPage("forms")
+            }}
+            onOpenVault={openVault}
+            onDirtyChange={handleDirtyChange}
+          />
+        ) : activePageId === "forms" ? (
+          <FormsPage
+            ssRecords={ssRecords}
+            profile={profileData}
+            addItem={addItem}
+            updateItem={updateItem}
+            deleteItem={deleteItem}
+            initialTemplate={formTemplateHint}
+            onClearTemplate={() => setFormTemplateHint(null)}
+          />
+        ) : activePageId === "notices" ? (
+          <NoticesPage
+            ssRecords={ssRecords}
+            addItem={addItem}
+            updateItem={updateItem}
+            deleteItem={deleteItem}
+            appealLeadDays={settings.reminders.appealLeadDays}
+            onOpenFormTemplate={(num) => {
+              setFormTemplateHint(num)
+              navigateToPage("forms")
+            }}
+          />
+        ) : activePageId === "documents" ? (
+          <DocumentsPage
+            ssRecords={ssRecords}
+            addItem={addItem}
+            deleteItem={deleteItem}
+          />
+        ) : activePageId === "correspondence" ? (
+          <CorrespondencePage
+            ssRecords={ssRecords}
+            addItem={addItem}
+            updateItem={updateItem}
+            deleteItem={deleteItem}
+          />
+        ) : activePageId === "contacts" ? (
+          <ContactsPage
+            ssRecords={ssRecords}
+            addItem={addItem}
+            deleteItem={deleteItem}
+          />
+        ) : activePageId === "links" ? (
+          <LinksPage
+            ssRecords={ssRecords}
+            addItem={addItem}
+            deleteItem={deleteItem}
+            onOpenVault={openVault}
           />
         ) : (
           <div className="max-w-4xl mx-auto p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
