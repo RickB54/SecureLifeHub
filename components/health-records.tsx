@@ -192,6 +192,9 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     // Navigate between Health Hub tabs with real browser history entries so Back returns to the previous tab
     const navigateToTab = (nextTab: "dashboard" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors") => {
         setActiveTab(nextTab)
+        if (typeof document !== "undefined") {
+            document.getElementById("health-hub-scroll-pane")?.scrollTo({ top: 0, behavior: "auto" })
+        }
         if (tabParam !== nextTab) {
             router.push(`/?page=type-health-records&tab=${nextTab}`, { scroll: false })
         }
@@ -3147,7 +3150,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                 onOpenHelp={onOpenHelp}
             />
 
-            <div className="flex-1 overflow-y-auto custom-scrollbar">
+            <div id="health-hub-scroll-pane" className="flex-1 overflow-y-auto custom-scrollbar">
                 {activeTab === 'dashboard' && <div className="px-4 md:px-8 pb-8">{renderDashboard()}</div>}
                 {activeTab === 'issues' && (
                     <div className="px-4 md:px-8 pb-8">

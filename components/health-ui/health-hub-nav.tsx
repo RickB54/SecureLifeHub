@@ -316,15 +316,42 @@ export function HealthHubNav({
     return effectiveCategories[0]?.id || "today"
   }, [activeTab, effectiveCategories])
 
-  const [selectedDesktopCat, setSelectedDesktopCat] = useState<string>(activeCategoryId)
   const [mobileSheetCat, setMobileSheetCat] = useState<string | "more" | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
   const searchInputRef = useRef<HTMLInputElement>(null)
 
+  // Remember last-used page per category in localStorage
   useEffect(() => {
-    setSelectedDesktopCat(activeCategoryId)
-  }, [activeCategoryId])
+    const activeCat = effectiveCategories.find((c) => c.items.some((i) => i.tab === activeTab))
+    if (!activeCat) return
+    const activeItem = activeCat.items.find((i) => i.tab === activeTab)
+    if (!activeItem) return
+    try {
+      const raw = localStorage.getItem("slh_health_last_page_by_cat_v1")
+      const map = raw ? JSON.parse(raw) : {}
+      map[activeCat.id] = activeItem.id
+      localStorage.setItem("slh_health_last_page_by_cat_v1", JSON.stringify(map))
+    } catch {}
+  }, [activeTab, effectiveCategories])
+
+  const handleSelectCategory = (cat: { id: string; items: HealthNavItem[] }) => {
+    if (cat.items.length === 0) return
+    const behavior = settings?.appearance?.categoryTapBehavior || "last_used"
+    let targetItem = cat.items[0]
+    if (behavior === "last_used") {
+      try {
+        const raw = localStorage.getItem("slh_health_last_page_by_cat_v1")
+        if (raw) {
+          const map = JSON.parse(raw)
+          const lastId = map?.[cat.id]
+          const found = cat.items.find((i) => i.id === lastId)
+          if (found) targetItem = found
+        }
+      } catch {}
+    }
+    handleSelectItem(targetItem)
+  }
 
   useEffect(() => {
     if (!mobileSheetCat && !searchOpen) return
@@ -363,7 +390,7 @@ export function HealthHubNav({
   }
 
   const desktopCategoryObj =
-    effectiveCategories.find((c) => c.id === selectedDesktopCat) || effectiveCategories[0]
+    effectiveCategories.find((c) => c.id === activeCategoryId) || effectiveCategories[0]
 
   const mobileSheetItems: { title: string; items: HealthNavItem[] } | null = useMemo(() => {
     if (!mobileSheetCat) return null
@@ -471,26 +498,18 @@ export function HealthHubNav({
             } pb-2`}
           >
             {effectiveCategories.map((cat) => {
-              const isSelected = selectedDesktopCat === cat.id
-              const containsActive = cat.items.some((i) => i.tab === activeTab)
+              const isSelected = activeCategoryId === cat.id
               return (
                 <HealthTooltip key={cat.id} content={cat.tooltip}>
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectedDesktopCat(cat.id)
-                      if (cat.items.length === 1) {
-                        handleSelectItem(cat.items[0])
-                      }
-                    }}
+                    onClick={() => handleSelectCategory(cat)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-bold tracking-wide transition-all inline-flex items-center gap-1.5 cursor-pointer ${
                       isSelected
                         ? "bg-blue-600 text-white shadow-md shadow-blue-600/20"
-                        : containsActive
-                          ? "bg-blue-600/20 text-blue-200 border border-blue-500/40"
-                          : theme === "light"
-                            ? "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                            : "bg-white/[0.04] text-gray-300 hover:text-white hover:bg-white/10"
+                        : theme === "light"
+                          ? "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                          : "bg-white/[0.04] text-gray-300 hover:text-white hover:bg-white/10"
                     }`}
                   >
                     <span>{cat.label}</span>
@@ -503,31 +522,33 @@ export function HealthHubNav({
             })}
           </div>
 
-          {/* Row 2: Pages in Selected Category (uniform blue/neutral style — zero green tabs) */}
-          <div className="pt-2 flex flex-wrap items-center gap-1.5">
-            {desktopCategoryObj.items.map((item) => {
-              const isActive = item.tab === activeTab
-              const Icon = item.icon
-              return (
-                <HealthTooltip key={item.id} content={item.tooltip}>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectItem(item)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer border ${
-                      isActive
-                        ? "bg-blue-600 text-white border-blue-500 shadow-md shadow-blue-500/20"
-                        : theme === "light"
-                          ? "bg-gray-100 text-gray-600 border-gray-200 hover:bg-gray-200"
-                          : "bg-white/[0.03] text-gray-300 border-white/10 hover:text-white hover:bg-white/10"
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    <span>{item.label}</span>
-                  </button>
-                </HealthTooltip>
-              )
-            })}
-          </div>
+          {/* Row 2: Pages in Active Category (hidden when category has only 1 visible page, e.g. Meds) */}
+          {desktopCategoryObj.items.length > 1 && (
+            <div className="pt-2 flex flex-wrap items-center gap-1.5">
+              {desktopCategoryObj.items.map((item) => {
+                const isActive = item.tab === activeTab
+                const Icon = item.icon
+                return (
+                  <HealthTooltip key={item.id} content={item.tooltip}>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectItem(item)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer border ${
+                        isActive
+                          ? "bg-blue-600 text-white border-blue-500 shadow-md shadow-blue-500/20"
+                          : theme === "light"
+                            ? "bg-gray-100 text-gray-600 border-gray-200 hover:bg-gray-200"
+                            : "bg-white/[0.03] text-gray-300 border-white/10 hover:text-white hover:bg-white/10"
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      <span>{item.label}</span>
+                    </button>
+                  </HealthTooltip>
+                )
+              })}
+            </div>
+          )}
         </div>
       )}
 

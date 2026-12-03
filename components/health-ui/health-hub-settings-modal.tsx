@@ -704,6 +704,35 @@ export function HealthHubSettingsModal({
                       ))}
                     </div>
                   </div>
+                  <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 space-y-2 sm:col-span-2">
+                    <div className="text-xs font-bold text-gray-200">When tapping a category tab</div>
+                    <div className="flex gap-2">
+                      {(
+                        [
+                          ["last_used", "Open last used page (default)"],
+                          ["first", "Open first page"],
+                        ] as const
+                      ).map(([val, lbl]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() =>
+                            applySetting(
+                              (p) => ({ ...p, appearance: { ...p.appearance, categoryTapBehavior: val } }),
+                              `Category tap: ${lbl}`
+                            )
+                          }
+                          className={`flex-1 min-h-[38px] px-2 rounded-lg text-xs font-semibold cursor-pointer ${
+                            settings.appearance.categoryTapBehavior === val
+                              ? "bg-blue-600 text-white"
+                              : "bg-white/5 text-gray-300 border border-white/10"
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
                 <label className="p-3 rounded-xl bg-white/[0.03] border border-white/10 flex items-center justify-between gap-3 cursor-pointer">
                   <div>
@@ -1127,6 +1156,35 @@ export function HealthHubSettingsModal({
                           }
                           className={`flex-1 min-h-[38px] px-2 rounded-lg text-xs font-semibold cursor-pointer ${
                             settings.appearance.phoneNavMode === val
+                              ? "bg-blue-600 text-white"
+                              : "bg-white/5 text-gray-300 border border-white/10"
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 space-y-2 sm:col-span-2">
+                    <div className="text-xs font-bold text-gray-200">When tapping a category tab</div>
+                    <div className="flex gap-2">
+                      {(
+                        [
+                          ["last_used", "Open last used page (default)"],
+                          ["first", "Open first page"],
+                        ] as const
+                      ).map(([val, lbl]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() =>
+                            applySetting(
+                              (p) => ({ ...p, appearance: { ...p.appearance, categoryTapBehavior: val } }),
+                              `Category tap: ${lbl}`
+                            )
+                          }
+                          className={`flex-1 min-h-[38px] px-2 rounded-lg text-xs font-semibold cursor-pointer ${
+                            settings.appearance.categoryTapBehavior === val
                               ? "bg-blue-600 text-white"
                               : "bg-white/5 text-gray-300 border border-white/10"
                           }`}

@@ -270,6 +270,11 @@ export function HealthAppShell({
               >
                 <Menu className="h-4 w-4 text-blue-400 shrink-0" />
                 <span className="truncate">{displayTitle}</span>
+                {hiddenPageSet.has(activeItemId) && (
+                  <span className="px-1.5 py-0.2 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-bold shrink-0">
+                    Hidden
+                  </span>
+                )}
               </button>
             </HealthTooltip>
           </div>

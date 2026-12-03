@@ -97,6 +97,7 @@ export interface HealthHubSettings {
     showTooltips: boolean
     desktopNavMode: "tabs_and_menu" | "slideout_only"
     phoneNavMode: "slideout" | "chip_bar"
+    categoryTapBehavior: "last_used" | "first"
   }
   quickLinks: string[]
   rememberCollapse: boolean
@@ -200,6 +201,7 @@ export function getDefaultHealthHubSettings(): HealthHubSettings {
       showTooltips: true,
       desktopNavMode: "tabs_and_menu",
       phoneNavMode: "slideout",
+      categoryTapBehavior: "last_used",
     },
     quickLinks: ["meds", "appointments", "doctors", "labs", "vitals", "correspondence"],
     rememberCollapse: true,
@@ -335,6 +337,7 @@ export function sanitizeHealthHubSettings(raw: unknown): HealthHubSettings {
       showTooltips: r.appearance?.showTooltips !== false,
       desktopNavMode: r.appearance?.desktopNavMode === "slideout_only" ? "slideout_only" : "tabs_and_menu",
       phoneNavMode: r.appearance?.phoneNavMode === "chip_bar" ? "chip_bar" : "slideout",
+      categoryTapBehavior: r.appearance?.categoryTapBehavior === "first" ? "first" : "last_used",
     },
     quickLinks,
     rememberCollapse: r.rememberCollapse !== false,
