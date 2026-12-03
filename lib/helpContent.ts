@@ -181,17 +181,24 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       "check-in",
       "navigation",
       "menu",
+      "slide-out",
+      "exit",
+      "settings",
       "categories",
       "search pages",
     ],
     steps: [
       {
-        heading: "Categorized Navigation (Desktop & Phone)",
-        body: "All Health Hub pages are organized into 6 consistent blue/neutral categories: Today (Overview, Check-in), My Health (Health Issues, Conditions, Medical History, Vitals, Lab Results, Timeline), Meds (Meds), Care Team (My Doctors, Appointments, Correspondence, Referrals, Letters), Visit Records (Notes, Questions, Visit Summary), and Tools (Dr. AI). On desktop, pick a category in row 1 to view its pages in row 2. On phones, use the compact scrollable chip bar (Overview, Meds, Appointments, My Doctors, Check-in) plus category buttons (My Health, Care Team, Visit Records, Tools, More) that open small bottom sheets. Use Search pages anytime to jump straight to any screen.",
+        heading: "Standalone Health App & Exit Button",
+        body: "Health Hub runs as its own standalone app inside Secure Life Hub (just like GDFT and App Dev Journal), hiding the global SLH header and sidebar so every control belongs to your health. Tap Exit on the top-left (or Exit Health in the menu footer) to return to the SLH dashboard or the page you came from.",
       },
       {
-        heading: "Doctor Visit Hub Button",
-        body: "The green Doctor Visit Hub button in the top-right is the single dedicated entry point into Visit Mode and Classic Visit Hub. No other navigation item is green.",
+        heading: "Health Slide-Out Menu, Edge Handle & Desktop Tabs",
+        body: "Open the Health slide-out menu from any Health page, Visit Mode, Classic Visit Hub, or Health Calendar by tapping the menu button (hamburger + current page name), swiping right from the left edge, or tapping the slim blue edge handle on the left. Sections expand/collapse individually with an Expand all / Collapse all toggle and live search. On desktop, the 2-row category tab bar stays underneath (or switch to Slide-out only in Health Hub Settings). On phones, choose Slide-out menu (default) or Compact chip bar.",
+      },
+      {
+        heading: "Hiding & Restoring Pages + Doctor Visit Hub Button",
+        body: "Use the Health Hub Settings gear in the header (the only settings icon inside Health) to reorder or hide pages, move pages between categories, or create custom categories. Hidden pages are never deleted — open them anytime via Search pages or the Hidden pages list in the menu footer and Settings. The green Doctor Visit Hub button in the top-right is the dedicated entry point to Visit Mode and Classic Visit Hub.",
       },
       {
         heading: "Core Health Tabs",

@@ -95,6 +95,8 @@ export interface HealthHubSettings {
     density: "comfortable" | "compact"
     textSize: "small" | "default" | "large"
     showTooltips: boolean
+    desktopNavMode: "tabs_and_menu" | "slideout_only"
+    phoneNavMode: "slideout" | "chip_bar"
   }
   quickLinks: string[]
   rememberCollapse: boolean
@@ -196,6 +198,8 @@ export function getDefaultHealthHubSettings(): HealthHubSettings {
       density: "comfortable",
       textSize: "default",
       showTooltips: true,
+      desktopNavMode: "tabs_and_menu",
+      phoneNavMode: "slideout",
     },
     quickLinks: ["meds", "appointments", "doctors", "labs", "vitals", "correspondence"],
     rememberCollapse: true,
@@ -329,6 +333,8 @@ export function sanitizeHealthHubSettings(raw: unknown): HealthHubSettings {
           ? r.appearance.textSize
           : "default",
       showTooltips: r.appearance?.showTooltips !== false,
+      desktopNavMode: r.appearance?.desktopNavMode === "slideout_only" ? "slideout_only" : "tabs_and_menu",
+      phoneNavMode: r.appearance?.phoneNavMode === "chip_bar" ? "chip_bar" : "slideout",
     },
     quickLinks,
     rememberCollapse: r.rememberCollapse !== false,

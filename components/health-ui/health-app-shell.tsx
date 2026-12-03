@@ -1,0 +1,610 @@
+"use client"
+
+import React, { useEffect, useMemo, useRef, useState } from "react"
+import { createPortal } from "react-dom"
+import { useRouter } from "next/navigation"
+import {
+  ArrowLeft,
+  Calendar as CalendarIcon,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  HelpCircle,
+  Menu,
+  Search,
+  Settings,
+  Stethoscope,
+  X,
+} from "lucide-react"
+import { useAuth } from "@/components/auth-provider"
+import { HealthTooltip } from "./health-tooltip"
+import { CollapseAllToggle } from "./collapse-all-toggle"
+import { HealthHubSettingsModal, type SettingsSectionKey } from "./health-hub-settings-modal"
+import {
+  HEALTH_MENU_CATEGORY_DEFS,
+  HEALTH_ROUTE_MAP,
+  getHealthPageLabel,
+  getSlhReturnUrl,
+  type HealthRouteEntry,
+} from "@/lib/health-route-map"
+import { updateHealthHubSettings, useHealthHubSettings } from "@/lib/health-hub-settings"
+
+const MENU_GROUPS_LS_KEY = "slh_health_menu_groups_v1"
+
+export interface HealthAppShellProps {
+  /** Active page/tab identifier (e.g. "dashboard", "meds", "visit-mode", "health-diary", "health-calendar") */
+  activeItemId: string
+  /** Optional override for displayed current page title next to hamburger */
+  pageTitle?: string
+  /** Optional handler to switch Health Hub tabs in-place without full reload */
+  onSelectHealthTab?: (tabId: string) => void
+  /** Optional handler to open Correspondence Master Log in-place */
+  onOpenCorrespondence?: () => void
+  /** Optional handler to open Help Manual at Health Hub Guide */
+  onOpenHelp?: (topicId?: string) => void
+  /** Optional handler to override Exit behavior */
+  onExit?: () => void
+  /** Optional initial settings section when gear is tapped */
+  defaultSettingsSection?: SettingsSectionKey
+  /** Optional custom right-side extra buttons (e.g. Visit Mode's Classic button) */
+  extraRightActions?: React.ReactNode
+  children: React.ReactNode
+}
+
+export function HealthAppShell({
+  activeItemId,
+  pageTitle,
+  onSelectHealthTab,
+  onOpenCorrespondence,
+  onOpenHelp,
+  onExit,
+  defaultSettingsSection = "pages",
+  extraRightActions,
+  children,
+}: HealthAppShellProps) {
+  const router = useRouter()
+  const { user } = useAuth()
+  const { settings } = useHealthHubSettings(user?.id)
+
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [menuSearch, setMenuSearch] = useState("")
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState("")
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSectionKey>(defaultSettingsSection)
+  const [showHiddenInFooter, setShowHiddenInFooter] = useState(false)
+
+  // Determine which category contains the active item
+  const activeCatId = useMemo(() => {
+    const found = HEALTH_ROUTE_MAP.find(
+      (r) => r.id === activeItemId || r.tabId === activeItemId || r.standalonePageId === activeItemId || r.visitSection === activeItemId
+    )
+    if (!found) return "today"
+    const pref = settings.pages.find((p) => p.id === found.id)
+    if (pref && pref.categoryId !== "visit-records") return pref.categoryId
+    return found.categoryId
+  }, [activeItemId, settings.pages])
+
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => ({ [activeCatId]: true }))
+
+  // Hydrate remembered menu group state & ensure active category is expanded
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(MENU_GROUPS_LS_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (parsed && typeof parsed === "object") {
+          setOpenGroups({ ...parsed, [activeCatId]: true })
+          return
+        }
+      }
+    } catch {}
+    setOpenGroups((prev) => ({ ...prev, [activeCatId]: true }))
+  }, [activeCatId])
+
+  const updateOpenGroups = (updater: (prev: Record<string, boolean>) => Record<string, boolean>) => {
+    setOpenGroups((prev) => {
+      const next = updater(prev)
+      try {
+        localStorage.setItem(MENU_GROUPS_LS_KEY, JSON.stringify(next))
+      } catch {}
+      return next
+    })
+  }
+
+  // Edge swipe gesture (open from left edge, close on swipe left)
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null)
+  useEffect(() => {
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return
+      touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }
+    }
+    const onTouchEnd = (e: TouchEvent) => {
+      if (!touchStartRef.current || e.changedTouches.length !== 1) return
+      const dx = e.changedTouches[0].clientX - touchStartRef.current.x
+      const dy = Math.abs(e.changedTouches[0].clientY - touchStartRef.current.y)
+      const startX = touchStartRef.current.x
+      touchStartRef.current = null
+      if (dy > 60) return
+      if (!menuOpen && startX <= 40 && dx >= 45) {
+        setMenuOpen(true)
+      } else if (menuOpen && dx <= -45) {
+        setMenuOpen(false)
+      }
+    }
+    window.addEventListener("touchstart", onTouchStart, { passive: true })
+    window.addEventListener("touchend", onTouchEnd, { passive: true })
+    return () => {
+      window.removeEventListener("touchstart", onTouchStart)
+      window.removeEventListener("touchend", onTouchEnd)
+    }
+  }, [menuOpen])
+
+  // Escape closes menu or search
+  useEffect(() => {
+    if (!menuOpen && !searchOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMenuOpen(false)
+        setSearchOpen(false)
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [menuOpen, searchOpen])
+
+  const hiddenPageSet = useMemo(() => {
+    const s = new Set<string>()
+    for (const p of settings.pages) {
+      if (p.hidden) s.add(p.id)
+    }
+    return s
+  }, [settings.pages])
+
+  const hiddenEntries = useMemo(
+    () => HEALTH_ROUTE_MAP.filter((r) => hiddenPageSet.has(r.id)),
+    [hiddenPageSet]
+  )
+
+  // Grouped menu items respecting Settings order, hidden pages, and custom categories
+  const groupedMenu = useMemo(() => {
+    const q = menuSearch.trim().toLowerCase()
+    const baseCats: Array<{ id: string; label: string; isGreen?: boolean; items: HealthRouteEntry[] }> = [
+      ...HEALTH_MENU_CATEGORY_DEFS.map((c) => ({ id: c.id as string, label: c.label, isGreen: (c as any).isGreen, items: [] as HealthRouteEntry[] })),
+      ...settings.customCategories.map((c) => ({ id: c.id, label: c.label, items: [] as HealthRouteEntry[] })),
+    ]
+    const catMap = new Map(baseCats.map((c) => [c.id, c]))
+
+    // Respect user page order where configured
+    const orderRank = new Map<string, number>()
+    settings.pages.forEach((p, i) => orderRank.set(p.id, i))
+
+    const sortedEntries = [...HEALTH_ROUTE_MAP].sort((a, b) => {
+      const ra = orderRank.has(a.id) ? orderRank.get(a.id)! : 500
+      const rb = orderRank.has(b.id) ? orderRank.get(b.id)! : 500
+      return ra - rb
+    })
+
+    for (const entry of sortedEntries) {
+      if (hiddenPageSet.has(entry.id) && !q) continue
+      if (q) {
+        const matches =
+          entry.label.toLowerCase().includes(q) || entry.keywords.some((k) => k.includes(q))
+        if (!matches) continue
+      }
+      const pref = settings.pages.find((p) => p.id === entry.id)
+      const targetCatId =
+        pref && pref.categoryId && catMap.has(pref.categoryId) ? pref.categoryId : entry.categoryId
+      const targetCat = catMap.get(targetCatId) || baseCats[0]
+      targetCat.items.push(entry)
+    }
+
+    return baseCats.filter((c) => c.items.length > 0)
+  }, [menuSearch, settings.pages, settings.customCategories, hiddenPageSet])
+
+  const handleExitHealth = () => {
+    setMenuOpen(false)
+    if (onExit) {
+      onExit()
+      return
+    }
+    router.push(getSlhReturnUrl())
+  }
+
+  const handleNavigateEntry = (entry: HealthRouteEntry) => {
+    setMenuOpen(false)
+    setSearchOpen(false)
+    if (entry.isSettings) {
+      setSettingsInitialSection("pages")
+      setSettingsOpen(true)
+      return
+    }
+    if (entry.id === "correspondence" && onOpenCorrespondence) {
+      onOpenCorrespondence()
+      return
+    }
+    if (entry.tabId && onSelectHealthTab && !entry.isVisitHub && entry.id !== "correspondence") {
+      onSelectHealthTab(entry.tabId)
+      return
+    }
+    router.push(entry.href)
+  }
+
+  const allGroupsOpen = groupedMenu.some((g) => openGroups[g.id] === true)
+  const displayTitle = pageTitle || getHealthPageLabel(activeItemId)
+
+  const searchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    if (!q) return HEALTH_ROUTE_MAP
+    return HEALTH_ROUTE_MAP.filter(
+      (item) => item.label.toLowerCase().includes(q) || item.keywords.some((k) => k.includes(q))
+    )
+  }, [searchQuery])
+
+  return (
+    <div className="flex flex-col h-full min-h-0 w-full bg-[#121212] text-white overflow-hidden">
+      {/* STANDALONE HEALTH APP HEADER (one compact line, safe-area aware, 44px tap targets) */}
+      <header className="shrink-0 sticky top-0 z-40 bg-slate-950/95 backdrop-blur-md border-b border-white/10 px-2 sm:px-4 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))]">
+        <div className="flex items-center justify-between gap-1.5 min-w-0">
+          {/* Left: Exit + Health Menu (hamburger + current page name) */}
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <HealthTooltip content="Exit Health app and return to Secure Life Hub">
+              <button
+                type="button"
+                onClick={handleExitHealth}
+                aria-label="Exit Health"
+                className="min-h-[40px] px-2 sm:px-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 hover:text-white text-xs font-bold inline-flex items-center gap-1 shrink-0 transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="h-4 w-4 shrink-0" />
+                <span className="hidden sm:inline">Exit</span>
+              </button>
+            </HealthTooltip>
+
+            <HealthTooltip content="Open Health app menu">
+              <button
+                type="button"
+                onClick={() => setMenuOpen(true)}
+                aria-label="Open Health menu"
+                aria-expanded={menuOpen}
+                className="min-h-[40px] px-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 min-w-0 max-w-full cursor-pointer"
+              >
+                <Menu className="h-4 w-4 text-blue-400 shrink-0" />
+                <span className="truncate">{displayTitle}</span>
+              </button>
+            </HealthTooltip>
+          </div>
+
+          {/* Right: Search + Calendar + Help + Settings gear + Green DOCTOR VISIT HUB */}
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            {extraRightActions}
+            <HealthTooltip content="Search all Health Hub pages">
+              <button
+                type="button"
+                onClick={() => setSearchOpen(true)}
+                aria-label="Search Health pages"
+                className="min-h-[40px] min-w-[40px] sm:px-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 inline-flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer"
+              >
+                <Search className="h-4 w-4 text-blue-400 shrink-0" />
+                <span className="hidden lg:inline">Search</span>
+              </button>
+            </HealthTooltip>
+
+            <HealthTooltip content="Open Health Calendar">
+              <button
+                type="button"
+                onClick={() => router.push("/calendar?section=health&from=Health%20Hub")}
+                aria-label="Health Calendar"
+                className="min-h-[40px] min-w-[40px] sm:px-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 inline-flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer"
+              >
+                <CalendarIcon className="h-4 w-4 text-cyan-400 shrink-0" />
+                <span className="hidden lg:inline">Calendar</span>
+              </button>
+            </HealthTooltip>
+
+            {onOpenHelp && (
+              <HealthTooltip content="Open Health Hub Guide in the Hub Manual">
+                <button
+                  type="button"
+                  onClick={() => onOpenHelp("type-health-records")}
+                  aria-label="Health Hub Help"
+                  className="min-h-[40px] min-w-[40px] rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
+                >
+                  <HelpCircle className="h-4 w-4" />
+                </button>
+              </HealthTooltip>
+            )}
+
+            <HealthTooltip content="Health Hub Settings (customize pages, layout, and Visit Mode)">
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsInitialSection(defaultSettingsSection)
+                  setSettingsOpen(true)
+                }}
+                aria-label="Health Hub Settings"
+                className="min-h-[40px] min-w-[40px] rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
+              >
+                <Settings className="h-4 w-4 text-blue-400" />
+              </button>
+            </HealthTooltip>
+
+            <HealthTooltip content="Open Doctor Visit Hub (Visit Mode or Classic)">
+              <button
+                type="button"
+                onClick={() => router.push("/doctor-visit-hub")}
+                aria-label="Doctor Visit Hub"
+                className="min-h-[40px] px-2.5 sm:px-3 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-600 hover:to-emerald-700 text-white font-bold text-[11px] uppercase tracking-wider inline-flex items-center gap-1.5 shadow-md shadow-teal-500/20 cursor-pointer shrink-0"
+              >
+                <Stethoscope className="h-4 w-4 shrink-0" />
+                <span className="hidden md:inline">Doctor Visit Hub</span>
+              </button>
+            </HealthTooltip>
+          </div>
+        </div>
+      </header>
+
+      {/* MAIN CONTENT */}
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden relative">{children}</div>
+
+      {/* ALWAYS-VISIBLE SLIM LEFT-EDGE HANDLE TO OPEN HEALTH MENU */}
+      {!menuOpen && (
+        <HealthTooltip content="Tap or swipe right to open the Health menu" side="right">
+          <button
+            type="button"
+            onClick={() => setMenuOpen(true)}
+            aria-label="Open Health slide-out menu"
+            className="fixed left-0 top-1/2 -translate-y-1/2 z-[9500] h-16 w-4 rounded-r-lg bg-blue-600/70 hover:bg-blue-500/90 border border-l-0 border-blue-400/50 text-white flex items-center justify-center shadow-lg transition-all cursor-pointer"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </HealthTooltip>
+      )}
+
+      {/* HEALTH SLIDE-OUT MENU (82% width, max 320px, dimmed backdrop, accordion sections) */}
+      {menuOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9820] bg-black/70 backdrop-blur-[1px] flex"
+            onClick={() => setMenuOpen(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Health App Menu"
+          >
+            <nav
+              onClick={(e) => e.stopPropagation()}
+              className="w-[82vw] max-w-[320px] h-full bg-[#0b1120] border-r border-white/15 shadow-2xl text-gray-100 flex flex-col overflow-hidden animate-in slide-in-from-left duration-200"
+            >
+              {/* Menu Header */}
+              <div className="px-3.5 py-3 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Stethoscope className="h-4 w-4 text-blue-400 shrink-0" />
+                  <span className="text-sm font-bold text-white truncate">Health Menu</span>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <CollapseAllToggle
+                    allExpanded={allGroupsOpen}
+                    showLabel={false}
+                    onToggle={() => {
+                      const nextVal = !allGroupsOpen
+                      updateOpenGroups(() => {
+                        const next: Record<string, boolean> = {}
+                        for (const g of groupedMenu) next[g.id] = nextVal
+                        return next
+                      })
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setMenuOpen(false)}
+                    aria-label="Close Health menu"
+                    className="h-8 w-8 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Live In-Memory Filter */}
+              <div className="p-2.5 border-b border-white/10 shrink-0">
+                <div className="relative">
+                  <Search className="h-3.5 w-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={menuSearch}
+                    onChange={(e) => setMenuSearch(e.target.value)}
+                    placeholder="Filter Health pages..."
+                    className="w-full h-9 pl-8 pr-3 rounded-lg bg-slate-900 border border-white/15 text-xs text-white placeholder-gray-500"
+                  />
+                </div>
+              </div>
+
+              {/* Accordion Sections */}
+              <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
+                {groupedMenu.map((grp) => {
+                  const isOpen = menuSearch.trim() ? true : Boolean(openGroups[grp.id])
+                  return (
+                    <div key={grp.id} className="rounded-xl border border-white/10 bg-white/[0.02] overflow-hidden">
+                      <HealthTooltip content={isOpen ? `Collapse ${grp.label}` : `Expand ${grp.label}`}>
+                        <button
+                          type="button"
+                          onClick={() => updateOpenGroups((p) => ({ ...p, [grp.id]: !p[grp.id] }))}
+                          aria-expanded={isOpen}
+                          className={`w-full px-3 py-2 flex items-center justify-between text-xs font-bold cursor-pointer ${
+                            grp.isGreen
+                              ? "text-emerald-300 hover:bg-emerald-500/10"
+                              : "text-gray-200 hover:bg-white/[0.04]"
+                          }`}
+                        >
+                          <span>{grp.label}</span>
+                          {isOpen ? <ChevronUp className="h-3.5 w-3.5 opacity-70" /> : <ChevronDown className="h-3.5 w-3.5 opacity-70" />}
+                        </button>
+                      </HealthTooltip>
+                      {isOpen && (
+                        <div className="px-1.5 pb-1.5 space-y-0.5 border-t border-white/5 pt-1">
+                          {grp.items.map((item) => {
+                            const isActive =
+                              item.id === activeItemId ||
+                              item.tabId === activeItemId ||
+                              item.standalonePageId === activeItemId ||
+                              item.visitSection === activeItemId
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => handleNavigateEntry(item)}
+                                className={`w-full min-h-[38px] px-2.5 py-1.5 rounded-lg text-left text-xs font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                  isActive
+                                    ? grp.isGreen
+                                      ? "bg-emerald-600 text-white"
+                                      : "bg-blue-600 text-white"
+                                    : grp.isGreen
+                                      ? "text-emerald-200 hover:bg-emerald-500/15"
+                                      : "text-gray-300 hover:bg-white/10 hover:text-white"
+                                }`}
+                              >
+                                <span className="truncate">{item.label}</span>
+                                {hiddenPageSet.has(item.id) && (
+                                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-200">
+                                    Hidden
+                                  </span>
+                                )}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+
+              {/* Footer: Hidden Pages + Exit Health */}
+              <div className="p-2.5 border-t border-white/10 bg-slate-950/90 space-y-2 shrink-0">
+                {hiddenEntries.length > 0 && (
+                  <div className="rounded-lg bg-amber-950/20 border border-amber-500/30 p-2 space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowHiddenInFooter((v) => !v)}
+                      className="w-full flex items-center justify-between text-[11px] font-bold text-amber-200 cursor-pointer"
+                    >
+                      <span>Hidden pages ({hiddenEntries.length})</span>
+                      {showHiddenInFooter ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                    </button>
+                    {showHiddenInFooter && (
+                      <div className="space-y-1 pt-1">
+                        {hiddenEntries.map((he) => (
+                          <div key={he.id} className="flex items-center justify-between gap-1 text-[11px]">
+                            <button
+                              type="button"
+                              onClick={() => handleNavigateEntry(he)}
+                              className="text-left text-gray-200 hover:text-white truncate cursor-pointer"
+                            >
+                              {he.label}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateHealthHubSettings(
+                                  (p) => ({
+                                    ...p,
+                                    pages: p.pages.map((x) => (x.id === he.id ? { ...x, hidden: false } : x)),
+                                  }),
+                                  user?.id
+                                )
+                              }
+                              className="text-[10px] text-amber-300 hover:underline shrink-0 cursor-pointer"
+                            >
+                              Restore
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <HealthTooltip content="Exit the Health app and return to Secure Life Hub">
+                  <button
+                    type="button"
+                    onClick={handleExitHealth}
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 hover:text-white text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                    <span>Exit Health</span>
+                  </button>
+                </HealthTooltip>
+              </div>
+            </nav>
+          </div>,
+          document.body
+        )}
+
+      {/* UNIVERSAL SEARCH PAGES DIALOG */}
+      {searchOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9850] flex items-start justify-center bg-black/75 backdrop-blur-sm p-4 pt-16 sm:pt-24"
+            onClick={() => setSearchOpen(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Search Health pages"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md bg-[#0f172a] border border-white/15 rounded-2xl shadow-2xl overflow-hidden text-gray-100"
+            >
+              <div className="flex items-center gap-2 px-3.5 py-2.5 border-b border-white/10">
+                <Search className="h-4 w-4 text-blue-400 shrink-0" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Jump to any Health page..."
+                  className="flex-1 bg-transparent text-sm text-white placeholder-gray-400 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setSearchOpen(false)}
+                  aria-label="Close search"
+                  className="p-1 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="max-h-80 overflow-y-auto p-2 space-y-1">
+                {searchResults.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleNavigateEntry(item)}
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl text-left flex items-center justify-between gap-2 hover:bg-white/10 text-gray-200 text-xs font-semibold cursor-pointer"
+                  >
+                    <span className="truncate">{item.label}</span>
+                    {hiddenPageSet.has(item.id) && (
+                      <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-200">
+                        Hidden
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* HEALTH HUB SETTINGS MODAL */}
+      <HealthHubSettingsModal
+        isOpen={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        userId={user?.id}
+        currentTabId={activeItemId}
+        initialSection={settingsInitialSection}
+        onOpenHelp={onOpenHelp}
+      />
+    </div>
+  )
+}

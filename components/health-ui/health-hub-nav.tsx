@@ -393,232 +393,143 @@ export function HealthHubNav({
     [hiddenPageIdSet]
   )
 
+  const showDesktopTabBar = settings?.appearance?.desktopNavMode !== "slideout_only"
+  const showPhoneChipBar = settings?.appearance?.phoneNavMode === "chip_bar"
+
   return (
     <>
-      {/* 1. PHONE / MOBILE STICKY HEADER (< 768px) */}
-      <div className="md:hidden sticky top-0 z-30 bg-slate-950/95 backdrop-blur-md border-b border-white/10">
-        {/* Top bar: Brand + Search + Calendar + Green Doctor Visit Hub button */}
-        <div className="px-3 py-2 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <Activity className="h-4 w-4 text-blue-400 shrink-0" />
-            <span className="text-sm font-bold text-white truncate">Health Hub</span>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {onOpenSettings && (
-              <HealthTooltip content="Health Hub Settings (customize pages, Overview sections, appearance, and Visit Mode)">
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  aria-label="Health Hub Settings"
-                  className="h-9 w-9 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
-                >
-                  <Settings className="h-4 w-4" />
-                </button>
-              </HealthTooltip>
-            )}
-            <HealthTooltip content="Search all Health Hub pages">
+      {/* 1. OPTIONAL PHONE COMPACT CHIP BAR (only when user picks "Compact chip bar" in Settings; default is Slide-out menu) */}
+      {showPhoneChipBar && (
+        <div className="md:hidden sticky top-0 z-20 bg-slate-950/95 backdrop-blur-md border-b border-white/10">
+          <div className="px-2 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {mobileQuickItems.map((item) => {
+              const isActive = item.tab === activeTab
+              const Icon = item.icon
+              return (
+                <HealthTooltip key={item.id} content={item.tooltip}>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectItem(item)}
+                    className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                      isActive
+                        ? "bg-blue-600 text-white border-blue-500 shadow-md shadow-blue-600/20"
+                        : "bg-slate-900/80 text-gray-300 border-white/10 hover:bg-white/10 hover:text-white"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span>{item.label}</span>
+                  </button>
+                </HealthTooltip>
+              )
+            })}
+
+            {effectiveCategories
+              .filter((c) => c.id !== "today" && c.id !== "meds")
+              .map((cat) => {
+                const containsActive = cat.items.some((i) => i.tab === activeTab)
+                return (
+                  <HealthTooltip key={cat.id} content={cat.tooltip}>
+                    <button
+                      type="button"
+                      onClick={() => setMobileSheetCat(cat.id)}
+                      aria-expanded={mobileSheetCat === cat.id}
+                      className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                        containsActive
+                          ? "bg-blue-600/25 text-blue-200 border-blue-500/50"
+                          : "bg-slate-900/60 text-gray-300 border-white/10 hover:bg-white/10 hover:text-white"
+                      }`}
+                    >
+                      <span>{cat.label}</span>
+                      <ChevronDown className="h-3.5 w-3.5 opacity-75" />
+                    </button>
+                  </HealthTooltip>
+                )
+              })}
+
+            <HealthTooltip content="Browse all Health Hub pages">
               <button
                 type="button"
-                onClick={() => setSearchOpen(true)}
-                aria-label="Search Health Hub pages"
-                className="h-9 w-9 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
+                onClick={() => setMobileSheetCat("more")}
+                aria-label="More Health Hub pages"
+                className="min-h-[44px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 border bg-slate-900/60 text-gray-300 border-white/10 hover:bg-white/10 hover:text-white cursor-pointer"
               >
-                <Search className="h-4 w-4" />
-              </button>
-            </HealthTooltip>
-            {activeTab !== "ai" && <CalendarShortcut section="health" fromLabel="Health Hub" compact />}
-            <HealthTooltip content="Open Doctor Visit Hub (Visit Mode or Classic)">
-              <button
-                type="button"
-                onClick={() => onOpenVisitHub()}
-                className="min-h-[36px] flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-600 hover:to-emerald-700 text-white font-bold text-[11px] uppercase tracking-wider shrink-0 shadow-md shadow-teal-500/20 transition-all cursor-pointer"
-              >
-                <Stethoscope className="h-3.5 w-3.5" />
-                <span>Doctor Visit Hub</span>
-              </button>
-            </HealthTooltip>
-          </div>
-        </div>
-
-        {/* Compact horizontal scrollable chip bar (44px min tap targets, zero page-level horizontal scroll) */}
-        <div className="px-2 pb-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          {mobileQuickItems.map((item) => {
-            const isActive = item.tab === activeTab
-            const Icon = item.icon
-            return (
-              <HealthTooltip key={item.id} content={item.tooltip}>
-                <button
-                  type="button"
-                  onClick={() => handleSelectItem(item)}
-                  className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
-                    isActive
-                      ? "bg-blue-600 text-white border-blue-500 shadow-md shadow-blue-600/20"
-                      : "bg-slate-900/80 text-gray-300 border-white/10 hover:bg-white/10 hover:text-white"
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span>{item.label}</span>
-                </button>
-              </HealthTooltip>
-            )
-          })}
-
-          {effectiveCategories
-            .filter((c) => c.id !== "today" && c.id !== "meds")
-            .map((cat) => {
-            const containsActive = cat.items.some((i) => i.tab === activeTab)
-            return (
-              <HealthTooltip key={cat.id} content={cat.tooltip}>
-                <button
-                  type="button"
-                  onClick={() => setMobileSheetCat(cat.id)}
-                  aria-expanded={mobileSheetCat === cat.id}
-                  className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
-                    containsActive
-                      ? "bg-blue-600/25 text-blue-200 border-blue-500/50"
-                      : "bg-slate-900/60 text-gray-300 border-white/10 hover:bg-white/10 hover:text-white"
-                  }`}
-                >
-                  <span>{cat.label}</span>
-                  <ChevronDown className="h-3.5 w-3.5 opacity-75" />
-                </button>
-              </HealthTooltip>
-            )
-          })}
-
-          <HealthTooltip content="Browse all Health Hub pages">
-            <button
-              type="button"
-              onClick={() => setMobileSheetCat("more")}
-              aria-label="More Health Hub pages"
-              className="min-h-[44px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 border bg-slate-900/60 text-gray-300 border-white/10 hover:bg-white/10 hover:text-white cursor-pointer"
-            >
-              <MoreHorizontal className="h-3.5 w-3.5" />
-              <span>More</span>
-            </button>
-          </HealthTooltip>
-        </div>
-      </div>
-
-      {/* 2. TABLET / DESKTOP HEADER (>= 768px) */}
-      <div className="hidden md:block p-4 md:p-8 pb-3">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-4">
-          <h1 className="text-2xl md:text-3xl font-bold flex items-center gap-3 bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-indigo-400">
-            <Activity className="h-8 w-8 text-blue-400" /> Health Hub
-          </h1>
-          <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto">
-            {activeTab !== "dashboard" && (
-              <HealthTooltip content="Back to Health Hub Overview">
-                <button
-                  type="button"
-                  onClick={() => onSelectTab("dashboard")}
-                  className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 font-bold text-xs uppercase tracking-wider transition-all cursor-pointer"
-                >
-                  <Hospital className="h-4 w-4 text-rose-400" />
-                  Health Hub
-                </button>
-              </HealthTooltip>
-            )}
-            {onOpenSettings && (
-              <HealthTooltip content="Health Hub Settings (customize pages, Overview sections, appearance, and Visit Mode)">
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  aria-label="Health Hub Settings"
-                  className="h-9 w-9 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 inline-flex items-center justify-center transition-all cursor-pointer"
-                >
-                  <Settings className="h-4 w-4 text-blue-400" />
-                </button>
-              </HealthTooltip>
-            )}
-            <HealthTooltip content="Search and jump to any Health Hub page">
-              <button
-                type="button"
-                onClick={() => setSearchOpen(true)}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 font-semibold text-xs transition-all cursor-pointer"
-              >
-                <Search className="h-3.5 w-3.5 text-blue-400" />
-                <span>Search pages</span>
-              </button>
-            </HealthTooltip>
-            {activeTab !== "ai" && <CalendarShortcut section="health" fromLabel="Health Hub" />}
-            <HealthTooltip content="Open Doctor Visit Hub (Visit Mode or Classic)">
-              <button
-                type="button"
-                onClick={() => onOpenVisitHub()}
-                className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-600 hover:to-emerald-700 text-white font-bold text-xs uppercase tracking-wider shadow-lg shadow-teal-500/20 transition-all cursor-pointer"
-              >
-                <Stethoscope className="h-4 w-4" /> Doctor Visit Hub
+                <MoreHorizontal className="h-3.5 w-3.5" />
+                <span>More</span>
               </button>
             </HealthTooltip>
           </div>
         </div>
+      )}
 
-        {/* Row 1: Category Tabs (single clean row) */}
-        <div
-          className={`flex flex-wrap items-center gap-1.5 border-b ${
-            theme === "light" ? "border-gray-200" : "border-white/10"
-          } pb-2.5`}
-        >
-          {effectiveCategories.map((cat) => {
-            const isSelected = selectedDesktopCat === cat.id
-            const containsActive = cat.items.some((i) => i.tab === activeTab)
-            return (
-              <HealthTooltip key={cat.id} content={cat.tooltip}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedDesktopCat(cat.id)
-                    if (cat.items.length === 1) {
-                      handleSelectItem(cat.items[0])
-                    }
-                  }}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold tracking-wide transition-all inline-flex items-center gap-1.5 cursor-pointer ${
-                    isSelected
-                      ? "bg-blue-600 text-white shadow-md shadow-blue-600/20"
-                      : containsActive
-                        ? "bg-blue-600/20 text-blue-200 border border-blue-500/40"
+      {/* 2. DESKTOP / TABLET CATEGORY TAB BAR + PAGE ROW (under the standalone Health App Header; toggleable to Slide-out only in Settings) */}
+      {showDesktopTabBar && (
+        <div className="hidden md:block px-4 md:px-8 pt-3 pb-2 border-b border-white/5">
+          {/* Row 1: Category Tabs */}
+          <div
+            className={`flex flex-wrap items-center gap-1.5 border-b ${
+              theme === "light" ? "border-gray-200" : "border-white/10"
+            } pb-2`}
+          >
+            {effectiveCategories.map((cat) => {
+              const isSelected = selectedDesktopCat === cat.id
+              const containsActive = cat.items.some((i) => i.tab === activeTab)
+              return (
+                <HealthTooltip key={cat.id} content={cat.tooltip}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedDesktopCat(cat.id)
+                      if (cat.items.length === 1) {
+                        handleSelectItem(cat.items[0])
+                      }
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold tracking-wide transition-all inline-flex items-center gap-1.5 cursor-pointer ${
+                      isSelected
+                        ? "bg-blue-600 text-white shadow-md shadow-blue-600/20"
+                        : containsActive
+                          ? "bg-blue-600/20 text-blue-200 border border-blue-500/40"
+                          : theme === "light"
+                            ? "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                            : "bg-white/[0.04] text-gray-300 hover:text-white hover:bg-white/10"
+                    }`}
+                  >
+                    <span>{cat.label}</span>
+                    {cat.items.length > 1 && (
+                      <span className="text-[10px] opacity-75">({cat.items.length})</span>
+                    )}
+                  </button>
+                </HealthTooltip>
+              )
+            })}
+          </div>
+
+          {/* Row 2: Pages in Selected Category (uniform blue/neutral style — zero green tabs) */}
+          <div className="pt-2 flex flex-wrap items-center gap-1.5">
+            {desktopCategoryObj.items.map((item) => {
+              const isActive = item.tab === activeTab
+              const Icon = item.icon
+              return (
+                <HealthTooltip key={item.id} content={item.tooltip}>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectItem(item)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer border ${
+                      isActive
+                        ? "bg-blue-600 text-white border-blue-500 shadow-md shadow-blue-500/20"
                         : theme === "light"
-                          ? "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                          : "bg-white/[0.04] text-gray-300 hover:text-white hover:bg-white/10"
-                  }`}
-                >
-                  <span>{cat.label}</span>
-                  {cat.items.length > 1 && (
-                    <span className="text-[10px] opacity-75">({cat.items.length})</span>
-                  )}
-                </button>
-              </HealthTooltip>
-            )
-          })}
+                          ? "bg-gray-100 text-gray-600 border-gray-200 hover:bg-gray-200"
+                          : "bg-white/[0.03] text-gray-300 border-white/10 hover:text-white hover:bg-white/10"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{item.label}</span>
+                  </button>
+                </HealthTooltip>
+              )
+            })}
+          </div>
         </div>
-
-        {/* Row 2: Pages in Selected Category (uniform blue/neutral style — zero green tabs) */}
-        <div className="pt-2.5 flex flex-wrap items-center gap-1.5">
-          {desktopCategoryObj.items.map((item) => {
-            const isActive = item.tab === activeTab
-            const Icon = item.icon
-            return (
-              <HealthTooltip key={item.id} content={item.tooltip}>
-                <button
-                  type="button"
-                  onClick={() => handleSelectItem(item)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer border ${
-                    isActive
-                      ? "bg-blue-600 text-white border-blue-500 shadow-md shadow-blue-500/20"
-                      : theme === "light"
-                        ? "bg-gray-100 text-gray-600 border-gray-200 hover:bg-gray-200"
-                        : "bg-white/[0.03] text-gray-300 border-white/10 hover:text-white hover:bg-white/10"
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{item.label}</span>
-                </button>
-              </HealthTooltip>
-            )
-          })}
-        </div>
-      </div>
+      )}
 
       {/* MOBILE CATEGORY BOTTOM SHEET (small list, max ~6 items, 44px+ targets) */}
       {mobileSheetItems &&

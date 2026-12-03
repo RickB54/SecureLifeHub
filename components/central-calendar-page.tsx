@@ -51,6 +51,7 @@ import {
   toLocalDateKey,
 } from "@/lib/calendar-section-config"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
+import { HealthAppShell } from "@/components/health-ui/health-app-shell"
 import {
   extractDoctorsFromRecords,
   extractFacilitiesFromRecords,
@@ -1053,7 +1054,10 @@ export default function CentralCalendarPage({
   )
   const selectedDayEvents = eventsByDate.get(selectedDayKey) || []
 
-  return (
+  const isInHealthContext =
+    activeSection === "health" || backLabel === "Health Hub" || backLabel === "Doctor Visit Hub"
+
+  const calendarContent = (
     <div className={`min-h-screen ${theme === "light" ? "bg-gray-50 text-gray-900" : "bg-[#121212] text-white"} p-3 sm:p-5 md:p-6`}>
       <div className="max-w-[1440px] mx-auto space-y-4">
         {/* Top Bar */}
@@ -1945,4 +1949,16 @@ export default function CentralCalendarPage({
       />
     </div>
   )
+
+  if (isInHealthContext) {
+    return (
+      <div className="h-screen w-full overflow-hidden">
+        <HealthAppShell activeItemId="health-calendar" pageTitle="Health Calendar">
+          {calendarContent}
+        </HealthAppShell>
+      </div>
+    )
+  }
+
+  return calendarContent
 }

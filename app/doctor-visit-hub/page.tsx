@@ -4,6 +4,7 @@ import React, { Suspense, useState, useEffect } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import DoctorVisitHub from "@/components/doctor-visit-hub/DoctorVisitHub"
 import { VisitModeScreen } from "@/components/doctor-visit-hub/VisitModeScreen"
+import { HealthAppShell } from "@/components/health-ui/health-app-shell"
 import { HealthVoiceScope } from "@/components/health-ui/health-voice-scope"
 import { VisitHubSectionId } from "@/components/doctor-visit-hub/doctor-visit-types"
 import PinAuthScreen from "@/components/security/pin-auth-screen"
@@ -102,28 +103,34 @@ function DoctorVisitHubContent() {
   return (
     <main className="w-full h-screen bg-slate-950 overflow-hidden">
       <HealthVoiceScope>
-        {activeView === "visit_mode" ? (
-          <VisitModeScreen
-            onExit={() => smartBack("/?page=type-health-records&tab=dashboard")}
-            onSwitchToClassic={(sec) => {
-              setClassicSection((sec as VisitHubSectionId) || undefined)
-              setActiveView("classic")
-            }}
-            defaultVisitScreen={defaultVisitScreen}
-            onChangeDefaultVisitScreen={handleChangeDefaultVisitScreen}
-          />
-        ) : (
-          <DoctorVisitHub
-            initialSection={classicSection || sectionParam || undefined}
-            initialIssueId={issueParam}
-            onClose={() => smartBack("/?page=type-health-records&tab=dashboard")}
-            onSwitchToVisitMode={() => setActiveView("visit_mode")}
-            onNavigateTab={(tab) => {
-              router.push(`/?page=type-health-records&tab=${tab}`)
-            }}
-            theme="dark"
-          />
-        )}
+        <HealthAppShell
+          activeItemId={activeView === "visit_mode" ? "visit-mode" : (classicSection || sectionParam || "classic-visit-hub")}
+          pageTitle={activeView === "visit_mode" ? "Visit Mode" : "Doctor Visit Hub"}
+          defaultSettingsSection="visit-hub"
+        >
+          {activeView === "visit_mode" ? (
+            <VisitModeScreen
+              onExit={() => smartBack("/?page=type-health-records&tab=dashboard")}
+              onSwitchToClassic={(sec) => {
+                setClassicSection((sec as VisitHubSectionId) || undefined)
+                setActiveView("classic")
+              }}
+              defaultVisitScreen={defaultVisitScreen}
+              onChangeDefaultVisitScreen={handleChangeDefaultVisitScreen}
+            />
+          ) : (
+            <DoctorVisitHub
+              initialSection={classicSection || sectionParam || undefined}
+              initialIssueId={issueParam}
+              onClose={() => smartBack("/?page=type-health-records&tab=dashboard")}
+              onSwitchToVisitMode={() => setActiveView("visit_mode")}
+              onNavigateTab={(tab) => {
+                router.push(`/?page=type-health-records&tab=${tab}`)
+              }}
+              theme="dark"
+            />
+          )}
+        </HealthAppShell>
       </HealthVoiceScope>
     </main>
   )

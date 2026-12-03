@@ -46,6 +46,7 @@ import { fetchVisitSummaries } from "./doctor-visit-hub/doctor-visit-api"
 import { prepareHealthAttachment } from "@/lib/image-downsize"
 import { HealthTooltip } from "./health-ui/health-tooltip"
 import { CollapseAllToggle } from "./health-ui/collapse-all-toggle"
+import { HealthAppShell } from "./health-ui/health-app-shell"
 import { HealthHubNav } from "./health-ui/health-hub-nav"
 import { HealthHubSettingsModal } from "./health-ui/health-hub-settings-modal"
 import {
@@ -3097,6 +3098,15 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     }
 
     return (
+        <HealthAppShell
+            activeItemId={activeTab}
+            onSelectHealthTab={(tab) => navigateToTab(tab as any)}
+            onOpenCorrespondence={() => {
+                router.push("/?page=type-health-records&tab=doctors&correspondence=master")
+                setActiveTab("doctors")
+            }}
+            onOpenHelp={onOpenHelp}
+        >
         <div className={`h-full flex flex-col ${theme === 'light' ? 'bg-gray-50 text-gray-900' : 'bg-[#121212] text-white'} overflow-hidden`}>
             
             {showMockData && (
@@ -3999,6 +4009,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                     )}
             </div>
         </div>
+        </HealthAppShell>
     )
 }
 

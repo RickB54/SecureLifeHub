@@ -54,6 +54,8 @@ import StickyNotes from "@/components/StickyNotes"
 import SecureDatabase from "@/components/secure-database/secure-database"
 import GdftShell from "@/components/gdft/GdftShell"
 import AppDevJournalShell from "@/components/app-dev-journal/AppDevJournalShell"
+import { HealthAppShell } from "@/components/health-ui/health-app-shell"
+import { isHealthAppPage, rememberSlhReturnPage } from "@/lib/health-route-map"
 import DoctorVisitHub from "@/components/doctor-visit-hub/DoctorVisitHub"
 import { Minimize } from "lucide-react"
 
@@ -116,6 +118,10 @@ function HomeContent() {
     // Allow more vertical wobble for angled swipes
     if (deltaY > 80) return
 
+    // Skip global sidebar swipe when inside standalone apps (Health, GDFT, Journal)
+    if (isHealthAppPage(activePage) || activePage === "type-gdft" || activePage === "type-app-dev-journal" || activePage === "type-ag-tracker") {
+      return
+    }
     // Open sidebar: swipe right starting within 80px of the left edge, only 40px travel needed
     if (deltaX > 40 && touchStartX.current < 80) {
       setSidebarOpen(true)
@@ -144,20 +150,12 @@ function HomeContent() {
   const [navHistory, setNavHistory] = useState<string[]>([])
   const scrollPositions = useRef<Record<string, number>>({})
 
-  const isHealthHubPage = (page: string) =>
-    page === "type-health-records" ||
-    page === "type-health-issues" ||
-    page === "type-condition-explorer" ||
-    page === "type-lab-results" ||
-    page === "type-medical-snapshot" ||
-    page === "type-vitals" ||
-    page === "type-medications" ||
-    page === "type-health-ai" ||
-    page === "doctor-visit-hub" ||
-    page === "type-doctor-visit-hub" ||
-    page.startsWith("type-visit-hub-")
+  const isHealthHubPage = (page: string) => isHealthAppPage(page)
 
   const handleNavigate = (page: string) => {
+    if (!isHealthAppPage(activePage) && isHealthAppPage(page)) {
+      rememberSlhReturnPage(activePage)
+    }
     if (page === "doctor-visit-hub" || page === "type-doctor-visit-hub") {
       router.push("/doctor-visit-hub")
       return
@@ -617,13 +615,37 @@ function HomeContent() {
       case "type-health-ai":
         return <HealthVoiceScope><HealthRecords key="type-health-ai" {...commonProps} initialTab="ai" /></HealthVoiceScope>
       case "type-health-diary":
-        return <HealthVoiceScope><HealthDiary {...commonProps} /></HealthVoiceScope>
+        return (
+          <HealthVoiceScope>
+            <HealthAppShell activeItemId="health-diary" onOpenHelp={commonProps.onOpenHelp}>
+              <div className="p-4 md:p-6"><HealthDiary {...commonProps} /></div>
+            </HealthAppShell>
+          </HealthVoiceScope>
+        )
       case "type-energy-mood":
-        return <HealthVoiceScope><EnergyMood {...commonProps} /></HealthVoiceScope>
+        return (
+          <HealthVoiceScope>
+            <HealthAppShell activeItemId="energy-mood" onOpenHelp={commonProps.onOpenHelp}>
+              <div className="p-4 md:p-6"><EnergyMood {...commonProps} /></div>
+            </HealthAppShell>
+          </HealthVoiceScope>
+        )
       case "type-health-portals":
-        return <HealthVoiceScope><HealthPortals {...commonProps} /></HealthVoiceScope>
+        return (
+          <HealthVoiceScope>
+            <HealthAppShell activeItemId="health-portals" onOpenHelp={commonProps.onOpenHelp}>
+              <div className="p-4 md:p-6"><HealthPortals {...commonProps} /></div>
+            </HealthAppShell>
+          </HealthVoiceScope>
+        )
       case "type-doctors":
-        return <HealthVoiceScope><Doctors {...commonProps} /></HealthVoiceScope>
+        return (
+          <HealthVoiceScope>
+            <HealthAppShell activeItemId="doctors" onOpenHelp={commonProps.onOpenHelp}>
+              <Doctors {...commonProps} />
+            </HealthAppShell>
+          </HealthVoiceScope>
+        )
       case "type-gdft":
         return (
           <div data-disable-scroll-to-top="true" className="h-full">
@@ -700,7 +722,16 @@ function HomeContent() {
       case "type-identity-cards":
         return <Passwords {...commonProps} initialCategoryFilter="Identity Cards" />
       case "type-medical":
-        return <Passwords {...commonProps} initialCategoryFilter="Health Insurance" />
+      case "type-health-insurance":
+        return (
+          <HealthVoiceScope>
+            <HealthAppShell activeItemId="health-insurance" onOpenHelp={commonProps.onOpenHelp}>
+              <div className="p-4 md:p-6">
+                <Passwords {...commonProps} initialCategoryFilter="Health Insurance" />
+              </div>
+            </HealthAppShell>
+          </HealthVoiceScope>
+        )
 
       // Vehicles
       case "type-vehicles":
@@ -817,36 +848,48 @@ function HomeContent() {
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
       >
-        {/* Header is hidden inside GDFT, App Dev Journal, AG Tracker, and Doctor Visit Hub for a full-screen experience */}
-        {activePage !== "type-gdft" && activePage !== "type-app-dev-journal" && activePage !== "type-ag-tracker" && activePage !== "type-medical-snapshot" && !activePage.includes("doctor-visit-hub") && !activePage.startsWith("type-visit-hub-") && (
-          <Header
-            onLogout={handleLogout}
-            onLock={() => setIsLocked(true)}
-            toggleSidebar={() => setSidebarOpen(!sidebarOpen)}
-            onNavigate={handleNavigate}
-            onBack={handleBack}
-            theme={theme}
-            toggleTheme={toggleTheme}
-            activePage={activePage}
-            onOpenHelp={() => commonProps.onOpenHelp(activePage)}
-            isFullscreen={isFullscreen}
-            setIsFullscreen={setIsFullscreen}
-          />
-        )}
-        <div className={`flex flex-1 overflow-hidden ${activePage === "type-gdft" || activePage === "type-app-dev-journal" || activePage === "type-ag-tracker" || activePage === "type-medical-snapshot" || activePage.includes("doctor-visit-hub") || activePage.startsWith("type-visit-hub-") ? "pt-0" : "pt-16"}`}>
-          {/* Sidebar always rendered so hamburger menu works in fullscreen mode too */}
-          <Sidebar
-            activePage={activePage}
-            setActivePage={handleNavigate}
-            isOpen={sidebarOpen}
-            setIsOpen={setSidebarOpen}
-            theme={theme}
-            onOpenHelp={commonProps.onOpenHelp}
-          />
-          <main id="main-scroll-container" className={`flex-1 overflow-y-auto custom-scrollbar h-full ${activePage === "type-gdft" || activePage === "type-app-dev-journal" || activePage === "type-ag-tracker" || activePage === "type-medical-snapshot" || activePage.includes("doctor-visit-hub") || activePage.startsWith("type-visit-hub-") || isFullscreen ? 'p-0 overscroll-contain' : 'p-4 md:p-6'}`}>
-            {renderActivePage()}
-          </main>
-        </div>
+        {/* Global Header & Sidebar are hidden inside standalone apps (Health, GDFT, App Dev Journal, AG Tracker) */}
+        {(() => {
+          const hideGlobalChrome =
+            isHealthAppPage(activePage) ||
+            activePage === "type-gdft" ||
+            activePage === "type-app-dev-journal" ||
+            activePage === "type-ag-tracker"
+          return (
+            <>
+              {!hideGlobalChrome && (
+                <Header
+                  onLogout={handleLogout}
+                  onLock={() => setIsLocked(true)}
+                  toggleSidebar={() => setSidebarOpen(!sidebarOpen)}
+                  onNavigate={handleNavigate}
+                  onBack={handleBack}
+                  theme={theme}
+                  toggleTheme={toggleTheme}
+                  activePage={activePage}
+                  onOpenHelp={() => commonProps.onOpenHelp(activePage)}
+                  isFullscreen={isFullscreen}
+                  setIsFullscreen={setIsFullscreen}
+                />
+              )}
+              <div className={`flex flex-1 overflow-hidden ${hideGlobalChrome ? "pt-0" : "pt-16"}`}>
+                {!hideGlobalChrome && (
+                  <Sidebar
+                    activePage={activePage}
+                    setActivePage={handleNavigate}
+                    isOpen={sidebarOpen}
+                    setIsOpen={setSidebarOpen}
+                    theme={theme}
+                    onOpenHelp={commonProps.onOpenHelp}
+                  />
+                )}
+                <main id="main-scroll-container" className={`flex-1 overflow-y-auto custom-scrollbar h-full ${hideGlobalChrome || isFullscreen ? 'p-0 overscroll-contain' : 'p-4 md:p-6'}`}>
+                  {renderActivePage()}
+                </main>
+              </div>
+            </>
+          )
+        })()}
         <HelpModal isOpen={helpOpen} onClose={() => setHelpOpen(false)} theme={theme} initialPageId={helpInitialPage || activePage} />
       </div>
     </ErrorBoundary>
