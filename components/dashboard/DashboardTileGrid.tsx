@@ -3,29 +3,37 @@
 import React, { useState, useEffect, useMemo } from "react"
 import {
   Activity,
+  ArrowLeft,
   ArrowRight,
   Book,
   BookOpen,
+  Box,
   Briefcase,
   Calendar as CalendarIcon,
   Car,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   CreditCard,
   Database,
+  Dumbbell,
   Eye,
   EyeOff,
+  FileText,
   Globe,
   Heart,
   HelpCircle,
   Image,
   Key,
   Lock,
+  PieChart,
   Plane,
   Settings,
   Shield,
   Star,
+  StickyNote,
   Target,
+  Users,
   X,
   Zap,
 } from "lucide-react"
@@ -52,16 +60,26 @@ const TILE_VISUALS: Record<
   "secure-database": { icon: <Database className="h-5 w-5" />, accent: "text-indigo-400", badgeBg: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30", helpId: "secure-database" },
   "type-app-dev-journal": { icon: <BookOpen className="h-5 w-5" />, accent: "text-violet-400", badgeBg: "bg-violet-500/15 text-violet-300 border-violet-500/30", helpId: "app-dev-journal" },
   "type-ag-tracker": { icon: <Activity className="h-5 w-5" />, accent: "text-cyan-400", badgeBg: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30", helpId: "app-dev-journal" },
+  "type-gdft": { icon: <Dumbbell className="h-5 w-5" />, accent: "text-emerald-400", badgeBg: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30", helpId: "gdft" },
   passwords: { icon: <Key className="h-5 w-5" />, accent: "text-purple-400", badgeBg: "bg-purple-500/15 text-purple-300 border-purple-500/30", helpId: "passwords" },
   "financial-cards": { icon: <CreditCard className="h-5 w-5" />, accent: "text-emerald-400", badgeBg: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30", helpId: "finance" },
   "type-subscriptions": { icon: <Zap className="h-5 w-5" />, accent: "text-amber-400", badgeBg: "bg-amber-500/15 text-amber-300 border-amber-500/30", helpId: "subscriptions" },
   "type-vehicles": { icon: <Car className="h-5 w-5" />, accent: "text-blue-400", badgeBg: "bg-blue-500/15 text-blue-300 border-blue-500/30", helpId: "mobility" },
   "type-business": { icon: <Briefcase className="h-5 w-5" />, accent: "text-orange-400", badgeBg: "bg-orange-500/15 text-orange-300 border-orange-500/30", helpId: "finance" },
+  "type-clients": { icon: <Users className="h-5 w-5" />, accent: "text-indigo-400", badgeBg: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30", helpId: "finance" },
   "type-digital-life": { icon: <Globe className="h-5 w-5" />, accent: "text-pink-400", badgeBg: "bg-pink-500/15 text-pink-300 border-pink-500/30", helpId: "social" },
   "type-diary": { icon: <Book className="h-5 w-5" />, accent: "text-rose-400", badgeBg: "bg-rose-500/15 text-rose-300 border-rose-500/30", helpId: "social" },
   "type-goals": { icon: <Target className="h-5 w-5" />, accent: "text-teal-400", badgeBg: "bg-teal-500/15 text-teal-300 border-teal-500/30", helpId: "goals" },
+  "type-habits": { icon: <Activity className="h-5 w-5" />, accent: "text-emerald-400", badgeBg: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30", helpId: "goals" },
+  "type-tasks": { icon: <CheckCircle2 className="h-5 w-5" />, accent: "text-blue-400", badgeBg: "bg-blue-500/15 text-blue-300 border-blue-500/30", helpId: "goals" },
   "type-media": { icon: <Image className="h-5 w-5" />, accent: "text-cyan-400", badgeBg: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30", helpId: "media" },
   "type-travel": { icon: <Plane className="h-5 w-5" />, accent: "text-indigo-400", badgeBg: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30", helpId: "mobility" },
+  "type-sticky-notes": { icon: <StickyNote className="h-5 w-5" />, accent: "text-amber-300", badgeBg: "bg-amber-500/15 text-amber-200 border-amber-500/30", helpId: "social" },
+  "type-secure-notes": { icon: <FileText className="h-5 w-5" />, accent: "text-purple-300", badgeBg: "bg-purple-500/15 text-purple-200 border-purple-500/30", helpId: "passwords" },
+  "type-budget": { icon: <PieChart className="h-5 w-5" />, accent: "text-emerald-400", badgeBg: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30", helpId: "finance" },
+  "type-bills": { icon: <CreditCard className="h-5 w-5" />, accent: "text-amber-400", badgeBg: "bg-amber-500/15 text-amber-300 border-amber-500/30", helpId: "finance" },
+  "type-assets": { icon: <Box className="h-5 w-5" />, accent: "text-cyan-400", badgeBg: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30", helpId: "finance" },
+  "security-audit": { icon: <Shield className="h-5 w-5" />, accent: "text-rose-400", badgeBg: "bg-rose-500/15 text-rose-300 border-rose-500/30", helpId: "passwords" },
 }
 
 interface DashboardTileGridProps {
@@ -95,6 +113,9 @@ export function DashboardTileGrid({
     external: settings.defaultExternalOpen,
   })
   const [favorites, setFavorites] = useState<string[]>([])
+  const [editingFavOrder, setEditingFavOrder] = useState(false)
+  const [dragFavId, setDragFavId] = useState<string | null>(null)
+  const [showHiddenTilesRow, setShowHiddenTilesRow] = useState(false)
 
   // Hydrate per-device states after mount (no hydration mismatch)
   useEffect(() => {
@@ -140,15 +161,39 @@ export function DashboardTileGrid({
     })
   }
 
+  const persistFavorites = (next: string[]) => {
+    setFavorites(next)
+    try {
+      localStorage.setItem("hub_pinned_shortcuts", JSON.stringify(next))
+    } catch {}
+  }
+
   const toggleFavorite = (id: string, e: React.MouseEvent) => {
     e.stopPropagation()
-    setFavorites((prev) => {
-      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-      try {
-        localStorage.setItem("hub_pinned_shortcuts", JSON.stringify(next))
-      } catch {}
-      return next
-    })
+    const next = favorites.includes(id) ? favorites.filter((x) => x !== id) : [...favorites, id]
+    persistFavorites(next)
+  }
+
+  const moveFavorite = (fid: string, dir: -1 | 1) => {
+    const idx = favorites.indexOf(fid)
+    const target = idx + dir
+    if (idx < 0 || target < 0 || target >= favorites.length) return
+    const next = [...favorites]
+    const [m] = next.splice(idx, 1)
+    next.splice(target, 0, m)
+    persistFavorites(next)
+  }
+
+  const dropFavorite = (targetId: string) => {
+    if (!dragFavId || dragFavId === targetId) return
+    const from = favorites.indexOf(dragFavId)
+    const to = favorites.indexOf(targetId)
+    if (from < 0 || to < 0) return
+    const next = [...favorites]
+    const [m] = next.splice(from, 1)
+    next.splice(to, 0, m)
+    persistFavorites(next)
+    setDragFavId(null)
   }
 
   const hiddenSet = useMemo(() => new Set(settings.hiddenTiles), [settings.hiddenTiles])
@@ -176,6 +221,14 @@ export function DashboardTileGrid({
   const favoriteTiles = useMemo(
     () => favorites.filter((id): id is DashboardTileId => id in TILE_VISUALS),
     [favorites]
+  )
+  const favIconOnly =
+    settings.favoritesStyle === "icons" ||
+    (settings.favoritesStyle === "auto" && favoriteTiles.length > 8)
+  const hiddenTilesList = useMemo(
+    () =>
+      [...settings.nativeOrder, ...settings.externalOrder].filter((id) => hiddenSet.has(id)),
+    [settings.nativeOrder, settings.externalOrder, hiddenSet]
   )
 
   const renderTile = (id: DashboardTileId) => {
@@ -293,18 +346,61 @@ export function DashboardTileGrid({
           {favoriteTiles.length === 0 ? (
             <span className="text-[11px] text-slate-500">Tap the star on any tile to pin it here.</span>
           ) : (
-            favoriteTiles.map((fid) => (
-              <HealthTooltip key={fid} content={`Open ${DASHBOARD_TILE_LABELS[fid]}`}>
-                <button
-                  type="button"
-                  onClick={() => onOpenTile(fid)}
-                  className="min-h-[38px] px-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <span className={TILE_VISUALS[fid].accent}>{TILE_VISUALS[fid].icon}</span>
-                  <span className="hidden sm:inline">{DASHBOARD_TILE_LABELS[fid]}</span>
-                </button>
-              </HealthTooltip>
+            favoriteTiles.map((fid, idx) => (
+              <div
+                key={fid}
+                draggable
+                onDragStart={() => setDragFavId(fid)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={() => dropFavorite(fid)}
+                className="inline-flex items-center gap-0.5"
+              >
+                {editingFavOrder && (
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() => moveFavorite(fid, -1)}
+                    aria-label={`Move ${DASHBOARD_TILE_LABELS[fid]} left`}
+                    className="h-7 w-6 rounded bg-slate-800 disabled:opacity-30 flex items-center justify-center text-slate-200 cursor-pointer"
+                  >
+                    <ArrowLeft className="h-3 w-3" />
+                  </button>
+                )}
+                <HealthTooltip content={`Open ${DASHBOARD_TILE_LABELS[fid]}`}>
+                  <button
+                    type="button"
+                    onClick={() => onOpenTile(fid)}
+                    aria-label={DASHBOARD_TILE_LABELS[fid]}
+                    className={`min-h-[38px] ${favIconOnly ? "min-w-[38px] px-2" : "px-2.5"} rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer`}
+                  >
+                    <span className={TILE_VISUALS[fid].accent}>{TILE_VISUALS[fid].icon}</span>
+                    {!favIconOnly && <span>{DASHBOARD_TILE_LABELS[fid]}</span>}
+                  </button>
+                </HealthTooltip>
+                {editingFavOrder && (
+                  <button
+                    type="button"
+                    disabled={idx === favoriteTiles.length - 1}
+                    onClick={() => moveFavorite(fid, 1)}
+                    aria-label={`Move ${DASHBOARD_TILE_LABELS[fid]} right`}
+                    className="h-7 w-6 rounded bg-slate-800 disabled:opacity-30 flex items-center justify-center text-slate-200 cursor-pointer"
+                  >
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
             ))
+          )}
+          {favoriteTiles.length > 1 && (
+            <button
+              type="button"
+              onClick={() => setEditingFavOrder((v) => !v)}
+              className={`min-h-[32px] px-2 rounded-lg text-[10px] font-bold cursor-pointer ${
+                editingFavOrder ? "bg-blue-600 text-white" : "bg-white/5 text-slate-400 hover:text-white"
+              }`}
+            >
+              {editingFavOrder ? "Done" : "Edit order"}
+            </button>
           )}
         </div>
 
@@ -387,6 +483,35 @@ export function DashboardTileGrid({
           </div>
         )}
       </section>
+
+      {/* HIDDEN TILES ROW (so no app is ever unreachable) */}
+      {hiddenTilesList.length > 0 && (
+        <div className="p-2.5 rounded-2xl bg-slate-900/60 border border-white/10 space-y-2">
+          <button
+            type="button"
+            onClick={() => setShowHiddenTilesRow((v) => !v)}
+            className="text-xs font-bold text-amber-300 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <EyeOff className="h-3.5 w-3.5" /> Hidden tiles ({hiddenTilesList.length})
+            {showHiddenTilesRow ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+          </button>
+          {showHiddenTilesRow && (
+            <div className="flex flex-wrap gap-1.5">
+              {hiddenTilesList.map((hid) => (
+                <button
+                  key={hid}
+                  type="button"
+                  onClick={() => onOpenTile(hid)}
+                  className="min-h-[36px] px-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-xs text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span className={TILE_VISUALS[hid].accent}>{TILE_VISUALS[hid].icon}</span>
+                  <span>{DASHBOARD_TILE_LABELS[hid]}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* DASHBOARD SETTINGS MODAL */}
       {settingsModalOpen && (

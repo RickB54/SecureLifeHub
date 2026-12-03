@@ -116,6 +116,27 @@ export function DashboardSettingsPanel({ userId }: { userId?: string | null }) {
             className="h-4 w-4 accent-blue-500"
           />
         </label>
+        <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+          <label className="font-semibold text-white block">Favorites bar style</label>
+          <select
+            value={settings.favoritesStyle}
+            onChange={(e) => updateSettings((p) => ({ ...p, favoritesStyle: e.target.value as any }))}
+            className="w-full h-9 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+          >
+            <option value="auto">Auto (icon-only if over 2 rows)</option>
+            <option value="names">Always show names</option>
+            <option value="icons">Always icon-only</option>
+          </select>
+        </div>
+        <label className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 cursor-pointer">
+          <span className="font-semibold text-white">Include sensitive apps in Recents Log</span>
+          <input
+            type="checkbox"
+            checked={settings.includeSensitiveInRecents}
+            onChange={(e) => updateSettings((p) => ({ ...p, includeSensitiveInRecents: e.target.checked }))}
+            className="h-4 w-4 accent-amber-500"
+          />
+        </label>
       </div>
 
       {/* Privacy Controls */}

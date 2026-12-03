@@ -54,18 +54,38 @@ export function computeTileQuickView(
 
   // ==================== EXTERNAL APPS ====================
   if (tileId === "calendar") {
-    const evs = extras?.calendarNext7 || []
-    const loaded = Boolean(extras?.calendarCacheLoaded)
+    let evs = extras?.calendarNext7 || []
+    let loaded = Boolean(extras?.calendarCacheLoaded)
+    let asOf = ""
+    if (!loaded && typeof window !== "undefined") {
+      try {
+        const raw = localStorage.getItem("slh_central_calendar_cache_v1") || localStorage.getItem("slh_google_calendar_events_cache_v1")
+        if (raw) {
+          const parsed = JSON.parse(raw)
+          const list = Array.isArray(parsed?.events) ? parsed.events : Array.isArray(parsed) ? parsed : []
+          const now = Date.now()
+          const in7d = now + 7 * 24 * 60 * 60 * 1000
+          evs = list
+            .filter((e: any) => {
+              const t = new Date(e?.start?.dateTime || e?.start?.date || e?.date || 0).getTime()
+              return t >= now - 86400000 && t <= in7d
+            })
+            .slice(0, 5)
+          loaded = true
+          if (parsed?.savedAt || parsed?.updatedAt) asOf = asOfLabel(parsed.savedAt || parsed.updatedAt)
+        }
+      } catch {}
+    }
     return {
       badge: loaded ? `${evs.length} NEXT 7D` : "SCHEDULE",
       sectionLabel: "SCHEDULE & DATES",
-      subheading: "NEXT 7 DAYS",
+      subheading: asOf ? `NEXT 7 DAYS (${asOf})` : "NEXT 7 DAYS",
       bigNumber: evs.length,
       lines: !detailsAllowed
         ? ["Details hidden"]
         : loaded
         ? evs.slice(0, 3).map((e) => e.summary || "(No title)")
-        : ["Tap to open or load upcoming"],
+        : ["Open Calendar to load"],
       emptyText: "No upcoming events",
     }
   }
@@ -156,6 +176,19 @@ export function computeTileQuickView(
       subheading: cached ? `STATUS (${asOfLabel(cached.updatedAt)})` : "LOCAL TRACKER",
       bigNumber: count,
       lines: hideAllDetails ? ["Details hidden"] : cached?.lines?.slice(0, 3) || ["Open to load account status"],
+      emptyText: "Open to load",
+    }
+  }
+
+  if (tileId === "type-gdft") {
+    const cached = readDashboardAppSummary("gdft")
+    const count = cached?.count ?? 0
+    return {
+      badge: cached?.badge || "WORKOUTS",
+      sectionLabel: "FITNESS & LIFTING",
+      subheading: cached ? `RECENT (${asOfLabel(cached.updatedAt)})` : "GYM DAY FIT TRACKER",
+      bigNumber: count,
+      lines: hideAllDetails ? ["Details hidden"] : cached?.lines?.slice(0, 3) || ["Open to load workout summary"],
       emptyText: "Open to load",
     }
   }
@@ -304,6 +337,106 @@ export function computeTileQuickView(
       bigNumber: media.length,
       lines: [`${media.length} saved media item(s)`, "Thumbnails load only when opened"],
       emptyText: "No media saved",
+    }
+  }
+
+  if (tileId === "type-sticky-notes") {
+    let count = 0
+    if (typeof window !== "undefined") {
+      try {
+        const raw = localStorage.getItem("notes-storage")
+        if (raw) {
+          const parsed = JSON.parse(raw)
+          const list = parsed?.state?.notes || parsed?.notes || []
+          if (Array.isArray(list)) count = list.length
+        }
+      } catch {}
+    }
+    return {
+      badge: `${count} NOTES`,
+      sectionLabel: "QUICK NOTES",
+      subheading: "STICKY BOARD",
+      bigNumber: count,
+      lines: hideAllDetails ? ["Details hidden"] : [count > 0 ? `${count} sticky note(s) pinned` : "No sticky notes yet"],
+      emptyText: "No sticky notes yet",
+    }
+  }
+
+  if (tileId === "type-secure-notes") {
+    const notes = all.filter((r) => r.type === "note" || r.type === "secure-note")
+    return {
+      badge: `${notes.length} NOTES`,
+      sectionLabel: "SECURE VAULT",
+      subheading: "ENCRYPTED NOTES",
+      bigNumber: notes.length,
+      lines: [`${notes.length} secure note(s)`, "Content hidden on dashboard"],
+      emptyText: "No secure notes",
+    }
+  }
+
+  if (tileId === "type-budget" || tileId === "type-bills" || tileId === "type-assets") {
+    const matchers: Record<string, (r: any) => boolean> = {
+      "type-budget": (r) => r.category === "Budget" || r.type === "budget",
+      "type-bills": (r) => r.category === "Bills" || r.type === "bill",
+      "type-assets": (r) => r.category === "Assets" || r.type === "asset",
+    }
+    const items = all.filter(matchers[tileId])
+    return {
+      badge: `${items.length} ITEMS`,
+      sectionLabel: tileId === "type-bills" ? "BILL TRACKER" : tileId === "type-assets" ? "NET WORTH" : "BUDGET",
+      subheading: "SUMMARY",
+      bigNumber: items.length,
+      lines: hideAllDetails ? ["Details hidden"] : items.slice(0, 3).map((x) => x.title || "Item"),
+      emptyText: "No items yet",
+    }
+  }
+
+  if (tileId === "type-tasks") {
+    const tasks = all.filter((r) => r.type === "architect-task")
+    const open = tasks.filter((t) => !t.item_metadata?.completed)
+    return {
+      badge: `${open.length} OPEN`,
+      sectionLabel: "EXECUTION",
+      subheading: "ACTIVE TASKS",
+      bigNumber: open.length,
+      lines: hideAllDetails ? ["Details hidden"] : open.slice(0, 3).map((t) => t.title || "Task"),
+      emptyText: "No open tasks",
+    }
+  }
+
+  if (tileId === "type-habits") {
+    const habits = all.filter((r) => r.type === "habit" || r.category === "Habits")
+    return {
+      badge: `${habits.length} HABITS`,
+      sectionLabel: "DAILY ROUTINES",
+      subheading: "HABIT STACK",
+      bigNumber: habits.length,
+      lines: hideAllDetails ? ["Details hidden"] : habits.slice(0, 3).map((h) => h.title || "Habit"),
+      emptyText: "No habits added",
+    }
+  }
+
+  if (tileId === "type-clients") {
+    const clients = all.filter((r) => r.category === "Client Records" || r.type === "client")
+    return {
+      badge: `${clients.length} CLIENTS`,
+      sectionLabel: "DIRECTORY",
+      subheading: "CLIENT RECORDS",
+      bigNumber: clients.length,
+      lines: hideAllDetails ? ["Details hidden"] : clients.slice(0, 3).map((c) => c.title || "Client"),
+      emptyText: "No clients saved",
+    }
+  }
+
+  if (tileId === "security-audit") {
+    const pw = all.filter((r) => r.type === "password")
+    return {
+      badge: `${pw.length} LOGINS`,
+      sectionLabel: "VAULT HEALTH",
+      subheading: "SECURITY AUDIT",
+      bigNumber: pw.length,
+      lines: [`${pw.length} login(s) monitored`, "Open to run password health audit"],
+      emptyText: "Open to audit",
     }
   }
 

@@ -20,6 +20,7 @@ import {
 import { toast } from "sonner"
 import { useRouter } from "next/navigation"
 import { DashboardTileGrid } from "./dashboard/DashboardTileGrid"
+import { DASH_HIDE_ALL_LS_KEY, useDashboardSettings } from "@/lib/dashboard-settings"
 import { useAuth } from "@/components/auth-provider"
 import { getSharedCalendarCache, setSharedCalendarCache } from "@/lib/calendar-section-config"
 import type { GoogleCalendarEventItem } from "@/lib/google-calendar"
@@ -268,16 +269,61 @@ export default function Dashboard({
   ]
   const activePulses = ALL_PULSES.filter(p => enabledPulseIds.includes(p.id))
 
-  // Recent Activity
+  // Recents Log (collapsed by default, state remembered per device, Clear resets view cutoff only)
+  const { user: dashUser } = useAuth()
+  const { settings: dashSettings } = useDashboardSettings(dashUser?.id)
   const [clearedAt, setClearedAt] = useState<number>(0)
+  const [recentsOpen, setRecentsOpen] = useState<boolean>(false)
+  const [recentsLimit, setRecentsLimit] = useState<number>(10)
   useEffect(() => {
     const saved = localStorage.getItem('dashboard_activity_cleared_at')
     if (saved) setClearedAt(parseInt(saved))
+    setRecentsOpen(localStorage.getItem('slh_dash_recents_open_v1') === 'true')
   }, [])
-  const recentItems = [...records]
-    .filter((item: any) => new Date(item.updatedAt || 0).getTime() > clearedAt)
-    .sort((a: any, b: any) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime())
-    .slice(0, 15)
+
+  const isSensitiveRecord = (item: any) => {
+    const t = String(item?.type || "").toLowerCase()
+    const c = String(item?.category || "").toLowerCase()
+    return (
+      t === "password" ||
+      t === "financial-card" ||
+      t === "social-security" ||
+      c === "passwords" ||
+      c === "social security"
+    )
+  }
+
+  const routeForRecord = (item: any): string => {
+    const t = String(item?.type || "").toLowerCase()
+    const c = String(item?.category || "").toLowerCase()
+    if (t === "health-record" || c === "health records" || c === "medications") return "type-health-records"
+    if (t === "social-security") return "type-social-security"
+    if (t === "financial-card") return "financial-cards"
+    if (t === "password") return "passwords"
+    if (t === "architect-task") return "type-tasks"
+    if (c === "vehicles" || t === "vehicle") return "type-vehicles"
+    if (c === "subscriptions" || t === "subscription") return "type-subscriptions"
+    if (c === "diary" || t === "diary") return "type-diary"
+    if (c === "goals" || t === "goal") return "type-goals"
+    if (c === "travel" || t === "travel") return "type-travel"
+    if (c === "business" || t === "business") return "type-business"
+    return "passwords"
+  }
+
+  const recentItems = useMemo(() => {
+    return [...records]
+      .filter((item: any) => {
+        const ts = new Date(item.updatedAt || item.updated_at || item.created_at || 0).getTime()
+        if (ts <= clearedAt) return false
+        if (!dashSettings.includeSensitiveInRecents && isSensitiveRecord(item)) return false
+        return true
+      })
+      .sort(
+        (a: any, b: any) =>
+          new Date(b.updatedAt || b.updated_at || b.created_at || 0).getTime() -
+          new Date(a.updatedAt || a.updated_at || a.created_at || 0).getTime()
+      )
+  }, [records, clearedAt, dashSettings.includeSensitiveInRecents])
 
   // -- Unified Life Wheel Calculation --
   const lifeWheelData = useMemo(() => {
@@ -298,148 +344,27 @@ export default function Dashboard({
     : "bg-white/60 backdrop-blur-xl border border-gray-200 shadow-xl"
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-500 pb-20">
-      
-      {/* Header & Pulse Tools */}
-      <div className="flex flex-col lg:flex-row gap-6">
-        <div className="flex-1 space-y-4">
-          <div className="flex justify-between items-start">
-            <div>
-              <h1 className="text-4xl font-black italic tracking-tighter bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-indigo-500 uppercase">
-                Life Architect Hub
-              </h1>
-              <p className="text-gray-500 font-bold uppercase tracking-widest text-[10px] mt-1">Centralized Operational Insight Engine</p>
-            </div>
-          </div>
-          <div className="flex gap-3">
-             <button onClick={() => setAddPasswordModalOpen(true)} className="flex items-center px-6 py-3 rounded-2xl bg-blue-600 hover:bg-blue-500 shadow-xl shadow-blue-900/20 text-white font-black uppercase text-[10px] tracking-widest transition-all active:scale-95">
-              <Plus className="h-4 w-4 mr-2" /> Quick Add
-            </button>
-            <button onClick={() => setAddFolderModalOpen(true)} className="flex items-center px-6 py-3 rounded-2xl bg-white/5 border border-white/10 text-gray-400 font-black uppercase text-[10px] tracking-widest transition-all hover:text-white">
-              <Folder className="h-4 w-4 mr-2" /> New Map
-            </button>
-          </div>
-        </div>
-
-        <div className="flex-1 flex flex-col gap-4">
-           {/* Pulse Widget */}
-          <div className={`rounded-[2.5rem] ${glassPanel} p-6 relative group overflow-hidden`}>
-             <div className="absolute inset-0 bg-gradient-to-br from-blue-500/5 to-purple-500/5 opacity-0 group-hover:opacity-100 transition-opacity" />
-             <div className="flex flex-wrap justify-center gap-2 relative">
-                {activePulses.length === 0 ? (
-                  <div className="opacity-20 italic text-xs py-4 uppercase font-black tracking-widest">No Signals Pinned</div>
-                ) : (
-                  activePulses.map(pulse => (
-                    <button key={pulse.id} onClick={() => setActivePage(ALL_PULSES.find(p => p.id === pulse.id)?.id as any)} className="flex flex-col items-center gap-1 p-3 rounded-2xl bg-white/5 hover:bg-white/10 hover:scale-105 transition-all min-w-[70px]">
-                        <pulse.icon className={`h-4 w-4 ${pulse.color}`} />
-                        <span className="text-[8px] font-black uppercase text-gray-500">{pulse.label}</span>
-                        <span className="text-[9px] font-bold text-white">{pulse.valueText}</span>
-                    </button>
-                  ))
-                )}
-             </div>
-          </div>
-
-          <Accordion type="single" collapsible className="w-full">
-            <AccordionItem value="pulse" className="border-none">
-                <AccordionTrigger className={`px-6 py-4 rounded-3xl ${glassPanel} hover:no-underline font-black text-[10px] uppercase tracking-widest text-blue-400`}>
-                    Personalize Pulse Signals
-                </AccordionTrigger>
-                <AccordionContent className="pt-4 pb-0">
-                    <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-7 gap-2">
-                        {ALL_PULSES.map(pulse => (
-                            <button key={pulse.id} onClick={() => togglePulse(pulse.id)} className={`p-2 rounded-xl text-[8px] font-black uppercase tracking-tighter border transition-all ${enabledPulseIds.includes(pulse.id) ? 'bg-blue-600/20 border-blue-500/50 text-white' : 'bg-white/5 border-white/5 text-gray-600 hover:text-gray-400'}`}>
-                                {pulse.label}
-                            </button>
-                        ))}
-                    </div>
-                </AccordionContent>
-            </AccordionItem>
-          </Accordion>
-        </div>
+    <div className="space-y-4 animate-in fade-in duration-300 pb-20">
+      <div className="flex items-center justify-between px-1">
+        <h2 className="text-base sm:text-lg font-black italic uppercase tracking-tight text-white/85">Operational Mapping</h2>
       </div>
 
-      {/* Main View Toggle */}
-      <div className="flex items-center justify-between pl-4">
-        <h2 className="text-xl font-black italic uppercase tracking-tighter text-white/80">Operational Mapping</h2>
-        <div className="flex bg-black/20 p-1 rounded-2xl border border-white/5">
-            <button onClick={() => setViewMode('grid')} className={`px-6 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${viewMode === 'grid' ? 'bg-blue-600 text-white shadow-xl shadow-blue-900/20' : 'text-gray-500 hover:text-white'}`}>Grid View</button>
-            <button onClick={() => setViewMode('wheel')} className={`px-6 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${viewMode === 'wheel' ? 'bg-indigo-600 text-white shadow-xl shadow-indigo-900/20' : 'text-gray-500 hover:text-white'}`}>Life Wheel</button>
-        </div>
-      </div>
-
-      {viewMode === 'grid' ? (
-        <DashboardTileGrid
-          records={records}
-          securitySettings={securitySettings}
-          onOpenTile={(tileId) => {
-            if (tileId === "calendar") {
-              router.push("/calendar")
-            } else {
-              setActivePage(tileId)
-            }
-          }}
-          onOpenHelp={onOpenHelp}
-          calendarNext7={next7DaysEvents}
-          calendarCacheLoaded={calendarCacheLoaded}
-          dbCount={dbCount}
-          journalCount={journalCount}
-        />
-      ) : (
-        <div className={`p-10 rounded-[3rem] ${glassPanel} animate-in zoom-in-95 duration-700`}>
-             <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-                <div className="lg:col-span-7 h-[500px] w-full relative">
-                    <div className="absolute inset-0 bg-indigo-500/5 blur-[120px] rounded-full" />
-                    <ResponsiveContainer width="100%" height="100%">
-                        <RadarChart cx="50%" cy="50%" outerRadius="80%" data={lifeWheelData}>
-                            <PolarGrid stroke="#ffffff10" />
-                            <PolarAngleAxis dataKey="subject" tick={{ fill: '#666', fontSize: 10, fontWeight: 'black' }} />
-                            <PolarRadiusAxis angle={30} domain={[0, 10]} tick={false} axisLine={false} />
-                            <Radar name="Balance" dataKey="A" stroke="#6366f1" strokeWidth={4} fill="#6366f1" fillOpacity={0.15} />
-                        </RadarChart>
-                    </ResponsiveContainer>
-                </div>
-                <div className="lg:col-span-5 space-y-8">
-                    <div className="flex justify-between items-center">
-                        <h3 className="text-3xl font-black italic tracking-tighter text-white uppercase">Personal Equilibrium</h3>
-                        <button onClick={() => setConfigOpen(!configOpen)} className="p-3 rounded-2xl bg-white/5 text-gray-500 hover:text-white transition-all"><Settings2 className="h-4 w-4" /></button>
-                    </div>
-                    {configOpen && (
-                        <div className="grid grid-cols-2 gap-3 p-6 rounded-3xl bg-black/20 animate-in slide-in-from-top-4 duration-300">
-                            {lifeWheelData.map(area => (
-                                <div key={area.subject} className="space-y-1">
-                                    <label className="text-[8px] font-black uppercase text-gray-500">{area.subject}</label>
-                                    <input type="number" min="0" max="10" value={area.A} onChange={e => setLocalScores(p => ({ ...p, [area.subject]: parseInt(e.target.value) }))} className="w-full bg-white/5 border border-white/5 rounded-xl p-2 text-center text-xs font-black text-white outline-none" />
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                    <div className="space-y-4">
-                        <div className="p-8 rounded-[2rem] bg-indigo-600/10 border border-indigo-500/20 text-center relative overflow-hidden group">
-                           <div className="absolute -top-10 -right-10 p-10 opacity-5 group-hover:scale-110 transition-transform"><Sparkles className="h-32 w-32" /></div>
-                           <p className="text-[10px] font-black uppercase text-indigo-400 mb-2 tracking-widest">Aggregate Vitality Status</p>
-                           <p className="text-5xl font-black italic text-white tracking-tighter">{averageLifeScore}%</p>
-                           <p className="text-xs text-gray-600 mt-4 leading-relaxed font-bold italic tracking-tight">"Structural integrity depends on multi-node balance across all operational sectors."</p>
-                        </div>
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                             <div className="p-4 rounded-2xl bg-white/5 flex flex-col items-center">
-                                <p className="text-[8px] font-black text-gray-500 uppercase mb-1">Monthly Burn</p>
-                                <p className="text-lg font-black italic text-white">${monthlyBurn.toFixed(0)}</p>
-                             </div>
-                             <div className="p-4 rounded-2xl bg-white/5 flex flex-col items-center">
-                                <p className="text-[8px] font-black text-gray-500 uppercase mb-1">Active Targets</p>
-                                <p className="text-lg font-black italic text-white">{goalsCount}</p>
-                             </div>
-                             <div className="p-4 rounded-2xl bg-white/5 flex flex-col items-center">
-                                <p className="text-[8px] font-black text-gray-500 uppercase mb-1">Security Rating</p>
-                                <p className="text-lg font-black italic text-emerald-500">{securityScore}%</p>
-                             </div>
-                        </div>
-                    </div>
-                </div>
-             </div>
-        </div>
-      )}
+      <DashboardTileGrid
+        records={records}
+        securitySettings={securitySettings}
+        onOpenTile={(tileId) => {
+          if (tileId === "calendar") {
+            router.push("/calendar")
+          } else {
+            setActivePage(tileId)
+          }
+        }}
+        onOpenHelp={onOpenHelp}
+        calendarNext7={next7DaysEvents}
+        calendarCacheLoaded={calendarCacheLoaded}
+        dbCount={dbCount}
+        journalCount={journalCount}
+      />
 
       {/* Execution & Activity Section */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-8">
@@ -465,23 +390,108 @@ export default function Dashboard({
                  </div>
             </div>
 
-            <div className={`p-8 rounded-[3rem] ${glassPanel}`}>
-                 <div className="flex justify-between items-center mb-8 pr-2">
-                    <div className="flex items-center gap-3">
-                        <Clock className="h-5 w-5 text-amber-500" />
-                        <h2 className="text-xl font-black italic uppercase tracking-tighter">Temporal Log</h2>
-                    </div>
-                    {recentItems.length > 0 && <button onClick={() => { setClearedAt(Date.now()); localStorage.setItem('dashboard_activity_cleared_at', Date.now().toString()); }} className="text-[10px] font-black text-amber-500 hover:text-white uppercase tracking-widest">Purge Logs</button>}
-                 </div>
-                 <div className="space-y-2">
-                    {recentItems.map(item => (
-                        <div key={item.id} className="flex items-center justify-between p-3 rounded-2xl bg-white/2 hover:bg-white/5 transition-all text-[10px] font-bold text-gray-400 uppercase tracking-tighter">
-                            <span className="truncate max-w-[200px] text-white/80">{item.title || "Untitled Record"}</span>
-                            <span className="opacity-30">{new Date(item.updatedAt).toLocaleDateString()}</span>
-                        </div>
-                    ))}
-                    {recentItems.length === 0 && <div className="text-center py-6 opacity-20 text-[10px] font-black uppercase">Archive Synchronized</div>}
-                 </div>
+            {/* Collapsible Recents Log (collapsed by default) */}
+            <div className={`p-5 rounded-3xl ${glassPanel}`}>
+              <div className="flex justify-between items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecentsOpen((prev) => {
+                      const next = !prev
+                      try { localStorage.setItem('slh_dash_recents_open_v1', String(next)) } catch {}
+                      return next
+                    })
+                  }}
+                  className="flex items-center gap-2 text-left cursor-pointer"
+                >
+                  {recentsOpen ? <ChevronDown className="h-4 w-4 text-slate-400" /> : <ChevronRight className="h-4 w-4 text-slate-400" />}
+                  <Clock className="h-4 w-4 text-amber-500" />
+                  <h2 className="text-sm font-black uppercase tracking-wider">Recents Log</h2>
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/10 text-slate-300 font-bold">{recentItems.length}</span>
+                </button>
+                {recentItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const now = Date.now()
+                      setClearedAt(now)
+                      localStorage.setItem('dashboard_activity_cleared_at', String(now))
+                    }}
+                    className="text-[11px] font-bold text-amber-400 hover:text-white cursor-pointer"
+                    title="Clears this Recents view only — never deletes any record"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              {recentsOpen && (
+                <div className="mt-3 space-y-2">
+                  {(() => {
+                    const hideDetails = typeof window !== "undefined" && localStorage.getItem(DASH_HIDE_ALL_LS_KEY) === "true"
+                    const shown = recentItems.slice(0, recentsLimit)
+                    if (shown.length === 0) {
+                      return <div className="text-center py-4 opacity-40 text-xs">No recent activity</div>
+                    }
+                    const todayStr = new Date().toDateString()
+                    const yestStr = new Date(Date.now() - 86400000).toDateString()
+                    const buckets: Array<{ label: string; items: any[] }> = [
+                      { label: "Today", items: [] },
+                      { label: "Yesterday", items: [] },
+                      { label: "Earlier", items: [] },
+                    ]
+                    shown.forEach((it) => {
+                      const ds = new Date(it.updatedAt || it.updated_at || it.created_at || 0).toDateString()
+                      if (ds === todayStr) buckets[0].items.push(it)
+                      else if (ds === yestStr) buckets[1].items.push(it)
+                      else buckets[2].items.push(it)
+                    })
+                    return (
+                      <>
+                        {buckets.filter((b) => b.items.length > 0).map((b) => (
+                          <div key={b.label} className="space-y-1">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-1">{b.label}</div>
+                            {b.items.map((item) => {
+                              const ts = new Date(item.updatedAt || item.updated_at || item.created_at || 0)
+                              const appChip = item.category || item.type || "Item"
+                              return (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  onClick={() => setActivePage(routeForRecord(item))}
+                                  className="w-full flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] text-left transition-colors cursor-pointer"
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 text-[10px] font-bold shrink-0">
+                                      {appChip}
+                                    </span>
+                                    {!hideDetails && (
+                                      <span className="text-xs font-medium text-white truncate">
+                                        {item.title || "Untitled record"}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="text-[10px] text-slate-400 shrink-0">
+                                    {isNaN(ts.getTime()) ? "" : ts.toLocaleDateString()}
+                                  </span>
+                                </button>
+                              )
+                            })}
+                          </div>
+                        ))}
+                        {recentItems.length > recentsLimit && (
+                          <button
+                            type="button"
+                            onClick={() => setRecentsLimit((n) => n + 10)}
+                            className="w-full py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-bold text-blue-300 cursor-pointer"
+                          >
+                            Show more ({recentItems.length - recentsLimit} more)
+                          </button>
+                        )}
+                      </>
+                    )
+                  })()}
+                </div>
+              )}
             </div>
       </div>
 

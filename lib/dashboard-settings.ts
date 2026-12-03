@@ -9,11 +9,20 @@ export const NATIVE_TILE_IDS = [
   "type-subscriptions",
   "type-vehicles",
   "type-business",
+  "type-clients",
   "type-digital-life",
   "type-diary",
   "type-goals",
+  "type-habits",
+  "type-tasks",
   "type-media",
   "type-travel",
+  "type-sticky-notes",
+  "type-secure-notes",
+  "type-budget",
+  "type-bills",
+  "type-assets",
+  "security-audit",
 ] as const
 
 export const EXTERNAL_TILE_IDS = [
@@ -23,6 +32,7 @@ export const EXTERNAL_TILE_IDS = [
   "secure-database",
   "type-app-dev-journal",
   "type-ag-tracker",
+  "type-gdft",
 ] as const
 
 export type NativeTileId = (typeof NATIVE_TILE_IDS)[number]
@@ -42,17 +52,27 @@ export const DASHBOARD_TILE_LABELS: Record<DashboardTileId, string> = {
   "type-subscriptions": "Subscriptions",
   "type-vehicles": "Vehicles",
   "type-business": "Business",
+  "type-clients": "Clients",
   "type-digital-life": "Social",
   "type-diary": "Diary",
   "type-goals": "Goals",
+  "type-habits": "Habit Stack",
+  "type-tasks": "Task Architect",
   "type-media": "Media",
   "type-travel": "Travel",
+  "type-sticky-notes": "Sticky Notes",
+  "type-secure-notes": "Secure Notes",
+  "type-budget": "Budget Manager",
+  "type-bills": "Smart Bills",
+  "type-assets": "Asset Ledger",
+  "security-audit": "Security Audit",
   calendar: "Calendar",
   "type-health-records": "Health",
   "type-social-security": "Social Security",
   "secure-database": "Database",
   "type-app-dev-journal": "App Dev Journal",
   "type-ag-tracker": "AG Account Tracker",
+  "type-gdft": "Gym Day Fit Tracker",
 }
 
 export interface DashboardSettings {
@@ -66,6 +86,8 @@ export interface DashboardSettings {
   rememberCollapse: boolean
   showAmounts: boolean
   sensitiveDetails: Record<string, boolean>
+  favoritesStyle: "auto" | "names" | "icons"
+  includeSensitiveInRecents: boolean
 }
 
 const LS_KEY = "slh_dashboard_settings_v1"
@@ -89,6 +111,8 @@ export function getDefaultDashboardSettings(): DashboardSettings {
       "type-social-security": false,
       "type-health-records": false,
     },
+    favoritesStyle: "auto",
+    includeSensitiveInRecents: false,
   }
 }
 
@@ -138,6 +162,9 @@ export function sanitizeDashboardSettings(raw: unknown): DashboardSettings {
     rememberCollapse: r.rememberCollapse !== false,
     showAmounts: Boolean(r.showAmounts),
     sensitiveDetails: sens,
+    favoritesStyle:
+      r.favoritesStyle === "names" || r.favoritesStyle === "icons" ? r.favoritesStyle : "auto",
+    includeSensitiveInRecents: Boolean(r.includeSensitiveInRecents),
   }
 }
 
