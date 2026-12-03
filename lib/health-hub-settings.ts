@@ -25,6 +25,7 @@ export const ALL_HEALTH_PAGE_DEFS = [
   { id: "notes", label: "Notes", defaultCategory: "visit-records" },
   { id: "questions", label: "Questions", defaultCategory: "visit-records" },
   { id: "summary", label: "Visit Summary", defaultCategory: "visit-records" },
+  { id: "snapshot", label: "Medical Snapshot", defaultCategory: "my-health" },
   { id: "ai", label: "Dr. AI", defaultCategory: "tools" },
 ] as const
 
@@ -104,6 +105,8 @@ export interface HealthHubSettings {
   startup: {
     landingPage: string // "dashboard" | "last" | pageId
     defaultVisitScreen: "visit_mode" | "classic"
+    visitHubExitTarget: "previous" | "dashboard" | "last" | "appointments" | "slh_dashboard"
+    reopenLastPanelOnReturn: boolean
   }
   defaultsByPage: {
     meds: { defaultView: "list" | "timeline"; rememberCategoryFilter: boolean }
@@ -208,6 +211,8 @@ export function getDefaultHealthHubSettings(): HealthHubSettings {
     startup: {
       landingPage: "dashboard",
       defaultVisitScreen: "visit_mode",
+      visitHubExitTarget: "previous",
+      reopenLastPanelOnReturn: false,
     },
     defaultsByPage: {
       meds: { defaultView: "list", rememberCategoryFilter: true },
@@ -348,6 +353,14 @@ export function sanitizeHealthHubSettings(raw: unknown): HealthHubSettings {
           ? r.startup.landingPage
           : "dashboard",
       defaultVisitScreen: r.startup?.defaultVisitScreen === "classic" ? "classic" : "visit_mode",
+      visitHubExitTarget:
+        r.startup?.visitHubExitTarget === "dashboard" ||
+        r.startup?.visitHubExitTarget === "last" ||
+        r.startup?.visitHubExitTarget === "appointments" ||
+        r.startup?.visitHubExitTarget === "slh_dashboard"
+          ? r.startup.visitHubExitTarget
+          : "previous",
+      reopenLastPanelOnReturn: Boolean(r.startup?.reopenLastPanelOnReturn),
     },
     defaultsByPage: {
       meds: {

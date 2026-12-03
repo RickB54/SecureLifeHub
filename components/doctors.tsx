@@ -161,12 +161,17 @@ export default function Doctors({
     highlightId?: string | null
   }>({ open: false, mode: "master" })
 
-  // Auto-open Master Correspondence Log when navigated via URL (?correspondence=master&corrId=...)
+  // Open Master Correspondence Log ONLY when explicitly navigated via ?correspondence=master,
+  // then immediately strip the query param so Refresh, Back, or leaving Visit Hub never auto-reopens it.
   useEffect(() => {
     if (typeof window === "undefined") return
-    const params = new URLSearchParams(window.location.search)
-    if (params.get("correspondence") === "master") {
-      const corrId = params.get("corrId")
+    try {
+      // One-time cleanup of any stale persisted modal-open flag
+      localStorage.removeItem("slh_correspondence_modal_open")
+    } catch {}
+    const url = new URL(window.location.href)
+    if (url.searchParams.get("correspondence") === "master") {
+      const corrId = url.searchParams.get("corrId")
       setCorrespondenceModal({
         open: true,
         mode: "master",
@@ -174,6 +179,9 @@ export default function Doctors({
         openForm: false,
         highlightId: corrId || null,
       })
+      url.searchParams.delete("correspondence")
+      url.searchParams.delete("corrId")
+      window.history.replaceState({}, "", url.pathname + url.search)
     }
   }, [])
 
@@ -1663,7 +1671,17 @@ export default function Doctors({
       {/* Shared Correspondence Log Modal (Provider & Master views) */}
       <CorrespondenceLogModal
         isOpen={correspondenceModal.open}
-        onClose={() => setCorrespondenceModal((prev) => ({ ...prev, open: false }))}
+        onClose={() => {
+          setCorrespondenceModal((prev) => ({ ...prev, open: false }))
+          if (typeof window !== "undefined") {
+            const url = new URL(window.location.href)
+            if (url.searchParams.has("correspondence") || url.searchParams.has("corrId")) {
+              url.searchParams.delete("correspondence")
+              url.searchParams.delete("corrId")
+              window.history.replaceState({}, "", url.pathname + url.search)
+            }
+          }
+        }}
         mode={correspondenceModal.mode}
         provider={correspondenceModal.provider}
         initialOpenForm={correspondenceModal.openForm}

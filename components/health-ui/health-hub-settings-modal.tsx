@@ -903,6 +903,55 @@ export function HealthHubSettingsModal({
                     ))}
                   </div>
                 </div>
+                <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 space-y-2">
+                  <HealthTooltip content="Choose where Health Hub takes you when you leave Visit Mode or Classic Visit Hub">
+                    <label className="text-xs font-bold text-gray-200 block">When I leave the Doctor Visit Hub, go to:</label>
+                  </HealthTooltip>
+                  <select
+                    value={settings.startup.visitHubExitTarget}
+                    onChange={(e) =>
+                      applySetting(
+                        (p) => ({
+                          ...p,
+                          startup: {
+                            ...p.startup,
+                            visitHubExitTarget: e.target.value as HealthHubSettings["startup"]["visitHubExitTarget"],
+                          },
+                        }),
+                        "Visit Hub exit destination updated"
+                      )
+                    }
+                    className="w-full h-10 px-3 rounded-lg bg-slate-800 border border-white/15 text-xs text-white"
+                  >
+                    <option value="previous">Page I came from (default)</option>
+                    <option value="dashboard">Health Overview</option>
+                    <option value="last">Last Health page I used</option>
+                    <option value="appointments">Appointments</option>
+                    <option value="slh_dashboard">SLH dashboard</option>
+                  </select>
+                </div>
+                <HealthTooltip content="When OFF (default), modals and panels like Master Correspondence Log never reopen automatically when you return or refresh">
+                  <label className="p-3 rounded-xl bg-white/[0.03] border border-white/10 flex items-center justify-between gap-3 cursor-pointer">
+                    <div>
+                      <div className="text-xs font-bold text-white">Reopen the last panel or window when I return</div>
+                      <div className="text-[11px] text-gray-400">Off by default so panels only open when you tap their button</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={settings.startup.reopenLastPanelOnReturn}
+                      onChange={(e) =>
+                        applySetting(
+                          (p) => ({
+                            ...p,
+                            startup: { ...p.startup, reopenLastPanelOnReturn: e.target.checked },
+                          }),
+                          e.target.checked ? "Reopen last panel enabled" : "Reopen last panel disabled"
+                        )
+                      }
+                      className="h-4 w-4 accent-blue-500"
+                    />
+                  </label>
+                </HealthTooltip>
               </div>
             )}
 
@@ -1247,6 +1296,52 @@ export function HealthHubSettingsModal({
 
                 {/* Behavior & Layout */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 space-y-2 sm:col-span-2">
+                    <HealthTooltip content="Choose where Health Hub takes you when you leave Visit Mode or Classic Visit Hub">
+                      <label className="text-xs font-bold text-white block">When I leave the Doctor Visit Hub, go to:</label>
+                    </HealthTooltip>
+                    <select
+                      value={settings.startup.visitHubExitTarget}
+                      onChange={(e) =>
+                        applySetting(
+                          (p) => ({
+                            ...p,
+                            startup: {
+                              ...p.startup,
+                              visitHubExitTarget: e.target.value as HealthHubSettings["startup"]["visitHubExitTarget"],
+                            },
+                          }),
+                          "Visit Hub exit destination updated"
+                        )
+                      }
+                      className="w-full h-9 px-3 rounded-lg bg-slate-800 border border-white/15 text-xs text-white"
+                    >
+                      <option value="previous">Page I came from (default)</option>
+                      <option value="dashboard">Health Overview</option>
+                      <option value="last">Last Health page I used</option>
+                      <option value="appointments">Appointments</option>
+                      <option value="slh_dashboard">SLH dashboard</option>
+                    </select>
+                    <HealthTooltip content="When OFF (default), panels like Master Correspondence Log never reopen by themselves on return">
+                      <label className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer pt-1">
+                        <input
+                          type="checkbox"
+                          checked={settings.startup.reopenLastPanelOnReturn}
+                          onChange={(e) =>
+                            applySetting(
+                              (p) => ({
+                                ...p,
+                                startup: { ...p.startup, reopenLastPanelOnReturn: e.target.checked },
+                              }),
+                              e.target.checked ? "Reopen last panel enabled" : "Reopen last panel disabled"
+                            )
+                          }
+                          className="accent-emerald-500"
+                        />
+                        Reopen the last panel or window when I return
+                      </label>
+                    </HealthTooltip>
+                  </div>
                   <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 space-y-2">
                     <div className="text-xs font-bold text-white">Phase &amp; Visit Behavior</div>
                     <label className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer">

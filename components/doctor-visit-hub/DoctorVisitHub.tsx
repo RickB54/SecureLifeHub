@@ -313,6 +313,10 @@ interface DoctorVisitHubProps {
   theme?: string
   initialSection?: VisitHubSectionId
   initialIssueId?: string
+  /** When set, renders ONLY this single section as a standalone Health page (no Visit Hub header/chips/Next buttons) */
+  standaloneSection?: VisitHubSectionId
+  /** Optional handler to open the Doctor Visit Hub directly at the matching section */
+  onOpenInVisitHub?: (section: VisitHubSectionId) => void
 }
 
 export default function DoctorVisitHub({
@@ -322,6 +326,8 @@ export default function DoctorVisitHub({
   theme = "dark",
   initialSection,
   initialIssueId,
+  standaloneSection,
+  onOpenInVisitHub,
 }: DoctorVisitHubProps) {
   const { user } = useAuth()
   const userId = user?.id
@@ -380,6 +386,9 @@ export default function DoctorVisitHub({
 
   // 4. Section Chips Multi-Select State (fixed SSR default; hydrate from URL/localStorage after mount)
   const [selectedSections, setSelectedSections] = useState<VisitHubSectionId[]>(() => {
+    if (standaloneSection && VISIT_HUB_SECTIONS.some((s) => s.id === standaloneSection)) {
+      return [standaloneSection]
+    }
     if (initialSection && VISIT_HUB_SECTIONS.some((s) => s.id === initialSection)) {
       return [initialSection]
     }
@@ -387,6 +396,10 @@ export default function DoctorVisitHub({
   })
 
   useEffect(() => {
+    if (standaloneSection && VISIT_HUB_SECTIONS.some((s) => s.id === standaloneSection)) {
+      setSelectedSections([standaloneSection])
+      return
+    }
     if (initialSection && VISIT_HUB_SECTIONS.some((s) => s.id === initialSection)) {
       setSelectedSections([initialSection])
       return
@@ -407,7 +420,7 @@ export default function DoctorVisitHub({
     if (saved.length > 0) {
       setSelectedSections(saved as VisitHubSectionId[])
     }
-  }, [initialSection])
+  }, [initialSection, standaloneSection])
 
   const handleToggleChip = (sectionId: VisitHubSectionId) => {
     if (typeof window !== "undefined") {
@@ -1792,8 +1805,58 @@ export default function DoctorVisitHub({
   const isAllSelected = selectedSections.length === VISIT_HUB_SECTIONS.length
 
   return (
-    <div className="fixed inset-0 z-[100020] bg-slate-950 text-slate-100 flex flex-col overflow-hidden font-sans">
-      {/* 1. TOP HEADER */}
+    <div
+      className={
+        standaloneSection
+          ? "w-full text-slate-100 flex flex-col font-sans"
+          : "fixed inset-0 z-[100020] bg-slate-950 text-slate-100 flex flex-col overflow-hidden font-sans"
+      }
+    >
+      {/* STANDALONE COMPACT TOOLBAR (when rendered as its own Health page) */}
+      {standaloneSection && (
+        <div className="max-w-4xl w-full mx-auto px-1 pt-2 pb-1 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <HealthTooltip content={allExpanded ? "Collapse all cards" : "Expand all cards"}>
+              <button
+                type="button"
+                onClick={handleToggleGlobalExpandAll}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700/60 text-xs font-semibold transition-all cursor-pointer"
+                aria-label={allExpanded ? "Collapse all cards" : "Expand all cards"}
+              >
+                {allExpanded ? <ChevronsDownUp className="h-3.5 w-3.5" /> : <ChevronsUpDown className="h-3.5 w-3.5" />}
+                <span>{allExpanded ? "Collapse all" : "Expand all"}</span>
+              </button>
+            </HealthTooltip>
+            {onNavigateTab && (standaloneSection === "letters" || standaloneSection === "referrals" || standaloneSection === "notes" || standaloneSection === "summary") && (
+              <HealthTooltip content="Open My Doctors directory">
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab("doctors")}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700/60 text-xs font-semibold transition-all cursor-pointer"
+                >
+                  <Stethoscope className="h-3.5 w-3.5 text-teal-400" />
+                  <span>My Doctors</span>
+                </button>
+              </HealthTooltip>
+            )}
+          </div>
+          {onOpenInVisitHub && (
+            <HealthTooltip content="Open this section inside the Doctor Visit Hub for an appointment">
+              <button
+                type="button"
+                onClick={() => onOpenInVisitHub(standaloneSection)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-semibold transition-all cursor-pointer"
+              >
+                <Stethoscope className="h-3.5 w-3.5" />
+                <span>Use in a visit</span>
+              </button>
+            </HealthTooltip>
+          )}
+        </div>
+      )}
+
+      {/* 1. TOP HEADER (Doctor Visit Hub only) */}
+      {!standaloneSection && (
       <header className="flex-shrink-0 bg-slate-900/90 border-b border-slate-800 px-4 py-3 flex items-center justify-between gap-3 backdrop-blur-md">
         <div className="flex items-center gap-3 min-w-0">
           <HealthTooltip content="Return to Health Hub Overview">
@@ -1862,6 +1925,7 @@ export default function DoctorVisitHub({
           </HealthTooltip>
         </div>
       </header>
+      )}
 
       {/* OFFLINE BANNER */}
       {!isOnline && (
@@ -2055,7 +2119,8 @@ export default function DoctorVisitHub({
         </div>
       )}
 
-      {/* 2. STICKY ROW OF SECTION CHIPS (The Key Layout Requirement) */}
+      {/* 2. STICKY ROW OF SECTION CHIPS (Doctor Visit Hub only) */}
+      {!standaloneSection && (
       <nav className="flex-shrink-0 bg-slate-900 border-b border-slate-800 px-2.5 py-1.5 sm:px-3 sm:py-2">
         <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
           {VISIT_HUB_SECTIONS.map((sec) => {
@@ -2096,9 +2161,17 @@ export default function DoctorVisitHub({
           </HealthTooltip>
         </div>
       </nav>
+      )}
 
       {/* 3. SCROLLABLE SECTIONS CONTAINER */}
-      <main data-scroll-container="true" className="flex-1 overflow-y-auto custom-scrollbar p-3 md:p-6 space-y-6">
+      <main
+        data-scroll-container="true"
+        className={
+          standaloneSection
+            ? "w-full py-2 md:py-4 space-y-6"
+            : "flex-1 overflow-y-auto custom-scrollbar p-3 md:p-6 space-y-6"
+        }
+      >
         <div className="max-w-4xl mx-auto space-y-8 pb-20">
           {/* ============================================================== */}
           {/* SECTION 1: NEXT APPOINTMENT                                    */}
@@ -2474,6 +2547,7 @@ export default function DoctorVisitHub({
 
                   {/* Bottom Next Section Button */}
                   <div className="pt-2 border-t border-slate-800 flex justify-end">
+                    {!standaloneSection && (
                     <button
                       type="button"
                       onClick={() => handleGoToNextSection("snapshot")}
@@ -2482,6 +2556,7 @@ export default function DoctorVisitHub({
                       <span>Next: Questions for Doctor</span>
                       <ChevronRight className="h-4 w-4 text-slate-400" />
                     </button>
+                    )}
                   </div>
                 </>
               )}
@@ -2745,6 +2820,7 @@ export default function DoctorVisitHub({
 
               {/* Bottom Next Section Button */}
               <div className="pt-2 border-t border-slate-800 flex justify-end">
+                {!standaloneSection && (
                 <button
                   type="button"
                   onClick={() => handleGoToNextSection("questions")}
@@ -2753,6 +2829,7 @@ export default function DoctorVisitHub({
                   <span>Next: Health Notes</span>
                   <ChevronRight className="h-4 w-4 text-slate-400" />
                 </button>
+                )}
               </div>
             </>
           )}
@@ -3058,6 +3135,7 @@ export default function DoctorVisitHub({
 
               {/* Bottom Next Section Button */}
               <div className="pt-2 border-t border-slate-800 flex justify-end">
+                {!standaloneSection && (
                 <button
                   type="button"
                   onClick={() => handleGoToNextSection("notes")}
@@ -3066,6 +3144,7 @@ export default function DoctorVisitHub({
                   <span>Next: Doctor Letters</span>
                   <ChevronRight className="h-4 w-4 text-slate-400" />
                 </button>
+                )}
               </div>
             </>
           )}
@@ -3389,6 +3468,7 @@ export default function DoctorVisitHub({
 
               {/* Bottom Next Section Button */}
               <div className="pt-2 border-t border-slate-800 flex justify-end">
+                {!standaloneSection && (
                 <button
                   type="button"
                   onClick={() => handleGoToNextSection("letters")}
@@ -3397,6 +3477,7 @@ export default function DoctorVisitHub({
                   <span>Next: Referrals &bull; Specialists</span>
                   <ChevronRight className="h-4 w-4 text-slate-400" />
                 </button>
+                )}
               </div>
             </>
           )}
@@ -3741,6 +3822,7 @@ export default function DoctorVisitHub({
 
               {/* Bottom Next Section Button */}
               <div className="pt-2 border-t border-slate-800 flex justify-end">
+                {!standaloneSection && (
                 <button
                   type="button"
                   onClick={() => handleGoToNextSection("referrals")}
@@ -3749,6 +3831,7 @@ export default function DoctorVisitHub({
                   <span>Next: Visit Summary</span>
                   <ChevronRight className="h-4 w-4 text-slate-400" />
                 </button>
+                )}
               </div>
             </>
           )}
@@ -4085,6 +4168,7 @@ export default function DoctorVisitHub({
 
               {/* Bottom Next Section Button */}
               <div className="pt-2 border-t border-slate-800 flex justify-end">
+                {!standaloneSection && (
                 <button
                   type="button"
                   onClick={() => handleGoToNextSection("summary")}
@@ -4093,6 +4177,7 @@ export default function DoctorVisitHub({
                   <span>Next: Appointments</span>
                   <ChevronRight className="h-4 w-4 text-slate-400" />
                 </button>
+                )}
               </div>
             </>
           )}

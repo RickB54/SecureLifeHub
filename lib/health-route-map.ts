@@ -29,7 +29,7 @@ export function isHealthAppPage(page: string): boolean {
 export interface HealthRouteEntry {
   id: string
   label: string
-  categoryId: "today" | "my-health" | "meds" | "care-team" | "visit-hub" | "tools"
+  categoryId: "today" | "my-health" | "meds" | "care-team" | "visit-records" | "visit-hub" | "tools"
   href: string
   tabId?: string
   standalonePageId?: string
@@ -65,18 +65,20 @@ export const HEALTH_ROUTE_MAP: HealthRouteEntry[] = [
   { id: "doctors", label: "My Doctors", categoryId: "care-team", href: "/?page=type-health-records&tab=doctors", tabId: "doctors", keywords: ["doctors", "providers", "facilities", "specialists"] },
   { id: "appointments", label: "Appointments", categoryId: "care-team", href: "/?page=type-health-records&tab=appointments", tabId: "appointments", keywords: ["appointments", "visits", "schedule"] },
   { id: "correspondence", label: "Correspondence", categoryId: "care-team", href: "/?page=type-health-records&tab=doctors&correspondence=master", tabId: "doctors", keywords: ["correspondence", "calls", "follow-ups", "master log"] },
+  { id: "referrals", label: "Referrals", categoryId: "care-team", href: "/?page=type-health-records&tab=referrals", tabId: "referrals", keywords: ["referrals", "specialists"] },
+  { id: "letters", label: "Letters", categoryId: "care-team", href: "/?page=type-health-records&tab=letters", tabId: "letters", keywords: ["letters", "mail"] },
   { id: "health-portals", label: "Health Portals", categoryId: "care-team", href: "/?page=type-health-portals", standalonePageId: "type-health-portals", keywords: ["portals", "mychart", "login"] },
   { id: "health-insurance", label: "Health Insurance", categoryId: "care-team", href: "/?page=type-medical", standalonePageId: "type-medical", keywords: ["insurance", "policy", "coverage"] },
+
+  // Visit Records (standalone pages backed by the same Visit Hub data)
+  { id: "notes", label: "Health Notes", categoryId: "visit-records", href: "/?page=type-health-records&tab=notes", tabId: "notes", keywords: ["notes", "visit notes"] },
+  { id: "questions", label: "Questions", categoryId: "visit-records", href: "/?page=type-health-records&tab=questions", tabId: "questions", keywords: ["questions", "ask doctor"] },
+  { id: "summary", label: "Visit Summary", categoryId: "visit-records", href: "/?page=type-health-records&tab=summary", tabId: "summary", keywords: ["summary", "after visit"] },
 
   // Doctor Visit Hub
   { id: "visit-mode", label: "Visit Mode", categoryId: "visit-hub", href: "/doctor-visit-hub?view=visit_mode", isVisitHub: true, keywords: ["visit mode", "at the doctor", "before", "during", "after"] },
   { id: "classic-visit-hub", label: "Classic Visit Hub", categoryId: "visit-hub", href: "/doctor-visit-hub?view=classic", isVisitHub: true, keywords: ["classic", "doctor visit hub"] },
-  { id: "snapshot", label: "Medical Snapshot", categoryId: "visit-hub", href: "/doctor-visit-hub?section=snapshot", visitSection: "snapshot", isVisitHub: true, keywords: ["snapshot", "profile", "emergency"] },
-  { id: "notes", label: "Health Notes", categoryId: "visit-hub", href: "/doctor-visit-hub?section=notes", visitSection: "notes", isVisitHub: true, keywords: ["notes", "visit notes"] },
-  { id: "letters", label: "Letters", categoryId: "visit-hub", href: "/doctor-visit-hub?section=letters", visitSection: "letters", isVisitHub: true, keywords: ["letters", "mail"] },
-  { id: "referrals", label: "Referrals", categoryId: "visit-hub", href: "/doctor-visit-hub?section=referrals", visitSection: "referrals", isVisitHub: true, keywords: ["referrals", "specialists"] },
-  { id: "questions", label: "Questions", categoryId: "visit-hub", href: "/doctor-visit-hub?section=questions", visitSection: "questions", isVisitHub: true, keywords: ["questions", "ask doctor"] },
-  { id: "summary", label: "Visit Summary", categoryId: "visit-hub", href: "/doctor-visit-hub?section=summary", visitSection: "summary", isVisitHub: true, keywords: ["summary", "after visit"] },
+  { id: "snapshot", label: "Medical Snapshot", categoryId: "visit-hub", href: "/?page=type-health-records&tab=snapshot", tabId: "snapshot", keywords: ["snapshot", "profile", "emergency"] },
 
   // Tools
   { id: "ai", label: "Dr. AI", categoryId: "tools", href: "/?page=type-health-records&tab=ai", tabId: "ai", keywords: ["dr ai", "ai", "assistant"] },
@@ -89,6 +91,7 @@ export const HEALTH_MENU_CATEGORY_DEFS = [
   { id: "my-health", label: "My Health" },
   { id: "meds", label: "Meds" },
   { id: "care-team", label: "Care Team" },
+  { id: "visit-records", label: "Visit Records" },
   { id: "visit-hub", label: "Doctor Visit Hub", isGreen: true },
   { id: "tools", label: "Tools" },
 ] as const

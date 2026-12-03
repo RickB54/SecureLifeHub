@@ -183,14 +183,27 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       "menu",
       "slide-out",
       "exit",
+      "leave",
+      "return",
+      "startup",
       "settings",
       "categories",
       "search pages",
+      "letters",
+      "referrals",
+      "notes",
+      "questions",
+      "visit summary",
+      "medical snapshot",
     ],
     steps: [
       {
         heading: "Standalone Health App & Exit Button",
-        body: "Health Hub runs as its own standalone app inside Secure Life Hub (just like GDFT and App Dev Journal), hiding the global SLH header and sidebar so every control belongs to your health. Tap Exit on the top-left (or Exit Health in the menu footer) to return to the SLH dashboard or the page you came from.",
+        body: "Health Hub runs as its own standalone app inside Secure Life Hub (just like GDFT and App Dev Journal), hiding the global SLH header and sidebar so every control belongs to your health. Tap Exit on the top-left (or Exit Health in the menu footer) to return to the SLH dashboard or the page you came from. Letters, Referrals, Health Notes, Questions, Visit Summary, and Medical Snapshot each open as their own standalone Health page backed by the exact same records as Doctor Visit Hub (with a 'Use in a visit' link when you want to bring them into an appointment), while the Doctor Visit Hub stays separate via the green DOCTOR VISIT HUB button.",
+      },
+      {
+        heading: "Leaving Doctor Visit Hub & No Auto-Open Panels",
+        body: "When you leave the Doctor Visit Hub (Visit Mode or Classic), you return to the exact Health page you came from by default, and modals/panels like Master Correspondence Log never reopen by themselves on return or refresh. Customize 'When I leave the Doctor Visit Hub, go to:' (Page I came from, Health Overview, Last Health page I used, Appointments, or SLH dashboard) and 'Reopen the last panel or window when I return' (default Off) in Health Hub Settings > Startup or Doctor Visit Hub.",
       },
       {
         heading: "Health Slide-Out Menu, Edge Handle & Desktop Tabs",

@@ -9,17 +9,67 @@ import { HealthVoiceScope } from "@/components/health-ui/health-voice-scope"
 import { VisitHubSectionId } from "@/components/doctor-visit-hub/doctor-visit-types"
 import PinAuthScreen from "@/components/security/pin-auth-screen"
 import { ensurePinReset1234 } from "@/lib/pin-security"
-import { useSmartBack } from "@/hooks/use-smart-back"
+import {
+  useSmartBack,
+  HEALTH_PREV_BEFORE_VISIT_KEY,
+  stripTransientModalParams,
+} from "@/hooks/use-smart-back"
+import { useAuth } from "@/components/auth-provider"
+import {
+  HEALTH_HUB_LAST_PAGE_LS_KEY,
+  useHealthHubSettings,
+} from "@/lib/health-hub-settings"
 
 const DEFAULT_VISIT_SCREEN_KEY = "slh_default_visit_screen_v1"
 
 function DoctorVisitHubContent() {
+  const { user } = useAuth()
+  const { settings: hubSettings } = useHealthHubSettings(user?.id)
   const router = useRouter()
   const searchParams = useSearchParams()
   const sectionParam = searchParams.get("section") as VisitHubSectionId | null
   const viewParam = searchParams.get("view") as "visit_mode" | "classic" | null
   const issueParam = searchParams.get("issue") || undefined
   const { smartBack } = useSmartBack()
+
+  const handleLeaveVisitHub = () => {
+    const target = hubSettings.startup.visitHubExitTarget || "previous"
+    if (target === "dashboard") {
+      router.push("/?page=type-health-records&tab=dashboard")
+      return
+    }
+    if (target === "appointments") {
+      router.push("/?page=type-health-records&tab=appointments")
+      return
+    }
+    if (target === "slh_dashboard") {
+      router.push("/?page=dashboard")
+      return
+    }
+    if (target === "last") {
+      try {
+        const last = localStorage.getItem(HEALTH_HUB_LAST_PAGE_LS_KEY)
+        if (last) {
+          router.push(`/?page=type-health-records&tab=${encodeURIComponent(last)}`)
+          return
+        }
+      } catch {}
+      router.push("/?page=type-health-records&tab=dashboard")
+      return
+    }
+    // Default: "previous" — return to the exact Health page the user came from (with modal params stripped)
+    try {
+      const prev = sessionStorage.getItem(HEALTH_PREV_BEFORE_VISIT_KEY)
+      if (prev) {
+        const cleanPrev = stripTransientModalParams(prev)
+        if (cleanPrev && !cleanPrev.startsWith("/doctor-visit-hub")) {
+          router.push(cleanPrev)
+          return
+        }
+      }
+    } catch {}
+    smartBack("/?page=type-health-records&tab=dashboard")
+  }
 
   const [defaultVisitScreen, setDefaultVisitScreen] = useState<"visit_mode" | "classic">("visit_mode")
   const [activeView, setActiveView] = useState<"visit_mode" | "classic">(
@@ -110,7 +160,7 @@ function DoctorVisitHubContent() {
         >
           {activeView === "visit_mode" ? (
             <VisitModeScreen
-              onExit={() => smartBack("/?page=type-health-records&tab=dashboard")}
+              onExit={handleLeaveVisitHub}
               onSwitchToClassic={(sec) => {
                 setClassicSection((sec as VisitHubSectionId) || undefined)
                 setActiveView("classic")
@@ -122,7 +172,7 @@ function DoctorVisitHubContent() {
             <DoctorVisitHub
               initialSection={classicSection || sectionParam || undefined}
               initialIssueId={issueParam}
-              onClose={() => smartBack("/?page=type-health-records&tab=dashboard")}
+              onClose={handleLeaveVisitHub}
               onSwitchToVisitMode={() => setActiveView("visit_mode")}
               onNavigateTab={(tab) => {
                 router.push(`/?page=type-health-records&tab=${tab}`)

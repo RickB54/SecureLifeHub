@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { useRouter } from "next/navigation"
+import { useSmartBack } from "@/hooks/use-smart-back"
 import {
   ArrowLeft,
   Calendar as CalendarIcon,
@@ -63,6 +64,7 @@ export function HealthAppShell({
   children,
 }: HealthAppShellProps) {
   const router = useRouter()
+  useSmartBack()
   const { user } = useAuth()
   const { settings } = useHealthHubSettings(user?.id)
 
@@ -81,7 +83,7 @@ export function HealthAppShell({
     )
     if (!found) return "today"
     const pref = settings.pages.find((p) => p.id === found.id)
-    if (pref && pref.categoryId !== "visit-records") return pref.categoryId
+    if (pref) return pref.categoryId
     return found.categoryId
   }, [activeItemId, settings.pages])
 

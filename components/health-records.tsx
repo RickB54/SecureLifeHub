@@ -43,6 +43,7 @@ import {
     isAppointmentDateInPast,
 } from "@/lib/health-appointments"
 import { fetchVisitSummaries } from "./doctor-visit-hub/doctor-visit-api"
+import DoctorVisitHub from "./doctor-visit-hub/DoctorVisitHub"
 import { prepareHealthAttachment } from "@/lib/image-downsize"
 import { HealthTooltip } from "./health-ui/health-tooltip"
 import { CollapseAllToggle } from "./health-ui/collapse-all-toggle"
@@ -143,9 +144,19 @@ export const normalizeHealthTab = (tabStr?: string | null): any => {
         "conditions": "conditions",
         "condition-explorer": "conditions",
         "condition_explorer": "conditions",
+        "letters": "letters",
+        "doctor-letters": "letters",
+        "referrals": "referrals",
+        "notes": "notes",
+        "health-notes": "notes",
+        "questions": "questions",
+        "summary": "summary",
+        "visit-summary": "summary",
+        "snapshot": "snapshot",
+        "medical-snapshot": "snapshot",
     }
     const target = map[lower] || lower
-    const valid = ["dashboard", "issues", "conditions", "records", "meds", "vitals", "labs", "calendar", "appointments", "ai", "checkin", "doctors"]
+    const valid = ["dashboard", "issues", "conditions", "records", "meds", "vitals", "labs", "calendar", "appointments", "ai", "checkin", "doctors", "letters", "referrals", "notes", "questions", "summary", "snapshot"]
     return valid.includes(target) ? target : null
 }
 
@@ -183,14 +194,14 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     const router = useRouter()
     const searchParams = useSearchParams()
     const tabParam = searchParams.get("tab")
-    const [activeTab, setActiveTab] = useState<"dashboard" | "issues" | "conditions" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors">(() => {
+    const [activeTab, setActiveTab] = useState<"dashboard" | "issues" | "conditions" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors" | "letters" | "referrals" | "notes" | "questions" | "summary" | "snapshot">(() => {
         const fromParam = normalizeHealthTab(tabParam)
         if (fromParam) return fromParam
         return (normalizeHealthTab(initialTab) || "dashboard") as any
     })
 
     // Navigate between Health Hub tabs with real browser history entries so Back returns to the previous tab
-    const navigateToTab = (nextTab: "dashboard" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors") => {
+    const navigateToTab = (nextTab: "dashboard" | "issues" | "conditions" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors" | "letters" | "referrals" | "notes" | "questions" | "summary" | "snapshot") => {
         setActiveTab(nextTab)
         if (typeof document !== "undefined") {
             document.getElementById("health-hub-scroll-pane")?.scrollTo({ top: 0, behavior: "auto" })
@@ -362,7 +373,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                 const last = localStorage.getItem(HEALTH_HUB_LAST_PAGE_LS_KEY)
                 if (last && last !== "dashboard") setActiveTab(last as any)
             } catch {}
-        } else if (["issues", "conditions", "records", "meds", "vitals", "labs", "calendar", "appointments", "ai", "checkin", "doctors"].includes(pref)) {
+        } else if (["issues", "conditions", "records", "meds", "vitals", "labs", "calendar", "appointments", "ai", "checkin", "doctors", "letters", "referrals", "notes", "questions", "summary", "snapshot"].includes(pref)) {
             setActiveTab(pref as any)
         }
     }, [hubSettings.startup.landingPage, searchParams])
@@ -3273,6 +3284,17 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                             onOpenHelp={onOpenHelp}
                             onScheduleAppointment={openNewAppointmentModal}
                             labSummaryContext={labOverview}
+                        />
+                    </div>
+                )}
+                {(activeTab === 'letters' || activeTab === 'referrals' || activeTab === 'notes' || activeTab === 'questions' || activeTab === 'summary' || activeTab === 'snapshot') && (
+                    <div className="px-2 md:px-6 pb-8">
+                        <DoctorVisitHub
+                            standaloneSection={activeTab}
+                            onClose={() => navigateToTab('dashboard')}
+                            onNavigateTab={(tab) => navigateToTab(tab as any)}
+                            onOpenInVisitHub={(sec) => router.push(`/doctor-visit-hub?section=${sec}`)}
+                            theme={theme}
                         />
                     </div>
                 )}

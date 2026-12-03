@@ -43,6 +43,12 @@ export type HealthNavTabId =
   | "ai"
   | "checkin"
   | "doctors"
+  | "letters"
+  | "referrals"
+  | "notes"
+  | "questions"
+  | "summary"
+  | "snapshot"
 
 export interface HealthNavItem {
   id: string
@@ -139,6 +145,14 @@ export const HEALTH_NAV_CATEGORIES: HealthNavCategory[] = [
         tooltip: "Chronological timeline of health events",
         keywords: ["timeline", "calendar", "history"],
       },
+      {
+        id: "snapshot",
+        label: "Medical Snapshot",
+        icon: FileCheck2,
+        tab: "snapshot",
+        tooltip: "At-a-glance medical profile, allergies, emergency contacts, and summary",
+        keywords: ["snapshot", "profile", "emergency", "medical snapshot"],
+      },
     ],
   },
   {
@@ -189,7 +203,7 @@ export const HEALTH_NAV_CATEGORIES: HealthNavCategory[] = [
         id: "referrals",
         label: "Referrals",
         icon: Share2,
-        visitSection: "referrals",
+        tab: "referrals",
         tooltip: "Specialist referrals and authorizations",
         keywords: ["referrals", "specialist"],
       },
@@ -197,7 +211,7 @@ export const HEALTH_NAV_CATEGORIES: HealthNavCategory[] = [
         id: "letters",
         label: "Letters",
         icon: Mail,
-        visitSection: "letters",
+        tab: "letters",
         tooltip: "Doctor letters and medical correspondence documents",
         keywords: ["letters", "mail", "documents"],
       },
@@ -212,7 +226,7 @@ export const HEALTH_NAV_CATEGORIES: HealthNavCategory[] = [
         id: "notes",
         label: "Notes",
         icon: FileText,
-        visitSection: "notes",
+        tab: "notes",
         tooltip: "Health and visit notes",
         keywords: ["notes", "visit notes"],
       },
@@ -220,7 +234,7 @@ export const HEALTH_NAV_CATEGORIES: HealthNavCategory[] = [
         id: "questions",
         label: "Questions",
         icon: HelpCircle,
-        visitSection: "questions",
+        tab: "questions",
         tooltip: "Questions to ask your doctor",
         keywords: ["questions", "ask doctor"],
       },
@@ -228,7 +242,7 @@ export const HEALTH_NAV_CATEGORIES: HealthNavCategory[] = [
         id: "summary",
         label: "Visit Summary",
         icon: FileCheck2,
-        visitSection: "summary",
+        tab: "summary",
         tooltip: "After-visit summaries and outcomes",
         keywords: ["visit summary", "after visit", "summary"],
       },
