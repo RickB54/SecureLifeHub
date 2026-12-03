@@ -456,6 +456,34 @@ export default function GoogleCalendarIntegration({
     return ""
   }
 
+  const visibleUpcomingEvents = useMemo(
+    () => (showAllUpcoming ? events : events.slice(0, 5)),
+    [events, showAllUpcoming]
+  )
+
+  const compactGroupedEvents = useMemo(() => {
+    const groups: { label: string; items: GoogleCalendarEventItem[] }[] = []
+    const byLabel = new Map<string, GoogleCalendarEventItem[]>()
+    for (const ev of visibleUpcomingEvents) {
+      const rawDate = ev.start?.dateTime || ev.start?.date || ""
+      let label = "Upcoming"
+      if (rawDate) {
+        const d = new Date(rawDate.length === 10 ? `${rawDate}T00:00:00` : rawDate)
+        if (!isNaN(d.getTime())) {
+          label = d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })
+        }
+      }
+      let arr = byLabel.get(label)
+      if (!arr) {
+        arr = []
+        byLabel.set(label, arr)
+        groups.push({ label, items: arr })
+      }
+      arr.push(ev)
+    }
+    return groups
+  }, [visibleUpcomingEvents])
+
   // Not connected view — single compact bar
   if (!isConnected) {
     return (
@@ -497,34 +525,6 @@ export default function GoogleCalendarIntegration({
   }
 
   // Connected view
-  const visibleUpcomingEvents = useMemo(
-    () => (showAllUpcoming ? events : events.slice(0, 5)),
-    [events, showAllUpcoming]
-  )
-
-  const compactGroupedEvents = useMemo(() => {
-    const groups: { label: string; items: GoogleCalendarEventItem[] }[] = []
-    const byLabel = new Map<string, GoogleCalendarEventItem[]>()
-    for (const ev of visibleUpcomingEvents) {
-      const rawDate = ev.start?.dateTime || ev.start?.date || ""
-      let label = "Upcoming"
-      if (rawDate) {
-        const d = new Date(rawDate.length === 10 ? `${rawDate}T00:00:00` : rawDate)
-        if (!isNaN(d.getTime())) {
-          label = d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })
-        }
-      }
-      let arr = byLabel.get(label)
-      if (!arr) {
-        arr = []
-        byLabel.set(label, arr)
-        groups.push({ label, items: arr })
-      }
-      arr.push(ev)
-    }
-    return groups
-  }, [visibleUpcomingEvents])
-
   const cachedTimeLabel =
     mounted && cachedAt
       ? new Date(cachedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
