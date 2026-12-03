@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { Lock, Clock, Moon, Sun, User, Menu, ChevronDown, ArrowLeft, Settings, Maximize, Minimize, HelpCircle, Shield } from "lucide-react"
+import { HealthTooltip } from "./health-ui/health-tooltip"
 
 import { useAuth } from "./auth-provider"
 import Logo from "./logo"
@@ -86,22 +87,21 @@ export default function Header({
           </button>
 
           {activePage !== "dashboard" && (
-            <button
-              onClick={() => {
-                if (activePage === "type-gdft") {
-                  if (window.confirm("Are you sure you want to leave the GDFT app?")) {
-                    onBack()
-                  }
-                } else {
-                  onBack()
-                }
-              }}
-              className={`mr-3 flex items-center ${theme === "light" ? "text-gray-600 hover:text-gray-900" : "text-gray-300 hover:text-white"}`}
-              title={activePage === "type-gdft" ? "Back to SLH App" : "Go Back"}
-            >
-              <ArrowLeft className="h-5 w-5 mr-1" />
-              <span className={`text-sm font-medium ${activePage === "type-gdft" ? "inline text-red-400 font-bold" : "hidden sm:inline"}`}>{activePage === "type-gdft" ? "EXIT GDFT" : "Back"}</span>
-            </button>
+            <HealthTooltip content="Back to previous page (or SLH Dashboard)">
+              <button
+                type="button"
+                onClick={onBack}
+                aria-label="Back to previous page"
+                className={`mr-2.5 min-h-[38px] min-w-[38px] px-2 sm:px-3 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1 shrink-0 transition-colors cursor-pointer ${
+                  theme === "light"
+                    ? "bg-gray-100 hover:bg-gray-200 border-gray-300 text-gray-800"
+                    : "bg-white/5 hover:bg-white/10 border-white/15 text-gray-100 hover:text-white"
+                }`}
+              >
+                <ArrowLeft className="h-4 w-4 shrink-0" />
+                <span className="hidden sm:inline">Back</span>
+              </button>
+            </HealthTooltip>
           )}
 
           <div className="flex items-center">
