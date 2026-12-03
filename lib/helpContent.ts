@@ -859,4 +859,31 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       },
     ],
   },
+  {
+    id: "dashboard-overview",
+    title: "Dashboard, Native & External Apps",
+    subtitle: "Collapsible Native & External app sections, Favorites bar, quick views, privacy, and unified Back/Exit",
+    badgeColor: "indigo",
+    keywords: [
+      "dashboard",
+      "tiles",
+      "native",
+      "external",
+      "back",
+      "exit",
+      "privacy",
+      "favorites",
+      "navigation",
+    ],
+    steps: [
+      {
+        heading: "Favorites Bar & Collapsible Sections",
+        body: "The Dashboard features a top Favorites bar (tap the star on any tile to pin or unpin it) and two collapsible sections: Native Apps (keeping the global SLH header with the upgraded Back button) and External Apps (Calendar, Health, Social Security, Database, App Dev Journal, and AG Account Tracker, which use the shared standalone header with Back on the far left, Menu, Search, Help, Settings, and red Exit on the right, plus your account row in the slide-out footer).",
+      },
+      {
+        heading: "Quick-View Tiles & Privacy Defaults",
+        body: "Each tile displays a live quick view computed strictly from already-loaded data or per-device cached summaries (zero extra network queries). By default, dollar amounts, balances, and sensitive tile details (Vault, Financial Cards, Social Security, Health) stay hidden — toggle Hide Details on the Dashboard bar or customize tiles, compact mode, and privacy in Settings > Dashboard Layout & Privacy.",
+      },
+    ],
+  },
 ]
