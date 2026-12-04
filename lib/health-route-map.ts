@@ -1,5 +1,7 @@
 "use client"
 
+import { HEALTH_LABELS } from "./health-labels"
+
 export const HEALTH_RETURN_TO_KEY = "slh_health_return_to_v1"
 
 export const HEALTH_STANDALONE_PAGE_IDS = new Set<string>([
@@ -64,14 +66,14 @@ export const HEALTH_ROUTE_MAP: HealthRouteEntry[] = [
   // Care Team
   { id: "doctors", label: "My Doctors", categoryId: "care-team", href: "/?page=type-health-records&tab=doctors", tabId: "doctors", keywords: ["doctors", "providers", "facilities", "specialists"] },
   { id: "appointments", label: "Appointments", categoryId: "care-team", href: "/?page=type-health-records&tab=appointments", tabId: "appointments", keywords: ["appointments", "visits", "schedule"] },
-  { id: "correspondence", label: "Correspondence", categoryId: "care-team", href: "/?page=type-health-records&tab=doctors&correspondence=master", tabId: "doctors", keywords: ["correspondence", "calls", "follow-ups", "master log"] },
+  { id: "correspondence", label: HEALTH_LABELS.CORRESPONDENCE, categoryId: "care-team", href: "/?page=type-health-records&tab=correspondence", tabId: "correspondence", keywords: ["correspondence", "calls", "follow-ups", "master log", "messages", "letters"] },
   { id: "referrals", label: "Referrals", categoryId: "care-team", href: "/?page=type-health-records&tab=referrals", tabId: "referrals", keywords: ["referrals", "specialists"] },
-  { id: "letters", label: "Letters", categoryId: "care-team", href: "/?page=type-health-records&tab=letters", tabId: "letters", keywords: ["letters", "mail"] },
+  { id: "letters", label: HEALTH_LABELS.LETTERS_FROM_DOCTORS, categoryId: "care-team", href: "/?page=type-health-records&tab=letters", tabId: "letters", keywords: ["letters", "letters from doctors", "mail", "records received"] },
   { id: "health-portals", label: "Health Portals", categoryId: "care-team", href: "/?page=type-health-portals", standalonePageId: "type-health-portals", keywords: ["portals", "mychart", "login"] },
   { id: "health-insurance", label: "Health Insurance", categoryId: "care-team", href: "/?page=type-medical", standalonePageId: "type-medical", keywords: ["insurance", "policy", "coverage"] },
 
   // Visit Records (standalone pages backed by the same Visit Hub data)
-  { id: "notes", label: "Notes", categoryId: "visit-records", href: "/?page=type-health-records&tab=notes", tabId: "notes", keywords: ["notes", "health notes", "visit notes"] },
+  { id: "notes", label: HEALTH_LABELS.MY_NOTES, categoryId: "visit-records", href: "/?page=type-health-records&tab=notes", tabId: "notes", keywords: ["notes", "my notes", "health notes", "visit notes", "letter to a doctor"] },
   { id: "questions", label: "Questions", categoryId: "visit-records", href: "/?page=type-health-records&tab=questions", tabId: "questions", keywords: ["questions", "ask doctor"] },
   { id: "summary", label: "Visit Summary", categoryId: "visit-records", href: "/?page=type-health-records&tab=summary", tabId: "summary", keywords: ["summary", "after visit"] },
 

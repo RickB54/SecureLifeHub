@@ -8,6 +8,12 @@ export const HEALTH_LABELS = {
   HEALTH_ISSUES: "Health Issues",
   CONDITION_EXPLORER: "Condition Explorer",
   CONDITION_EXPLORER_TAB: "Conditions",
+  CORRESPONDENCE: "Correspondence",
+  CORRESPONDENCE_SUBTITLE: "Everything sent to and received from your doctors and their offices.",
+  LETTERS_FROM_DOCTORS: "Letters from Doctors",
+  LETTERS_FROM_DOCTORS_SUBTITLE: "Letters, results and records you receive from doctors and facilities.",
+  MY_NOTES: "My Notes",
+  MY_NOTES_SUBTITLE: "Your notes and the letters you write to give to doctors.",
 
   // Snapshot built-in section names
   SNAPSHOT_ACTIVE_ISSUES: "Active health issues",

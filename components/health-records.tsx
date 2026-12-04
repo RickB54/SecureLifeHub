@@ -65,6 +65,7 @@ import {
 } from "@/lib/health-archive"
 import { HealthAppShell } from "./health-ui/health-app-shell"
 import { HealthHubNav } from "./health-ui/health-hub-nav"
+import { CorrespondenceHub } from "./health-ui/correspondence-hub"
 import { HealthHubSettingsModal } from "./health-ui/health-hub-settings-modal"
 import {
     ALL_HEALTH_PAGE_DEFS,
@@ -132,6 +133,8 @@ export const normalizeHealthTab = (tabStr?: string | null): any => {
         "dr-ai": "ai",
         "dr_ai": "ai",
         "ai": "ai",
+        "correspondence": "correspondence",
+        "master-log": "correspondence",
         "medical-history": "records",
         "medical_history": "records",
         "history": "records",
@@ -212,14 +215,14 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     const router = useRouter()
     const searchParams = useSearchParams()
     const tabParam = searchParams.get("tab")
-    const [activeTab, setActiveTab] = useState<"dashboard" | "issues" | "conditions" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors" | "letters" | "referrals" | "notes" | "questions" | "summary" | "snapshot" | "archived">(() => {
+    const [activeTab, setActiveTab] = useState<"dashboard" | "issues" | "conditions" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors" | "correspondence" | "letters" | "referrals" | "notes" | "questions" | "summary" | "snapshot" | "archived">(() => {
         const fromParam = normalizeHealthTab(tabParam)
         if (fromParam) return fromParam
         return (normalizeHealthTab(initialTab) || "dashboard") as any
     })
 
     // Navigate between Health Hub tabs with real browser history entries so Back returns to the previous tab
-    const navigateToTab = (nextTab: "dashboard" | "issues" | "conditions" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors" | "letters" | "referrals" | "notes" | "questions" | "summary" | "snapshot" | "archived") => {
+    const navigateToTab = (nextTab: "dashboard" | "issues" | "conditions" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors" | "correspondence" | "letters" | "referrals" | "notes" | "questions" | "summary" | "snapshot" | "archived") => {
         setActiveTab(nextTab)
         if (typeof document !== "undefined") {
             document.getElementById("health-hub-scroll-pane")?.scrollTo({ top: 0, behavior: "auto" })
@@ -3194,8 +3197,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
             activeItemId={activeTab}
             onSelectHealthTab={(tab) => navigateToTab(tab as any)}
             onOpenCorrespondence={() => {
-                router.push("/?page=type-health-records&tab=doctors&correspondence=master")
-                setActiveTab("doctors")
+                navigateToTab("correspondence")
             }}
             onOpenHelp={onOpenHelp}
         >
@@ -3227,8 +3229,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                     }
                 }}
                 onOpenCorrespondence={() => {
-                    router.push("/?page=type-health-records&tab=doctors&correspondence=master")
-                    setActiveTab("doctors")
+                    navigateToTab("correspondence")
                 }}
             />
             <HealthHubSettingsModal
@@ -3342,6 +3343,21 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                 {activeTab === 'calendar' && <div className="px-4 md:px-8 pb-8">{renderCalendarView()}</div>}
                 {activeTab === 'appointments' && <div className="px-4 md:px-8 pb-8">{renderAppointments()}</div>}
                 {activeTab === 'checkin' && <div className="px-4 md:px-8 pb-8">{renderCheckin()}</div>}
+                {activeTab === 'correspondence' && (
+                    <div className="px-4 md:px-8 pb-8">
+                        <CorrespondenceHub
+                            records={effectiveRecords}
+                            doctors={savedDoctors}
+                            facilities={effectiveRecords.filter((r) => r.type === "health-facility" || r.category === "Medical Facilities")}
+                            addItem={addItem}
+                            updateItem={updateItem}
+                            deleteItem={deleteItem}
+                            initialDoctorId={searchParams?.get("doctor")}
+                            initialView={(searchParams?.get("view") as any) || null}
+                            onNavigateTab={(tab) => navigateToTab(tab as any)}
+                        />
+                    </div>
+                )}
                 {activeTab === 'doctors' && (
                     <div className="pb-8">
                         <Doctors

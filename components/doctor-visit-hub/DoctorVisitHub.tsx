@@ -40,6 +40,7 @@ import {
   Phone,
   FileCheck2,
   Copy,
+  Printer,
 } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { toast } from "sonner"
@@ -620,11 +621,13 @@ export default function DoctorVisitHub({
 
   const [notes, setNotes] = useState<HealthNote[]>([])
   const [noteDoctorFilter, setNoteDoctorFilter] = useState("all")
+  const [noteTypeFilter, setNoteTypeFilter] = useState("all")
   const [noteModalOpen, setNoteModalOpen] = useState(false)
   const [editingNote, setEditingNote] = useState<HealthNote | null>(null)
   const [noteForm, setNoteForm] = useState({
     title: "",
     text: "",
+    note_type: "Private note",
     date: getTodayDateString(),
     date_type: "Date written",
     doctor_id: "",
@@ -969,12 +972,16 @@ export default function DoctorVisitHub({
     } else if (notesGivenFilter === "not_given") {
       list = list.filter((n) => !n.given_to_doctor)
     }
+    if (noteTypeFilter !== "all") {
+      list = list.filter((n) => (n.note_type || "Private note") === noteTypeFilter)
+    }
     if (notesSearch.trim()) {
       const qLower = notesSearch.toLowerCase()
       list = list.filter(
         (n) =>
           n.title.toLowerCase().includes(qLower) ||
           n.text.toLowerCase().includes(qLower) ||
+          (n.note_type && n.note_type.toLowerCase().includes(qLower)) ||
           (n.doctor_name && n.doctor_name.toLowerCase().includes(qLower)) ||
           (n.date_type && n.date_type.toLowerCase().includes(qLower)) ||
           (!n.date && "no date".includes(qLower))
@@ -992,7 +999,7 @@ export default function DoctorVisitHub({
       }
     })
     return list
-  }, [notes, noteDoctorFilter, notesGivenFilter, notesSearch, notesSort, existingDoctors])
+  }, [notes, noteDoctorFilter, notesGivenFilter, noteTypeFilter, notesSearch, notesSort, existingDoctors])
 
   // Filtered & Sorted Letters
   const filteredLetters = useMemo(() => {
@@ -1525,7 +1532,95 @@ export default function DoctorVisitHub({
     toast.success("Question deleted")
   }
 
+  // Handle ?openNewNote=letter or ?openNewLetter=received launched from Correspondence Hub "+ New"
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    const url = new URL(window.location.href)
+    const newNoteMode = url.searchParams.get("openNewNote")
+    const newLetterMode = url.searchParams.get("openNewLetter")
+    if (newNoteMode && selectedSections.includes("notes")) {
+      setEditingNote(null)
+      setNoteForm({
+        title: "",
+        text: "",
+        note_type: newNoteMode === "letter" ? "Letter to a doctor" : "Private note",
+        date: getTodayDateString(),
+        date_type: "Date written",
+        doctor_id: "",
+        doctor_name: "",
+        facility_id: "",
+        facility_name: "",
+        visit_id: "",
+      })
+      setNoteModalOpen(true)
+      url.searchParams.delete("openNewNote")
+      window.history.replaceState({}, "", url.pathname + url.search)
+    } else if (newLetterMode && selectedSections.includes("letters")) {
+      setEditingLetter(null)
+      setLetterForm((prev) => ({
+        ...prev,
+        doctor_name: "",
+        doctor_id: "",
+        facility_id: "",
+        facility_name: "",
+        visit_id: "",
+        date: getTodayDateString(),
+        date_type: "Received date",
+        direction: newLetterMode === "sent" ? "sent" : "received",
+        status: "received",
+        notes: "",
+      }))
+      setLetterModalOpen(true)
+      url.searchParams.delete("openNewLetter")
+      window.history.replaceState({}, "", url.pathname + url.search)
+    }
+  }, [selectedSections])
+
   // Health Notes Handlers
+  const handleMarkAsLetterToDoctor = async (note: HealthNote) => {
+    try {
+      const saved = await saveHealthNote({ ...note, note_type: "Letter to a doctor" }, userId)
+      setNotes((prev) => prev.map((n) => (n.id === saved.id ? saved : n)))
+      toast.success(`Marked "${note.title}" as Letter to a doctor`)
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update note type")
+    }
+  }
+
+  const handlePrintNoteLetter = (note: HealthNote) => {
+    if (typeof window === "undefined") return
+    const docName = resolveDoctorInfo(note.doctor_id, { name: note.doctor_name }, existingDoctors).name
+    const facName = resolveFacilityInfo(note.facility_id, { name: note.facility_name }, existingFacilities).name
+    const win = window.open("", "_blank", "width=800,height=900")
+    if (!win) {
+      toast.error("Allow popups to print or save as PDF")
+      return
+    }
+    const esc = (s: string) =>
+      String(s || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+    win.document.write(`<!doctype html><html><head><title>${esc(note.title)}</title><style>
+      body{font-family:system-ui,-apple-system,sans-serif;max-width:720px;margin:40px auto;padding:0 24px;color:#111;line-height:1.6;}
+      h1{font-size:20px;margin:0 0 8px;}
+      .meta{font-size:12px;color:#555;margin-bottom:20px;border-bottom:1px solid #ddd;padding-bottom:10px;}
+      .body{white-space:pre-wrap;font-size:14px;}
+      @media print{body{margin:20px;}}
+    </style></head><body>
+      <h1>${esc(note.title)}</h1>
+      <div class="meta">
+        ${note.date ? `Date: ${esc(formatDateOnly(note.date))}` : ""}
+        ${docName ? ` &bull; To: ${esc(docName)}` : ""}
+        ${facName ? ` &bull; ${esc(facName)}` : ""}
+        ${note.given_to_doctor ? ` &bull; Given (${esc(note.given_method || "visit")})` : ""}
+      </div>
+      <div class="body">${esc(note.text)}</div>
+      <script>window.onload=function(){window.print();}</script>
+    </body></html>`)
+    win.document.close()
+  }
+
   const handleSaveNoteSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!noteForm.title.trim()) {
@@ -1547,6 +1642,7 @@ export default function DoctorVisitHub({
           : {}),
         title: noteForm.title.trim(),
         text: noteForm.text.trim(),
+        note_type: noteForm.note_type?.trim() || "Private note",
         date: noteForm.date?.trim() || null,
         date_type: noteForm.date_type || "Date written",
         doctor_id: noteForm.doctor_id || null,
@@ -2872,8 +2968,8 @@ export default function DoctorVisitHub({
                     <FileText className="h-5 w-5" />
                   </div>
                   <div>
-                    <h2 className="text-base md:text-lg font-bold text-white">Health Notes</h2>
-                    <p className="text-xs text-slate-400">Clinical notes separate from general notes</p>
+                    <h2 className="text-base md:text-lg font-bold text-white">{HEALTH_LABELS.MY_NOTES}</h2>
+                    <p className="text-xs text-slate-400">{HEALTH_LABELS.MY_NOTES_SUBTITLE}</p>
                   </div>
                 </div>
 
@@ -2898,6 +2994,7 @@ export default function DoctorVisitHub({
                       setNoteForm({
                         title: "",
                         text: "",
+                        note_type: "Private note",
                         date: getTodayDateString(),
                         date_type: "Date written",
                         doctor_id: "",
@@ -2940,12 +3037,50 @@ export default function DoctorVisitHub({
                 onGivenFilterChange={(val) => handleGivenFilterChange("notes", val)}
               />
 
+              {/* Note Type Filter Row */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(() => {
+                  const baseTypes = [
+                    "Letter to a doctor",
+                    "Symptom summary",
+                    "Visit prep",
+                    "After-visit note",
+                    "Private note",
+                  ]
+                  const extras = Array.from(
+                    new Set(notes.map((n) => n.note_type).filter((t): t is string => Boolean(t && !baseTypes.includes(t))))
+                  )
+                  const allTypes = ["all", ...baseTypes, ...extras]
+                  return allTypes.map((t) => {
+                    const active = noteTypeFilter === t
+                    const count =
+                      t === "all"
+                        ? notes.length
+                        : notes.filter((n) => (n.note_type || "Private note") === t).length
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setNoteTypeFilter(t)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                          active
+                            ? "bg-teal-600 text-white border-teal-500"
+                            : "bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-800"
+                        }`}
+                      >
+                        {t === "all" ? `All (${count})` : `${t} (${count})`}
+                      </button>
+                    )
+                  })
+                })()}
+              </div>
+
               {/* Notes List */}
               <div className="space-y-3">
                 {filteredNotes.length === 0 ? (
                   <p className="text-xs text-slate-500 italic py-2">
                     {notes.length === 0
-                      ? "No health notes recorded yet."
+                      ? "No notes recorded yet."
                       : "No notes match your filter."}
                   </p>
                 ) : (
@@ -2953,6 +3088,10 @@ export default function DoctorVisitHub({
                     const isExpanded = expandedNotes[n.id] === true
                     const dateFormatted = formatDateOnly(n.date)
                     const dateWithLabel = n.date_type ? `${n.date_type}: ${dateFormatted}` : dateFormatted
+                    const resolvedNoteType = n.note_type?.trim() || "Private note"
+                    const isLetterToDoc = resolvedNoteType === "Letter to a doctor"
+                    const looksLikeLetterSuggestion =
+                      !isLetterToDoc && /^(referral\s+request|request)\b/i.test(n.title.trim())
                     return (
                       <div
                         key={n.id}
@@ -2963,13 +3102,22 @@ export default function DoctorVisitHub({
                           onClick={() => toggleExpand("notes", n.id)}
                           className="p-3.5 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.02] select-none"
                         >
-                          <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-1 min-w-0 flex-wrap">
                             <span
                               className={`text-xs md:text-sm font-bold truncate ${
                                 n.given_to_doctor ? "text-emerald-400" : "text-blue-400"
                               }`}
                             >
                               {n.title}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 border ${
+                                isLetterToDoc
+                                  ? "bg-amber-500/15 text-amber-300 border-amber-500/35"
+                                  : "bg-white/5 text-slate-300 border-white/10"
+                              }`}
+                            >
+                              {resolvedNoteType}
                             </span>
                             <span
                               className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
@@ -2980,6 +3128,19 @@ export default function DoctorVisitHub({
                             >
                               {n.given_to_doctor ? `Given - ${n.given_method || "visit"}` : "Not given"}
                             </span>
+                            {looksLikeLetterSuggestion && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  handleMarkAsLetterToDoctor(n)
+                                }}
+                                className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-[10px] font-bold text-amber-200 cursor-pointer shrink-0"
+                                title="One-click suggestion: tag this note as Letter to a doctor so it also appears in Correspondence"
+                              >
+                                Mark as letter to a doctor
+                              </button>
+                            )}
                             {(() => {
                               const resolvedDoc = resolveDoctorInfo(n.doctor_id, { name: n.doctor_name }, existingDoctors).name
                               const resolvedFac = resolveFacilityInfo(n.facility_id, { name: n.facility_name }, existingFacilities).name
@@ -3001,6 +3162,19 @@ export default function DoctorVisitHub({
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
                             {dateWithLabel && <span className="text-[11px] text-slate-400">{dateWithLabel}</span>}
+                            {isLetterToDoc && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  handlePrintNoteLetter(n)
+                                }}
+                                className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-[10px] font-bold text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                                title="Print or save this letter as PDF"
+                              >
+                                <Printer className="h-3 w-3" /> Print / PDF
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={(e) => {
@@ -3009,6 +3183,7 @@ export default function DoctorVisitHub({
                                 setNoteForm({
                                   title: n.title,
                                   text: n.text,
+                                  note_type: n.note_type || "Private note",
                                   date: n.date || "",
                                   date_type: n.date_type || "Date written",
                                   doctor_id: n.doctor_id || "",
@@ -3049,6 +3224,7 @@ export default function DoctorVisitHub({
                                     setNoteForm({
                                       title: n.title,
                                       text: n.text,
+                                      note_type: n.note_type || "Private note",
                                       date: n.date || "",
                                       date_type: n.date_type || "Date written",
                                       doctor_id: n.doctor_id || "",
@@ -3187,8 +3363,8 @@ export default function DoctorVisitHub({
                     <Mail className="h-5 w-5" />
                   </div>
                   <div>
-                    <h2 className="text-base md:text-lg font-bold text-white">Doctor Letters</h2>
-                    <p className="text-xs text-slate-400">Medical letters, clearance, records requests & attachments</p>
+                    <h2 className="text-base md:text-lg font-bold text-white">{HEALTH_LABELS.LETTERS_FROM_DOCTORS}</h2>
+                    <p className="text-xs text-slate-400">{HEALTH_LABELS.LETTERS_FROM_DOCTORS_SUBTITLE}</p>
                   </div>
                 </div>
 
@@ -4503,6 +4679,18 @@ export default function DoctorVisitHub({
                 suggestions={hubSuggestions.reasons}
                 placeholder="e.g. Cardiology follow-up summary"
               />
+
+              <div>
+                <SmartSelect
+                  compact
+                  fieldKey="note_type"
+                  label="Note type"
+                  value={noteForm.note_type}
+                  onChange={(val) => setNoteForm({ ...noteForm, note_type: val || "Private note" })}
+                  placeholder="Private note"
+                  triggerClassName="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white flex items-center justify-between gap-2 text-left"
+                />
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>

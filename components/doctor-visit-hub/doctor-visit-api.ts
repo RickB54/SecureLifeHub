@@ -503,13 +503,29 @@ export async function fetchHealthNotes(userId?: string): Promise<HealthNote[]> {
   try {
     const { data, error } = await supabase
       .from("health_notes")
-      .select("id, user_id, title, text, date, date_type, doctor_id, doctor_name, facility_id, facility_name, visit_id, given_to_doctor, given_method, given_date, created_at, updated_at")
+      .select("id, user_id, title, text, note_type, date, date_type, doctor_id, doctor_name, facility_id, facility_name, visit_id, given_to_doctor, given_method, given_date, created_at, updated_at")
       .eq("user_id", userId)
       .order("date", { ascending: false, nullsFirst: false })
 
     if (!error && data) {
       setCachedItem("notes", data)
       return data
+    }
+    // Graceful fallback if note_type column hasn't been added via SQL yet
+    const legacy = await supabase
+      .from("health_notes")
+      .select("id, user_id, title, text, date, date_type, doctor_id, doctor_name, facility_id, facility_name, visit_id, given_to_doctor, given_method, given_date, created_at, updated_at")
+      .eq("user_id", userId)
+      .order("date", { ascending: false, nullsFirst: false })
+    if (!legacy.error && legacy.data) {
+      // Preserve locally cached note_type values if column not added yet
+      const localTypes = new Map(cached.map((c) => [c.id, c.note_type]))
+      const merged = legacy.data.map((row: any) => ({
+        ...row,
+        note_type: localTypes.get(row.id) ?? null,
+      }))
+      setCachedItem("notes", merged)
+      return merged
     }
   } catch (err) {
     console.warn("Supabase fetchHealthNotes error:", err)
@@ -545,7 +561,24 @@ export async function saveHealthNote(
       .select()
       .maybeSingle()
     if (error) {
-      throw new Error(error.message || "Failed to save note")
+      // Graceful fallback if note_type column hasn't been added via SQL yet
+      const { note_type: _omit, ...legacyNote } = completeNote
+      const fallback = await supabase
+        .from("health_notes")
+        .upsert(legacyNote)
+        .select()
+        .maybeSingle()
+      if (fallback.error) {
+        throw new Error(fallback.error.message || error.message || "Failed to save note")
+      }
+      if (fallback.data) {
+        const merged = { ...fallback.data, note_type: completeNote.note_type ?? null }
+        setCachedItem(
+          "notes",
+          updated.map((i) => (i.id === merged.id ? merged : i))
+        )
+        return merged
+      }
     }
     if (data) {
       setCachedItem(

@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useMemo, useEffect } from "react"
+import { useRouter } from "next/navigation"
 import { isRecordArchived, countArchivedRecords, useShowArchived } from "@/lib/health-archive"
 import { ArchiveActionButton, ShowArchivedToggle } from "./health-ui/health-archive-controls"
 import {
@@ -80,6 +81,7 @@ export default function Doctors({
   onOpenHelp,
   setActivePage,
 }: DoctorsProps) {
+  const router = useRouter()
   const [subTab, setSubTab] = useState<"doctors" | "facilities">("doctors")
 
   // Doctors state
@@ -613,18 +615,10 @@ export default function Doctors({
             archivedCount={countArchivedRecords(allDoctors)}
             onToggle={() => setShowArchivedDoctors((v) => !v)}
           />
-          <HealthTooltip content="Open Master Correspondence Log across all doctors and facilities">
+          <HealthTooltip content="Open Correspondence Follow-ups across all doctors and facilities">
             <button
               type="button"
-              onClick={() =>
-                setCorrespondenceModal({
-                  open: true,
-                  mode: "master",
-                  provider: null,
-                  openForm: false,
-                  highlightId: null,
-                })
-              }
+              onClick={() => router.push("/?page=type-health-records&tab=correspondence&view=followups")}
               className="h-8 px-3 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-500/30 font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <MessageSquare className="h-3.5 w-3.5 text-cyan-400" />
@@ -953,18 +947,12 @@ export default function Doctors({
                         return (
                           <div className="pt-3 border-t border-white/5 space-y-2">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <HealthTooltip content="View all logged calls, messages, and follow-ups with this provider">
+                              <HealthTooltip content="Open Correspondence Hub filtered to this doctor">
                                 <button
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation()
-                                    setCorrespondenceModal({
-                                      open: true,
-                                      mode: "provider",
-                                      provider: providerRef,
-                                      openForm: false,
-                                      highlightId: null,
-                                    })
+                                    router.push(`/?page=type-health-records&tab=correspondence&doctor=${encodeURIComponent(dr.id)}`)
                                   }}
                                   className="flex-1 min-w-[140px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/25 text-cyan-200 text-xs font-bold transition-colors cursor-pointer"
                                 >

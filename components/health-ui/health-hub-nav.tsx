@@ -43,6 +43,7 @@ export type HealthNavTabId =
   | "ai"
   | "checkin"
   | "doctors"
+  | "correspondence"
   | "letters"
   | "referrals"
   | "notes"
@@ -194,10 +195,10 @@ export const HEALTH_NAV_CATEGORIES: HealthNavCategory[] = [
       },
       {
         id: "correspondence",
-        label: "Correspondence",
+        label: HEALTH_LABELS.CORRESPONDENCE,
         icon: MessageSquare,
-        isCorrespondence: true,
-        tooltip: "Master Correspondence Log across all doctors and facilities",
+        tab: "correspondence",
+        tooltip: HEALTH_LABELS.CORRESPONDENCE_SUBTITLE,
         keywords: ["correspondence", "calls", "messages", "follow-ups", "master log"],
       },
       {
@@ -210,26 +211,26 @@ export const HEALTH_NAV_CATEGORIES: HealthNavCategory[] = [
       },
       {
         id: "letters",
-        label: "Letters",
+        label: HEALTH_LABELS.LETTERS_FROM_DOCTORS,
         icon: Mail,
         tab: "letters",
-        tooltip: "Doctor letters and medical correspondence documents",
-        keywords: ["letters", "mail", "documents"],
+        tooltip: HEALTH_LABELS.LETTERS_FROM_DOCTORS_SUBTITLE,
+        keywords: ["letters", "letters from doctors", "mail", "documents"],
       },
     ],
   },
   {
     id: "visit-records",
     label: "Visit Records",
-    tooltip: "Notes, questions to ask, and visit summaries",
+    tooltip: "My Notes, questions to ask, and visit summaries",
     items: [
       {
         id: "notes",
-        label: "Notes",
+        label: HEALTH_LABELS.MY_NOTES,
         icon: FileText,
         tab: "notes",
-        tooltip: "Health and visit notes",
-        keywords: ["notes", "visit notes"],
+        tooltip: HEALTH_LABELS.MY_NOTES_SUBTITLE,
+        keywords: ["notes", "my notes", "visit notes", "letter to a doctor"],
       },
       {
         id: "questions",

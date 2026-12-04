@@ -55,18 +55,18 @@ export const VISIT_HUB_SECTIONS: VisitHubSectionConfig[] = [
   },
   {
     id: "notes",
-    label: "Health Notes",
-    shortLabel: "Notes",
-    fullTabTarget: "records",
-    fullTabName: "Medical History",
+    label: HEALTH_LABELS.MY_NOTES,
+    shortLabel: HEALTH_LABELS.MY_NOTES,
+    fullTabTarget: "notes",
+    fullTabName: HEALTH_LABELS.MY_NOTES,
     nextSectionId: "letters",
   },
   {
     id: "letters",
-    label: "Doctor Letters",
-    shortLabel: "Letters",
-    fullTabTarget: "doctors",
-    fullTabName: "My Doctors",
+    label: HEALTH_LABELS.LETTERS_FROM_DOCTORS,
+    shortLabel: HEALTH_LABELS.LETTERS_FROM_DOCTORS,
+    fullTabTarget: "letters",
+    fullTabName: HEALTH_LABELS.LETTERS_FROM_DOCTORS,
     nextSectionId: "referrals",
   },
   {
@@ -214,6 +214,7 @@ export interface HealthNote {
   user_id?: string
   title: string
   text: string
+  note_type?: string | null
   date?: string | null
   date_type?: string
   doctor_id?: string | null

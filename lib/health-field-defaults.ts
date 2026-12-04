@@ -21,6 +21,7 @@ export type SmartFieldKey =
   | "medication_category"
   | "letter_direction"
   | "letter_status"
+  | "note_type"
   | "referral_status"
   | "vitals_context"
   | "vitals_mood"
@@ -189,6 +190,13 @@ export const SMART_FIELD_DEFAULTS: Record<SmartFieldKey, SmartOptionInput[]> = {
     { value: "received", label: "Received" },
     { value: "sent", label: "Sent" },
     { value: "draft", label: "Draft / Internal" },
+  ],
+  note_type: [
+    { value: "Letter to a doctor", label: "Letter to a doctor" },
+    { value: "Symptom summary", label: "Symptom summary" },
+    { value: "Visit prep", label: "Visit prep" },
+    { value: "After-visit note", label: "After-visit note" },
+    { value: "Private note", label: "Private note" },
   ],
   letter_status: [
     { value: "needed", label: "Needed" },

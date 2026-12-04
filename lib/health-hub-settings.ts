@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { supabase } from "@/lib/supabase"
+import { HEALTH_LABELS } from "./health-labels"
 
 export const HEALTH_HUB_SETTINGS_VERSION = 2
 export const HEALTH_HUB_SETTINGS_LS_KEY = "slh_health_hub_settings_v1"
@@ -19,10 +20,10 @@ export const ALL_HEALTH_PAGE_DEFS = [
   { id: "meds", label: "Meds", defaultCategory: "meds" },
   { id: "doctors", label: "My Doctors", defaultCategory: "care-team" },
   { id: "appointments", label: "Appointments", defaultCategory: "care-team" },
-  { id: "correspondence", label: "Correspondence", defaultCategory: "care-team" },
+  { id: "correspondence", label: HEALTH_LABELS.CORRESPONDENCE, defaultCategory: "care-team" },
   { id: "referrals", label: "Referrals", defaultCategory: "care-team" },
-  { id: "letters", label: "Letters", defaultCategory: "care-team" },
-  { id: "notes", label: "Notes", defaultCategory: "visit-records" },
+  { id: "letters", label: HEALTH_LABELS.LETTERS_FROM_DOCTORS, defaultCategory: "care-team" },
+  { id: "notes", label: HEALTH_LABELS.MY_NOTES, defaultCategory: "visit-records" },
   { id: "questions", label: "Questions", defaultCategory: "visit-records" },
   { id: "summary", label: "Visit Summary", defaultCategory: "visit-records" },
   { id: "snapshot", label: "Medical Snapshot", defaultCategory: "my-health" },

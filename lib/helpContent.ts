@@ -827,6 +827,37 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
     ],
   },
   {
+    id: "correspondence",
+    title: "14. Correspondence Hub, My Notes & Letters from Doctors",
+    subtitle: "Everything sent to and received from your doctors and their offices in one place",
+    badgeColor: "cyan",
+    keywords: [
+      "correspondence",
+      "master log",
+      "follow-ups",
+      "awaiting reply",
+      "my notes",
+      "letter to a doctor",
+      "letters from doctors",
+      "contact log",
+      "referrals",
+    ],
+    steps: [
+      {
+        heading: "Correspondence Hub Views (Timeline, To/From Doctors, Contact Log, Follow-ups)",
+        body: "Open Care Team → Correspondence (or tap Correspondence on any doctor card to filter to that doctor) to view everything sent to and received from your doctors in one read-only timeline: My Notes typed 'Letter to a doctor' (To), Letters from Doctors (From/To), Contact-log calls/portal messages/emails, and Referral events. Use '+ New' to write a letter to a doctor, log a received letter, or log a call/message, and Print / PDF to export any filtered view.",
+      },
+      {
+        heading: "Awaiting Reply, Follow-Ups & Add to Calendar",
+        body: "Mark any outgoing letter or contact entry as 'Waiting for reply' with a follow-up date; once past that date, it displays an amber 'No reply in N days' badge and appears in the Follow-ups view (also opened by Master Log on My Doctors). Tap 'Add to Calendar' on any follow-up to create a generic 'Health follow-up' reminder without duplicates.",
+      },
+      {
+        heading: "My Notes vs Letters from Doctors",
+        body: "Visit Records → My Notes stores your personal notes and letters you write to give to doctors (choose a Note type such as Letter to a doctor, Symptom summary, Visit prep, After-visit note, Private note, or + Custom; letters to a doctor include Print / PDF and Given to doctor). Care Team → Letters from Doctors stores letters, results, and records you receive from doctors and facilities.",
+      },
+    ],
+  },
+  {
     id: "social-security-app",
     title: "Social Security App Guide",
     subtitle: "Standalone Social Security benefits, COLA, ledger, notices, Medicare decision file & Help Center",
