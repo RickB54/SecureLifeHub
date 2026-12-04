@@ -5,6 +5,9 @@ import { createPortal } from "react-dom"
 import {
   ArrowDown,
   ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronRight,
   Download,
   Eye,
   EyeOff,
@@ -105,9 +108,29 @@ export function HealthHubSettingsModal({
   const [activeSection, setActiveSection] = useState<SettingsSectionKey>(initialSection)
   const [newCatName, setNewCatName] = useState("")
   const [dragPageIdx, setDragPageIdx] = useState<number | null>(null)
+  const [expandedPreview, setExpandedPreview] = useState(true)
+  const [previewSelectedCat, setPreviewSelectedCat] = useState<string>("today")
+  const [hoveredPageId, setHoveredPageId] = useState<string | null>(null)
+  const [flashedPageId, setFlashedPageId] = useState<string | null>(null)
+  const [openCatGroups, setOpenCatGroups] = useState<Record<string, boolean>>({})
+  const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [voiceEnabled, setVoiceEnabledState] = useState(true)
   const [voiceLang, setVoiceLangState] = useState("en-US")
   const importInputRef = useRef<HTMLInputElement>(null)
+
+  const triggerPageFlash = (pageId: string) => {
+    setFlashedPageId(pageId)
+    if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
+    flashTimerRef.current = setTimeout(() => {
+      setFlashedPageId((cur) => (cur === pageId ? null : cur))
+    }, 950)
+  }
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
+    }
+  }, [])
 
   useEffect(() => {
     if (!isOpen) return
@@ -282,20 +305,100 @@ export function HealthHubSettingsModal({
 
           <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 space-y-4">
             {/* 1. PAGES & NAVIGATION */}
-            {activeSection === "pages" && (
+            {activeSection === "pages" && (() => {
+              const catLabel = (cid: string) => allCategories.find((c) => c.id === cid)?.label || cid
+              const totalPagesCount = settings.pages.length
+              const shownPagesCount = settings.pages.filter((p) => !p.hidden).length
+
+              // Build category groups in dynamic order (preserving all base + custom categories that have pages)
+              const groupedByCategory = allCategories
+                .map((cat) => {
+                  const rows = settings.pages
+                    .map((p, globalIdx) => ({ p, globalIdx }))
+                    .filter(({ p }) => p.categoryId === cat.id)
+                  const shownInCat = rows.filter(({ p }) => !p.hidden).length
+                  return { cat, rows, shownInCat }
+                })
+                .filter((g) => g.rows.length > 0)
+
+              const allGroupsExpanded = groupedByCategory.every((g) => openCatGroups[g.cat.id] !== false)
+              const toggleAllGroups = () => {
+                const nextState = !allGroupsExpanded
+                const next: Record<string, boolean> = {}
+                groupedByCategory.forEach((g) => {
+                  next[g.cat.id] = nextState
+                })
+                setOpenCatGroups(next)
+              }
+
+              const togglePageVisibility = (pageId: string) => {
+                if (pageId === "dashboard") return
+                const target = settings.pages.find((x) => x.id === pageId)
+                if (!target) return
+                const nextHidden = !target.hidden
+                const catName = catLabel(target.categoryId)
+                const nextCountInCat = settings.pages.filter((x) => {
+                  if (x.categoryId !== target.categoryId) return false
+                  const willBeHidden = x.id === pageId ? nextHidden : x.hidden
+                  return !willBeHidden
+                }).length
+                const msg = nextHidden
+                  ? `${pageLabel(pageId)} hidden (${nextCountInCat} ${nextCountInCat === 1 ? "page" : "pages"} left in ${catName})`
+                  : `${pageLabel(pageId)} added to ${catName} (now ${nextCountInCat} ${nextCountInCat === 1 ? "page" : "pages"})`
+                triggerPageFlash(pageId)
+                setPreviewSelectedCat(target.categoryId)
+                applySetting(
+                  (prev) => ({
+                    ...prev,
+                    pages: prev.pages.map((x) => (x.id === pageId ? { ...x, hidden: nextHidden } : x)),
+                  }),
+                  msg
+                )
+              }
+
+              const setCategoryVisibility = (catId: string, show: boolean) => {
+                const catName = catLabel(catId)
+                applySetting(
+                  (prev) => ({
+                    ...prev,
+                    pages: prev.pages.map((x) => {
+                      if (x.categoryId !== catId) return x
+                      if (!show && x.id === "dashboard") return x
+                      return { ...x, hidden: !show }
+                    }),
+                  }),
+                  show ? `Shown all pages in ${catName}` : `Hidden pages in ${catName}`
+                )
+              }
+
+              // Ordered categories for Category Tabs preview (same order as real top bar)
+              const previewCatOrder: string[] = []
+              for (const p of settings.pages) {
+                if (!previewCatOrder.includes(p.categoryId)) previewCatOrder.push(p.categoryId)
+              }
+              const activePreviewCatId = previewCatOrder.includes(previewSelectedCat)
+                ? previewSelectedCat
+                : previewCatOrder[0] || "today"
+
+              return (
               <div className="space-y-4">
-                <div>
-                  <h3 className="text-sm font-bold text-white">Pages &amp; Navigation</h3>
-                  <p className="text-xs text-gray-400">
-                    Show/hide pages, reorder with drag or up/down buttons, or move pages into custom categories. Hiding never deletes data.
-                  </p>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-white">Pages &amp; Navigation</h3>
+                    <p className="text-xs text-gray-400">
+                      Click any row or preview chip to show/hide it. Amber/yellow = shown, gray = hidden. Hiding never deletes data.
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-400/40 text-xs font-bold text-amber-200 shrink-0">
+                    {shownPagesCount} of {totalPagesCount} pages shown
+                  </span>
                 </div>
 
                 {/* Top Nav Bar Style Selector */}
                 <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <div className="text-xs font-bold text-white">Top Navigation Bar Style</div>
-                    <HealthTooltip content="Choose Category Tabs (groups pages under Today, My Health, etc. with counts), Custom Top Bar (shows every Shown page directly in one row in your exact ↑/↓ order), or Slide-out only.">
+                    <HealthTooltip content="Choose Category Tabs (2-row grouped tabs with counts), Custom Top Bar (all shown pages directly in one row), or Slide-out Only (hides the top bar).">
                       <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-white/10 text-gray-300 cursor-help">
                         <HelpCircle className="h-3.5 w-3.5" />
                       </span>
@@ -303,210 +406,467 @@ export function HealthHubSettingsModal({
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     {[
-                      { id: "tabs_and_menu" as const, label: "Category Tabs (#)", desc: "2-row grouped tabs with counts" },
-                      { id: "flat_bar" as const, label: "Custom Top Bar", desc: "Direct buttons in your exact order" },
-                      { id: "slideout_only" as const, label: "Slide-out Only", desc: "Hide top bar, use menu button" },
+                      {
+                        id: "tabs_and_menu" as const,
+                        label: "Category Tabs (#)",
+                        desc: "2-row grouped tabs with counts",
+                        tip: "Shows category pills with page counts in Row 1 and the selected category's pages in Row 2.",
+                      },
+                      {
+                        id: "flat_bar" as const,
+                        label: "Custom Top Bar",
+                        desc: "Direct buttons in your exact order",
+                        tip: "Shows every Shown page directly as a button in one row in your exact ↑/↓ order.",
+                      },
+                      {
+                        id: "slideout_only" as const,
+                        label: "Slide-out Only",
+                        desc: "Hide top bar, use menu button",
+                        tip: "Hides the top bar completely — navigate using the Health Menu button in the header.",
+                      },
                     ].map((opt) => {
                       const active = settings.appearance.desktopNavMode === opt.id
                       return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() =>
-                            applySetting(
-                              (p) => ({ ...p, appearance: { ...p.appearance, desktopNavMode: opt.id } }),
-                              `Top Nav: ${opt.label}`
-                            )
-                          }
-                          className={`p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
-                            active
-                              ? "bg-blue-600/25 border-blue-500 text-white"
-                              : "bg-black/20 border-white/10 text-gray-300 hover:bg-white/5"
-                          }`}
-                        >
-                          <div className="text-xs font-bold">{opt.label}</div>
-                          <div className="text-[10px] text-gray-400">{opt.desc}</div>
-                        </button>
+                        <HealthTooltip key={opt.id} content={opt.tip}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              applySetting(
+                                (p) => ({ ...p, appearance: { ...p.appearance, desktopNavMode: opt.id } }),
+                                `Top Nav: ${opt.label}`
+                              )
+                            }
+                            className={`w-full p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                              active
+                                ? "bg-amber-500/15 border-amber-400/60 text-white"
+                                : "bg-black/20 border-white/10 text-gray-300 hover:bg-white/5"
+                            }`}
+                          >
+                            <div className="text-xs font-bold">{opt.label}</div>
+                            <div className="text-[10px] text-gray-400">{opt.desc}</div>
+                          </button>
+                        </HealthTooltip>
                       )
                     })}
                   </div>
                 </div>
 
-                {/* Live Preview */}
-                <div className="p-3 rounded-xl bg-black/30 border border-white/10 space-y-2">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                    Live Top Bar Preview ({settings.appearance.desktopNavMode === "flat_bar" ? "Custom Top Bar" : settings.appearance.desktopNavMode === "slideout_only" ? "Hidden — Slide-out Only" : "Category Tabs"})
+                {/* Live Preview (Expanded preview ON by default, linked to list) */}
+                <div className="p-3 rounded-xl bg-black/35 border border-white/10 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                      Live Preview ({settings.appearance.desktopNavMode === "flat_bar" ? "Custom Top Bar" : settings.appearance.desktopNavMode === "slideout_only" ? "Slide-out Only" : "Category Tabs"}) — click any chip to toggle
+                    </div>
+                    {settings.appearance.desktopNavMode !== "slideout_only" && (
+                      <HealthTooltip content="When ON, shows all categories and every sub-page chip (amber = shown, dashed gray = hidden). When OFF, mirrors the compact bar.">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedPreview((v) => !v)}
+                          aria-pressed={expandedPreview}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                            expandedPreview
+                              ? "bg-amber-500/15 border-amber-400/50 text-amber-200"
+                              : "bg-white/5 border-white/10 text-gray-300 hover:text-white"
+                          }`}
+                        >
+                          <span>Expanded preview</span>
+                          <span className={`inline-block h-2 w-2 rounded-full ${expandedPreview ? "bg-amber-400" : "bg-gray-500"}`} />
+                        </button>
+                      </HealthTooltip>
+                    )}
                   </div>
+
                   {settings.appearance.desktopNavMode === "slideout_only" ? (
-                    <div className="text-xs text-gray-500 italic">Top bar hidden. All shown pages appear in the slide-out Health Menu.</div>
+                    <div className="text-xs text-gray-400 italic py-1">Top bar hidden - use the menu button</div>
                   ) : settings.appearance.desktopNavMode === "flat_bar" ? (
                     <div className="flex flex-wrap gap-1.5">
-                      {settings.pages
-                        .filter((p) => !p.hidden)
-                        .map((p) => (
-                          <span
+                      {(expandedPreview ? settings.pages : settings.pages.filter((p) => !p.hidden)).map((p) => {
+                        const isShown = !p.hidden
+                        const isHovered = hoveredPageId === p.id
+                        const isFlashed = flashedPageId === p.id
+                        const isReq = p.id === "dashboard"
+                        return (
+                          <HealthTooltip
                             key={`prev-${p.id}`}
-                            className="px-2.5 py-1 rounded-lg bg-blue-600/20 border border-blue-500/40 text-[11px] font-semibold text-blue-100"
+                            content={isReq ? "Overview is required and always shown" : isShown ? `Click to hide ${pageLabel(p.id)}` : `Click to show ${pageLabel(p.id)}`}
                           >
-                            {pageLabel(p.id)}
-                          </span>
-                        ))}
+                            <button
+                              type="button"
+                              disabled={isReq}
+                              onClick={() => togglePageVisibility(p.id)}
+                              onMouseEnter={() => setHoveredPageId(p.id)}
+                              onMouseLeave={() => setHoveredPageId((cur) => (cur === p.id ? null : cur))}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition-all cursor-pointer disabled:cursor-default ${
+                                isShown
+                                  ? "bg-amber-500/20 border border-amber-400/55 text-amber-100 hover:bg-amber-500/30"
+                                  : "bg-slate-900/60 border border-dashed border-white/20 text-gray-400 opacity-75 hover:opacity-100"
+                              } ${isHovered ? "ring-2 ring-amber-300/80 scale-[1.03]" : ""} ${isFlashed ? "animate-pulse ring-2 ring-amber-300" : ""}`}
+                            >
+                              {isShown ? <Check className="h-3 w-3 text-amber-300" /> : <EyeOff className="h-3 w-3 text-gray-500" />}
+                              <span>{pageLabel(p.id)}</span>
+                              {!isShown && <span className="text-[9px] uppercase tracking-wider text-gray-500">Hidden</span>}
+                            </button>
+                          </HealthTooltip>
+                        )
+                      })}
+                    </div>
+                  ) : expandedPreview ? (
+                    /* Expanded Category Tabs preview: every category pill + all its sub-page chips */
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {previewCatOrder.map((cid) => {
+                        const pagesInCat = settings.pages.filter((p) => p.categoryId === cid)
+                        const shownInCat = pagesInCat.filter((p) => !p.hidden).length
+                        const isSelected = activePreviewCatId === cid
+                        return (
+                          <div
+                            key={`prev-exp-${cid}`}
+                            onClick={() => setPreviewSelectedCat(cid)}
+                            className={`p-2 rounded-xl border space-y-1.5 transition-colors cursor-pointer ${
+                              isSelected
+                                ? "bg-blue-950/30 border-blue-500/45"
+                                : "bg-white/[0.02] border-white/10 hover:border-white/20"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                                  shownInCat > 0
+                                    ? "bg-blue-600/30 text-blue-100 border border-blue-500/40"
+                                    : "bg-white/5 text-gray-500 border border-dashed border-white/15"
+                                }`}
+                              >
+                                {catLabel(cid)} ({shownInCat})
+                              </span>
+                              <span className="text-[10px] text-gray-400">
+                                {shownInCat}/{pagesInCat.length} shown
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {pagesInCat.map((p) => {
+                                const isShown = !p.hidden
+                                const isHovered = hoveredPageId === p.id
+                                const isFlashed = flashedPageId === p.id
+                                const isReq = p.id === "dashboard"
+                                return (
+                                  <button
+                                    key={`prev-chip-${p.id}`}
+                                    type="button"
+                                    disabled={isReq}
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      togglePageVisibility(p.id)
+                                    }}
+                                    onMouseEnter={() => setHoveredPageId(p.id)}
+                                    onMouseLeave={() => setHoveredPageId((cur) => (cur === p.id ? null : cur))}
+                                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold inline-flex items-center gap-1 transition-all cursor-pointer disabled:cursor-default ${
+                                      isShown
+                                        ? "bg-amber-500/20 border border-amber-400/55 text-amber-100 hover:bg-amber-500/30"
+                                        : "bg-slate-900/60 border border-dashed border-white/20 text-gray-400 opacity-70 hover:opacity-100"
+                                    } ${isHovered ? "ring-2 ring-amber-300/80 scale-[1.04]" : ""} ${isFlashed ? "animate-pulse ring-2 ring-amber-300" : ""}`}
+                                  >
+                                    {isShown ? <Check className="h-2.5 w-2.5 text-amber-300" /> : <EyeOff className="h-2.5 w-2.5 text-gray-500" />}
+                                    <span>{pageLabel(p.id)}</span>
+                                    {!isShown && <span className="text-[9px] text-gray-500">Hidden</span>}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )
+                      })}
                     </div>
                   ) : (
-                    <div className="flex flex-wrap gap-1.5">
-                      {(() => {
-                        const counts = new Map<string, number>()
-                        const order: string[] = []
-                        for (const p of settings.pages) {
-                          if (p.hidden) continue
-                          if (!counts.has(p.categoryId)) order.push(p.categoryId)
-                          counts.set(p.categoryId, (counts.get(p.categoryId) || 0) + 1)
-                        }
-                        return order.map((cid) => {
-                          const cat = allCategories.find((c) => c.id === cid)
-                          const n = counts.get(cid) || 0
+                    /* Compact 2-row mirror of real Category Tabs bar */
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap gap-1.5 pb-1.5 border-b border-white/10">
+                        {previewCatOrder.map((cid) => {
+                          const shownInCat = settings.pages.filter((p) => p.categoryId === cid && !p.hidden).length
+                          if (shownInCat === 0) return null
+                          const isSelected = activePreviewCatId === cid
                           return (
-                            <span
+                            <button
                               key={`prev-cat-${cid}`}
-                              className="px-2.5 py-1 rounded-lg bg-blue-600/20 border border-blue-500/40 text-[11px] font-bold text-blue-100"
+                              type="button"
+                              onClick={() => setPreviewSelectedCat(cid)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                                isSelected
+                                  ? "bg-blue-600 text-white"
+                                  : "bg-white/5 text-gray-300 hover:bg-white/10"
+                              }`}
                             >
-                              {cat?.label || cid} {n > 1 ? `(${n})` : ""}
-                            </span>
+                              {catLabel(cid)} {shownInCat > 1 ? `(${shownInCat})` : ""}
+                            </button>
                           )
-                        })
-                      })()}
+                        })}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {settings.pages
+                          .filter((p) => p.categoryId === activePreviewCatId && !p.hidden)
+                          .map((p) => (
+                            <button
+                              key={`prev-sub-${p.id}`}
+                              type="button"
+                              disabled={p.id === "dashboard"}
+                              onClick={() => togglePageVisibility(p.id)}
+                              onMouseEnter={() => setHoveredPageId(p.id)}
+                              onMouseLeave={() => setHoveredPageId((cur) => (cur === p.id ? null : cur))}
+                              className={`px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/50 text-[11px] font-semibold text-amber-100 inline-flex items-center gap-1 cursor-pointer ${
+                                hoveredPageId === p.id ? "ring-2 ring-amber-300/80" : ""
+                              } ${flashedPageId === p.id ? "animate-pulse ring-2 ring-amber-300" : ""}`}
+                            >
+                              <Check className="h-3 w-3 text-amber-300" />
+                              <span>{pageLabel(p.id)}</span>
+                            </button>
+                          ))}
+                      </div>
                     </div>
                   )}
                 </div>
 
-                {/* Custom Category Creator */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    value={newCatName}
-                    onChange={(e) => setNewCatName(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleAddCustomCategory() } }}
-                    placeholder="New custom category name..."
-                    className="h-9 flex-1 min-w-[180px] px-3 rounded-lg bg-slate-800 border border-white/15 text-xs text-white"
-                  />
-                  <HealthTooltip content="Create a new navigation category to group pages">
+                {/* Custom Category Creator + Expand/Collapse All */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
+                    <input
+                      type="text"
+                      value={newCatName}
+                      onChange={(e) => setNewCatName(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleAddCustomCategory() } }}
+                      placeholder="New custom category name..."
+                      className="h-9 flex-1 min-w-[160px] px-3 rounded-lg bg-slate-800 border border-white/15 text-xs text-white"
+                    />
+                    <HealthTooltip content="Create a new navigation category to group pages">
+                      <button
+                        type="button"
+                        onClick={handleAddCustomCategory}
+                        className="h-9 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Add category
+                      </button>
+                    </HealthTooltip>
+                  </div>
+                  <HealthTooltip content={allGroupsExpanded ? "Collapse all category groups" : "Expand all category groups"}>
                     <button
                       type="button"
-                      onClick={handleAddCustomCategory}
-                      className="h-9 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+                      onClick={toggleAllGroups}
+                      className="h-9 px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200 cursor-pointer shrink-0"
                     >
-                      <Plus className="h-3.5 w-3.5" /> Add category
+                      {allGroupsExpanded ? "Collapse all" : "Expand all"}
                     </button>
                   </HealthTooltip>
                 </div>
 
-                {/* Pages List */}
-                <div className="space-y-1.5">
-                  {settings.pages.map((p, idx) => {
-                    const locked = p.id === "dashboard" || p.id === currentTabId
+                {/* Grouped Pages List by Category */}
+                <div className="space-y-2.5">
+                  {groupedByCategory.map(({ cat, rows, shownInCat }) => {
+                    const isGroupOpen = openCatGroups[cat.id] !== false
                     return (
-                      <div
-                        key={p.id}
-                        draggable
-                        onDragStart={() => setDragPageIdx(idx)}
-                        onDragOver={(e) => e.preventDefault()}
-                        onDrop={() => {
-                          if (dragPageIdx === null || dragPageIdx === idx) return
-                          applySetting(
-                            (prev) => ({ ...prev, pages: moveItem(prev.pages, dragPageIdx, idx) }),
-                            `Moved ${pageLabel(p.id)}`
-                          )
-                          setDragPageIdx(null)
-                        }}
-                        className={`p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
-                          p.hidden
-                            ? "bg-black/20 border-white/5 opacity-60"
-                            : "bg-white/[0.03] border-white/10"
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 min-w-0 flex-1">
-                          <GripVertical className="h-4 w-4 text-gray-500 cursor-grab shrink-0" />
-                          <span className="text-xs font-bold text-white truncate">{pageLabel(p.id)}</span>
-                          {locked && (
-                            <span className="px-1.5 py-0.2 rounded bg-white/10 text-[10px] text-gray-400">
-                              Required
+                      <div key={`grp-${cat.id}`} className="rounded-xl border border-white/10 bg-white/[0.02] overflow-hidden">
+                        {/* Category Group Header */}
+                        <div className="px-3 py-2 bg-slate-900/70 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenCatGroups((prev) => ({ ...prev, [cat.id]: !isGroupOpen }))
+                            }
+                            aria-expanded={isGroupOpen}
+                            className="flex items-center gap-2 text-left cursor-pointer min-w-0"
+                          >
+                            {isGroupOpen ? (
+                              <ChevronDown className="h-4 w-4 text-gray-400 shrink-0" />
+                            ) : (
+                              <ChevronRight className="h-4 w-4 text-gray-400 shrink-0" />
+                            )}
+                            <span className="text-xs font-bold text-white">{cat.label}</span>
+                            <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-[10px] font-bold text-amber-200">
+                              {shownInCat} of {rows.length} shown
                             </span>
-                          )}
+                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <HealthTooltip content={`Show all pages in ${cat.label}`}>
+                              <button
+                                type="button"
+                                disabled={shownInCat === rows.length}
+                                onClick={() => setCategoryVisibility(cat.id, true)}
+                                className="px-2 py-1 rounded-md bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-35 border border-amber-400/35 text-[10px] font-bold text-amber-200 cursor-pointer"
+                              >
+                                Show all
+                              </button>
+                            </HealthTooltip>
+                            <HealthTooltip content={`Hide all pages in ${cat.label} (Overview stays required)`}>
+                              <button
+                                type="button"
+                                disabled={shownInCat === 0 || (cat.id === "today" && shownInCat === 1 && rows.some((r) => r.p.id === "dashboard" && !r.p.hidden))}
+                                onClick={() => setCategoryVisibility(cat.id, false)}
+                                className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 disabled:opacity-35 border border-white/10 text-[10px] font-semibold text-gray-300 cursor-pointer"
+                              >
+                                Hide all
+                              </button>
+                            </HealthTooltip>
+                          </div>
                         </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <HealthTooltip content="Category where this page appears">
-                            <select
-                              aria-label={`Category for ${pageLabel(p.id)}`}
-                              value={p.categoryId}
-                              onChange={(e) =>
-                                applySetting(
-                                  (prev) => ({
-                                    ...prev,
-                                    pages: prev.pages.map((x) =>
-                                      x.id === p.id ? { ...x, categoryId: e.target.value } : x
-                                    ),
-                                  }),
-                                  `Moved ${pageLabel(p.id)}`
-                                )
-                              }
-                              className="h-8 px-2 rounded-lg bg-slate-800 border border-white/15 text-[11px] text-gray-200"
-                            >
-                              {allCategories.map((c) => (
-                                <option key={c.id} value={c.id}>{c.label}</option>
-                              ))}
-                            </select>
-                          </HealthTooltip>
-                          <HealthTooltip content="Move up">
-                            <button
-                              type="button"
-                              disabled={idx === 0}
-                              onClick={() =>
-                                applySetting((prev) => ({ ...prev, pages: moveItem(prev.pages, idx, idx - 1) }))
-                              }
-                              aria-label={`Move ${pageLabel(p.id)} up`}
-                              className="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/15 disabled:opacity-30 inline-flex items-center justify-center cursor-pointer"
-                            >
-                              <ArrowUp className="h-3.5 w-3.5" />
-                            </button>
-                          </HealthTooltip>
-                          <HealthTooltip content="Move down">
-                            <button
-                              type="button"
-                              disabled={idx === settings.pages.length - 1}
-                              onClick={() =>
-                                applySetting((prev) => ({ ...prev, pages: moveItem(prev.pages, idx, idx + 1) }))
-                              }
-                              aria-label={`Move ${pageLabel(p.id)} down`}
-                              className="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/15 disabled:opacity-30 inline-flex items-center justify-center cursor-pointer"
-                            >
-                              <ArrowDown className="h-3.5 w-3.5" />
-                            </button>
-                          </HealthTooltip>
-                          <HealthTooltip content={locked ? "Overview and the current page cannot be hidden" : p.hidden ? "Show page in navigation" : "Hide page from navigation (still reachable in Search pages)"}>
-                            <button
-                              type="button"
-                              disabled={locked}
-                              onClick={() =>
-                                applySetting(
-                                  (prev) => ({
-                                    ...prev,
-                                    pages: prev.pages.map((x) =>
-                                      x.id === p.id ? { ...x, hidden: !x.hidden } : x
-                                    ),
-                                  }),
-                                  p.hidden ? `Restored ${pageLabel(p.id)}` : `Hidden ${pageLabel(p.id)}`
-                                )
-                              }
-                              className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 ${
-                                p.hidden
-                                  ? "bg-white/5 border-white/10 text-gray-400"
-                                  : "bg-emerald-600/20 border-emerald-500/40 text-emerald-200"
-                              }`}
-                            >
-                              {p.hidden ? <><EyeOff className="h-3.5 w-3.5" /> Hidden</> : <><Eye className="h-3.5 w-3.5" /> Shown</>}
-                            </button>
-                          </HealthTooltip>
-                        </div>
+
+                        {/* Category Page Rows */}
+                        {isGroupOpen && (
+                          <div className="p-2 space-y-1.5">
+                            {rows.map(({ p, globalIdx }) => {
+                              const locked = p.id === "dashboard"
+                              const isShown = !p.hidden
+                              const isHovered = hoveredPageId === p.id
+                              const isFlashed = flashedPageId === p.id
+                              return (
+                                <div
+                                  key={p.id}
+                                  role="button"
+                                  tabIndex={0}
+                                  aria-pressed={isShown}
+                                  aria-label={`${pageLabel(p.id)} — ${isShown ? "Shown" : "Hidden"}${locked ? " (Required)" : ". Press Enter or Space to toggle."}`}
+                                  draggable
+                                  onClick={() => {
+                                    if (!locked) togglePageVisibility(p.id)
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if ((e.key === "Enter" || e.key === " ") && !locked) {
+                                      e.preventDefault()
+                                      togglePageVisibility(p.id)
+                                    }
+                                  }}
+                                  onMouseEnter={() => {
+                                    setHoveredPageId(p.id)
+                                    setPreviewSelectedCat(p.categoryId)
+                                  }}
+                                  onMouseLeave={() => setHoveredPageId((cur) => (cur === p.id ? null : cur))}
+                                  onDragStart={() => setDragPageIdx(globalIdx)}
+                                  onDragOver={(e) => e.preventDefault()}
+                                  onDrop={() => {
+                                    if (dragPageIdx === null || dragPageIdx === globalIdx) return
+                                    applySetting(
+                                      (prev) => ({ ...prev, pages: moveItem(prev.pages, dragPageIdx, globalIdx) }),
+                                      `Moved ${pageLabel(p.id)}`
+                                    )
+                                    setDragPageIdx(null)
+                                  }}
+                                  className={`p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 transition-all outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+                                    locked ? "cursor-default" : "cursor-pointer"
+                                  } ${
+                                    isShown
+                                      ? "bg-amber-500/10 border-amber-400/50 hover:bg-amber-500/15"
+                                      : "bg-slate-900/50 border-white/10 opacity-70 hover:opacity-95"
+                                  } ${isHovered ? "ring-1 ring-amber-300/70" : ""} ${
+                                    isFlashed ? "ring-2 ring-amber-300 bg-amber-500/25" : ""
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                                    <GripVertical
+                                      className="h-4 w-4 text-gray-500 cursor-grab shrink-0"
+                                      onClick={(e) => e.stopPropagation()}
+                                    />
+                                    {isShown ? (
+                                      <span className="h-5 w-5 rounded-full bg-amber-400/20 border border-amber-400/60 text-amber-300 inline-flex items-center justify-center shrink-0">
+                                        <Check className="h-3 w-3" />
+                                      </span>
+                                    ) : (
+                                      <span className="h-5 w-5 rounded-full bg-white/5 border border-white/15 text-gray-500 inline-flex items-center justify-center shrink-0">
+                                        <EyeOff className="h-3 w-3" />
+                                      </span>
+                                    )}
+                                    <span className={`text-xs font-bold truncate ${isShown ? "text-amber-50" : "text-gray-400"}`}>
+                                      {pageLabel(p.id)}
+                                    </span>
+                                    {locked && (
+                                      <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-[10px] font-bold text-amber-200">
+                                        Required
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div
+                                    className="flex flex-wrap items-center gap-1.5"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <HealthTooltip content="Category where this page appears">
+                                      <select
+                                        aria-label={`Category for ${pageLabel(p.id)}`}
+                                        value={p.categoryId}
+                                        onChange={(e) => {
+                                          const nextCat = e.target.value
+                                          triggerPageFlash(p.id)
+                                          setPreviewSelectedCat(nextCat)
+                                          applySetting(
+                                            (prev) => ({
+                                              ...prev,
+                                              pages: prev.pages.map((x) =>
+                                                x.id === p.id ? { ...x, categoryId: nextCat } : x
+                                              ),
+                                            }),
+                                            `Moved ${pageLabel(p.id)} to ${catLabel(nextCat)}`
+                                          )
+                                        }}
+                                        className="h-8 px-2 rounded-lg bg-slate-800 border border-white/15 text-[11px] text-gray-200"
+                                      >
+                                        {allCategories.map((c) => (
+                                          <option key={c.id} value={c.id}>{c.label}</option>
+                                        ))}
+                                      </select>
+                                    </HealthTooltip>
+                                    <HealthTooltip content="Move up">
+                                      <button
+                                        type="button"
+                                        disabled={globalIdx === 0}
+                                        onClick={() => {
+                                          triggerPageFlash(p.id)
+                                          applySetting((prev) => ({ ...prev, pages: moveItem(prev.pages, globalIdx, globalIdx - 1) }))
+                                        }}
+                                        aria-label={`Move ${pageLabel(p.id)} up`}
+                                        className="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/15 disabled:opacity-30 inline-flex items-center justify-center cursor-pointer"
+                                      >
+                                        <ArrowUp className="h-3.5 w-3.5" />
+                                      </button>
+                                    </HealthTooltip>
+                                    <HealthTooltip content="Move down">
+                                      <button
+                                        type="button"
+                                        disabled={globalIdx === settings.pages.length - 1}
+                                        onClick={() => {
+                                          triggerPageFlash(p.id)
+                                          applySetting((prev) => ({ ...prev, pages: moveItem(prev.pages, globalIdx, globalIdx + 1) }))
+                                        }}
+                                        aria-label={`Move ${pageLabel(p.id)} down`}
+                                        className="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/15 disabled:opacity-30 inline-flex items-center justify-center cursor-pointer"
+                                      >
+                                        <ArrowDown className="h-3.5 w-3.5" />
+                                      </button>
+                                    </HealthTooltip>
+                                    <HealthTooltip content={locked ? "Overview is required and cannot be hidden" : isShown ? "Click to hide from navigation (data is kept; still reachable in Search pages)" : "Click to show in navigation"}>
+                                      <button
+                                        type="button"
+                                        disabled={locked}
+                                        onClick={() => togglePageVisibility(p.id)}
+                                        className={`h-8 px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 transition-colors ${
+                                          isShown
+                                            ? "bg-amber-500/20 border-amber-400/60 text-amber-100"
+                                            : "bg-white/5 border-white/10 text-gray-400"
+                                        }`}
+                                      >
+                                        <span>{isShown ? "Shown" : "Hidden"}</span>
+                                        <span
+                                          className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                                            isShown ? "bg-amber-400" : "bg-gray-600"
+                                          }`}
+                                        >
+                                          <span
+                                            className={`inline-block h-3 w-3 transform rounded-full bg-slate-950 transition-transform ${
+                                              isShown ? "translate-x-3.5" : "translate-x-0.5"
+                                            }`}
+                                          />
+                                        </span>
+                                      </button>
+                                    </HealthTooltip>
+                                  </div>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
                       </div>
                     )
                   })}
@@ -521,15 +881,7 @@ export function HealthHubSettingsModal({
                         <button
                           key={`restore-${p.id}`}
                           type="button"
-                          onClick={() =>
-                            applySetting(
-                              (prev) => ({
-                                ...prev,
-                                pages: prev.pages.map((x) => (x.id === p.id ? { ...x, hidden: false } : x)),
-                              }),
-                              `Restored ${pageLabel(p.id)}`
-                            )
-                          }
+                          onClick={() => togglePageVisibility(p.id)}
                           className="min-h-[34px] px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-xs font-semibold text-amber-100 cursor-pointer"
                         >
                           Restore {pageLabel(p.id)}
@@ -539,7 +891,8 @@ export function HealthHubSettingsModal({
                   </div>
                 )}
               </div>
-            )}
+              )
+            })()}
 
             {/* 2. OVERVIEW SECTIONS */}
             {activeSection === "overview" && (

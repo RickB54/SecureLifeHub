@@ -813,8 +813,8 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
         body: "Tap the gear icon in the Health Hub header to open Settings. Reorder pages with drag handles or up/down buttons, move pages between categories or create custom categories, and hide pages you rarely use. Hiding never deletes data — hidden pages remain reachable in Search pages and can be restored anytime from the Hidden Pages list.",
       },
       {
-        heading: "Customizing the Top Category Menu (Pages & Nav)",
-        body: "The category bar right under the Health Hub header (showing counts like Today (2), My Health (7), Care Team (5), Visit Records (3), Tools (2)) is your main Quick Menu across all Health pages. To customize it: click the Settings gear ⚙️ in the top bar → Pages & Nav. From there you can show or hide any page, drag or use ↑ / ↓ arrows to reorder pages, move any page into a different category, or create your own custom category. Changes apply immediately and sync across devices.",
+        heading: "Pages & Navigation: Styles, Colors & Hiding Safely",
+        body: "In Health Hub Settings (⚙️) → Pages & Nav, pick how the top bar works: Category Tabs (#) shows category pills with counts in Row 1 and the selected category's pages in Row 2; Custom Top Bar puts every Shown page directly in one row in your exact order; Slide-out Only hides the top bar so you navigate from the menu button. In the list and Expanded preview, amber/yellow means Shown and dimmed gray (dashed in the preview) means Hidden. Click any row or preview chip to toggle it (Overview stays Required). Hiding a page never deletes any data — every hidden page remains reachable anytime via Search pages or the Hidden Pages restore list.",
       },
       {
         heading: "Overview Sections, Quick Links & Appearance",

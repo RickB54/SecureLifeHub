@@ -570,8 +570,9 @@ export function HealthHubNav({
               >
                 {effectiveCategories.map((cat) => {
                   const isSelected = activeCategoryId === cat.id
+                  const pageListTooltip = `${cat.label}: ${cat.items.map((i) => i.label).join(", ")}`
                   return (
-                    <HealthTooltip key={cat.id} content={cat.tooltip}>
+                    <HealthTooltip key={cat.id} content={pageListTooltip}>
                       <button
                         type="button"
                         onClick={() => handleSelectCategory(cat)}
