@@ -55,7 +55,6 @@ const SETTINGS_SECTIONS: Array<{ id: SettingsSectionKey; label: string }> = [
   { id: "pages", label: "Pages & Nav" },
   { id: "overview", label: "Overview" },
   { id: "appearance", label: "Appearance" },
-  { id: "quick-links", label: "Quick Links" },
   { id: "remember", label: "Remember State" },
   { id: "startup", label: "Startup" },
   { id: "defaults", label: "Page Defaults" },
