@@ -66,6 +66,43 @@ import {
     type CountStartOption,
 } from '@/lib/pill-count'
 
+const COMMON_OTC_KEYWORDS = [
+    "tylenol", "acetaminophen", "advil", "motrin", "ibuprofen", "aleve", "naproxen",
+    "aspirin", "bayer", "ecotrin", "excedrin", "midol", "pamprin",
+    "benadryl", "diphenhydramine", "zyrtec", "cetirizine", "claritin", "loratadine",
+    "allegra", "fexofenadine", "flonase", "nasacort", "afrin",
+    "mucinex", "guaifenesin", "robitussin", "dayquil", "nyquil", "sudafed", "theraflu", "vicks",
+    "pepto", "tums", "pepcid", "famotidine", "prilosec", "omeprazole", "nexium",
+    "miralax", "metamucil", "colace", "imodium", "gas-x", "simethicone", "lactaid",
+    "melatonin", "vitamin", "multivitamin", "magnesium", "calcium", "zinc",
+    "fish oil", "omega", "probiotic", "coq10", "biotin", "folic acid", "fiber",
+    "elderberry", "turmeric", "curcumin", "ashwagandha", "glucosamine", "chondroitin", "collagen",
+    "voltaren", "hydrocortisone", "neosporin", "saline", "artificial tears", "systane", "refresh",
+    "dramamine", "bonine", "alka-seltzer", "emergen-c", "airborne", "pedialyte", "electrolyte",
+]
+
+export function isLikelyOtcMed(name?: string, genericName?: string, category?: string): boolean {
+    const cat = String(category || "").toLowerCase()
+    if (cat.includes("otc") || cat.includes("over-the-counter") || cat.includes("over the counter") || cat.includes("vitamin") || cat.includes("supplement")) {
+        return true
+    }
+    const text = `${name || ""} ${genericName || ""}`.toLowerCase()
+    return COMMON_OTC_KEYWORDS.some((kw) => text.includes(kw))
+}
+
+export function getMedPrescriptionType(med: any): "prescribed" | "otc" {
+    const meta = med?.item_metadata || med || {}
+    if (meta.prescriptionType === "otc") return "otc"
+    if (meta.prescriptionType === "prescribed") return "prescribed"
+    if (String(meta.prescribedBy || "").trim() || meta.doctor_id || String(meta.rxNumber || "").trim()) {
+        return "prescribed"
+    }
+    if (isLikelyOtcMed(med?.title || meta.name, meta.genericName, meta.category)) {
+        return "otc"
+    }
+    return "prescribed"
+}
+
 // Horizontally stretched oval / ellipse icon (not capsule style)
 export const OvalIcon = ({ className = "h-4 w-4", style, fill, stroke, strokeWidth }: any) => (
     <svg
@@ -1167,8 +1204,10 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
                     dosage: formData.dosage || "As directed",
                     dosageForm: formData.dosageForm?.trim() || "",
                     frequency: formData.frequency || "",
-                    prescribedBy: formData.prescribedBy || "",
-                    doctor_id: formData.doctor_id || null,
+                    prescriptionType: formData.prescriptionType === "otc" ? "otc" : "prescribed",
+                    prescribedBy: formData.prescriptionType === "otc" ? "" : (formData.prescribedBy || ""),
+                    prescribedDate: formData.prescriptionType === "otc" ? "" : (formData.prescribedDate || ""),
+                    doctor_id: formData.prescriptionType === "otc" ? null : (formData.doctor_id || null),
                     facility_id: formData.facility_id || null,
                     facility_name: formData.facility_name || "",
                     pharmacy: formData.pharmacy || "",
@@ -1252,8 +1291,10 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             dosage: formData.dosage || "As directed",
             dosageForm: formData.dosageForm?.trim() || "",
             frequency: formData.frequency || "",
-            prescribedBy: formData.prescribedBy || "",
-            doctor_id: formData.doctor_id || null,
+            prescriptionType: formData.prescriptionType === "otc" ? "otc" : "prescribed",
+            prescribedBy: formData.prescriptionType === "otc" ? "" : (formData.prescribedBy || ""),
+            prescribedDate: formData.prescriptionType === "otc" ? "" : (formData.prescribedDate || ""),
+            doctor_id: formData.prescriptionType === "otc" ? null : (formData.doctor_id || null),
             facility_id: formData.facility_id || null,
             facility_name: formData.facility_name || "",
             pharmacy: formData.pharmacy || "",
@@ -2927,13 +2968,16 @@ ${selectedMed ? `
                                     return !isNaN(d.getTime()) && isSameDay(d, today)
                                 })
                                 const isDueMed = !isMedAsNeeded(med.item_metadata)
+                                const rxType = getMedPrescriptionType(med)
+                                const prescribedBy = String(med.item_metadata?.prescribedBy || "").trim()
+                                const prescribedDate = String(med.item_metadata?.prescribedDate || "").trim()
 
                                 return (
                                 <div
                                     key={med.id}
                                     className="p-3 rounded-xl bg-purple-950/20 border border-purple-500/20 hover:border-purple-500/35 transition-colors space-y-1.5"
                                 >
-                                    {/* Line 1: [icon] Name + Dosage + Category badge */}
+                                    {/* Line 1: [icon] Name + Dosage + Rx/OTC badge + Category badge */}
                                     <div className="flex items-center justify-between gap-2 min-w-0">
                                         <div className="flex items-center gap-2 min-w-0">
                                             {getPillIcon(med, "h-7 w-7")}
@@ -2948,7 +2992,28 @@ ${selectedMed ? `
                                                 )}
                                             </div>
                                         </div>
-                                        <div className="flex items-center gap-1.5 shrink-0">
+                                        <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                                            {rxType === "otc" ? (
+                                                <HealthTooltip content="Over-the-Counter medication (no prescription required)">
+                                                    <span className="px-2 py-0.5 rounded-full bg-teal-500/15 border border-teal-500/35 text-teal-300 text-[10px] font-bold">
+                                                        Over-the-Counter
+                                                    </span>
+                                                </HealthTooltip>
+                                            ) : (
+                                                <HealthTooltip
+                                                    content={
+                                                        prescribedBy
+                                                            ? `Prescribed by ${prescribedBy}${prescribedDate ? ` on ${formatMedDateOnly(prescribedDate)}` : ""}`
+                                                            : prescribedDate
+                                                                ? `Prescribed on ${formatMedDateOnly(prescribedDate)}`
+                                                                : "Prescribed by a doctor"
+                                                    }
+                                                >
+                                                    <span className="px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-500/35 text-blue-300 text-[10px] font-bold">
+                                                        Prescribed
+                                                    </span>
+                                                </HealthTooltip>
+                                            )}
                                             {hasReminder && (
                                                 <HealthTooltip content={`Reminder set: ${reminderTimesStr}`}>
                                                     <span
@@ -2964,6 +3029,14 @@ ${selectedMed ? `
                                             </span>
                                         </div>
                                     </div>
+                                    {rxType === "prescribed" && (prescribedBy || prescribedDate) && (
+                                        <div className="text-[11px] text-blue-200/80 flex items-center gap-1.5 flex-wrap">
+                                            <span className="font-semibold text-blue-300">Rx:</span>
+                                            {prescribedBy && <span>{prescribedBy}</span>}
+                                            {prescribedBy && prescribedDate && <span className="text-gray-500">•</span>}
+                                            {prescribedDate && <span className="text-gray-400">{formatMedDateOnly(prescribedDate)}</span>}
+                                        </div>
+                                    )}
 
                                     {/* Line 2: Frequency + Est. left + Status chips inline */}
                                     <div className="flex items-center gap-1.5 flex-wrap text-xs text-gray-300">
@@ -3153,6 +3226,49 @@ ${selectedMed ? `
                         )
                     }
 
+                    const renderRxSplitGrid = (medsList: any[]) => {
+                        const prescribedList = medsList.filter((m) => getMedPrescriptionType(m) === "prescribed")
+                        const otcList = medsList.filter((m) => getMedPrescriptionType(m) === "otc")
+                        return (
+                            <div className="space-y-5">
+                                {prescribedList.length > 0 && (
+                                    <div className="space-y-2.5">
+                                        <div className="flex items-center gap-2 pb-1.5 border-b border-blue-500/25">
+                                            <Shield className="h-4 w-4 text-blue-400 shrink-0" />
+                                            <h3 className="text-sm md:text-base font-bold text-blue-200">Prescribed</h3>
+                                            <span className="px-2 py-0.5 rounded-full bg-blue-500/20 border border-blue-500/35 text-[11px] font-semibold text-blue-200">
+                                                {prescribedList.length} {prescribedList.length === 1 ? "med" : "meds"}
+                                            </span>
+                                        </div>
+                                        <div
+                                            className="grid gap-3"
+                                            style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}
+                                        >
+                                            {prescribedList.map(renderMedCard)}
+                                        </div>
+                                    </div>
+                                )}
+                                {otcList.length > 0 && (
+                                    <div className="space-y-2.5">
+                                        <div className="flex items-center gap-2 pb-1.5 border-b border-teal-500/25">
+                                            <Pill className="h-4 w-4 text-teal-400 shrink-0" />
+                                            <h3 className="text-sm md:text-base font-bold text-teal-200">Over-the-Counter</h3>
+                                            <span className="px-2 py-0.5 rounded-full bg-teal-500/20 border border-teal-500/35 text-[11px] font-semibold text-teal-200">
+                                                {otcList.length} {otcList.length === 1 ? "med" : "meds"}
+                                            </span>
+                                        </div>
+                                        <div
+                                            className="grid gap-3"
+                                            style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}
+                                        >
+                                            {otcList.map(renderMedCard)}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        )
+                    }
+
                     if (pickedDrugs.length > 0 || activeSelectedCategories.length > 0) {
                         if (activeDisplayedSections.length === 0) {
                             return (
@@ -3189,12 +3305,7 @@ ${selectedMed ? `
                                                     </div>
                                                 </HealthTooltip>
                                             </div>
-                                            <div
-                                                className="grid gap-3"
-                                                style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}
-                                            >
-                                                {medsInCat.map(renderMedCard)}
-                                            </div>
+                                            {renderRxSplitGrid(medsInCat)}
                                         </section>
                                     )
                                 })}
@@ -3202,14 +3313,7 @@ ${selectedMed ? `
                         )
                     }
 
-                    return (
-                        <div
-                            className="grid gap-3"
-                            style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}
-                        >
-                            {filteredMeds.map(renderMedCard)}
-                        </div>
-                    )
+                    return renderRxSplitGrid(filteredMeds)
                 })() : (
                     renderTimeline()
                 )}
@@ -3589,13 +3693,31 @@ ${selectedMed ? `
 
                                         <div className="grid grid-cols-2 gap-4 text-sm">
                                             <div>
+                                                <span className="text-gray-500">Type:</span>
+                                                <span className={`ml-2 px-2 py-0.5 rounded-full text-xs font-bold border ${
+                                                    getMedPrescriptionType(med) === "otc"
+                                                        ? "bg-teal-500/15 border-teal-500/35 text-teal-300"
+                                                        : "bg-blue-500/15 border-blue-500/35 text-blue-300"
+                                                }`}>
+                                                    {getMedPrescriptionType(med) === "otc" ? "Over-the-Counter" : "Prescribed"}
+                                                </span>
+                                            </div>
+                                            <div>
                                                 <span className="text-gray-500">Frequency:</span>
                                                 <span className="ml-2 font-medium">{med.item_metadata?.frequency || 'As needed'}</span>
                                             </div>
-                                            <div>
-                                                <span className="text-gray-500">Prescribed By:</span>
-                                                <span className="ml-2 font-medium">{med.item_metadata?.prescribedBy || 'N/A'}</span>
-                                            </div>
+                                            {getMedPrescriptionType(med) === "prescribed" && (
+                                                <>
+                                                    <div>
+                                                        <span className="text-gray-500">Prescribed By:</span>
+                                                        <span className="ml-2 font-medium">{med.item_metadata?.prescribedBy || 'N/A'}</span>
+                                                    </div>
+                                                    <div>
+                                                        <span className="text-gray-500">Prescribed Date:</span>
+                                                        <span className="ml-2 font-medium">{med.item_metadata?.prescribedDate ? formatMedDateOnly(med.item_metadata.prescribedDate) : 'N/A'}</span>
+                                                    </div>
+                                                </>
+                                            )}
                                             <div>
                                                 <span className="text-gray-500">Purpose:</span>
                                                 <span className="ml-2 font-medium">{med.item_metadata?.purpose || 'N/A'}</span>
@@ -4137,7 +4259,9 @@ function MedicationModal({
         dosage: medication?.item_metadata?.dosage || "",
         dosageForm: medication?.item_metadata?.dosageForm || "",
         frequency: medication?.item_metadata?.frequency || "",
+        prescriptionType: medication ? getMedPrescriptionType(medication) : ("prescribed" as "prescribed" | "otc"),
         prescribedBy: medication?.item_metadata?.prescribedBy || "",
+        prescribedDate: medication?.item_metadata?.prescribedDate || "",
         doctor_id: medication?.item_metadata?.doctor_id || null as string | null,
         facility_id: medication?.item_metadata?.facility_id || null as string | null,
         facility_name: medication?.item_metadata?.facility_name || "",
@@ -4767,55 +4891,111 @@ function MedicationModal({
                         </div>
                     </div>
 
-                    {/* Frequency & Prescriber */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div>
-                            <SmartSelect
-                                fieldKey="medication_frequency"
-                                label="Frequency / Doses"
-                                value={formData.frequency}
-                                onChange={(freq) => {
-                                    const lower = freq.toLowerCase().trim()
-                                    let doses = "1"
-                                    if (lower.includes("twice") || lower.includes("2x")) doses = "2"
-                                    else if (lower.includes("three") || lower.includes("3x")) doses = "3"
-                                    else if (lower.includes("four") || lower.includes("4x")) doses = "4"
-                                    const defaultRem = getDefaultReminderForFrequency(freq)
-                                    const nextReminders = defaultRem ? [defaultRem] : formData.reminders
-                                    setFormData({ ...formData, frequency: freq, dosesPerDay: doses, reminders: nextReminders })
-                                }}
-                                placeholder="Select frequency or + Custom..."
-                                triggerClassName="w-full px-4 py-3 bg-[#2a2a2a] border border-gray-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm text-white flex items-center justify-between gap-2 text-left"
-                            />
+                    {/* Prescription vs Over-the-Counter */}
+                    <div className="p-4 rounded-xl bg-white/[0.03] border border-white/10 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div>
+                                <label className="text-xs font-bold uppercase tracking-wider text-gray-300 block">
+                                    Prescribed or Over-the-Counter?
+                                </label>
+                                <p className="text-[11px] text-gray-400">
+                                    Sorts this medication under Prescribed or Over-the-Counter with a clear badge.
+                                </p>
+                            </div>
+                            <div className="inline-flex rounded-xl bg-[#1f1f1f] border border-gray-700 p-1 shrink-0">
+                                <button
+                                    type="button"
+                                    onClick={() => setFormData((prev) => ({ ...prev, prescriptionType: "prescribed" }))}
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                                        formData.prescriptionType === "prescribed"
+                                            ? "bg-blue-600 text-white shadow"
+                                            : "text-gray-400 hover:text-white"
+                                    }`}
+                                >
+                                    Prescribed by Dr.
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setFormData((prev) => ({ ...prev, prescriptionType: "otc" }))}
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                                        formData.prescriptionType === "otc"
+                                            ? "bg-teal-600 text-white shadow"
+                                            : "text-gray-400 hover:text-white"
+                                    }`}
+                                >
+                                    Over-the-Counter
+                                </button>
+                            </div>
                         </div>
-                        <div>
-                            <DoctorCombobox
-                                label="Prescribed By"
-                                value={formData.prescribedBy}
-                                doctorId={formData.doctor_id}
-                                doctors={doctors}
-                                placeholder="Select doctor or type name..."
-                                inputClassName="w-full px-4 py-3 pr-12 bg-[#2a2a2a] border border-gray-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 text-white text-sm"
-                                onSelectDoctor={(doc) => {
-                                    const singleFac = findSingleLinkedFacility(doc, facilities)
-                                    setFormData((prev) => ({
-                                        ...prev,
-                                        prescribedBy: doc.name,
-                                        doctor_id: doc.id,
-                                        ...(singleFac && !prev.facility_name?.trim()
-                                            ? { facility_id: singleFac.id, facility_name: singleFac.name }
-                                            : {}),
-                                    }))
-                                }}
-                                onClear={() =>
-                                    setFormData((prev) => ({
-                                        ...prev,
-                                        prescribedBy: "",
-                                        doctor_id: null,
-                                    }))
-                                }
-                            />
-                        </div>
+
+                        {formData.prescriptionType === "prescribed" ? (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+                                <div>
+                                    <DoctorCombobox
+                                        label="Which Doctor Prescribed It?"
+                                        value={formData.prescribedBy}
+                                        doctorId={formData.doctor_id}
+                                        doctors={doctors}
+                                        placeholder="Select doctor or type name..."
+                                        inputClassName="w-full px-4 py-3 pr-12 bg-[#2a2a2a] border border-gray-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 text-white text-sm"
+                                        onSelectDoctor={(doc) => {
+                                            const singleFac = findSingleLinkedFacility(doc, facilities)
+                                            setFormData((prev) => ({
+                                                ...prev,
+                                                prescribedBy: doc.name,
+                                                doctor_id: doc.id,
+                                                ...(singleFac && !prev.facility_name?.trim()
+                                                    ? { facility_id: singleFac.id, facility_name: singleFac.name }
+                                                    : {}),
+                                            }))
+                                        }}
+                                        onClear={() =>
+                                            setFormData((prev) => ({
+                                                ...prev,
+                                                prescribedBy: "",
+                                                doctor_id: null,
+                                            }))
+                                        }
+                                    />
+                                </div>
+                                <div>
+                                    <label className="text-sm font-bold text-gray-400 uppercase mb-2 block">
+                                        When Was It Prescribed?
+                                    </label>
+                                    <input
+                                        type="date"
+                                        value={formData.prescribedDate}
+                                        onChange={(e) => setFormData((prev) => ({ ...prev, prescribedDate: e.target.value }))}
+                                        className="w-full px-4 py-3 bg-[#2a2a2a] border border-gray-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 text-white text-sm"
+                                    />
+                                </div>
+                            </div>
+                        ) : (
+                            <p className="text-[11px] text-teal-300/80">
+                                This item will appear under Over-the-Counter with an Over-the-Counter badge.
+                            </p>
+                        )}
+                    </div>
+
+                    {/* Frequency */}
+                    <div>
+                        <SmartSelect
+                            fieldKey="medication_frequency"
+                            label="Frequency / Doses"
+                            value={formData.frequency}
+                            onChange={(freq) => {
+                                const lower = freq.toLowerCase().trim()
+                                let doses = "1"
+                                if (lower.includes("twice") || lower.includes("2x")) doses = "2"
+                                else if (lower.includes("three") || lower.includes("3x")) doses = "3"
+                                else if (lower.includes("four") || lower.includes("4x")) doses = "4"
+                                const defaultRem = getDefaultReminderForFrequency(freq)
+                                const nextReminders = defaultRem ? [defaultRem] : formData.reminders
+                                setFormData({ ...formData, frequency: freq, dosesPerDay: doses, reminders: nextReminders })
+                            }}
+                            placeholder="Select frequency or + Custom..."
+                            triggerClassName="w-full px-4 py-3 bg-[#2a2a2a] border border-gray-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm text-white flex items-center justify-between gap-2 text-left"
+                        />
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
