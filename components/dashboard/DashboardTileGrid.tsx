@@ -191,7 +191,7 @@ export function DashboardTileGrid({
   journalCount,
 }: DashboardTileGridProps) {
   const { user } = useAuth()
-  const { settings } = useDashboardSettings(user?.id)
+  const { settings, updateSettings } = useDashboardSettings(user?.id)
 
   const [settingsModalOpen, setSettingsModalOpen] = useState(false)
   const [hideAllDetails, setHideAllDetails] = useState(false)
@@ -199,12 +199,33 @@ export function DashboardTileGrid({
     native: settings.defaultNativeOpen,
     external: settings.defaultExternalOpen,
   })
-  const [favorites, setFavorites] = useState<string[]>([])
-  const [editingFavOrder, setEditingFavOrder] = useState(false)
-  const [dragFavId, setDragFavId] = useState<string | null>(null)
   const [showHiddenTilesRow, setShowHiddenTilesRow] = useState(false)
   const [openSubmenuTileId, setOpenSubmenuTileId] = useState<DashboardTileId | null>(null)
+  const [isNarrowScreen, setIsNarrowScreen] = useState(false)
+  const [favBarWidth, setFavBarWidth] = useState(1024)
   const gridContainerRef = useRef<HTMLDivElement | null>(null)
+  const favBarRef = useRef<HTMLDivElement | null>(null)
+
+  // Measure screen & Favorites bar width in useEffect (hydration-safe)
+  useEffect(() => {
+    const updateSize = () => {
+      setIsNarrowScreen(window.innerWidth < 640)
+      if (favBarRef.current) {
+        setFavBarWidth(favBarRef.current.clientWidth)
+      }
+    }
+    updateSize()
+    window.addEventListener("resize", updateSize)
+    let ro: ResizeObserver | null = null
+    if (typeof ResizeObserver !== "undefined" && favBarRef.current) {
+      ro = new ResizeObserver(updateSize)
+      ro.observe(favBarRef.current)
+    }
+    return () => {
+      window.removeEventListener("resize", updateSize)
+      ro?.disconnect()
+    }
+  }, [])
 
   // Close open tile submenu on outside click or Escape
   useEffect(() => {
@@ -239,13 +260,10 @@ export function DashboardTileGrid({
           })
         }
       }
-      const rawFav = localStorage.getItem("hub_pinned_shortcuts")
-      if (rawFav) {
-        const parsed = JSON.parse(rawFav)
-        if (Array.isArray(parsed)) setFavorites(parsed)
-      }
     } catch {}
   }, [settings.rememberCollapse])
+
+  const favorites = useMemo(() => settings.favorites || [], [settings.favorites])
 
   const toggleHideAll = () => {
     setHideAllDetails((prev) => {
@@ -269,39 +287,13 @@ export function DashboardTileGrid({
     })
   }
 
-  const persistFavorites = (next: string[]) => {
-    setFavorites(next)
-    try {
-      localStorage.setItem("hub_pinned_shortcuts", JSON.stringify(next))
-    } catch {}
-  }
-
   const toggleFavorite = (id: string, e: React.MouseEvent) => {
     e.stopPropagation()
-    const next = favorites.includes(id) ? favorites.filter((x) => x !== id) : [...favorites, id]
-    persistFavorites(next)
-  }
-
-  const moveFavorite = (fid: string, dir: -1 | 1) => {
-    const idx = favorites.indexOf(fid)
-    const target = idx + dir
-    if (idx < 0 || target < 0 || target >= favorites.length) return
-    const next = [...favorites]
-    const [m] = next.splice(idx, 1)
-    next.splice(target, 0, m)
-    persistFavorites(next)
-  }
-
-  const dropFavorite = (targetId: string) => {
-    if (!dragFavId || dragFavId === targetId) return
-    const from = favorites.indexOf(dragFavId)
-    const to = favorites.indexOf(targetId)
-    if (from < 0 || to < 0) return
-    const next = [...favorites]
-    const [m] = next.splice(from, 1)
-    next.splice(to, 0, m)
-    persistFavorites(next)
-    setDragFavId(null)
+    updateSettings((prev) => {
+      const cur = prev.favorites || []
+      const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]
+      return { ...prev, favorites: next }
+    })
   }
 
   const hiddenSet = useMemo(() => new Set(settings.hiddenTiles), [settings.hiddenTiles])
@@ -330,9 +322,18 @@ export function DashboardTileGrid({
     () => favorites.filter((id): id is DashboardTileId => id in TILE_VISUALS),
     [favorites]
   )
+  // Smart Auto: compact 40px round icon-only chips on narrow screens (<640px) or when named chips would exceed 1 row
+  const estimatedNamesWidth = useMemo(
+    () =>
+      favoriteTiles.reduce(
+        (acc, fid) => acc + Math.max(92, DASHBOARD_TILE_LABELS[fid].length * 7.5 + 48) + 6,
+        0
+      ),
+    [favoriteTiles]
+  )
   const favIconOnly =
     settings.favoritesStyle === "icons" ||
-    (settings.favoritesStyle === "auto" && favoriteTiles.length > 8)
+    (settings.favoritesStyle === "auto" && (isNarrowScreen || estimatedNamesWidth > Math.max(260, favBarWidth - 20)))
   const hiddenTilesList = useMemo(
     () =>
       [...settings.nativeOrder, ...settings.externalOrder].filter((id) => hiddenSet.has(id)),
@@ -510,106 +511,76 @@ export function DashboardTileGrid({
 
   return (
     <div ref={gridContainerRef} className="space-y-4 w-full max-w-full overflow-x-clip">
-      {/* FAVORITES BAR ACROSS TOP OF DASHBOARD (replaces sidebar Quick Access) */}
-      <div className="p-2.5 rounded-2xl bg-slate-900/80 border border-white/10 flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-          <span className="text-[10px] font-black uppercase tracking-widest text-amber-400 inline-flex items-center gap-1 pr-1">
-            <Star className="h-3 w-3 fill-amber-400" /> Favorites
+      {/* COMPACT FAVORITES BAR: Header row (Favorites label left + icon controls right) + tidy wrapping chips row */}
+      <div
+        ref={favBarRef}
+        className="p-2.5 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] font-black uppercase tracking-widest text-amber-400 inline-flex items-center gap-1 shrink-0">
+            <Star className="h-3.5 w-3.5 fill-amber-400" /> Favorites
           </span>
-          {favoriteTiles.length === 0 ? (
-            <span className="text-[11px] text-slate-500">Tap the star on any tile to pin it here.</span>
-          ) : (
-            favoriteTiles.map((fid, idx) => (
-              <div
-                key={fid}
-                draggable
-                onDragStart={() => setDragFavId(fid)}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={() => dropFavorite(fid)}
-                className="inline-flex items-center gap-0.5"
+
+          {/* Right-aligned compact icon controls (Eye + Expand/Collapse + Settings gear) */}
+          <div className="flex items-center gap-1 shrink-0">
+            <HealthTooltip content={hideAllDetails ? "Show tile quick-view details" : "Hide all tile details (privacy mode)"}>
+              <button
+                type="button"
+                onClick={toggleHideAll}
+                aria-label={hideAllDetails ? "Show all details" : "Hide all details"}
+                className={`h-9 min-w-[36px] sm:px-2.5 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                  hideAllDetails
+                    ? "bg-amber-500/20 border-amber-500/40 text-amber-200"
+                    : "bg-white/5 hover:bg-white/10 border-white/10 text-slate-200"
+                }`}
               >
-                {editingFavOrder && (
-                  <button
-                    type="button"
-                    disabled={idx === 0}
-                    onClick={() => moveFavorite(fid, -1)}
-                    aria-label={`Move ${DASHBOARD_TILE_LABELS[fid]} left`}
-                    className="h-7 w-6 rounded bg-slate-800 disabled:opacity-30 flex items-center justify-center text-slate-200 cursor-pointer"
-                  >
-                    <ArrowLeft className="h-3 w-3" />
-                  </button>
-                )}
-                <HealthTooltip content={`Open ${DASHBOARD_TILE_LABELS[fid]}`}>
-                  <button
-                    type="button"
-                    onClick={() => onOpenTile(fid)}
-                    aria-label={DASHBOARD_TILE_LABELS[fid]}
-                    className={`min-h-[38px] ${favIconOnly ? "min-w-[38px] px-2" : "px-2.5"} rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer`}
-                  >
-                    <span className={TILE_VISUALS[fid].accent}>{TILE_VISUALS[fid].icon}</span>
-                    {!favIconOnly && <span>{DASHBOARD_TILE_LABELS[fid]}</span>}
-                  </button>
-                </HealthTooltip>
-                {editingFavOrder && (
-                  <button
-                    type="button"
-                    disabled={idx === favoriteTiles.length - 1}
-                    onClick={() => moveFavorite(fid, 1)}
-                    aria-label={`Move ${DASHBOARD_TILE_LABELS[fid]} right`}
-                    className="h-7 w-6 rounded bg-slate-800 disabled:opacity-30 flex items-center justify-center text-slate-200 cursor-pointer"
-                  >
-                    <ArrowRight className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-            ))
-          )}
-          {favoriteTiles.length > 1 && (
-            <button
-              type="button"
-              onClick={() => setEditingFavOrder((v) => !v)}
-              className={`min-h-[32px] px-2 rounded-lg text-[10px] font-bold cursor-pointer ${
-                editingFavOrder ? "bg-blue-600 text-white" : "bg-white/5 text-slate-400 hover:text-white"
-              }`}
-            >
-              {editingFavOrder ? "Done" : "Edit order"}
-            </button>
-          )}
+                {hideAllDetails ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                <span className="hidden sm:inline">{hideAllDetails ? "Details Hidden" : "Hide Details"}</span>
+              </button>
+            </HealthTooltip>
+
+            <CollapseAllToggle
+              allExpanded={allOpen}
+              onToggle={() => updateSections(() => ({ native: !allOpen, external: !allOpen }))}
+            />
+
+            <HealthTooltip content="Dashboard Layout, Favorites order & Privacy Settings">
+              <button
+                type="button"
+                onClick={() => setSettingsModalOpen(true)}
+                aria-label="Dashboard Settings"
+                className="h-9 w-9 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 flex items-center justify-center cursor-pointer"
+              >
+                <Settings className="h-4 w-4 text-blue-400" />
+              </button>
+            </HealthTooltip>
+          </div>
         </div>
 
-        {/* Dashboard quick controls: Hide all details + CollapseAll + Dashboard Settings */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <HealthTooltip content={hideAllDetails ? "Show tile quick-view details" : "Hide all tile details (privacy mode)"}>
-            <button
-              type="button"
-              onClick={toggleHideAll}
-              aria-label={hideAllDetails ? "Show all details" : "Hide all details"}
-              className={`min-h-[38px] px-2.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
-                hideAllDetails
-                  ? "bg-amber-500/20 border-amber-500/40 text-amber-200"
-                  : "bg-white/5 hover:bg-white/10 border-white/10 text-slate-200"
-              }`}
-            >
-              {hideAllDetails ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              <span className="hidden sm:inline">{hideAllDetails ? "Details Hidden" : "Hide Details"}</span>
-            </button>
-          </HealthTooltip>
-
-          <CollapseAllToggle
-            allExpanded={allOpen}
-            onToggle={() => updateSections(() => ({ native: !allOpen, external: !allOpen }))}
-          />
-
-          <HealthTooltip content="Customize Dashboard tiles, layout, and privacy">
-            <button
-              type="button"
-              onClick={() => setSettingsModalOpen(true)}
-              aria-label="Dashboard Settings"
-              className="min-h-[38px] min-w-[38px] rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 flex items-center justify-center cursor-pointer"
-            >
-              <Settings className="h-4 w-4 text-blue-400" />
-            </button>
-          </HealthTooltip>
+        {/* Favorites chips row (max 2 rows on phone with 6 favorites; 40px round colored chips in compact mode) */}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {favoriteTiles.length === 0 ? (
+            <span className="text-[11px] text-slate-500">Tap the star on any tile or open Settings to add favorites.</span>
+          ) : (
+            favoriteTiles.map((fid) => (
+              <HealthTooltip key={fid} content={DASHBOARD_TILE_LABELS[fid]}>
+                <button
+                  type="button"
+                  onClick={() => onOpenTile(fid)}
+                  title={DASHBOARD_TILE_LABELS[fid]}
+                  aria-label={DASHBOARD_TILE_LABELS[fid]}
+                  className={
+                    favIconOnly
+                      ? `h-10 w-10 rounded-full bg-white/[0.06] hover:bg-white/15 border border-white/15 inline-flex items-center justify-center cursor-pointer transition-transform active:scale-95`
+                      : `min-h-[40px] px-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors`
+                  }
+                >
+                  <span className={TILE_VISUALS[fid].accent}>{TILE_VISUALS[fid].icon}</span>
+                  {!favIconOnly && <span>{DASHBOARD_TILE_LABELS[fid]}</span>}
+                </button>
+              </HealthTooltip>
+            ))
+          )}
         </div>
       </div>
 
@@ -686,20 +657,37 @@ export function DashboardTileGrid({
         </div>
       )}
 
-      {/* DASHBOARD SETTINGS MODAL */}
+      {/* DASHBOARD SETTINGS MODAL (sticky header with visible X, scrollable middle only) */}
       {settingsModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-3" onClick={() => setSettingsModalOpen(false)}>
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4"
+          onClick={() => setSettingsModalOpen(false)}
+        >
           <div
-            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-slate-900 border border-slate-700 p-4 sm:p-5 space-y-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Dashboard Layout & Privacy Settings"
+            className="w-full max-w-2xl h-[92dvh] sm:h-auto sm:max-h-[88dvh] rounded-t-2xl sm:rounded-2xl bg-slate-900 border border-slate-700 flex flex-col overflow-hidden shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-              <h3 className="text-sm font-black text-white">Dashboard Layout &amp; Privacy Settings</h3>
-              <button type="button" onClick={() => setSettingsModalOpen(false)} className="p-1 text-slate-400 hover:text-white cursor-pointer">
+            <div className="shrink-0 sticky top-0 z-10 px-4 py-3 border-b border-slate-800 bg-slate-950/95 flex items-center justify-between gap-2">
+              <h3 className="text-sm font-black text-white truncate">Dashboard Layout &amp; Privacy Settings</h3>
+              <button
+                type="button"
+                onClick={() => setSettingsModalOpen(false)}
+                aria-label="Close Dashboard Settings"
+                className="min-h-[38px] min-w-[38px] rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-slate-200 hover:text-white inline-flex items-center justify-center cursor-pointer shrink-0"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <DashboardSettingsPanel userId={user?.id} />
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 custom-scrollbar">
+              <DashboardSettingsPanel
+                userId={user?.id}
+                tileVisuals={TILE_VISUALS}
+                isNarrowScreen={isNarrowScreen}
+              />
+            </div>
           </div>
         </div>
       )}

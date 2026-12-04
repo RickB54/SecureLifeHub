@@ -1,18 +1,288 @@
 "use client"
 
-import React from "react"
-import { ArrowDown, ArrowUp, Eye, EyeOff, RotateCcw } from "lucide-react"
+import React, { useEffect, useMemo, useState } from "react"
 import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  TouchSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core"
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable"
+import { CSS } from "@dnd-kit/utilities"
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  GripVertical,
+  Plus,
+  RotateCcw,
+  Search,
+  Star,
+  X,
+} from "lucide-react"
+import { HealthTooltip } from "@/components/health-ui/health-tooltip"
+import {
+  ALL_DASHBOARD_TILE_IDS,
   DASHBOARD_TILE_LABELS,
-  getDefaultDashboardSettings,
+  EXTERNAL_TILE_IDS,
+  NATIVE_TILE_IDS,
   SENSITIVE_TILE_IDS,
+  getDefaultDashboardSettings,
   useDashboardSettings,
   type DashboardTileId,
 } from "@/lib/dashboard-settings"
 
-export function DashboardSettingsPanel({ userId }: { userId?: string | null }) {
+const SETTINGS_SECTIONS_LS_KEY = "slh_dash_settings_sections_v1"
+
+export interface TileVisualInfo {
+  icon: React.ReactNode
+  accent: string
+  badgeBg: string
+  helpId: string
+}
+
+interface SortableFavoriteRowProps {
+  id: DashboardTileId
+  idx: number
+  total: number
+  visual?: TileVisualInfo
+  onMove: (idx: number, dir: -1 | 1) => void
+  onRemove: (id: DashboardTileId) => void
+}
+
+function SortableFavoriteRow({
+  id,
+  idx,
+  total,
+  visual,
+  onMove,
+  onRemove,
+}: SortableFavoriteRowProps) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id })
+  const style: React.CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    zIndex: isDragging ? 30 : undefined,
+  }
+  const label = DASHBOARD_TILE_LABELS[id]
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={`p-2 rounded-xl border flex items-center justify-between gap-2 text-xs transition-colors ${
+        isDragging
+          ? "bg-slate-800 border-amber-400/60 shadow-xl"
+          : "bg-slate-950 border-slate-800"
+      }`}
+    >
+      <div className="flex items-center gap-2 min-w-0 flex-1">
+        <button
+          type="button"
+          {...attributes}
+          {...listeners}
+          aria-label={`Drag to reorder ${label}`}
+          className="h-9 w-8 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white inline-flex items-center justify-center touch-none cursor-grab active:cursor-grabbing shrink-0"
+        >
+          <GripVertical className="h-4 w-4" />
+        </button>
+        {visual && (
+          <span className={`h-7 w-7 rounded-lg bg-white/5 border border-white/10 inline-flex items-center justify-center shrink-0 ${visual.accent}`}>
+            {visual.icon}
+          </span>
+        )}
+        <span className="font-semibold text-white truncate">{label}</span>
+      </div>
+      <div className="flex items-center gap-1 shrink-0">
+        <HealthTooltip content={`Move ${label} up`}>
+          <button
+            type="button"
+            disabled={idx === 0}
+            onClick={() => onMove(idx, -1)}
+            aria-label={`Move ${label} up`}
+            className="h-8 w-8 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-30 inline-flex items-center justify-center text-slate-200 cursor-pointer"
+          >
+            <ArrowUp className="h-3.5 w-3.5" />
+          </button>
+        </HealthTooltip>
+        <HealthTooltip content={`Move ${label} down`}>
+          <button
+            type="button"
+            disabled={idx === total - 1}
+            onClick={() => onMove(idx, 1)}
+            aria-label={`Move ${label} down`}
+            className="h-8 w-8 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-30 inline-flex items-center justify-center text-slate-200 cursor-pointer"
+          >
+            <ArrowDown className="h-3.5 w-3.5" />
+          </button>
+        </HealthTooltip>
+        <HealthTooltip content={`Remove ${label} from Favorites`}>
+          <button
+            type="button"
+            onClick={() => onRemove(id)}
+            aria-label={`Remove ${label} from Favorites`}
+            className="h-8 w-8 rounded-lg bg-amber-500/15 hover:bg-rose-500/20 border border-amber-500/30 hover:border-rose-500/40 inline-flex items-center justify-center cursor-pointer"
+          >
+            <Star className="h-3.5 w-3.5 text-amber-400 fill-amber-400" />
+          </button>
+        </HealthTooltip>
+      </div>
+    </div>
+  )
+}
+
+interface DashboardSettingsPanelProps {
+  userId?: string | null
+  tileVisuals?: Partial<Record<DashboardTileId, TileVisualInfo>>
+  isNarrowScreen?: boolean
+}
+
+type SettingsSectionId = "favorites" | "display" | "privacy" | "apps"
+
+export function DashboardSettingsPanel({
+  userId,
+  tileVisuals,
+  isNarrowScreen = false,
+}: DashboardSettingsPanelProps) {
   const { settings, updateSettings } = useDashboardSettings(userId)
   const hiddenSet = new Set(settings.hiddenTiles)
+
+  const [openSections, setOpenSections] = useState<Record<SettingsSectionId, boolean>>({
+    favorites: true,
+    display: false,
+    privacy: false,
+    apps: false,
+  })
+  const [addPickerOpen, setAddPickerOpen] = useState(false)
+  const [addSearch, setAddSearch] = useState("")
+
+  // Hydrate remembered section collapse state on this device (no hydration mismatch)
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(SETTINGS_SECTIONS_LS_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (parsed && typeof parsed === "object") {
+          setOpenSections({
+            favorites: parsed.favorites !== false,
+            display: Boolean(parsed.display),
+            privacy: Boolean(parsed.privacy),
+            apps: Boolean(parsed.apps),
+          })
+        }
+      }
+    } catch {}
+  }, [])
+
+  const updateOpenSections = (
+    updater: (prev: Record<SettingsSectionId, boolean>) => Record<SettingsSectionId, boolean>
+  ) => {
+    setOpenSections((prev) => {
+      const next = updater(prev)
+      try {
+        localStorage.setItem(SETTINGS_SECTIONS_LS_KEY, JSON.stringify(next))
+      } catch {}
+      return next
+    })
+  }
+
+  const allExpanded = Object.values(openSections).every(Boolean)
+  const toggleAllSections = () => {
+    const nextVal = !allExpanded
+    updateOpenSections(() => ({
+      favorites: nextVal,
+      display: nextVal,
+      privacy: nextVal,
+      apps: nextVal,
+    }))
+  }
+
+  const favoriteTiles = useMemo(
+    () =>
+      (settings.favorites || []).filter((id): id is DashboardTileId =>
+        (ALL_DASHBOARD_TILE_IDS as readonly string[]).includes(id)
+      ),
+    [settings.favorites]
+  )
+
+  const favoriteSet = useMemo(() => new Set<string>(favoriteTiles), [favoriteTiles])
+
+  const availableToAdd = useMemo(() => {
+    const q = addSearch.trim().toLowerCase()
+    const native = NATIVE_TILE_IDS.filter(
+      (id) => !favoriteSet.has(id) && (!q || DASHBOARD_TILE_LABELS[id].toLowerCase().includes(q))
+    )
+    const external = EXTERNAL_TILE_IDS.filter(
+      (id) => !favoriteSet.has(id) && (!q || DASHBOARD_TILE_LABELS[id].toLowerCase().includes(q))
+    )
+    return { native, external }
+  }, [favoriteSet, addSearch])
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 120, tolerance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  )
+
+  const handleFavoriteDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event
+    if (!over || active.id === over.id) return
+    const oldIndex = favoriteTiles.indexOf(active.id as DashboardTileId)
+    const newIndex = favoriteTiles.indexOf(over.id as DashboardTileId)
+    if (oldIndex < 0 || newIndex < 0) return
+    const reordered = arrayMove(favoriteTiles, oldIndex, newIndex)
+    updateSettings((prev) => ({ ...prev, favorites: reordered }))
+  }
+
+  const moveFavorite = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir
+    if (target < 0 || target >= favoriteTiles.length) return
+    const next = [...favoriteTiles]
+    const [m] = next.splice(idx, 1)
+    next.splice(target, 0, m)
+    updateSettings((prev) => ({ ...prev, favorites: next }))
+  }
+
+  const removeFavorite = (id: DashboardTileId) => {
+    updateSettings((prev) => ({
+      ...prev,
+      favorites: (prev.favorites || []).filter((x) => x !== id),
+    }))
+  }
+
+  const addFavorite = (id: DashboardTileId) => {
+    updateSettings((prev) => {
+      const cur = prev.favorites || []
+      if (cur.includes(id)) return prev
+      return { ...prev, favorites: [...cur, id] }
+    })
+  }
+
+  const resetFavoriteOrder = () => {
+    const defaultRank = new Map<string, number>()
+    ALL_DASHBOARD_TILE_IDS.forEach((id, i) => defaultRank.set(id, i))
+    const sorted = [...favoriteTiles].sort(
+      (a, b) => (defaultRank.get(a) ?? 999) - (defaultRank.get(b) ?? 999)
+    )
+    updateSettings((prev) => ({ ...prev, favorites: sorted }))
+  }
+
+  const previewCompact =
+    settings.favoritesStyle === "icons" ||
+    (settings.favoritesStyle === "auto" && (isNarrowScreen || favoriteTiles.length > 5))
 
   const moveTile = (kind: "nativeOrder" | "externalOrder", idx: number, dir: -1 | 1) => {
     updateSettings((prev) => {
@@ -77,116 +347,360 @@ export function DashboardSettingsPanel({ userId }: { userId?: string | null }) {
     </div>
   )
 
-  return (
-    <div className="space-y-4 text-xs">
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <label className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 cursor-pointer">
-          <span className="font-semibold text-white">Compact tiles (header, badge &amp; number only)</span>
-          <input
-            type="checkbox"
-            checked={settings.compactTiles}
-            onChange={(e) => updateSettings((p) => ({ ...p, compactTiles: e.target.checked }))}
-            className="h-4 w-4 accent-blue-500"
-          />
-        </label>
-        <label className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 cursor-pointer">
-          <span className="font-semibold text-white">Remember section collapse state</span>
-          <input
-            type="checkbox"
-            checked={settings.rememberCollapse}
-            onChange={(e) => updateSettings((p) => ({ ...p, rememberCollapse: e.target.checked }))}
-            className="h-4 w-4 accent-blue-500"
-          />
-        </label>
-        <label className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 cursor-pointer">
-          <span className="font-semibold text-white">Native Apps section open by default</span>
-          <input
-            type="checkbox"
-            checked={settings.defaultNativeOpen}
-            onChange={(e) => updateSettings((p) => ({ ...p, defaultNativeOpen: e.target.checked }))}
-            className="h-4 w-4 accent-blue-500"
-          />
-        </label>
-        <label className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 cursor-pointer">
-          <span className="font-semibold text-white">External Apps section open by default</span>
-          <input
-            type="checkbox"
-            checked={settings.defaultExternalOpen}
-            onChange={(e) => updateSettings((p) => ({ ...p, defaultExternalOpen: e.target.checked }))}
-            className="h-4 w-4 accent-blue-500"
-          />
-        </label>
-        <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
-          <label className="font-semibold text-white block">Favorites bar style</label>
-          <select
-            value={settings.favoritesStyle}
-            onChange={(e) => updateSettings((p) => ({ ...p, favoritesStyle: e.target.value as any }))}
-            className="w-full h-9 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
-          >
-            <option value="auto">Auto (icon-only if over 2 rows)</option>
-            <option value="names">Always show names</option>
-            <option value="icons">Always icon-only</option>
-          </select>
+  const renderSectionHeader = (
+    id: SettingsSectionId,
+    title: string,
+    badge?: string,
+    accentClass = "text-white"
+  ) => {
+    const isOpen = openSections[id]
+    return (
+      <button
+        type="button"
+        onClick={() => updateOpenSections((p) => ({ ...p, [id]: !p[id] }))}
+        aria-expanded={isOpen}
+        className="w-full px-3 py-2.5 bg-slate-950/90 hover:bg-slate-950 flex items-center justify-between gap-2 text-left cursor-pointer"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          {isOpen ? (
+            <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />
+          ) : (
+            <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />
+          )}
+          <span className={`text-xs font-black uppercase tracking-wider ${accentClass}`}>{title}</span>
+          {badge && (
+            <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-bold text-slate-300">
+              {badge}
+            </span>
+          )}
         </div>
-        <label className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 cursor-pointer">
-          <span className="font-semibold text-white">Include sensitive apps in Recents Log</span>
-          <input
-            type="checkbox"
-            checked={settings.includeSensitiveInRecents}
-            onChange={(e) => updateSettings((p) => ({ ...p, includeSensitiveInRecents: e.target.checked }))}
-            className="h-4 w-4 accent-amber-500"
-          />
-        </label>
+      </button>
+    )
+  }
+
+  return (
+    <div className="space-y-3 text-xs">
+      {/* Expand all / Collapse all */}
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] text-slate-400">Changes apply immediately and sync across your devices.</span>
+        <HealthTooltip content={allExpanded ? "Collapse all settings sections" : "Expand all settings sections"}>
+          <button
+            type="button"
+            onClick={toggleAllSections}
+            className="min-h-[32px] px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-semibold text-slate-200 cursor-pointer shrink-0"
+          >
+            {allExpanded ? "Collapse all" : "Expand all"}
+          </button>
+        </HealthTooltip>
       </div>
 
-      {/* Privacy Controls */}
-      <div className="p-3 rounded-2xl bg-slate-950/90 border border-amber-500/30 space-y-2">
-        <div className="font-black text-amber-300">Dashboard Privacy (Phone-Safe Defaults)</div>
-        <label className="flex items-center justify-between gap-2 cursor-pointer">
-          <span className="text-slate-200">Show amounts on tiles (default OFF)</span>
-          <input
-            type="checkbox"
-            checked={settings.showAmounts}
-            onChange={(e) => updateSettings((p) => ({ ...p, showAmounts: e.target.checked }))}
-            className="h-4 w-4 accent-amber-500"
-          />
-        </label>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
-          {SENSITIVE_TILE_IDS.map((sid) => (
-            <label key={sid} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
-              <span className="text-slate-300">Show details: {DASHBOARD_TILE_LABELS[sid]}</span>
+      {/* SECTION 1: FAVORITES (at the top, open by default) */}
+      <div className="rounded-2xl border border-amber-500/30 bg-slate-900/60 overflow-hidden">
+        {renderSectionHeader("favorites", "Favorites", `${favoriteTiles.length}`, "text-amber-300")}
+        {openSections.favorites && (
+          <div className="p-3 border-t border-white/10 space-y-3">
+            {/* Live mini preview */}
+            <div className="p-2.5 rounded-xl bg-black/40 border border-white/10 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                  Live Favorites Bar Preview ({previewCompact ? "Compact icons" : "Icons & names"})
+                </span>
+              </div>
+              {favoriteTiles.length === 0 ? (
+                <p className="text-[11px] text-slate-500 italic">No favorites yet — tap &ldquo;+ Add favorite&rdquo; below or star any app tile.</p>
+              ) : (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {favoriteTiles.map((fid) => {
+                    const vis = tileVisuals?.[fid]
+                    const label = DASHBOARD_TILE_LABELS[fid]
+                    return (
+                      <HealthTooltip key={`mini-${fid}`} content={label}>
+                        <span
+                          className={`${
+                            previewCompact
+                              ? "h-10 w-10 rounded-full"
+                              : "min-h-[36px] px-2.5 rounded-xl"
+                          } bg-white/5 border border-white/15 inline-flex items-center justify-center gap-1.5 text-[11px] font-bold text-white`}
+                        >
+                          {vis && <span className={vis.accent}>{vis.icon}</span>}
+                          {!previewCompact && <span>{label}</span>}
+                        </span>
+                      </HealthTooltip>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Favorites bar style + Action buttons */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-end">
+              <div className="space-y-1">
+                <label className="font-semibold text-white block">Favorites bar style</label>
+                <HealthTooltip content="Auto uses compact 40px icons on phones or whenever chips would wrap past one row, and icons + names on wide screens.">
+                  <select
+                    value={settings.favoritesStyle}
+                    onChange={(e) => updateSettings((p) => ({ ...p, favoritesStyle: e.target.value as any }))}
+                    className="w-full h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                  >
+                    <option value="auto">Auto (smart compact on narrow screens / &gt;1 row)</option>
+                    <option value="icons">Compact (icons only)</option>
+                    <option value="names">Icons and names</option>
+                  </select>
+                </HealthTooltip>
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <HealthTooltip content="Pick any Native or External app to add to Favorites">
+                  <button
+                    type="button"
+                    onClick={() => setAddPickerOpen((v) => !v)}
+                    className="h-9 px-3 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Add favorite
+                  </button>
+                </HealthTooltip>
+                <HealthTooltip content="Restore your favorites to the default Dashboard app order">
+                  <button
+                    type="button"
+                    disabled={favoriteTiles.length < 2}
+                    onClick={resetFavoriteOrder}
+                    className="h-9 px-3 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-40 border border-white/10 text-slate-200 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" /> Reset order
+                  </button>
+                </HealthTooltip>
+              </div>
+            </div>
+
+            {/* Searchable + Add favorite picker */}
+            {addPickerOpen && (
+              <div className="p-2.5 rounded-xl bg-slate-950 border border-amber-500/35 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="relative flex-1">
+                    <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={addSearch}
+                      onChange={(e) => setAddSearch(e.target.value)}
+                      placeholder="Search apps to star..."
+                      className="w-full h-8 pl-8 pr-7 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                    />
+                    {addSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setAddSearch("")}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                        aria-label="Clear search"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAddPickerOpen(false)}
+                    className="h-8 px-2 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 text-[11px] font-semibold cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+
+                {availableToAdd.native.length === 0 && availableToAdd.external.length === 0 ? (
+                  <p className="text-[11px] text-slate-500 py-1">
+                    {addSearch ? "No matching unstarred apps." : "All apps are already in Favorites."}
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                    {availableToAdd.native.length > 0 && (
+                      <div className="space-y-1">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Native Apps</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {availableToAdd.native.map((id) => {
+                            const vis = tileVisuals?.[id]
+                            return (
+                              <button
+                                key={`add-${id}`}
+                                type="button"
+                                onClick={() => addFavorite(id)}
+                                className="min-h-[34px] px-2.5 rounded-lg bg-white/5 hover:bg-amber-500/20 border border-white/10 hover:border-amber-400/50 text-xs font-semibold text-slate-200 hover:text-white inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                {vis && <span className={vis.accent}>{vis.icon}</span>}
+                                <span>{DASHBOARD_TILE_LABELS[id]}</span>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    {availableToAdd.external.length > 0 && (
+                      <div className="space-y-1">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-blue-300">External Apps</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {availableToAdd.external.map((id) => {
+                            const vis = tileVisuals?.[id]
+                            return (
+                              <button
+                                key={`add-${id}`}
+                                type="button"
+                                onClick={() => addFavorite(id)}
+                                className="min-h-[34px] px-2.5 rounded-lg bg-white/5 hover:bg-amber-500/20 border border-white/10 hover:border-amber-400/50 text-xs font-semibold text-slate-200 hover:text-white inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                {vis && <span className={vis.accent}>{vis.icon}</span>}
+                                <span>{DASHBOARD_TILE_LABELS[id]}</span>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Sortable Favorites list (@dnd-kit, touch friendly) */}
+            {favoriteTiles.length > 0 && (
+              <DndContext
+                sensors={sensors}
+                collisionDetection={closestCenter}
+                onDragEnd={handleFavoriteDragEnd}
+              >
+                <SortableContext items={favoriteTiles} strategy={verticalListSortingStrategy}>
+                  <div className="space-y-1.5">
+                    {favoriteTiles.map((fid, idx) => (
+                      <SortableFavoriteRow
+                        key={fid}
+                        id={fid}
+                        idx={idx}
+                        total={favoriteTiles.length}
+                        visual={tileVisuals?.[fid]}
+                        onMove={moveFavorite}
+                        onRemove={removeFavorite}
+                      />
+                    ))}
+                  </div>
+                </SortableContext>
+              </DndContext>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* SECTION 2: DISPLAY & BEHAVIOR */}
+      <div className="rounded-2xl border border-white/10 bg-slate-900/60 overflow-hidden">
+        {renderSectionHeader("display", "Display & Behavior")}
+        {openSections.display && (
+          <div className="p-3 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <label className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 cursor-pointer">
+              <span className="font-semibold text-white">Compact tiles (header, badge &amp; number only)</span>
               <input
                 type="checkbox"
-                checked={Boolean(settings.sensitiveDetails[sid])}
-                onChange={(e) =>
-                  updateSettings((p) => ({
-                    ...p,
-                    sensitiveDetails: { ...p.sensitiveDetails, [sid]: e.target.checked },
-                  }))
-                }
+                checked={settings.compactTiles}
+                onChange={(e) => updateSettings((p) => ({ ...p, compactTiles: e.target.checked }))}
+                className="h-4 w-4 accent-blue-500"
+              />
+            </label>
+            <label className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 cursor-pointer">
+              <span className="font-semibold text-white">Remember section collapse state</span>
+              <input
+                type="checkbox"
+                checked={settings.rememberCollapse}
+                onChange={(e) => updateSettings((p) => ({ ...p, rememberCollapse: e.target.checked }))}
+                className="h-4 w-4 accent-blue-500"
+              />
+            </label>
+            <label className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 cursor-pointer">
+              <span className="font-semibold text-white">Native Apps section open by default</span>
+              <input
+                type="checkbox"
+                checked={settings.defaultNativeOpen}
+                onChange={(e) => updateSettings((p) => ({ ...p, defaultNativeOpen: e.target.checked }))}
+                className="h-4 w-4 accent-blue-500"
+              />
+            </label>
+            <label className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 cursor-pointer">
+              <span className="font-semibold text-white">External Apps section open by default</span>
+              <input
+                type="checkbox"
+                checked={settings.defaultExternalOpen}
+                onChange={(e) => updateSettings((p) => ({ ...p, defaultExternalOpen: e.target.checked }))}
+                className="h-4 w-4 accent-blue-500"
+              />
+            </label>
+            <label className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 cursor-pointer sm:col-span-2">
+              <span className="font-semibold text-white">Include sensitive apps in Recents Log</span>
+              <input
+                type="checkbox"
+                checked={settings.includeSensitiveInRecents}
+                onChange={(e) => updateSettings((p) => ({ ...p, includeSensitiveInRecents: e.target.checked }))}
                 className="h-4 w-4 accent-amber-500"
               />
             </label>
-          ))}
-        </div>
+          </div>
+        )}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {renderTileList("nativeOrder", "Native Apps (Global Header)")}
-        {renderTileList("externalOrder", "External Apps (Standalone Header)")}
+      {/* SECTION 3: DASHBOARD PRIVACY */}
+      <div className="rounded-2xl border border-amber-500/25 bg-slate-900/60 overflow-hidden">
+        {renderSectionHeader("privacy", "Dashboard Privacy (Phone-Safe Defaults)", undefined, "text-amber-300")}
+        {openSections.privacy && (
+          <div className="p-3 border-t border-white/10 space-y-2">
+            <label className="flex items-center justify-between gap-2 cursor-pointer">
+              <span className="text-slate-200">Show amounts on tiles (default OFF)</span>
+              <input
+                type="checkbox"
+                checked={settings.showAmounts}
+                onChange={(e) => updateSettings((p) => ({ ...p, showAmounts: e.target.checked }))}
+                className="h-4 w-4 accent-amber-500"
+              />
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+              {SENSITIVE_TILE_IDS.map((sid) => (
+                <label key={sid} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer">
+                  <span className="text-slate-300">Show details: {DASHBOARD_TILE_LABELS[sid]}</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.sensitiveDetails[sid])}
+                    onChange={(e) =>
+                      updateSettings((p) => ({
+                        ...p,
+                        sensitiveDetails: { ...p.sensitiveDetails, [sid]: e.target.checked },
+                      }))
+                    }
+                    className="h-4 w-4 accent-amber-500"
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
-      <button
-        type="button"
-        onClick={() => {
-          if (window.confirm("Reset dashboard layout & privacy settings to defaults? Your data is untouched.")) {
-            updateSettings(() => getDefaultDashboardSettings())
-          }
-        }}
-        className="min-h-[40px] px-4 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-200 font-bold inline-flex items-center gap-1.5 cursor-pointer"
-      >
-        <RotateCcw className="h-4 w-4" /> Reset Dashboard Layout
-      </button>
+      {/* SECTION 4: APPS ORDER & VISIBILITY */}
+      <div className="rounded-2xl border border-white/10 bg-slate-900/60 overflow-hidden">
+        {renderSectionHeader("apps", "Apps Order & Visibility")}
+        {openSections.apps && (
+          <div className="p-3 border-t border-white/10 space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {renderTileList("nativeOrder", "Native Apps (Global Header)")}
+              {renderTileList("externalOrder", "External Apps (Standalone Header)")}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (window.confirm("Reset dashboard layout & privacy settings to defaults? Your data is untouched.")) {
+                  updateSettings((prev) => ({
+                    ...getDefaultDashboardSettings(),
+                    favorites: prev.favorites,
+                  }))
+                }
+              }}
+              className="min-h-[40px] px-4 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-200 font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="h-4 w-4" /> Reset Dashboard Layout
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

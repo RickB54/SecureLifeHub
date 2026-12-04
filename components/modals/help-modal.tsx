@@ -389,6 +389,12 @@ const HELP_PAGES: HelpPage[] = [
                         <h4 className="font-bold text-purple-400 mb-2 flex items-center gap-2"><LayoutGrid className="h-4 w-4" /> Strategic View</h4>
                         <p className="text-sm text-gray-400">Toggle between the Grid View for task execution and the Life Wheel for strategic equilibrium analysis.</p>
                     </div>
+                    <div className="p-4 rounded-2xl bg-white/5 border border-white/10 md:col-span-2">
+                        <h4 className="font-bold text-amber-300 mb-2 flex items-center gap-2"><Pin className="h-4 w-4" /> Favorites Bar &amp; Dashboard Settings</h4>
+                        <p className="text-sm text-gray-400">
+                            Star any app tile to pin it to the top <strong>Favorites</strong> bar. Tap the <strong>Settings gear (⚙️)</strong> in the Favorites header row to drag-and-drop or reorder favorites, add/remove favorites, reset their order, or switch the Favorites bar style between <strong>Auto</strong> (compact 40px colored icons on phones or when overflowing one row), <strong>Compact (icons only)</strong>, and <strong>Icons and names</strong>.
+                        </p>
+                    </div>
                 </div>
 
                 <div className="mt-12 p-8 rounded-[3rem] bg-indigo-500/5 border border-indigo-500/10">

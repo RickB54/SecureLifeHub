@@ -38,6 +38,11 @@ export const EXTERNAL_TILE_IDS = [
 export type NativeTileId = (typeof NATIVE_TILE_IDS)[number]
 export type ExternalTileId = (typeof EXTERNAL_TILE_IDS)[number]
 export type DashboardTileId = NativeTileId | ExternalTileId
+export const ALL_DASHBOARD_TILE_IDS: readonly DashboardTileId[] = [
+  ...NATIVE_TILE_IDS,
+  ...EXTERNAL_TILE_IDS,
+]
+export const FAVORITES_LS_KEY = "hub_pinned_shortcuts"
 
 export const SENSITIVE_TILE_IDS = [
   "passwords",
@@ -87,6 +92,7 @@ export interface DashboardSettings {
   showAmounts: boolean
   sensitiveDetails: Record<string, boolean>
   favoritesStyle: "auto" | "names" | "icons"
+  favorites?: string[]
   includeSensitiveInRecents: boolean
 }
 
@@ -151,6 +157,10 @@ export function sanitizeDashboardSettings(raw: unknown): DashboardSettings {
     }
   }
 
+  const favorites = Array.isArray(r.favorites)
+    ? Array.from(new Set(r.favorites.filter((id): id is string => typeof id === "string" && allValid.has(id))))
+    : undefined
+
   return {
     version: 1,
     nativeOrder: dedupeOrder(r.nativeOrder, NATIVE_TILE_IDS),
@@ -164,6 +174,7 @@ export function sanitizeDashboardSettings(raw: unknown): DashboardSettings {
     sensitiveDetails: sens,
     favoritesStyle:
       r.favoritesStyle === "names" || r.favoritesStyle === "icons" ? r.favoritesStyle : "auto",
+    ...(favorites !== undefined ? { favorites } : {}),
     includeSensitiveInRecents: Boolean(r.includeSensitiveInRecents),
   }
 }
@@ -178,6 +189,9 @@ function emit(s: DashboardSettings) {
   if (typeof window !== "undefined") {
     try {
       localStorage.setItem(LS_KEY, JSON.stringify(s))
+      if (Array.isArray(s.favorites)) {
+        localStorage.setItem(FAVORITES_LS_KEY, JSON.stringify(s.favorites))
+      }
     } catch {}
   }
   listeners.forEach((fn) => fn(s))
@@ -188,10 +202,18 @@ export function getDashboardSettingsSync(): DashboardSettings {
   if (typeof window !== "undefined") {
     try {
       const raw = localStorage.getItem(LS_KEY)
-      if (raw) {
-        cached = sanitizeDashboardSettings(JSON.parse(raw))
-        return cached
+      const base = raw ? sanitizeDashboardSettings(JSON.parse(raw)) : getDefaultDashboardSettings()
+      if (base.favorites === undefined) {
+        const rawFav = localStorage.getItem(FAVORITES_LS_KEY)
+        if (rawFav) {
+          const parsedFav = JSON.parse(rawFav)
+          if (Array.isArray(parsedFav)) {
+            base.favorites = sanitizeDashboardSettings({ ...base, favorites: parsedFav }).favorites || []
+          }
+        }
       }
+      cached = base
+      return cached
     } catch {}
   }
   cached = getDefaultDashboardSettings()
@@ -243,7 +265,7 @@ export function updateDashboardSettings(
 }
 
 export function useDashboardSettings(userId?: string | null) {
-  const [settings, setSettings] = useState<DashboardSettings>(() => getDashboardSettingsSync())
+  const [settings, setSettings] = useState<DashboardSettings>(() => getDefaultDashboardSettings())
   useEffect(() => {
     const fn = (s: DashboardSettings) => setSettings(s)
     listeners.add(fn)
