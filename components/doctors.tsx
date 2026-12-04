@@ -1,7 +1,8 @@
 "use client"
 
 import { useState, useMemo, useEffect } from "react"
-import { isRecordArchived } from "@/lib/health-archive"
+import { isRecordArchived, countArchivedRecords, useShowArchived } from "@/lib/health-archive"
+import { ArchiveActionButton, ShowArchivedToggle } from "./health-ui/health-archive-controls"
 import {
   Users,
   Plus,
@@ -207,19 +208,25 @@ export default function Doctors({
     [correspondenceEntries]
   )
 
-  const doctors = useMemo(() => {
+  const { showArchived: showArchivedDoctors, setShowArchived: setShowArchivedDoctors } = useShowArchived("doctors")
+
+  const allDoctors = useMemo(() => {
     return effectiveRecords
       .filter(
         (r) =>
-          !isRecordArchived(r) &&
-          (r.type === "doctor-record" ||
+          r.type === "doctor-record" ||
           r.category === "My Doctors" ||
           r.category === "Doctors" ||
           r.item_metadata?.is_doctor === true ||
-          r.item_metadata?.custom_type === "doctor-record")
+          r.item_metadata?.custom_type === "doctor-record"
       )
       .sort((a, b) => (a.title || "").localeCompare(b.title || ""))
   }, [effectiveRecords])
+
+  const doctors = useMemo(
+    () => (showArchivedDoctors ? allDoctors : allDoctors.filter((d) => !isRecordArchived(d))),
+    [allDoctors, showArchivedDoctors]
+  )
 
   const facilities = useMemo(() => {
     return effectiveRecords
@@ -601,6 +608,11 @@ export default function Doctors({
               })
             }}
           />
+          <ShowArchivedToggle
+            showArchived={showArchivedDoctors}
+            archivedCount={countArchivedRecords(allDoctors)}
+            onToggle={() => setShowArchivedDoctors((v) => !v)}
+          />
           <HealthTooltip content="Open Master Correspondence Log across all doctors and facilities">
             <button
               type="button"
@@ -794,6 +806,13 @@ export default function Doctors({
                               <Edit3 className="h-3.5 w-3.5" />
                             </button>
                           </HealthTooltip>
+                          <ArchiveActionButton
+                            item={dr}
+                            kind="doctor"
+                            allRecords={effectiveRecords}
+                            updateItem={updateItem}
+                            compact
+                          />
                           <HealthTooltip content="Delete provider">
                             <button
                               type="button"

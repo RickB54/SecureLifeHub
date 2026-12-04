@@ -26,6 +26,8 @@ import { upsertSharedHealthRecord, removeSharedHealthRecord, resolveDoctorInfo }
 import MedicationDetailView from './health-ui/medication-detail-view'
 import { MedicationAiAssistantPanel } from './health-ui/medication-ai-assistant'
 import { HealthTooltip, FieldHelpPopover } from './health-ui/health-tooltip'
+import { ArchiveActionButton, ShowArchivedToggle } from './health-ui/health-archive-controls'
+import { countArchivedRecords, isRecordArchived, useShowArchived } from '@/lib/health-archive'
 import {
     MedicationCategorySelect,
     ManageCategoriesModal,
@@ -442,10 +444,10 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         toast.success("Selected label fields copied into form — click Update/Add Medication to save.")
     }
 
-    // Filter medications - MUST use useMemo to re-run when records change!
-    const medRecords = useMemo(() => {
-        console.log("🔄 Re-filtering medications, records count:", records.length)
+    const { showArchived: showArchivedMeds, setShowArchived: setShowArchivedMeds } = useShowArchived("medications")
 
+    // Filter medications - MUST use useMemo to re-run when records change!
+    const allMedRecords = useMemo(() => {
         const filtered = records.filter(r => {
             // Expanded logic to ensure imported precriptions are found
             const specificNames = ["Hydroxyzine", "Prednisone", "Loratadine", "Famotidine"];
@@ -467,7 +469,12 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         })
 
         return filtered
-    }, [records]) // Re-run whenever records changes!
+    }, [records])
+
+    const medRecords = useMemo(
+        () => (showArchivedMeds ? allMedRecords : allMedRecords.filter((m) => !isRecordArchived(m))),
+        [allMedRecords, showArchivedMeds]
+    )
 
     const allMedCategories = useMemo(
         () => getAllMedicationCategories(medRecords, customCategories),
@@ -2441,6 +2448,11 @@ ${selectedMed ? `
                                 <span>Check interactions</span>
                             </button>
                         </HealthTooltip>
+                        <ShowArchivedToggle
+                            showArchived={showArchivedMeds}
+                            archivedCount={countArchivedRecords(allMedRecords)}
+                            onToggle={() => setShowArchivedMeds((v) => !v)}
+                        />
                         <HealthTooltip content="Create, rename, or delete medication categories">
                             <button
                                 type="button"
@@ -3096,6 +3108,12 @@ ${selectedMed ? `
                                                     <Edit className="h-4 w-4" />
                                                 </button>
                                             </HealthTooltip>
+                                            <ArchiveActionButton
+                                                item={med}
+                                                kind="med"
+                                                updateItem={updateItem}
+                                                compact
+                                            />
                                             <HealthTooltip content="Delete medication">
                                                 <button
                                                     type="button"

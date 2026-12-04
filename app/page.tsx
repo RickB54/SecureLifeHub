@@ -121,19 +121,7 @@ function HomeContent() {
     // Allow more vertical wobble for angled swipes
     if (deltaY > 80) return
 
-    // Global sidebar edge swipe ONLY on SLH Dashboard
-    if (activePage !== "dashboard") {
-      return
-    }
-    // Open sidebar: swipe right starting within 80px of the left edge, only 40px travel needed
-    if (deltaX > 40 && touchStartX.current < 80) {
-      setSidebarOpen(true)
-    }
-    // Close sidebar: swipe left when open
-    else if (deltaX < -40 && sidebarOpen) {
-      setSidebarOpen(false)
-    }
-
+    // Old global sidebar removed in all apps (replaced by Dashboard + External App menus)
     touchStartX.current = null
     touchStartY.current = null
   }
@@ -898,16 +886,7 @@ function HomeContent() {
                 />
               )}
               <div className={`flex flex-1 overflow-hidden ${hideGlobalChrome ? "pt-0" : "pt-16"}`}>
-                {!hideGlobalChrome && activePage === "dashboard" && (
-                  <Sidebar
-                    activePage={activePage}
-                    setActivePage={handleNavigate}
-                    isOpen={sidebarOpen}
-                    setIsOpen={setSidebarOpen}
-                    theme={theme}
-                    onOpenHelp={commonProps.onOpenHelp}
-                  />
-                )}
+                {/* Old global slide-out menu removed in all apps (Dashboard replaces it) */}
                 <main id="main-scroll-container" className={`flex-1 overflow-y-auto custom-scrollbar h-full ${hideGlobalChrome || isFullscreen ? 'p-0 overscroll-contain' : 'p-4 md:p-6'}`}>
                   {renderActivePage()}
                 </main>

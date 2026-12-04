@@ -35,6 +35,8 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { HealthTooltip } from "./health-tooltip"
+import { ArchiveActionButton, ShowArchivedToggle } from "./health-archive-controls"
+import { countArchivedRecords, isRecordArchived, useShowArchived } from "@/lib/health-archive"
 import { VoiceInputButton } from "./voice-input-button"
 import { HealthIssueMultiSelect, HealthIssueChips, useHealthIssuesCache } from "./health-issue-picker"
 import { upsertSharedHealthRecord, removeSharedHealthRecord } from "@/lib/health-store"
@@ -455,10 +457,13 @@ export function CorrespondenceLogModal({
     return Array.from(set)
   }, [scopedEntries])
 
+  const { showArchived: showArchivedCorr, setShowArchived: setShowArchivedCorr } = useShowArchived("correspondence")
+
   const filteredEntries = useMemo(() => {
     const q = search.trim().toLowerCase()
     return scopedEntries
       .filter((e) => {
+        if (!showArchivedCorr && isRecordArchived(e.rawRecord || e)) return false
         if (mode === "master" && providerFilter !== "all" && e.providerId !== providerFilter && e.providerName !== providerFilter) return false
         if (methodFilter !== "all" && e.method !== methodFilter) return false
         if (categoryFilter !== "all" && e.category !== categoryFilter) return false
@@ -496,7 +501,7 @@ export function CorrespondenceLogModal({
         }
         return `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`)
       })
-  }, [scopedEntries, mode, providerFilter, methodFilter, categoryFilter, directionFilter, followUpFilter, dateFrom, dateTo, search, sortBy])
+  }, [scopedEntries, showArchivedCorr, mode, providerFilter, methodFilter, categoryFilter, directionFilter, followUpFilter, dateFrom, dateTo, search, sortBy])
 
   const entryById = useMemo(() => {
     const map = new Map<string, CorrespondenceEntry>()
@@ -1035,6 +1040,11 @@ export function CorrespondenceLogModal({
                   {openFollowUps.length > 0 ? ` • ${openFollowUps.length} open follow-up${openFollowUps.length === 1 ? "" : "s"}` : ""}
                 </p>
               </div>
+              <ShowArchivedToggle
+                showArchived={showArchivedCorr}
+                archivedCount={countArchivedRecords(records.filter((r) => r?.item_metadata?.correspondence || r?.item_metadata?.recordType === "Correspondence"))}
+                onToggle={() => setShowArchivedCorr((v) => !v)}
+              />
             </div>
             <HealthTooltip content="Close correspondence log">
               <button
@@ -2067,6 +2077,12 @@ export function CorrespondenceLogModal({
                                         <Copy className="h-3 w-3" />
                                       </button>
                                     </HealthTooltip>
+                                    <ArchiveActionButton
+                                      item={entry.rawRecord || entry}
+                                      kind="correspondence"
+                                      updateItem={updateItem}
+                                      compact
+                                    />
                                     <HealthTooltip content="Delete entry">
                                       <button
                                         type="button"
@@ -2203,6 +2219,12 @@ export function CorrespondenceLogModal({
                                         <Copy className="h-3.5 w-3.5" />
                                       </button>
                                     </HealthTooltip>
+                                    <ArchiveActionButton
+                                      item={entry.rawRecord || entry}
+                                      kind="correspondence"
+                                      updateItem={updateItem}
+                                      compact
+                                    />
                                     <HealthTooltip content="Delete entry">
                                       <button
                                         type="button"
@@ -2360,6 +2382,12 @@ export function CorrespondenceLogModal({
                                         <Copy className="h-3.5 w-3.5" />
                                       </button>
                                     </HealthTooltip>
+                                    <ArchiveActionButton
+                                      item={entry.rawRecord || entry}
+                                      kind="correspondence"
+                                      updateItem={updateItem}
+                                      compact
+                                    />
                                     <HealthTooltip content="Delete entry">
                                       <button
                                         type="button"

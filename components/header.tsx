@@ -74,21 +74,12 @@ export default function Header({
 
   return (
     <header
-      className={`fixed top-0 left-0 right-0 ${theme === "light" ? "bg-white shadow-md" : "bg-[#2a2a2a] shadow-md"} z-[60]`}
+      className={`fixed top-0 left-0 right-0 z-[60] border-b backdrop-blur-md ${
+        theme === "light" ? "bg-white/95 border-gray-200 shadow-sm" : "bg-slate-950/95 border-white/10 shadow-md"
+      }`}
     >
-      <div className="flex items-center justify-between px-4 py-3">
-        <div className="flex items-center">
-          {activePage === "dashboard" && (
-            <HealthTooltip content="Open Secure Life Hub menu">
-              <button
-                onClick={toggleSidebar}
-                className={`mr-3 ${theme === "light" ? "text-gray-800 hover:text-[#007bff]" : "text-white hover:text-[#007bff]"} cursor-pointer`}
-                aria-label="Toggle sidebar"
-              >
-                <Menu className="h-6 w-6" />
-              </button>
-            </HealthTooltip>
-          )}
+      <div className="flex items-center justify-between px-2.5 sm:px-4 py-2.5">
+        <div className="flex items-center min-w-0">
 
           {activePage !== "dashboard" && (
             <HealthTooltip content="Back to previous page (or SLH Dashboard)">

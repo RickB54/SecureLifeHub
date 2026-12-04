@@ -389,6 +389,18 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
         "appointments",
         hubSettings.archiving.showArchivedEverywhere
     )
+    const { showArchived: showArchivedHistory, setShowArchived: setShowArchivedHistory } = useShowArchived(
+        "records",
+        hubSettings.archiving.showArchivedEverywhere
+    )
+    const { showArchived: showArchivedVitals, setShowArchived: setShowArchivedVitals } = useShowArchived(
+        "vitals",
+        hubSettings.archiving.showArchivedEverywhere
+    )
+    const { showArchived: showArchivedCheckins, setShowArchived: setShowArchivedCheckins } = useShowArchived(
+        "checkin",
+        hubSettings.archiving.showArchivedEverywhere
+    )
     const [dismissedArchiveBanner, setDismissedArchiveBanner] = useState(false)
 
     // Persist last-used Health Hub tab and honor Startup landing page preference when no ?tab= param
@@ -711,8 +723,10 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     }, [consolidatedRecords])
 
     const activeVitalRecords = useMemo(() => {
-        return vitalRecords.filter(r => !r.item_metadata?.is_archived)
-    }, [vitalRecords])
+        return showArchivedVitals
+            ? vitalRecords
+            : vitalRecords.filter(r => !r.item_metadata?.is_archived && !isRecordArchived(r))
+    }, [vitalRecords, showArchivedVitals])
 
     const diaryEntries = useMemo(() => {
         return consolidatedRecords.filter(r => r.category === "Health Diary" || r.item_metadata?.is_diary || r.type === "health-checkin")
@@ -1759,8 +1773,12 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                     Medical History Accordion
                     <button onClick={() => onOpenHelp?.('type-health-records')} className="p-1 hover:text-blue-400"><HelpCircle className="h-4 w-4" /></button>
                 </h2>
-                <div className="flex flex-wrap gap-2 w-full md:w-auto">
-
+                <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+                    <ShowArchivedToggle
+                        showArchived={showArchivedHistory}
+                        archivedCount={countArchivedRecords(healthRecords)}
+                        onToggle={() => setShowArchivedHistory((v) => !v)}
+                    />
                     <button
                         onClick={() => {
                             setEditingRecord(null)
@@ -1791,13 +1809,19 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
             </div>
 
             <div className="grid grid-cols-1 gap-3 animate-in fade-in slide-in-from-left-4 duration-500">
-                {healthRecords.length === 0 ? (
-                    <div className="text-center py-20 bg-black/20 rounded-3xl border border-dashed border-white/10">
-                        <FileText className="h-16 w-16 text-gray-700 mx-auto mb-4" />
-                        <p className="text-gray-500 italic">No medical records uploaded yet.</p>
-                    </div>
-                ) : (
-                    healthRecords.map(item => {
+                {(() => {
+                    const visibleRecords = showArchivedHistory
+                        ? healthRecords
+                        : healthRecords.filter((r) => !isRecordArchived(r))
+                    if (visibleRecords.length === 0) {
+                        return (
+                            <div className="text-center py-20 bg-black/20 rounded-3xl border border-dashed border-white/10">
+                                <FileText className="h-16 w-16 text-gray-700 mx-auto mb-4" />
+                                <p className="text-gray-500 italic">No medical records uploaded yet.</p>
+                            </div>
+                        )
+                    }
+                    return visibleRecords.map(item => {
                         const docInfo = resolveDoctorInfo(item.item_metadata?.doctor_id, { name: item.item_metadata?.doctor }, savedDoctors)
                         return (
                         <details key={item.id} className={`group rounded-2xl border ${theme === 'light' ? 'bg-white border-gray-200' : 'bg-black border-white/10 hover:border-white/20 shadow-lg'} transition-all overflow-hidden`}>
@@ -1862,7 +1886,12 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                                 </div>
                                             </div>
                                         </div>
-                                        <div className="flex gap-3 justify-end pt-4">
+                                        <div className="flex flex-wrap gap-2 justify-end pt-4">
+                                            <ArchiveActionButton
+                                                item={item}
+                                                kind="general"
+                                                updateItem={updateItem}
+                                            />
                                             <button type="button" onClick={() => openEditRecord(item)} className="px-4 py-2 rounded-xl bg-blue-500/10 text-blue-400 hover:bg-blue-500 hover:text-white transition-all text-xs font-black uppercase tracking-widest">
                                                 Edit Record
                                             </button>
@@ -1876,7 +1905,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                         </details>
                         )
                     })
-                )}
+                })()}
             </div>
         </div>
     )
@@ -1982,6 +2011,11 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                 <div className="flex flex-wrap justify-between items-center gap-2.5">
                     <h2 className="text-xl sm:text-2xl font-bold">Vital Sign Trends</h2>
                     <div className="flex flex-wrap items-center gap-2">
+                        <ShowArchivedToggle
+                            showArchived={showArchivedVitals}
+                            archivedCount={countArchivedRecords(vitalRecords)}
+                            onToggle={() => setShowArchivedVitals((v) => !v)}
+                        />
                         <HealthTooltip content={areAllVisibleExpanded ? "Collapse all vital cards" : "Expand all vital cards"}>
                             <button
                                 type="button"
@@ -2429,6 +2463,12 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                                 >
                                                     <Archive className="h-3 w-3" />
                                                 </button>
+                                                <ArchiveActionButton
+                                                    item={vital}
+                                                    kind="general"
+                                                    updateItem={updateItem}
+                                                    compact
+                                                />
                                                 <button
                                                     onClick={() => { if (confirm("Delete this vital entry?")) deleteItem(vital.id) }}
                                                     className="p-1.5 hover:bg-white/10 hover:text-red-400 rounded-md transition-all text-gray-500"
@@ -4158,8 +4198,12 @@ function CheckinTab({ records, addItem, updateItem, theme, setActiveTab }: { rec
     const [notes, setNotes] = useState('')
     const [editingCheckin, setEditingCheckin] = useState<any>(null)
 
-    const checkinHistory = records.filter(r => r.type === "health-checkin")
+    const { showArchived: showArchivedCheckins, setShowArchived: setShowArchivedCheckins } = useShowArchived("checkin")
+    const allCheckinHistory = records.filter(r => r.type === "health-checkin")
         .sort((a, b) => new Date(a.item_metadata?.date || 0).getTime() - new Date(b.item_metadata?.date || 0).getTime())
+    const checkinHistory = showArchivedCheckins
+        ? allCheckinHistory
+        : allCheckinHistory.filter((r) => !isRecordArchived(r))
 
     const openEditCheckin = (log: any) => {
         setEditingCheckin(log)
@@ -4326,9 +4370,16 @@ function CheckinTab({ records, addItem, updateItem, theme, setActiveTab }: { rec
 
                     {/* Recent History */}
                     <div className={`p-8 rounded-[2.5rem] border ${theme === 'light' ? 'bg-white border-gray-200' : 'bg-black border-white/20 shadow-2xl overflow-hidden'}`}>
-                        <h3 className="text-sm font-black uppercase tracking-widest text-gray-500 mb-6">Recent Check-ins</h3>
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
+                            <h3 className="text-sm font-black uppercase tracking-widest text-gray-500">Recent Check-ins</h3>
+                            <ShowArchivedToggle
+                                showArchived={showArchivedCheckins}
+                                archivedCount={countArchivedRecords(allCheckinHistory)}
+                                onToggle={() => setShowArchivedCheckins((v) => !v)}
+                            />
+                        </div>
                         <div className="space-y-4 max-h-[300px] overflow-y-auto pr-2 custom-scrollbar">
-                            {checkinHistory.slice(-5).reverse().map((log: any) => (
+                            {checkinHistory.slice(-10).reverse().map((log: any) => (
                                 <div key={log.id} className="flex items-center gap-4 p-4 rounded-2xl bg-white/5 border border-white/10 transition-all hover:bg-white/10">
                                     <div className="text-2xl">{log.item_metadata.mood}</div>
                                     <div className="flex-1 min-w-0">
@@ -4352,6 +4403,12 @@ function CheckinTab({ records, addItem, updateItem, theme, setActiveTab }: { rec
                                     >
                                         <Edit className="h-3.5 w-3.5" />
                                     </button>
+                                    <ArchiveActionButton
+                                        item={log}
+                                        kind="general"
+                                        updateItem={updateItem}
+                                        compact
+                                    />
                                 </div>
                             ))}
                         </div>

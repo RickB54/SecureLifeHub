@@ -275,6 +275,12 @@ export default function Dashboard({
   const [clearedAt, setClearedAt] = useState<number>(0)
   const [recentsOpen, setRecentsOpen] = useState<boolean>(false)
   const [recentsLimit, setRecentsLimit] = useState<number>(10)
+  const [confirmClearRecents, setConfirmClearRecents] = useState<boolean>(false)
+  useEffect(() => {
+    if (!confirmClearRecents) return
+    const t = setTimeout(() => setConfirmClearRecents(false), 3500)
+    return () => clearTimeout(t)
+  }, [confirmClearRecents])
   useEffect(() => {
     const saved = localStorage.getItem('dashboard_activity_cleared_at')
     if (saved) setClearedAt(parseInt(saved))
@@ -366,30 +372,8 @@ export default function Dashboard({
         journalCount={journalCount}
       />
 
-      {/* Execution & Activity Section */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-8">
-            <div className={`p-8 rounded-[3rem] ${glassPanel}`}>
-                 <div className="flex justify-between items-center mb-8 pr-2">
-                    <div className="flex items-center gap-3">
-                        <CheckCircle2 className="h-5 w-5 text-blue-500" />
-                        <h2 className="text-xl font-black italic uppercase tracking-tighter">Execution Matrix</h2>
-                    </div>
-                    <button onClick={() => setActivePage('type-tasks')} className="text-[10px] font-black text-blue-500 hover:text-white uppercase tracking-widest">Full Command ΓÇö&gt;</button>
-                 </div>
-                 <div className="space-y-3">
-                    {records.filter(r => r.type === "architect-task" && !r.item_metadata?.completed).slice(0, 4).map(task => (
-                        <div key={task.id} className="p-4 rounded-2xl bg-white/5 border border-white/5 flex items-center justify-between group hover:border-blue-500/30 transition-all">
-                             <div className="flex items-center gap-4">
-                                <div className={`h-1.5 w-1.5 rounded-full ${task.item_metadata?.priority === 'urgent' ? 'bg-red-500' : 'bg-blue-500'}`} />
-                                <span className="text-xs font-bold text-white uppercase tracking-tight">{task.title}</span>
-                             </div>
-                             <button onClick={() => updateItem(task.id, { item_metadata: { ...task.item_metadata, completed: true } })} className="opacity-0 group-hover:opacity-100 p-2 text-gray-500 hover:text-emerald-500 transition-all"><CheckCircle2 className="h-4 w-4" /></button>
-                        </div>
-                    ))}
-                    {records.filter(r => r.type === "architect-task" && !r.item_metadata?.completed).length === 0 && <div className="text-center py-6 opacity-20 text-[10px] font-black uppercase">No Active Protocols</div>}
-                 </div>
-            </div>
-
+      {/* Recents Log (collapsible, collapsed by default, 2-tap Clear confirm) */}
+      <div className="w-full">
             {/* Collapsible Recents Log (collapsed by default) */}
             <div className={`p-5 rounded-3xl ${glassPanel}`}>
               <div className="flex justify-between items-center gap-2">
@@ -413,14 +397,23 @@ export default function Dashboard({
                   <button
                     type="button"
                     onClick={() => {
+                      if (!confirmClearRecents) {
+                        setConfirmClearRecents(true)
+                        return
+                      }
                       const now = Date.now()
                       setClearedAt(now)
+                      setConfirmClearRecents(false)
                       localStorage.setItem('dashboard_activity_cleared_at', String(now))
                     }}
-                    className="text-[11px] font-bold text-amber-400 hover:text-white cursor-pointer"
-                    title="Clears this Recents view only — never deletes any record"
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                      confirmClearRecents
+                        ? "bg-red-500/25 border border-red-500/50 text-red-200 animate-pulse"
+                        : "text-amber-400 hover:text-white"
+                    }`}
+                    title={confirmClearRecents ? "Tap again to confirm clearing Recents view" : "Tap twice to clear Recents view (never deletes any record)"}
                   >
-                    Clear
+                    {confirmClearRecents ? "Tap again to clear" : "Clear"}
                   </button>
                 )}
               </div>
