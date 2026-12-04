@@ -59,6 +59,7 @@ import BackupRecovery from "./settings/backup-recovery"
 import ExportData from "./settings/export-data"
 import TwoFactorAuthModal from "@/components/modals/two-factor-auth-modal"
 import { DashboardSettingsPanel } from "@/components/dashboard/DashboardSettingsPanel"
+import { ModuleIcon } from "@/components/module-icon"
 import { MOCKED_HEALTH, MOCKED_BUDGET, MOCKED_PASSWORDS, MOCKED_SUBSCRIPTIONS, MOCKED_GOALS, MOCKED_TASKS } from "@/lib/mock-data"
 
 // Robust mock identification logic helper
@@ -870,11 +871,9 @@ export default function Settings({
                         className="w-full flex flex-col p-3 text-left transition-colors hover:bg-white/5 group"
                       >
                         <div className="flex items-center justify-between pointer-events-none">
-                          <div className="flex items-center gap-2">
-                            <div className={`p-1.5 rounded-lg bg-${section.color}-500/20 text-${section.color}-400 group-hover:scale-110 transition-transform`}>
-                              {section.items[0]?.icon}
-                            </div>
-                            <span className={`text-[9px] font-black uppercase tracking-widest text-${section.color}-400`}>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <ModuleIcon id={section.items[0]?.id || section.id} size={18} />
+                            <span className={`text-[9px] font-black uppercase tracking-widest truncate text-${section.color}-400`}>
                               {section.title}
                             </span>
                           </div>
@@ -909,9 +908,7 @@ export default function Settings({
                                   : 'hover:bg-white/10 text-gray-500 hover:text-gray-300'
                               }`}
                             >
-                              <div className={isActive ? 'text-white' : `text-${section.color}-500/50`}>
-                                {item.icon}
-                              </div>
+                              <ModuleIcon id={item.id} size={16} badge={false} dimmed={!isActive} />
                               <span className="text-[10px] font-bold truncate">{item.label}</span>
                             </button>
                           );
@@ -2105,12 +2102,13 @@ function ModuleAccessSettings({
 
                     return (
                       <div key={mod.id} className={`p-3.5 rounded-xl flex items-center justify-between gap-2 transition-all ${theme === 'light' ? 'bg-white border border-gray-200' : 'bg-black/30 border border-white/5 hover:border-white/10'}`}>
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className={`p-2 rounded-lg shrink-0 transition-colors ${setting.isLocked ? 'bg-emerald-500/20 text-emerald-500' : 'bg-gray-500/10 text-gray-400'}`}>
-                            {setting.isLocked ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
-                          </div>
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <ModuleIcon id={mod.id} size={18} dimmed={!setting.isLocked} />
                           <div className="min-w-0">
-                            <h3 className={`font-medium text-sm truncate ${theme === 'light' ? 'text-gray-900' : 'text-gray-200'}`}>{mod.label}</h3>
+                            <div className="flex items-center gap-1.5">
+                              <h3 className={`font-medium text-sm truncate ${theme === 'light' ? 'text-gray-900' : 'text-gray-200'}`}>{mod.label}</h3>
+                              {setting.isLocked ? <Lock className="h-3.5 w-3.5 text-emerald-500 shrink-0" /> : <Unlock className="h-3.5 w-3.5 text-gray-500 shrink-0" />}
+                            </div>
                             {setting.isLocked && (
                               <div className="flex flex-col gap-0.5 mt-0.5">
                                 <p className="text-[10px] text-gray-500 font-mono">PIN: {setting.pin ? "••••" : "Not Set"}</p>

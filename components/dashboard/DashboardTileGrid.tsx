@@ -684,7 +684,6 @@ export function DashboardTileGrid({
             <div className="flex-1 min-h-0 overflow-y-auto p-4 custom-scrollbar">
               <DashboardSettingsPanel
                 userId={user?.id}
-                tileVisuals={TILE_VISUALS}
                 isNarrowScreen={isNarrowScreen}
               />
             </div>

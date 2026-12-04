@@ -34,6 +34,7 @@ import {
   X,
 } from "lucide-react"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
+import { ModuleIcon } from "@/components/module-icon"
 import {
   ALL_DASHBOARD_TILE_IDS,
   DASHBOARD_TILE_LABELS,
@@ -47,18 +48,10 @@ import {
 
 const SETTINGS_SECTIONS_LS_KEY = "slh_dash_settings_sections_v1"
 
-export interface TileVisualInfo {
-  icon: React.ReactNode
-  accent: string
-  badgeBg: string
-  helpId: string
-}
-
 interface SortableFavoriteRowProps {
   id: DashboardTileId
   idx: number
   total: number
-  visual?: TileVisualInfo
   onMove: (idx: number, dir: -1 | 1) => void
   onRemove: (id: DashboardTileId) => void
 }
@@ -67,7 +60,6 @@ function SortableFavoriteRow({
   id,
   idx,
   total,
-  visual,
   onMove,
   onRemove,
 }: SortableFavoriteRowProps) {
@@ -99,11 +91,7 @@ function SortableFavoriteRow({
         >
           <GripVertical className="h-4 w-4" />
         </button>
-        {visual && (
-          <span className={`h-7 w-7 rounded-lg bg-white/5 border border-white/10 inline-flex items-center justify-center shrink-0 ${visual.accent}`}>
-            {visual.icon}
-          </span>
-        )}
+        <ModuleIcon id={id} size={18} />
         <span className="font-semibold text-white truncate">{label}</span>
       </div>
       <div className="flex items-center gap-1 shrink-0">
@@ -146,7 +134,6 @@ function SortableFavoriteRow({
 
 interface DashboardSettingsPanelProps {
   userId?: string | null
-  tileVisuals?: Partial<Record<DashboardTileId, TileVisualInfo>>
   isNarrowScreen?: boolean
 }
 
@@ -154,7 +141,6 @@ type SettingsSectionId = "favorites" | "display" | "privacy" | "apps"
 
 export function DashboardSettingsPanel({
   userId,
-  tileVisuals,
   isNarrowScreen = false,
 }: DashboardSettingsPanelProps) {
   const { settings, updateSettings } = useDashboardSettings(userId)
@@ -311,9 +297,12 @@ export function DashboardSettingsPanel({
         const isHidden = hiddenSet.has(id)
         return (
           <div key={id} className="p-2 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 text-xs">
-            <span className={isHidden ? "line-through text-slate-500" : "font-semibold text-white"}>
-              {DASHBOARD_TILE_LABELS[id]}
-            </span>
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <ModuleIcon id={id} size={18} dimmed={isHidden} />
+              <span className={`truncate ${isHidden ? "line-through text-slate-500" : "font-semibold text-white"}`}>
+                {DASHBOARD_TILE_LABELS[id]}
+              </span>
+            </div>
             <div className="flex items-center gap-1">
               <button
                 type="button"
@@ -411,7 +400,6 @@ export function DashboardSettingsPanel({
               ) : (
                 <div className="flex flex-wrap items-center gap-1.5">
                   {favoriteTiles.map((fid) => {
-                    const vis = tileVisuals?.[fid]
                     const label = DASHBOARD_TILE_LABELS[fid]
                     return (
                       <HealthTooltip key={`mini-${fid}`} content={label}>
@@ -419,10 +407,10 @@ export function DashboardSettingsPanel({
                           className={`${
                             previewCompact
                               ? "h-10 w-10 rounded-full"
-                              : "min-h-[36px] px-2.5 rounded-xl"
+                              : "min-h-[38px] px-2.5 rounded-xl"
                           } bg-white/5 border border-white/15 inline-flex items-center justify-center gap-1.5 text-[11px] font-bold text-white`}
                         >
-                          {vis && <span className={vis.accent}>{vis.icon}</span>}
+                          <ModuleIcon id={fid} size={18} badge={false} />
                           {!previewCompact && <span>{label}</span>}
                         </span>
                       </HealthTooltip>
@@ -514,20 +502,17 @@ export function DashboardSettingsPanel({
                       <div className="space-y-1">
                         <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Native Apps</div>
                         <div className="flex flex-wrap gap-1.5">
-                          {availableToAdd.native.map((id) => {
-                            const vis = tileVisuals?.[id]
-                            return (
-                              <button
-                                key={`add-${id}`}
-                                type="button"
-                                onClick={() => addFavorite(id)}
-                                className="min-h-[34px] px-2.5 rounded-lg bg-white/5 hover:bg-amber-500/20 border border-white/10 hover:border-amber-400/50 text-xs font-semibold text-slate-200 hover:text-white inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                {vis && <span className={vis.accent}>{vis.icon}</span>}
-                                <span>{DASHBOARD_TILE_LABELS[id]}</span>
-                              </button>
-                            )
-                          })}
+                          {availableToAdd.native.map((id) => (
+                            <button
+                              key={`add-${id}`}
+                              type="button"
+                              onClick={() => addFavorite(id)}
+                              className="min-h-[36px] px-2.5 rounded-lg bg-white/5 hover:bg-amber-500/20 border border-white/10 hover:border-amber-400/50 text-xs font-semibold text-slate-200 hover:text-white inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <ModuleIcon id={id} size={16} badge={false} />
+                              <span>{DASHBOARD_TILE_LABELS[id]}</span>
+                            </button>
+                          ))}
                         </div>
                       </div>
                     )}
@@ -535,20 +520,17 @@ export function DashboardSettingsPanel({
                       <div className="space-y-1">
                         <div className="text-[10px] font-bold uppercase tracking-wider text-blue-300">External Apps</div>
                         <div className="flex flex-wrap gap-1.5">
-                          {availableToAdd.external.map((id) => {
-                            const vis = tileVisuals?.[id]
-                            return (
-                              <button
-                                key={`add-${id}`}
-                                type="button"
-                                onClick={() => addFavorite(id)}
-                                className="min-h-[34px] px-2.5 rounded-lg bg-white/5 hover:bg-amber-500/20 border border-white/10 hover:border-amber-400/50 text-xs font-semibold text-slate-200 hover:text-white inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                {vis && <span className={vis.accent}>{vis.icon}</span>}
-                                <span>{DASHBOARD_TILE_LABELS[id]}</span>
-                              </button>
-                            )
-                          })}
+                          {availableToAdd.external.map((id) => (
+                            <button
+                              key={`add-${id}`}
+                              type="button"
+                              onClick={() => addFavorite(id)}
+                              className="min-h-[36px] px-2.5 rounded-lg bg-white/5 hover:bg-amber-500/20 border border-white/10 hover:border-amber-400/50 text-xs font-semibold text-slate-200 hover:text-white inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <ModuleIcon id={id} size={16} badge={false} />
+                              <span>{DASHBOARD_TILE_LABELS[id]}</span>
+                            </button>
+                          ))}
                         </div>
                       </div>
                     )}
@@ -572,7 +554,6 @@ export function DashboardSettingsPanel({
                         id={fid}
                         idx={idx}
                         total={favoriteTiles.length}
-                        visual={tileVisuals?.[fid]}
                         onMove={moveFavorite}
                         onRemove={removeFavorite}
                       />
@@ -654,22 +635,28 @@ export function DashboardSettingsPanel({
               />
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
-              {SENSITIVE_TILE_IDS.map((sid) => (
-                <label key={sid} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer">
-                  <span className="text-slate-300">Show details: {DASHBOARD_TILE_LABELS[sid]}</span>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(settings.sensitiveDetails[sid])}
-                    onChange={(e) =>
-                      updateSettings((p) => ({
-                        ...p,
-                        sensitiveDetails: { ...p.sensitiveDetails, [sid]: e.target.checked },
-                      }))
-                    }
-                    className="h-4 w-4 accent-amber-500"
-                  />
-                </label>
-              ))}
+              {SENSITIVE_TILE_IDS.map((sid) => {
+                const enabled = Boolean(settings.sensitiveDetails[sid])
+                return (
+                  <label key={sid} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer">
+                    <span className="flex items-center gap-2 min-w-0 text-slate-300">
+                      <ModuleIcon id={sid} size={18} dimmed={!enabled} />
+                      <span className="truncate">Show details: {DASHBOARD_TILE_LABELS[sid]}</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={enabled}
+                      onChange={(e) =>
+                        updateSettings((p) => ({
+                          ...p,
+                          sensitiveDetails: { ...p.sensitiveDetails, [sid]: e.target.checked },
+                        }))
+                      }
+                      className="h-4 w-4 accent-amber-500 shrink-0"
+                    />
+                  </label>
+                )
+              })}
             </div>
           </div>
         )}

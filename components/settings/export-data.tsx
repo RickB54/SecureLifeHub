@@ -10,6 +10,7 @@ import {
     buildModulesExportBundle,
 } from "@/lib/module-registry"
 import { handleExport, getRecordsForItem } from "@/lib/export-utils"
+import { ModuleIcon } from "@/components/module-icon"
 
 interface ExportDataProps {
     records: any[]
@@ -162,7 +163,7 @@ export default function ExportData({ records, theme }: ExportDataProps) {
                                                         onChange={() => toggleModule(item.id)}
                                                         className="rounded accent-pink-500 cursor-pointer shrink-0"
                                                     />
-                                                    <span className="text-gray-400 shrink-0 scale-90">{item.icon}</span>
+                                                    <ModuleIcon id={item.id} size={18} dimmed={!checked} />
                                                     <div className="min-w-0">
                                                         <div className="text-xs font-bold truncate">{item.label}</div>
                                                         <div className="text-[10px] text-gray-500">{itemCount} vault records</div>

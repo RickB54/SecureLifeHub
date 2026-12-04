@@ -392,7 +392,7 @@ const HELP_PAGES: HelpPage[] = [
                     <div className="p-4 rounded-2xl bg-white/5 border border-white/10 md:col-span-2">
                         <h4 className="font-bold text-amber-300 mb-2 flex items-center gap-2"><Pin className="h-4 w-4" /> Favorites Bar &amp; Dashboard Settings</h4>
                         <p className="text-sm text-gray-400">
-                            Star any app tile to pin it to the top <strong>Favorites</strong> bar. Tap the <strong>Settings gear (⚙️)</strong> in the Favorites header row to drag-and-drop or reorder favorites, add/remove favorites, reset their order, or switch the Favorites bar style between <strong>Auto</strong> (compact 40px colored icons on phones or when overflowing one row), <strong>Compact (icons only)</strong>, and <strong>Icons and names</strong>.
+                            Star any app tile to pin it to the top <strong>Favorites</strong> bar. Open <strong>Dashboard Layout &amp; Privacy Settings</strong> from either the Favorites gear (⚙️) or the full <strong>Settings</strong> page (both show the same live colored module icons and preview) to drag-and-drop or reorder favorites, add/remove favorites, reset order, or switch between <strong>Auto</strong>, <strong>Compact (icons only)</strong>, and <strong>Icons and names</strong>.
                         </p>
                     </div>
                 </div>

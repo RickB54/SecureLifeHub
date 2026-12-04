@@ -23,6 +23,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { HealthTooltip } from "./health-tooltip"
+import { ModuleIcon } from "@/components/module-icon"
 import {
   ALL_HEALTH_PAGE_DEFS,
   DEFAULT_OVERVIEW_SECTIONS,
@@ -503,6 +504,7 @@ export function HealthHubSettingsModal({
                               } ${isHovered ? "ring-2 ring-amber-300/80 scale-[1.03]" : ""} ${isFlashed ? "animate-pulse ring-2 ring-amber-300" : ""}`}
                             >
                               {isShown ? <Check className="h-3 w-3 text-amber-300" /> : <EyeOff className="h-3 w-3 text-gray-500" />}
+                              <ModuleIcon id={p.id} size={14} badge={false} dimmed={!isShown} />
                               <span>{pageLabel(p.id)}</span>
                               {!isShown && <span className="text-[9px] uppercase tracking-wider text-gray-500">Hidden</span>}
                             </button>
@@ -565,6 +567,7 @@ export function HealthHubSettingsModal({
                                     } ${isHovered ? "ring-2 ring-amber-300/80 scale-[1.04]" : ""} ${isFlashed ? "animate-pulse ring-2 ring-amber-300" : ""}`}
                                   >
                                     {isShown ? <Check className="h-2.5 w-2.5 text-amber-300" /> : <EyeOff className="h-2.5 w-2.5 text-gray-500" />}
+                                    <ModuleIcon id={p.id} size={13} badge={false} dimmed={!isShown} />
                                     <span>{pageLabel(p.id)}</span>
                                     {!isShown && <span className="text-[9px] text-gray-500">Hidden</span>}
                                   </button>
@@ -676,6 +679,7 @@ export function HealthHubSettingsModal({
                             ) : (
                               <ChevronRight className="h-4 w-4 text-gray-400 shrink-0" />
                             )}
+                            <ModuleIcon id={cat.id} size={16} />
                             <span className="text-xs font-bold text-white">{cat.label}</span>
                             <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-[10px] font-bold text-amber-200">
                               {shownInCat} of {rows.length} shown
@@ -769,6 +773,7 @@ export function HealthHubSettingsModal({
                                         <EyeOff className="h-3 w-3" />
                                       </span>
                                     )}
+                                    <ModuleIcon id={p.id} size={18} dimmed={!isShown} />
                                     <span className={`text-xs font-bold truncate ${isShown ? "text-amber-50" : "text-gray-400"}`}>
                                       {pageLabel(p.id)}
                                     </span>
