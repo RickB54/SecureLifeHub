@@ -113,6 +113,20 @@ export const MODULE_HELP_SECTIONS: Record<string, string> = {
  * Additional non-sidebar page/tab aliases -> Help section target.
  */
 export const EXTRA_HELP_ALIASES: Record<string, string> = {
+  "financial-cards": "finance",
+  subscriptions: "social",
+  gdft: "health:health-insurance-portals-diary",
+  "social-security-app": "intro",
+  "type-social-security": "intro",
+  "app-dev-journal": "knowledge",
+  "sticky-notes": "sticky-notes",
+  notes: "health:notes-letters-referrals-questions-summary",
+  summary: "health:notes-letters-referrals-questions-summary",
+  records: "health:health-insurance-portals-diary",
+  overview: "health:overview-tabs",
+  correspondence: "health:doctors-and-facilities",
+  "archived-items": "health:overview-tabs",
+  "health-calendar": "calendar",
   "condition-explorer": "health:condition-explorer",
   conditions: "health:condition-explorer",
   "health-issues": "health:health-issues",

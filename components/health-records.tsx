@@ -1212,33 +1212,48 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
         return (
             <div className={`space-y-6 animate-in fade-in duration-300 ${hubSettings.appearance.textSize === "large" ? "text-[15px]" : hubSettings.appearance.textSize === "small" ? "text-xs" : ""}`}>
                 {/* Overview Quick Links Bar */}
-                {hubSettings.quickLinks.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                        {hubSettings.quickLinks.map((qlId) => {
-                            const def = ALL_HEALTH_PAGE_DEFS.find((p) => p.id === qlId)
-                            if (!def) return null
-                            return (
-                                <button
-                                    key={`ql-${qlId}`}
-                                    type="button"
-                                    onClick={() => {
-                                        if (qlId === "correspondence") {
-                                            router.push("/?page=type-health-records&tab=doctors&correspondence=master")
-                                            setActiveTab("doctors")
-                                        } else if (["notes", "letters", "referrals", "questions", "summary"].includes(qlId)) {
-                                            router.push(`/doctor-visit-hub?section=${qlId}`)
-                                        } else {
-                                            navigateToTab(qlId as any)
-                                        }
-                                    }}
-                                    className="px-3 py-1.5 rounded-xl bg-white/[0.04] hover:bg-blue-600/20 border border-white/10 hover:border-blue-500/40 text-xs font-semibold text-gray-200 hover:text-white transition-colors cursor-pointer"
-                                >
-                                    {def.label}
-                                </button>
-                            )
-                        })}
-                    </div>
-                )}
+                <div className="flex flex-wrap items-center gap-1.5">
+                    {hubSettings.quickLinks.map((qlId) => {
+                        const def = ALL_HEALTH_PAGE_DEFS.find((p) => p.id === qlId)
+                        if (!def) return null
+                        return (
+                            <button
+                                key={`ql-${qlId}`}
+                                type="button"
+                                onClick={() => {
+                                    if (qlId === "correspondence") {
+                                        router.push("/?page=type-health-records&tab=doctors&correspondence=master")
+                                        setActiveTab("doctors")
+                                    } else if (["notes", "letters", "referrals", "questions", "summary"].includes(qlId)) {
+                                        router.push(`/?page=type-visit-hub-${qlId}`)
+                                    } else if (qlId === "snapshot") {
+                                        router.push("/?page=type-medical-snapshot")
+                                    } else {
+                                        navigateToTab(qlId as any)
+                                    }
+                                }}
+                                className="px-3 py-1.5 rounded-xl bg-white/[0.04] hover:bg-blue-600/20 border border-white/10 hover:border-blue-500/40 text-xs font-semibold text-gray-200 hover:text-white transition-colors cursor-pointer"
+                            >
+                                {def.label}
+                            </button>
+                        )
+                    })}
+                    <HealthTooltip content="Customize Quick Links: add, remove, or reorder any Health page button in this bar (also in Health Hub Settings → Quick Links).">
+                        <button
+                            type="button"
+                            onClick={() =>
+                                window.dispatchEvent(
+                                    new CustomEvent("slh-open-health-settings", { detail: { section: "quick-links" } })
+                                )
+                            }
+                            aria-label="Customize Quick Links bar"
+                            className="px-2.5 py-1.5 rounded-xl bg-white/[0.03] hover:bg-white/10 border border-dashed border-white/15 hover:border-blue-400/50 text-xs font-semibold text-gray-400 hover:text-blue-200 inline-flex items-center gap-1 transition-colors cursor-pointer"
+                        >
+                            <SlidersHorizontal className="h-3.5 w-3.5" />
+                            <span>Edit bar</span>
+                        </button>
+                    </HealthTooltip>
+                </div>
 
                 {/* Quick Stats - Summary Cards */}
                 {(!summaryPref || summaryPref.visible) && (

@@ -78,6 +78,16 @@ export function HealthAppShell({
   const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSectionKey>(defaultSettingsSection)
   const [showHiddenInFooter, setShowHiddenInFooter] = useState(false)
 
+  useEffect(() => {
+    const onOpenSettingsEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ section?: SettingsSectionKey }>).detail
+      setSettingsInitialSection(detail?.section || defaultSettingsSection)
+      setSettingsOpen(true)
+    }
+    window.addEventListener("slh-open-health-settings", onOpenSettingsEvent)
+    return () => window.removeEventListener("slh-open-health-settings", onOpenSettingsEvent)
+  }, [defaultSettingsSection])
+
   // Determine which category contains the active item
   const activeCatId = useMemo(() => {
     const found = HEALTH_ROUTE_MAP.find(
@@ -320,11 +330,11 @@ export function HealthAppShell({
             </HealthTooltip>
 
             {onOpenHelp && (
-              <HealthTooltip content="Open Health Hub Guide in the Hub Manual">
+              <HealthTooltip content={`Open Help Guide for ${displayTitle}`}>
                 <button
                   type="button"
-                  onClick={() => onOpenHelp("type-health-records")}
-                  aria-label="Health Hub Help"
+                  onClick={() => onOpenHelp(activeItemId === "dashboard" ? "type-health-records" : activeItemId)}
+                  aria-label={`${displayTitle} Help`}
                   className="min-h-[40px] min-w-[36px] sm:min-w-[40px] rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
                 >
                   <HelpCircle className="h-4 w-4" />
@@ -332,7 +342,7 @@ export function HealthAppShell({
               </HealthTooltip>
             )}
 
-            <HealthTooltip content="Health Hub Settings (customize pages, layout, and Visit Mode)">
+            <HealthTooltip content="Health Hub Settings (customize pages, Quick Links bar, layout, and Visit Mode)">
               <button
                 type="button"
                 onClick={() => {

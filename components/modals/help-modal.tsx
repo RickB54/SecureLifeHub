@@ -1371,7 +1371,10 @@ const HELP_PAGES: HelpPage[] = [
 export const HELP_PAGE_IDS: string[] = HELP_PAGES.map((p) => p.id)
 
 export default function HelpModal({ isOpen, onClose, theme, initialPageId }: { isOpen: boolean, onClose: () => void, theme: string, initialPageId?: string }) {
-    const [currentPageIndex, setCurrentPageIndex] = useState(0)
+    const [currentPageIndex, setCurrentPageIndex] = useState(() => {
+        const introIdx = HELP_PAGES.findIndex((p) => p.id === "intro")
+        return introIdx !== -1 ? introIdx : 0
+    })
     const [showTocLanding, setShowTocLanding] = useState(false)
     const [activeSubSectionId, setActiveSubSectionId] = useState<string | null>(null)
     const [showMobileTOC, setShowMobileTOC] = useState(false)
@@ -1482,11 +1485,11 @@ export default function HelpModal({ isOpen, onClose, theme, initialPageId }: { i
                                     setCurrentPageIndex(idx)
                                     setShowMobileTOC(false)
                                 }}
-                                className={`w-full flex items-center gap-3 p-4 rounded-2xl transition-all ${currentPageIndex === idx
+                                className={`w-full flex items-center gap-3 p-4 rounded-2xl transition-all ${!showTocLanding && currentPageIndex === idx
                                     ? 'bg-blue-600 text-white shadow-xl translate-x-1'
                                     : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
                             >
-                                <page.icon className={`h-5 w-5 ${currentPageIndex === idx ? 'text-white' : 'text-gray-500'}`} />
+                                <page.icon className={`h-5 w-5 ${!showTocLanding && currentPageIndex === idx ? 'text-white' : 'text-gray-500'}`} />
                                 <span className="text-sm font-bold leading-tight">{page.title}</span>
                             </button>
                         ))}
@@ -1522,9 +1525,11 @@ export default function HelpModal({ isOpen, onClose, theme, initialPageId }: { i
                                 <currentPage.icon className="h-8 w-8" />
                             </div>
                             <div className="min-w-0">
-                                <h1 className="text-base sm:text-lg md:text-2xl font-black uppercase italic tracking-tighter text-white leading-tight truncate">{currentPage.title}</h1>
+                                <h1 className="text-base sm:text-lg md:text-2xl font-black uppercase italic tracking-tighter text-white leading-tight truncate">
+                                    {showTocLanding ? "Help Table of Contents" : currentPage.title}
+                                </h1>
                                 <p className="text-[10px] md:text-xs text-gray-500 font-bold uppercase tracking-widest flex items-center gap-2">
-                                    Section {currentPageIndex + 1} of {HELP_PAGES.length}
+                                    {showTocLanding ? `${HELP_PAGES.length} Help Guides` : `Section ${currentPageIndex + 1} of ${HELP_PAGES.length}`}
                                 </p>
                             </div>
                         </div>

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import { supabase } from "@/lib/supabase"
 
-export const HEALTH_HUB_SETTINGS_VERSION = 1
+export const HEALTH_HUB_SETTINGS_VERSION = 2
 export const HEALTH_HUB_SETTINGS_LS_KEY = "slh_health_hub_settings_v1"
 export const HEALTH_HUB_LAST_PAGE_LS_KEY = "slh_health_hub_last_page_v1"
 
@@ -320,9 +320,13 @@ export function sanitizeHealthHubSettings(raw: unknown): HealthHubSettings {
     return out
   }
 
-  const quickLinks = Array.isArray(r.quickLinks)
+  const rawQuickLinks = Array.isArray(r.quickLinks)
     ? r.quickLinks.filter((id) => typeof id === "string" && VALID_PAGE_IDS.has(id))
-    : def.quickLinks
+    : [...def.quickLinks]
+  const quickLinks =
+    (typeof r.version !== "number" || r.version < 2) && !rawQuickLinks.includes("notes")
+      ? [...rawQuickLinks, "notes"]
+      : rawQuickLinks
 
   const lookupQuickLinks = Array.isArray(r.visitHub?.lookupQuickLinks)
     ? r.visitHub!.lookupQuickLinks.filter((id) => typeof id === "string" && VALID_PAGE_IDS.has(id))
