@@ -291,23 +291,92 @@ export function HealthHubSettingsModal({
                   </p>
                 </div>
 
-                {/* Live Preview */}
-                <div className="p-3 rounded-xl bg-black/30 border border-white/10 space-y-1.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                    Live Navigation Preview
+                {/* Top Nav Bar Style Selector */}
+                <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-white">Top Navigation Bar Style</div>
+                    <HealthTooltip content="Choose Category Tabs (groups pages under Today, My Health, etc. with counts), Custom Top Bar (shows every Shown page directly in one row in your exact ↑/↓ order), or Slide-out only.">
+                      <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-white/10 text-gray-300 cursor-help">
+                        <HelpCircle className="h-3.5 w-3.5" />
+                      </span>
+                    </HealthTooltip>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {settings.pages
-                      .filter((p) => !p.hidden)
-                      .map((p) => (
-                        <span
-                          key={`prev-${p.id}`}
-                          className="px-2.5 py-1 rounded-lg bg-blue-600/20 border border-blue-500/40 text-[11px] font-semibold text-blue-100"
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {[
+                      { id: "tabs_and_menu" as const, label: "Category Tabs (#)", desc: "2-row grouped tabs with counts" },
+                      { id: "flat_bar" as const, label: "Custom Top Bar", desc: "Direct buttons in your exact order" },
+                      { id: "slideout_only" as const, label: "Slide-out Only", desc: "Hide top bar, use menu button" },
+                    ].map((opt) => {
+                      const active = settings.appearance.desktopNavMode === opt.id
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            applySetting(
+                              (p) => ({ ...p, appearance: { ...p.appearance, desktopNavMode: opt.id } }),
+                              `Top Nav: ${opt.label}`
+                            )
+                          }
+                          className={`p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                            active
+                              ? "bg-blue-600/25 border-blue-500 text-white"
+                              : "bg-black/20 border-white/10 text-gray-300 hover:bg-white/5"
+                          }`}
                         >
-                          {pageLabel(p.id)}
-                        </span>
-                      ))}
+                          <div className="text-xs font-bold">{opt.label}</div>
+                          <div className="text-[10px] text-gray-400">{opt.desc}</div>
+                        </button>
+                      )
+                    })}
                   </div>
+                </div>
+
+                {/* Live Preview */}
+                <div className="p-3 rounded-xl bg-black/30 border border-white/10 space-y-2">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                    Live Top Bar Preview ({settings.appearance.desktopNavMode === "flat_bar" ? "Custom Top Bar" : settings.appearance.desktopNavMode === "slideout_only" ? "Hidden — Slide-out Only" : "Category Tabs"})
+                  </div>
+                  {settings.appearance.desktopNavMode === "slideout_only" ? (
+                    <div className="text-xs text-gray-500 italic">Top bar hidden. All shown pages appear in the slide-out Health Menu.</div>
+                  ) : settings.appearance.desktopNavMode === "flat_bar" ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {settings.pages
+                        .filter((p) => !p.hidden)
+                        .map((p) => (
+                          <span
+                            key={`prev-${p.id}`}
+                            className="px-2.5 py-1 rounded-lg bg-blue-600/20 border border-blue-500/40 text-[11px] font-semibold text-blue-100"
+                          >
+                            {pageLabel(p.id)}
+                          </span>
+                        ))}
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {(() => {
+                        const counts = new Map<string, number>()
+                        const order: string[] = []
+                        for (const p of settings.pages) {
+                          if (p.hidden) continue
+                          if (!counts.has(p.categoryId)) order.push(p.categoryId)
+                          counts.set(p.categoryId, (counts.get(p.categoryId) || 0) + 1)
+                        }
+                        return order.map((cid) => {
+                          const cat = allCategories.find((c) => c.id === cid)
+                          const n = counts.get(cid) || 0
+                          return (
+                            <span
+                              key={`prev-cat-${cid}`}
+                              className="px-2.5 py-1 rounded-lg bg-blue-600/20 border border-blue-500/40 text-[11px] font-bold text-blue-100"
+                            >
+                              {cat?.label || cid} {n > 1 ? `(${n})` : ""}
+                            </span>
+                          )
+                        })
+                      })()}
+                    </div>
+                  )}
                 </div>
 
                 {/* Custom Category Creator */}

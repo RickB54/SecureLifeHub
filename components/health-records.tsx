@@ -3221,7 +3221,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                 onSelectTab={(tab) => navigateToTab(tab as any)}
                 onOpenVisitHub={(section) => {
                     if (section) {
-                        router.push(`/doctor-visit-hub?section=${section}`)
+                        router.push(`/?page=type-visit-hub-${section}`)
                     } else {
                         router.push("/doctor-visit-hub")
                     }

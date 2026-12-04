@@ -309,17 +309,37 @@ export function HealthHubNav({
       ...settings.customCategories.map((c) => ({ id: c.id, label: c.label, tooltip: `${c.label} pages`, items: [] as HealthNavItem[] })),
     ]
     const catMap = new Map(baseCats.map((c) => [c.id, c]))
+    const orderedCatIds: string[] = []
 
     for (const pref of settings.pages) {
       if (pref.hidden) continue
       const item = itemById.get(pref.id)
       if (!item) continue
       const targetCat = catMap.get(pref.categoryId) || baseCats[0]
+      if (!orderedCatIds.includes(targetCat.id)) {
+        orderedCatIds.push(targetCat.id)
+      }
       targetCat.items.push(item)
     }
 
-    const nonEmpty = baseCats.filter((c) => c.items.length > 0)
-    return nonEmpty.length > 0 ? nonEmpty : HEALTH_NAV_CATEGORIES
+    const ordered = orderedCatIds
+      .map((cid) => catMap.get(cid))
+      .filter((c): c is NonNullable<typeof c> => Boolean(c && c.items.length > 0))
+    return ordered.length > 0 ? ordered : HEALTH_NAV_CATEGORIES
+  }, [settings])
+
+  // Direct flat list of visible pages in exact user-selected Pages & Nav order
+  const flatVisibleItems = useMemo<HealthNavItem[]>(() => {
+    if (!settings) return ALL_NAV_ITEMS
+    const itemById = new Map<string, HealthNavItem>()
+    for (const item of ALL_NAV_ITEMS) itemById.set(item.id, item)
+    const out: HealthNavItem[] = []
+    for (const pref of settings.pages) {
+      if (pref.hidden) continue
+      const item = itemById.get(pref.id)
+      if (item) out.push(item)
+    }
+    return out.length > 0 ? out : ALL_NAV_ITEMS
   }, [settings])
 
   const hiddenPageIdSet = useMemo(() => {
@@ -443,7 +463,8 @@ export function HealthHubNav({
     [hiddenPageIdSet]
   )
 
-  const showDesktopTabBar = settings?.appearance?.desktopNavMode !== "slideout_only"
+  const desktopNavMode = settings?.appearance?.desktopNavMode || "tabs_and_menu"
+  const showDesktopTabBar = desktopNavMode !== "slideout_only"
   const showPhoneChipBar = settings?.appearance?.phoneNavMode === "chip_bar"
 
   return (
@@ -511,44 +532,12 @@ export function HealthHubNav({
         </div>
       )}
 
-      {/* 2. DESKTOP / TABLET CATEGORY TAB BAR + PAGE ROW (under the standalone Health App Header; toggleable to Slide-out only in Settings) */}
+      {/* 2. DESKTOP / TABLET TOP NAV BAR (Category Tabs with counts OR Custom Single-Row Bar; toggleable in Pages & Nav) */}
       {showDesktopTabBar && (
         <div className="hidden md:block px-4 md:px-8 pt-3 pb-2 border-b border-white/5">
-          {/* Row 1: Category Tabs */}
-          <div
-            className={`flex flex-wrap items-center gap-1.5 border-b ${
-              theme === "light" ? "border-gray-200" : "border-white/10"
-            } pb-2`}
-          >
-            {effectiveCategories.map((cat) => {
-              const isSelected = activeCategoryId === cat.id
-              return (
-                <HealthTooltip key={cat.id} content={cat.tooltip}>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectCategory(cat)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold tracking-wide transition-all inline-flex items-center gap-1.5 cursor-pointer ${
-                      isSelected
-                        ? "bg-blue-600 text-white shadow-md shadow-blue-600/20"
-                        : theme === "light"
-                          ? "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                          : "bg-white/[0.04] text-gray-300 hover:text-white hover:bg-white/10"
-                    }`}
-                  >
-                    <span>{cat.label}</span>
-                    {cat.items.length > 1 && (
-                      <span className="text-[10px] opacity-75">({cat.items.length})</span>
-                    )}
-                  </button>
-                </HealthTooltip>
-              )
-            })}
-          </div>
-
-          {/* Row 2: Pages in Active Category (hidden when category has only 1 visible page, e.g. Meds) */}
-          {desktopCategoryObj.items.length > 1 && (
-            <div className="pt-2 flex flex-wrap items-center gap-1.5">
-              {desktopCategoryObj.items.map((item) => {
+          {desktopNavMode === "flat_bar" ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {flatVisibleItems.map((item) => {
                 const isActive = item.tab === activeTab
                 const Icon = item.icon
                 return (
@@ -558,6 +547,65 @@ export function HealthHubNav({
                       onClick={() => handleSelectItem(item)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer border ${
                         isActive
+                          ? "bg-blue-600 text-white border-blue-500 shadow-md shadow-blue-600/20"
+                          : theme === "light"
+                            ? "bg-white text-gray-700 border-gray-200 hover:bg-gray-100"
+                            : "bg-white/[0.04] text-gray-200 border-white/10 hover:bg-white/10 hover:text-white"
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span>{item.label}</span>
+                    </button>
+                  </HealthTooltip>
+                )
+              })}
+            </div>
+          ) : (
+            <>
+              {/* Row 1: Category Tabs */}
+              <div
+                className={`flex flex-wrap items-center gap-1.5 border-b ${
+                  theme === "light" ? "border-gray-200" : "border-white/10"
+                } pb-2`}
+              >
+                {effectiveCategories.map((cat) => {
+                  const isSelected = activeCategoryId === cat.id
+                  return (
+                    <HealthTooltip key={cat.id} content={cat.tooltip}>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectCategory(cat)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold tracking-wide transition-all inline-flex items-center gap-1.5 cursor-pointer ${
+                          isSelected
+                            ? "bg-blue-600 text-white shadow-md shadow-blue-600/20"
+                            : theme === "light"
+                              ? "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                              : "bg-white/[0.04] text-gray-300 hover:text-white hover:bg-white/10"
+                        }`}
+                      >
+                        <span>{cat.label}</span>
+                        {cat.items.length > 1 && (
+                          <span className="text-[10px] opacity-75">({cat.items.length})</span>
+                        )}
+                      </button>
+                    </HealthTooltip>
+                  )
+                })}
+              </div>
+
+              {/* Row 2: Pages in Active Category (hidden when category has only 1 visible page, e.g. Meds) */}
+              {desktopCategoryObj.items.length > 1 && (
+                <div className="pt-2 flex flex-wrap items-center gap-1.5">
+                  {desktopCategoryObj.items.map((item) => {
+                    const isActive = item.tab === activeTab
+                    const Icon = item.icon
+                    return (
+                      <HealthTooltip key={item.id} content={item.tooltip}>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectItem(item)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer border ${
+                            isActive
                           ? "bg-blue-600 text-white border-blue-500 shadow-md shadow-blue-500/20"
                           : theme === "light"
                             ? "bg-gray-100 text-gray-600 border-gray-200 hover:bg-gray-200"
@@ -571,6 +619,8 @@ export function HealthHubNav({
                 )
               })}
             </div>
+          )}
+            </>
           )}
         </div>
       )}
