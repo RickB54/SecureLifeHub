@@ -49,6 +49,7 @@ import {
   type CorrespondenceProviderRef,
 } from "./correspondence-log-modal"
 import { resolveDoctorInfo, resolveFacilityInfo } from "@/lib/health-store"
+import { navigateToHealthPage } from "@/lib/health-nav-controller"
 
 type CorrespondenceView = "timeline" | "to" | "from" | "contact" | "followups"
 type HubItemKind = "note_letter" | "letter" | "contact" | "referral"
@@ -606,8 +607,7 @@ export function CorrespondenceHub({
                   type="button"
                   onClick={() => {
                     setNewMenuOpen(false)
-                    router.push("/?page=type-health-records&tab=notes&openNewNote=letter")
-                    onNavigateTab("notes")
+                    navigateToHealthPage(router, "notes", { openNewNote: "letter" })
                   }}
                   className="w-full px-3 py-2 rounded-lg text-left text-xs font-semibold text-slate-200 hover:text-white hover:bg-white/10 flex items-center gap-2 cursor-pointer"
                 >
@@ -618,8 +618,7 @@ export function CorrespondenceHub({
                   type="button"
                   onClick={() => {
                     setNewMenuOpen(false)
-                    router.push("/?page=type-health-records&tab=letters&openNewLetter=received")
-                    onNavigateTab("letters")
+                    navigateToHealthPage(router, "letters", { openNewLetter: "received" })
                   }}
                   className="w-full px-3 py-2 rounded-lg text-left text-xs font-semibold text-slate-200 hover:text-white hover:bg-white/10 flex items-center gap-2 cursor-pointer"
                 >

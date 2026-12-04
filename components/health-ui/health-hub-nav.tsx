@@ -29,6 +29,7 @@ import { HealthTooltip } from "./health-tooltip"
 import { CalendarShortcut } from "../calendar-shortcut"
 import { HEALTH_LABELS } from "@/lib/health-labels"
 import type { HealthHubSettings } from "@/lib/health-hub-settings"
+import { resolveCategoryTargetPage } from "@/lib/health-nav-controller"
 
 export type HealthNavTabId =
   | "dashboard"
@@ -382,18 +383,18 @@ export function HealthHubNav({
   const handleSelectCategory = (cat: { id: string; items: HealthNavItem[] }) => {
     if (cat.items.length === 0) return
     const behavior = settings?.appearance?.categoryTapBehavior || "last_used"
-    let targetItem = cat.items[0]
-    if (behavior === "last_used") {
-      try {
-        const raw = localStorage.getItem("slh_health_last_page_by_cat_v1")
-        if (raw) {
-          const map = JSON.parse(raw)
-          const lastId = map?.[cat.id]
-          const found = cat.items.find((i) => i.id === lastId)
-          if (found) targetItem = found
-        }
-      } catch {}
-    }
+    let lastMap: Record<string, string> | null = null
+    try {
+      const raw = localStorage.getItem("slh_health_last_page_by_cat_v1")
+      if (raw) lastMap = JSON.parse(raw)
+    } catch {}
+    const targetId = resolveCategoryTargetPage(
+      cat.id,
+      cat.items.map((i) => i.id),
+      behavior,
+      lastMap
+    )
+    const targetItem = cat.items.find((i) => i.id === targetId) || cat.items[0]
     handleSelectItem(targetItem)
   }
 

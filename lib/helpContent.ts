@@ -814,7 +814,7 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       },
       {
         heading: "Pages & Navigation: Styles, Colors & Hiding Safely",
-        body: "In Health Hub Settings (⚙️) → Pages & Nav, pick how the top bar works: Category Tabs (#) shows category pills with counts in Row 1 and the selected category's pages in Row 2; Custom Top Bar puts every Shown page directly in one row in your exact order; Slide-out Only hides the top bar so you navigate from the menu button. In the list and Expanded preview, amber/yellow means Shown and dimmed gray (dashed in the preview) means Hidden. Click any row or preview chip to toggle it (Overview stays Required). Hiding a page never deletes any data — every hidden page remains reachable anytime via Search pages or the Hidden Pages restore list.",
+        body: "In Health Hub Settings (⚙️) → Pages & Nav, pick how the top bar works: Category Tabs (#) shows category pills with counts in Row 1 and the selected category's pages in Row 2; Custom Top Bar puts every Shown page directly in one row in your exact order; Slide-out Only hides the top bar so you navigate from the menu button. Navigation is URL-driven (one source of truth), so every pill click, deep link, Back/Forward step, and PIN unlock always lands on the exact requested page. In the list and Expanded preview, amber/yellow means Shown and dimmed gray (dashed in the preview) means Hidden. Hiding a page never deletes any data — every hidden page remains reachable anytime via Search pages or the Hidden Pages restore list.",
       },
       {
         heading: "Overview Sections, Quick Links & Appearance",

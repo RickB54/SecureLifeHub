@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { useRouter } from "next/navigation"
 import { useSmartBack } from "@/hooks/use-smart-back"
+import { navigateToHealthPage } from "@/lib/health-nav-controller"
 import {
   ArrowLeft,
   Calendar as CalendarIcon,
@@ -242,12 +243,12 @@ export function HealthAppShell({
       setSettingsOpen(true)
       return
     }
-    if (entry.id === "correspondence" && onOpenCorrespondence) {
-      onOpenCorrespondence()
+    if (entry.tabId && onSelectHealthTab && !entry.isVisitHub) {
+      onSelectHealthTab(entry.tabId)
       return
     }
-    if (entry.tabId && onSelectHealthTab && !entry.isVisitHub && entry.id !== "correspondence") {
-      onSelectHealthTab(entry.tabId)
+    if (entry.tabId && !entry.isVisitHub) {
+      navigateToHealthPage(router, entry.tabId)
       return
     }
     router.push(entry.href)

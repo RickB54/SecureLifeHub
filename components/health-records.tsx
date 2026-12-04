@@ -66,6 +66,13 @@ import {
 import { HealthAppShell } from "./health-ui/health-app-shell"
 import { HealthHubNav } from "./health-ui/health-hub-nav"
 import { CorrespondenceHub } from "./health-ui/correspondence-hub"
+import {
+    navigateToHealthPage,
+    resolveFirstLoadDefault,
+    resolveHealthPageFromSearchParams,
+    type HealthHubPageId,
+    type HealthNavParams,
+} from "@/lib/health-nav-controller"
 import { HealthHubSettingsModal } from "./health-ui/health-hub-settings-modal"
 import {
     ALL_HEALTH_PAGE_DEFS,
@@ -214,22 +221,25 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     const { user } = useAuth()
     const router = useRouter()
     const searchParams = useSearchParams()
-    const tabParam = searchParams.get("tab")
-    const [activeTab, setActiveTab] = useState<"dashboard" | "issues" | "conditions" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors" | "correspondence" | "letters" | "referrals" | "notes" | "questions" | "summary" | "snapshot" | "archived">(() => {
-        const fromParam = normalizeHealthTab(tabParam)
-        if (fromParam) return fromParam
-        return (normalizeHealthTab(initialTab) || "dashboard") as any
-    })
+    // ONE SOURCE OF TRUTH: derive active Health Hub page directly from the URL (no duplicated useState)
+    const activeTab: HealthHubPageId = useMemo(
+        () => resolveHealthPageFromSearchParams(searchParams, initialTab),
+        [searchParams, initialTab]
+    )
 
-    // Navigate between Health Hub tabs with real browser history entries so Back returns to the previous tab
-    const navigateToTab = (nextTab: "dashboard" | "issues" | "conditions" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors" | "correspondence" | "letters" | "referrals" | "notes" | "questions" | "summary" | "snapshot" | "archived") => {
-        setActiveTab(nextTab)
+    // Single deterministic navigation function for all Health Hub tabs & deep links
+    const navigateToTab = (
+        nextTab: HealthHubPageId,
+        params?: HealthNavParams,
+        options?: { replace?: boolean }
+    ) => {
         if (typeof document !== "undefined") {
             document.getElementById("health-hub-scroll-pane")?.scrollTo({ top: 0, behavior: "auto" })
         }
-        if (tabParam !== nextTab) {
-            router.push(`/?page=type-health-records&tab=${nextTab}`, { scroll: false })
-        }
+        navigateToHealthPage(router, nextTab, params, {
+            replace: options?.replace,
+            currentSearchParams: searchParams,
+        })
     }
     const [showAddModal, setShowAddModal] = useState(false)
     const [addModalType, setAddModalType] = useState<"record" | "vital" | "appointment">("record")
@@ -406,7 +416,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     )
     const [dismissedArchiveBanner, setDismissedArchiveBanner] = useState(false)
 
-    // Persist last-used Health Hub tab and honor Startup landing page preference when no ?tab= param
+    // Persist last-used Health Hub tab and apply Startup preference ONCE on very first load (no URL param)
     const appliedStartupRef = useRef(false)
     useEffect(() => {
         try {
@@ -414,23 +424,36 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
         } catch {}
     }, [activeTab])
     useEffect(() => {
-        if (appliedStartupRef.current) return
-        if (searchParams?.get("tab")) {
-            appliedStartupRef.current = true
+        // Normalize legacy ?correspondence=master alias once via router.replace (never breaks old links)
+        if (searchParams?.get("correspondence") === "master") {
+            navigateToHealthPage(
+                router,
+                "correspondence",
+                { view: "followups", corrId: searchParams.get("corrId") },
+                { replace: true }
+            )
             return
         }
-        const pref = hubSettings.startup.landingPage
-        if (!pref || pref === "dashboard") return
+        const alreadyApplied =
+            appliedStartupRef.current ||
+            (typeof window !== "undefined" && sessionStorage.getItem("slh_health_startup_applied_v1") === "true")
+        const lastUsed =
+            typeof window !== "undefined" ? localStorage.getItem(HEALTH_HUB_LAST_PAGE_LS_KEY) : null
+        const target = resolveFirstLoadDefault(
+            searchParams,
+            hubSettings.startup.landingPage,
+            lastUsed,
+            alreadyApplied,
+            initialTab
+        )
         appliedStartupRef.current = true
-        if (pref === "last") {
-            try {
-                const last = localStorage.getItem(HEALTH_HUB_LAST_PAGE_LS_KEY)
-                if (last && last !== "dashboard") setActiveTab(last as any)
-            } catch {}
-        } else if (["issues", "conditions", "records", "meds", "vitals", "labs", "calendar", "appointments", "ai", "checkin", "doctors", "letters", "referrals", "notes", "questions", "summary", "snapshot"].includes(pref)) {
-            setActiveTab(pref as any)
+        try {
+            sessionStorage.setItem("slh_health_startup_applied_v1", "true")
+        } catch {}
+        if (target) {
+            navigateToHealthPage(router, target, undefined, { replace: true })
         }
-    }, [hubSettings.startup.landingPage, searchParams])
+    }, [hubSettings.startup.landingPage, searchParams, initialTab, router])
 
     const [expandedApptIds, setExpandedApptIds] = useState<Record<string, boolean>>({})
     const [apptSections, setApptSections] = useState<{ summary: boolean; appointments: boolean; past: boolean }>({
@@ -587,26 +610,12 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     const [showMockData, setShowMockData] = useState(false)
     const [isForcedMock, setIsForcedMock] = useState(false)
 
+    // Clear any stale legacy target-tab key once on mount (URL is now the single source of truth)
     useEffect(() => {
-        const fromUrl = normalizeHealthTab(tabParam)
-        if (fromUrl) {
-            setActiveTab(fromUrl)
-            if (typeof window !== "undefined") {
-                localStorage.removeItem("slh-health-target-tab")
-            }
-            return
-        }
-        if (typeof window !== "undefined") {
-            const target = normalizeHealthTab(localStorage.getItem("slh-health-target-tab"))
-            if (target) {
-                localStorage.removeItem("slh-health-target-tab")
-                setActiveTab(target)
-                return
-            }
-        }
-        const normalized = normalizeHealthTab(initialTab) || "dashboard"
-        setActiveTab(normalized)
-    }, [tabParam, initialTab])
+        try {
+            localStorage.removeItem("slh-health-target-tab")
+        } catch {}
+    }, [])
 
     useEffect(() => {
         if (typeof window !== 'undefined') {
@@ -1269,10 +1278,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                         </div>
                         <button
                             type="button"
-                            onClick={() => {
-                                router.push("/?page=type-health-records&tab=doctors&correspondence=master")
-                                setActiveTab("doctors")
-                            }}
+                            onClick={() => navigateToTab("correspondence", { view: "followups" })}
                             className="px-3 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 text-[11px] font-bold cursor-pointer"
                         >
                             Master Correspondence Log →
@@ -1288,14 +1294,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                 <button
                                     key={fu.id}
                                     type="button"
-                                    onClick={() => {
-                                        router.push(
-                                            `/?page=type-health-records&tab=doctors&correspondence=master&corrId=${encodeURIComponent(
-                                                fu.id
-                                            )}`
-                                        )
-                                        setActiveTab("doctors")
-                                    }}
+                                    onClick={() => navigateToTab("correspondence", { view: "followups", corrId: fu.id })}
                                     className="text-left p-2.5 rounded-xl bg-black/30 hover:bg-white/[0.06] border border-white/10 transition-colors cursor-pointer space-y-1"
                                 >
                                     <div className="flex items-center justify-between gap-2">
@@ -3223,7 +3222,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                 onSelectTab={(tab) => navigateToTab(tab as any)}
                 onOpenVisitHub={(section) => {
                     if (section) {
-                        router.push(`/?page=type-visit-hub-${section}`)
+                        navigateToTab(section as HealthHubPageId)
                     } else {
                         router.push("/doctor-visit-hub")
                     }

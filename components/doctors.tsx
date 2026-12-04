@@ -2,6 +2,7 @@
 
 import { useState, useMemo, useEffect } from "react"
 import { useRouter } from "next/navigation"
+import { navigateToHealthPage } from "@/lib/health-nav-controller"
 import { isRecordArchived, countArchivedRecords, useShowArchived } from "@/lib/health-archive"
 import { ArchiveActionButton, ShowArchivedToggle } from "./health-ui/health-archive-controls"
 import {
@@ -156,7 +157,7 @@ export default function Doctors({
     })
   }
 
-  // Correspondence Log modal state
+  // Correspondence Log modal state (used for quick "Log contact" on provider cards)
   const [correspondenceModal, setCorrespondenceModal] = useState<{
     open: boolean
     mode: "provider" | "master"
@@ -164,30 +165,6 @@ export default function Doctors({
     openForm?: boolean
     highlightId?: string | null
   }>({ open: false, mode: "master" })
-
-  // Open Master Correspondence Log ONLY when explicitly navigated via ?correspondence=master,
-  // then immediately strip the query param so Refresh, Back, or leaving Visit Hub never auto-reopens it.
-  useEffect(() => {
-    if (typeof window === "undefined") return
-    try {
-      // One-time cleanup of any stale persisted modal-open flag
-      localStorage.removeItem("slh_correspondence_modal_open")
-    } catch {}
-    const url = new URL(window.location.href)
-    if (url.searchParams.get("correspondence") === "master") {
-      const corrId = url.searchParams.get("corrId")
-      setCorrespondenceModal({
-        open: true,
-        mode: "master",
-        provider: null,
-        openForm: false,
-        highlightId: corrId || null,
-      })
-      url.searchParams.delete("correspondence")
-      url.searchParams.delete("corrId")
-      window.history.replaceState({}, "", url.pathname + url.search)
-    }
-  }, [])
 
   // Reuse shared cached Health Hub store (zero duplicate fetches across tabs)
   const [sharedRecords, setSharedRecords] = useState<any[] | null>(() => getCachedHealthRecords())
@@ -618,7 +595,7 @@ export default function Doctors({
           <HealthTooltip content="Open Correspondence Follow-ups across all doctors and facilities">
             <button
               type="button"
-              onClick={() => router.push("/?page=type-health-records&tab=correspondence&view=followups")}
+              onClick={() => navigateToHealthPage(router, "correspondence", { view: "followups" })}
               className="h-8 px-3 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-500/30 font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <MessageSquare className="h-3.5 w-3.5 text-cyan-400" />
@@ -952,7 +929,7 @@ export default function Doctors({
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation()
-                                    router.push(`/?page=type-health-records&tab=correspondence&doctor=${encodeURIComponent(dr.id)}`)
+                                    navigateToHealthPage(router, "correspondence", { doctor: dr.id })
                                   }}
                                   className="flex-1 min-w-[140px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/25 text-cyan-200 text-xs font-bold transition-colors cursor-pointer"
                                 >
