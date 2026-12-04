@@ -320,13 +320,9 @@ export function sanitizeHealthHubSettings(raw: unknown): HealthHubSettings {
     return out
   }
 
-  const rawQuickLinks = Array.isArray(r.quickLinks)
-    ? r.quickLinks.filter((id) => typeof id === "string" && VALID_PAGE_IDS.has(id))
+  const quickLinks = Array.isArray(r.quickLinks)
+    ? Array.from(new Set(r.quickLinks.filter((id) => typeof id === "string" && VALID_PAGE_IDS.has(id))))
     : [...def.quickLinks]
-  const quickLinks =
-    (typeof r.version !== "number" || r.version < 2) && !rawQuickLinks.includes("notes")
-      ? [...rawQuickLinks, "notes"]
-      : rawQuickLinks
 
   const lookupQuickLinks = Array.isArray(r.visitHub?.lookupQuickLinks)
     ? r.visitHub!.lookupQuickLinks.filter((id) => typeof id === "string" && VALID_PAGE_IDS.has(id))
@@ -457,6 +453,7 @@ export function sanitizeHealthHubSettings(raw: unknown): HealthHubSettings {
 // ==============================================================================
 
 let currentSettings: HealthHubSettings = getDefaultHealthHubSettings()
+let hasHydratedLocal = false
 let loadedRemoteForUser: string | null = null
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 const listeners = new Set<(s: HealthHubSettings) => void>()
@@ -501,9 +498,15 @@ export function subscribeHealthHubSettings(fn: (s: HealthHubSettings) => void): 
  * (reusing `calendar_settings` JSONB — zero schema change, zero polling).
  */
 export async function hydrateHealthHubSettings(userId?: string): Promise<HealthHubSettings> {
-  const local = loadLocalHealthHubSettings()
-  notifyListeners(local)
-  if (!userId || loadedRemoteForUser === userId) return local
+  if (!hasHydratedLocal) {
+    hasHydratedLocal = true
+    const local = loadLocalHealthHubSettings()
+    notifyListeners(local)
+  } else {
+    // Already hydrated in memory — ensure all subscribers reflect the live in-memory settings
+    listeners.forEach((fn) => fn(currentSettings))
+  }
+  if (!userId || loadedRemoteForUser === userId) return currentSettings
   loadedRemoteForUser = userId
   try {
     const { data, error } = await supabase
@@ -522,7 +525,7 @@ export async function hydrateHealthHubSettings(userId?: string): Promise<HealthH
   } catch {
     // Graceful local-only fallback
   }
-  return local
+  return currentSettings
 }
 
 /**
@@ -591,7 +594,9 @@ export function resetAllCollapsedSectionsLocal(): void {
 }
 
 export function useHealthHubSettings(userId?: string) {
-  const [settings, setSettings] = useState<HealthHubSettings>(() => getDefaultHealthHubSettings())
+  const [settings, setSettings] = useState<HealthHubSettings>(() =>
+    hasHydratedLocal ? currentSettings : getDefaultHealthHubSettings()
+  )
 
   useEffect(() => {
     const unsub = subscribeHealthHubSettings(setSettings)

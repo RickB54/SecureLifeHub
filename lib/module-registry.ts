@@ -126,6 +126,8 @@ export const EXTRA_HELP_ALIASES: Record<string, string> = {
   overview: "health:overview-tabs",
   correspondence: "health:doctors-and-facilities",
   "archived-items": "health:overview-tabs",
+  "health-hub-settings": "health:health-hub-settings",
+  "quick-links": "health:health-hub-settings",
   "health-calendar": "calendar",
   "condition-explorer": "health:condition-explorer",
   conditions: "health:condition-explorer",

@@ -813,6 +813,10 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
         body: "Tap the gear icon in the Health Hub header to open Settings. Reorder pages with drag handles or up/down buttons, move pages between categories or create custom categories, and hide pages you rarely use. Hiding never deletes data — hidden pages remain reachable in Search pages and can be restored anytime from the Hidden Pages list.",
       },
       {
+        heading: "Customizing the Overview Quick Links Bar (Add, Remove & Reorder)",
+        body: "The Quick Links row at the top of Health Overview gives you one-tap shortcuts to any Health page (such as Meds, Appointments, My Doctors, Notes, Health Issues, Vitals, Lab Results, or Correspondence). To change it: tap 'Edit bar' at the right end of the Quick Links row (or click the Settings gear ⚙️ in the top bar → Quick Links). Use the ↑ and ↓ arrows to put buttons in any order, click Remove to hide a button from the bar (this never deletes the page), or click any '+ Page Name' button under 'Add a quick link' to show it. Only items in the active Quick Links list appear on Overview, and changes apply immediately and sync across devices.",
+      },
+      {
         heading: "Overview Sections, Quick Links & Appearance",
         body: "Show/hide and reorder Overview sections (Summary cards, Open Follow-Ups, Medical History, Meds, Vitals, Lab Results, My Doctors, Appointments, Timeline, Check-in), choose Expanded / Collapsed / Remember last per section, customize Overview Quick Links, and adjust Density, Text Size, and Helper Tooltips.",
       },

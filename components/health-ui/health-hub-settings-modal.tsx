@@ -758,8 +758,17 @@ export function HealthHubSettingsModal({
             {activeSection === "quick-links" && (
               <div className="space-y-4">
                 <div>
-                  <h3 className="text-sm font-bold text-white">Overview Quick Links</h3>
-                  <p className="text-xs text-gray-400">Choose which pages appear as quick-link chips on Overview, and in what order.</p>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-bold text-white">Overview Quick Links</h3>
+                    <HealthTooltip content="Controls the Quick Links button row at the top of Health Hub Overview. Use ↑ / ↓ to reorder, Remove to hide a button, or tap any + button below to add a page. Changes apply immediately and sync across devices.">
+                      <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-white/10 text-gray-300 hover:text-white cursor-help">
+                        <HelpCircle className="h-3.5 w-3.5" />
+                      </span>
+                    </HealthTooltip>
+                  </div>
+                  <p className="text-xs text-gray-400">
+                    Choose which pages appear as quick-link buttons at the top of Overview, and in what order. Only items listed below are shown on the bar.
+                  </p>
                 </div>
                 <div className="space-y-1.5">
                   {settings.quickLinks.map((id, idx) => (

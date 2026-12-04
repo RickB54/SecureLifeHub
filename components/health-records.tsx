@@ -1238,7 +1238,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                             </button>
                         )
                     })}
-                    <HealthTooltip content="Customize Quick Links: add, remove, or reorder any Health page button in this bar (also in Health Hub Settings → Quick Links).">
+                    <HealthTooltip content="Customize Quick Links: click to open Health Hub Settings → Quick Links where you can add, remove, or reorder any Health page button in this bar.">
                         <button
                             type="button"
                             onClick={() =>
@@ -1253,6 +1253,18 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                             <span>Edit bar</span>
                         </button>
                     </HealthTooltip>
+                    {onOpenHelp && (
+                        <HealthTooltip content="How to customize this Quick Links bar: click 'Edit bar' or Health Hub Settings (⚙️) → Quick Links to add, remove, or reorder buttons. Click to open the guide.">
+                            <button
+                                type="button"
+                                onClick={() => onOpenHelp("health-hub-settings")}
+                                aria-label="Quick Links Help"
+                                className="h-7 w-7 rounded-lg bg-white/[0.03] hover:bg-white/10 border border-white/10 text-gray-400 hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer"
+                            >
+                                <HelpCircle className="h-3.5 w-3.5" />
+                            </button>
+                        </HealthTooltip>
+                    )}
                 </div>
 
                 {/* Quick Stats - Summary Cards */}
