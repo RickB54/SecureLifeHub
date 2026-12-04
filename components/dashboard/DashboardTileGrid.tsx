@@ -1,10 +1,11 @@
 "use client"
 
-import React, { useState, useEffect, useMemo } from "react"
+import React, { useState, useEffect, useMemo, useRef } from "react"
 import {
   Activity,
   ArrowLeft,
   ArrowRight,
+  BarChart3,
   Book,
   BookOpen,
   Box,
@@ -14,29 +15,43 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ClipboardList,
   CreditCard,
   Database,
   Dumbbell,
   Eye,
   EyeOff,
+  FileCheck2,
   FileText,
+  FlaskConical,
   Globe,
   Heart,
   HelpCircle,
+  Hospital,
   Image,
   Key,
   Lock,
+  Mail,
   PieChart,
+  Pill,
   Plane,
   Settings,
+  Share2,
   Shield,
+  Smartphone,
+  Sparkles,
   Star,
+  Stethoscope,
   StickyNote,
   Target,
+  Trash,
   Users,
+  Wand2,
+  Wrench,
   X,
   Zap,
 } from "lucide-react"
+import { HEALTH_LABELS } from "@/lib/health-labels"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import { CollapseAllToggle } from "@/components/health-ui/collapse-all-toggle"
 import { useAuth } from "@/components/auth-provider"
@@ -82,10 +97,82 @@ const TILE_VISUALS: Record<
   "security-audit": { icon: <Shield className="h-5 w-5" />, accent: "text-rose-400", badgeBg: "bg-rose-500/15 text-rose-300 border-rose-500/30", helpId: "passwords" },
 }
 
+interface TileSubmenuItem {
+  id: string
+  label: string
+  icon: React.ReactNode
+}
+
+const TILE_SUBMENU_ITEMS: Partial<Record<DashboardTileId, TileSubmenuItem[]>> = {
+  passwords: [
+    { id: "passwords", label: "Passwords", icon: <Key className="h-3.5 w-3.5 text-purple-400" /> },
+    { id: "generate-password", label: "Generate Password", icon: <Wand2 className="h-3.5 w-3.5 text-amber-400" /> },
+    { id: "security-audit", label: "Security Audit", icon: <Shield className="h-3.5 w-3.5 text-rose-400" /> },
+    { id: "favorites", label: "Favorites", icon: <Star className="h-3.5 w-3.5 text-amber-400" /> },
+    { id: "trash", label: "Deleted", icon: <Trash className="h-3.5 w-3.5 text-slate-400" /> },
+    { id: "type-secure-notes", label: "Secure Notes", icon: <FileText className="h-3.5 w-3.5 text-purple-300" /> },
+  ],
+  "financial-cards": [
+    { id: "type-payment-cards", label: "Payment Cards", icon: <CreditCard className="h-3.5 w-3.5 text-emerald-400" /> },
+    { id: "type-assets", label: "Asset Ledger", icon: <Box className="h-3.5 w-3.5 text-cyan-400" /> },
+    { id: "type-bills", label: "Smart Bill Tracker", icon: <CreditCard className="h-3.5 w-3.5 text-amber-400" /> },
+    { id: "type-budget", label: "Budget Manager", icon: <PieChart className="h-3.5 w-3.5 text-emerald-400" /> },
+  ],
+  "type-vehicles": [
+    { id: "type-vehicles", label: "Vehicle Profiles", icon: <Car className="h-3.5 w-3.5 text-blue-400" /> },
+    { id: "type-vehicle-docs", label: "Registration & Docs", icon: <FileText className="h-3.5 w-3.5 text-sky-400" /> },
+    { id: "type-maintenance", label: "Maintenance Logs", icon: <Wrench className="h-3.5 w-3.5 text-amber-400" /> },
+    { id: "type-travel", label: "Travel Hub", icon: <Plane className="h-3.5 w-3.5 text-indigo-400" /> },
+  ],
+  "type-business": [
+    { id: "type-business", label: "Business Hub", icon: <Briefcase className="h-3.5 w-3.5 text-orange-400" /> },
+    { id: "type-clients", label: "Client Records", icon: <Users className="h-3.5 w-3.5 text-indigo-400" /> },
+  ],
+  "type-digital-life": [
+    { id: "type-digital-life", label: "Online Presence", icon: <Globe className="h-3.5 w-3.5 text-pink-400" /> },
+    { id: "type-social", label: "Social Media", icon: <Smartphone className="h-3.5 w-3.5 text-violet-400" /> },
+    { id: "type-social-audit", label: "Social Media Security Audit", icon: <Shield className="h-3.5 w-3.5 text-rose-400" /> },
+    { id: "type-diary", label: "My Diary", icon: <Book className="h-3.5 w-3.5 text-rose-300" /> },
+    { id: "type-subscriptions", label: "Subscription Manager", icon: <Zap className="h-3.5 w-3.5 text-amber-400" /> },
+    { id: "type-secure-notes", label: "Secure Notes", icon: <FileText className="h-3.5 w-3.5 text-purple-300" /> },
+    { id: "type-sticky-notes", label: "Sticky Notes", icon: <StickyNote className="h-3.5 w-3.5 text-amber-300" /> },
+  ],
+  "type-goals": [
+    { id: "type-goals", label: "Goals & Timeline", icon: <Target className="h-3.5 w-3.5 text-teal-400" /> },
+    { id: "type-habits", label: "Habit Stack Builder", icon: <Activity className="h-3.5 w-3.5 text-emerald-400" /> },
+    { id: "type-tasks", label: "Task Architect", icon: <CheckCircle2 className="h-3.5 w-3.5 text-blue-400" /> },
+  ],
+  "type-app-dev-journal": [
+    { id: "type-app-dev-journal", label: "App Dev Journal", icon: <BookOpen className="h-3.5 w-3.5 text-violet-400" /> },
+    { id: "type-ag-tracker", label: "AG Account Tracker", icon: <BarChart3 className="h-3.5 w-3.5 text-cyan-400" /> },
+  ],
+  "type-health-records": [
+    { id: "type-health-records", label: "Health Hub", icon: <Hospital className="h-3.5 w-3.5 text-rose-400" /> },
+    { id: "type-health-issues", label: HEALTH_LABELS.HEALTH_ISSUES, icon: <Activity className="h-3.5 w-3.5 text-rose-400" /> },
+    { id: "type-condition-explorer", label: HEALTH_LABELS.CONDITION_EXPLORER, icon: <Stethoscope className="h-3.5 w-3.5 text-cyan-400" /> },
+    { id: "type-medical-snapshot", label: "Medical Snapshot", icon: <ClipboardList className="h-3.5 w-3.5 text-blue-400" /> },
+    { id: "type-visit-hub-notes", label: "Health Notes", icon: <FileText className="h-3.5 w-3.5 text-amber-400" /> },
+    { id: "type-visit-hub-letters", label: "Letters", icon: <Mail className="h-3.5 w-3.5 text-sky-400" /> },
+    { id: "type-visit-hub-referrals", label: "Referrals", icon: <Share2 className="h-3.5 w-3.5 text-indigo-400" /> },
+    { id: "type-visit-hub-questions", label: "Questions", icon: <HelpCircle className="h-3.5 w-3.5 text-violet-400" /> },
+    { id: "type-visit-hub-summary", label: "Visit Summary", icon: <FileCheck2 className="h-3.5 w-3.5 text-emerald-400" /> },
+    { id: "type-medications", label: "Medications", icon: <Pill className="h-3.5 w-3.5 text-purple-400" /> },
+    { id: "type-health-ai", label: "Dr. AI", icon: <Sparkles className="h-3.5 w-3.5 text-amber-300" /> },
+    { id: "type-vitals", label: "Vitals", icon: <Heart className="h-3.5 w-3.5 text-rose-400" /> },
+    { id: "type-lab-results", label: "Lab Results", icon: <FlaskConical className="h-3.5 w-3.5 text-emerald-400" /> },
+    { id: "type-health-diary", label: "Health Diary", icon: <FileText className="h-3.5 w-3.5 text-teal-400" /> },
+    { id: "type-energy-mood", label: "Energy & Mood", icon: <Zap className="h-3.5 w-3.5 text-amber-400" /> },
+    { id: "type-health-portals", label: "Health Portals", icon: <Globe className="h-3.5 w-3.5 text-blue-400" /> },
+    { id: "type-doctors", label: "My Doctors", icon: <Users className="h-3.5 w-3.5 text-cyan-400" /> },
+    { id: "type-medical", label: "Health Insurance", icon: <Shield className="h-3.5 w-3.5 text-emerald-400" /> },
+    { id: "type-gdft", label: "Gym Day Fit Tracker", icon: <Dumbbell className="h-3.5 w-3.5 text-emerald-400" /> },
+  ],
+}
+
 interface DashboardTileGridProps {
   records: any[]
   securitySettings: Record<string, any>
-  onOpenTile: (tileId: DashboardTileId) => void
+  onOpenTile: (tileId: string) => void
   onOpenHelp?: (topicId?: string) => void
   calendarNext7?: Array<{ id: string; summary?: string }>
   calendarCacheLoaded?: boolean
@@ -116,6 +203,27 @@ export function DashboardTileGrid({
   const [editingFavOrder, setEditingFavOrder] = useState(false)
   const [dragFavId, setDragFavId] = useState<string | null>(null)
   const [showHiddenTilesRow, setShowHiddenTilesRow] = useState(false)
+  const [openSubmenuTileId, setOpenSubmenuTileId] = useState<DashboardTileId | null>(null)
+  const gridContainerRef = useRef<HTMLDivElement | null>(null)
+
+  // Close open tile submenu on outside click or Escape
+  useEffect(() => {
+    if (!openSubmenuTileId) return
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target && target.closest(`[data-tile-submenu="${openSubmenuTileId}"]`)) return
+      setOpenSubmenuTileId(null)
+    }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenSubmenuTileId(null)
+    }
+    document.addEventListener("mousedown", handlePointerDown)
+    document.addEventListener("keydown", handleKeyDown)
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown)
+      document.removeEventListener("keydown", handleKeyDown)
+    }
+  }, [openSubmenuTileId])
 
   // Hydrate per-device states after mount (no hydration mismatch)
   useEffect(() => {
@@ -237,10 +345,13 @@ export function DashboardTileGrid({
     const label = DASHBOARD_TILE_LABELS[id]
     const isLocked = Boolean(securitySettings?.[id]?.isLocked)
     const isFav = favorites.includes(id)
+    const subItems = TILE_SUBMENU_ITEMS[id]
+    const isSubmenuOpen = openSubmenuTileId === id
 
     return (
       <div
         key={id}
+        data-tile-submenu={id}
         role="button"
         tabIndex={0}
         onClick={() => onOpenTile(id)}
@@ -250,11 +361,13 @@ export function DashboardTileGrid({
             onOpenTile(id)
           }
         }}
-        className="group relative overflow-hidden rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-white/10 hover:border-blue-500/40 p-3.5 sm:p-4 flex flex-col justify-between gap-2.5 transition-all cursor-pointer select-none shadow-lg"
+        className={`group relative ${isSubmenuOpen ? "z-30 border-blue-500/50" : "z-0"} rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-white/10 hover:border-blue-500/40 p-3.5 sm:p-4 flex flex-col justify-between gap-2.5 transition-all cursor-pointer select-none shadow-lg`}
       >
-        {/* Faint watermark icon */}
-        <div className={`pointer-events-none absolute -right-3 -bottom-3 opacity-[0.06] scale-[3.2] ${vis.accent}`}>
-          {vis.icon}
+        {/* Faint watermark icon clipped strictly inside the box */}
+        <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl">
+          <div className={`absolute -right-3 -bottom-3 opacity-[0.06] scale-[3.2] ${vis.accent}`}>
+            {vis.icon}
+          </div>
         </div>
 
         {/* Top row: icon + name + badge + star + help */}
@@ -324,19 +437,79 @@ export function DashboardTileGrid({
           </div>
         )}
 
-        {/* Bottom row: Large number left + OPEN HUB button right */}
-        <div className="relative z-10 flex items-end justify-between pt-1 border-t border-white/5">
+        {/* Bottom row: Large number left + optional submenu dropdown trigger + OPEN HUB right */}
+        <div className="relative z-10 flex items-center justify-between gap-2 pt-1 border-t border-white/5">
           <div className="text-2xl font-black tracking-tight text-white leading-none">{qv.bigNumber}</div>
-          <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-blue-300 group-hover:text-blue-200">
-            OPEN HUB <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
-          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            {subItems && subItems.length > 0 && (
+              <HealthTooltip content={`Show ${label} sub-menu items`}>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setOpenSubmenuTileId((cur) => (cur === id ? null : id))
+                  }}
+                  aria-expanded={isSubmenuOpen}
+                  aria-haspopup="menu"
+                  aria-label={`${label} sub-menu`}
+                  className={`px-2 py-1 rounded-lg border text-[10px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                    isSubmenuOpen
+                      ? "bg-blue-600/25 border-blue-400/50 text-blue-200"
+                      : "bg-white/5 hover:bg-white/10 border-white/10 text-slate-300 hover:text-white"
+                  }`}
+                >
+                  <span>Menu ({subItems.length})</span>
+                  <ChevronDown className={`h-3 w-3 transition-transform ${isSubmenuOpen ? "rotate-180" : ""}`} />
+                </button>
+              </HealthTooltip>
+            )}
+            <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-blue-300 group-hover:text-blue-200">
+              OPEN HUB <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
+            </span>
+          </div>
         </div>
+
+        {/* Floating dropdown menu (only mounts when opened; never disturbs box structure when closed) */}
+        {isSubmenuOpen && subItems && (
+          <div
+            role="menu"
+            onClick={(e) => e.stopPropagation()}
+            className="absolute left-2.5 right-2.5 top-full mt-1.5 z-40 rounded-xl bg-slate-950/98 border border-slate-700/90 shadow-2xl p-1.5 max-h-64 overflow-y-auto backdrop-blur-md space-y-0.5"
+          >
+            <div className="px-2 py-1 text-[9px] font-black uppercase tracking-widest text-slate-400 flex items-center justify-between border-b border-white/10 mb-1">
+              <span>{label} Menu</span>
+              <button
+                type="button"
+                onClick={() => setOpenSubmenuTileId(null)}
+                aria-label="Close submenu"
+                className="text-slate-400 hover:text-white p-0.5 cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+            {subItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenSubmenuTileId(null)
+                  onOpenTile(item.id)
+                }}
+                className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-semibold text-slate-200 hover:text-white hover:bg-white/10 flex items-center gap-2 transition-colors cursor-pointer"
+              >
+                <span className="shrink-0">{item.icon}</span>
+                <span className="truncate">{item.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     )
   }
 
   return (
-    <div className="space-y-4 w-full max-w-full overflow-x-hidden">
+    <div ref={gridContainerRef} className="space-y-4 w-full max-w-full overflow-x-clip">
       {/* FAVORITES BAR ACROSS TOP OF DASHBOARD (replaces sidebar Quick Access) */}
       <div className="p-2.5 rounded-2xl bg-slate-900/80 border border-white/10 flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-1.5 flex-wrap min-w-0">
