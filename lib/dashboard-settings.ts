@@ -17,7 +17,6 @@ export const NATIVE_TILE_IDS = [
   "type-tasks",
   "type-media",
   "type-travel",
-  "type-sticky-notes",
   "type-secure-notes",
   "type-budget",
   "type-bills",
@@ -33,6 +32,7 @@ export const EXTERNAL_TILE_IDS = [
   "type-app-dev-journal",
   "type-ag-tracker",
   "type-gdft",
+  "type-sticky-notes",
 ] as const
 
 export type NativeTileId = (typeof NATIVE_TILE_IDS)[number]
