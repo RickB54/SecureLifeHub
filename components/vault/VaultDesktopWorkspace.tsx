@@ -51,7 +51,6 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { ModuleIcon } from "@/components/module-icon"
-import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import { VaultDetailsLoader } from "@/lib/vault-details-loader"
 import {
   getFolderVisualStyle,
@@ -1159,16 +1158,15 @@ export function VaultDesktopWorkspace({
                 <span className="text-xs font-black uppercase tracking-wider text-white truncate">Vault</span>
               </div>
             )}
-            <HealthTooltip content={railCollapsed ? "Expand Vault sidebar" : "Collapse Vault sidebar"}>
-              <button
-                type="button"
-                onClick={() => setRailCollapsed((v) => !v)}
-                className="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 inline-flex items-center justify-center cursor-pointer mx-auto"
-                aria-label={railCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-              >
-                {railCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
-              </button>
-            </HealthTooltip>
+            <button
+              type="button"
+              onClick={() => setRailCollapsed((v) => !v)}
+              title={railCollapsed ? "Expand Vault sidebar" : "Collapse Vault sidebar"}
+              className="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 inline-flex items-center justify-center cursor-pointer mx-auto"
+              aria-label={railCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            >
+              {railCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+            </button>
           </div>
 
           {!railCollapsed && (
@@ -1226,16 +1224,15 @@ export function VaultDesktopWorkspace({
                   <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">
                     Folders ({folders.length})
                   </span>
-                  <HealthTooltip content="New folder">
-                    <button
-                      type="button"
-                      onClick={() => onAddFolder(selectedFolder || undefined)}
-                      className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
-                      aria-label="New folder"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
-                  </HealthTooltip>
+                  <button
+                    type="button"
+                    onClick={() => onAddFolder(selectedFolder || undefined)}
+                    title="New folder"
+                    className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                    aria-label="New folder"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
                 </div>
                 <DroppableFolderItem folderId="" className="rounded-xl">
                   <button
@@ -1274,16 +1271,15 @@ export function VaultDesktopWorkspace({
                 </button>
                 <h1 className="text-xl font-black text-white tracking-tight">Vault</h1>
                 {onOpenHelp && (
-                  <HealthTooltip content="Vault Help Guide">
-                    <button
-                      type="button"
-                      onClick={() => onOpenHelp("passwords")}
-                      className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
-                      aria-label="Vault Help"
-                    >
-                      <HelpCircle className="h-4 w-4" />
-                    </button>
-                  </HealthTooltip>
+                  <button
+                    type="button"
+                    onClick={() => onOpenHelp("passwords")}
+                    title="Vault Help Guide"
+                    className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                    aria-label="Vault Help"
+                  >
+                    <HelpCircle className="h-4 w-4" />
+                  </button>
                 )}
               </div>
 
@@ -1411,53 +1407,52 @@ export function VaultDesktopWorkspace({
               </select>
 
               {/* Vault colors setting */}
-              <HealthTooltip content="Vault colors: By letter (default), By category, or Single accent (cyan)">
-                <div className="inline-flex items-center gap-1 h-9 px-2 rounded-xl bg-slate-950 border border-white/10">
-                  <Palette className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
-                  <select
-                    aria-label="Vault colors"
-                    value={colorMode}
-                    onChange={(e) => handleChangeColorMode(e.target.value as VaultColorMode)}
-                    className="bg-transparent text-xs text-slate-200 focus:outline-none cursor-pointer"
-                  >
-                    <option value="letter" className="bg-slate-950">Colors: By letter</option>
-                    <option value="category" className="bg-slate-950">Colors: By category</option>
-                    <option value="accent" className="bg-slate-950">Colors: Cyan accent</option>
-                  </select>
-                </div>
-              </HealthTooltip>
+              <div
+                title="Vault colors: By letter (default), By category, or Single accent (cyan)"
+                className="inline-flex items-center gap-1 h-9 px-2 rounded-xl bg-slate-950 border border-white/10"
+              >
+                <Palette className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
+                <select
+                  aria-label="Vault colors"
+                  value={colorMode}
+                  onChange={(e) => handleChangeColorMode(e.target.value as VaultColorMode)}
+                  className="bg-transparent text-xs text-slate-200 focus:outline-none cursor-pointer"
+                >
+                  <option value="letter" className="bg-slate-950">Colors: By letter</option>
+                  <option value="category" className="bg-slate-950">Colors: By category</option>
+                  <option value="accent" className="bg-slate-950">Colors: Cyan accent</option>
+                </select>
+              </div>
 
               {/* Show website icons toggle (routed via /api/vault-favicon with 30-day cache) */}
-              <HealthTooltip content="Show website icons: fetched through our server proxy with 30-day caching (browser never contacts third parties). Turn Off to show letter avatars only.">
-                <button
-                  type="button"
-                  onClick={handleToggleFavicons}
-                  className={`h-9 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                    showFavicons
-                      ? "bg-cyan-500/15 border-cyan-500/30 text-cyan-200"
-                      : "bg-slate-950 border-white/10 text-slate-400 hover:text-white"
-                  }`}
-                >
-                  <Globe className="h-3.5 w-3.5" />
-                  <span>Icons: {showFavicons ? "On" : "Off"}</span>
-                </button>
-              </HealthTooltip>
+              <button
+                type="button"
+                onClick={handleToggleFavicons}
+                title="Show website icons: fetched through our server proxy with 30-day caching (browser never contacts third parties). Turn Off to show letter avatars only."
+                className={`h-9 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  showFavicons
+                    ? "bg-cyan-500/15 border-cyan-500/30 text-cyan-200"
+                    : "bg-slate-950 border-white/10 text-slate-400 hover:text-white"
+                }`}
+              >
+                <Globe className="h-3.5 w-3.5" />
+                <span>Icons: {showFavicons ? "On" : "Off"}</span>
+              </button>
 
               {/* Density */}
               {viewMode !== "table" && (
-                <HealthTooltip content="Toggle Comfortable vs Compact (44px single-line rows)">
-                  <button
-                    type="button"
-                    onClick={() => setDensity((d) => (d === "comfortable" ? "compact" : "comfortable"))}
-                    className={`h-9 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer ${
-                      density === "compact"
-                        ? "bg-cyan-500/15 border-cyan-500/30 text-cyan-200"
-                        : "bg-slate-950 border-white/10 text-slate-300 hover:text-white"
-                    }`}
-                  >
-                    {density === "compact" ? "Compact" : "Comfortable"}
-                  </button>
-                </HealthTooltip>
+                <button
+                  type="button"
+                  onClick={() => setDensity((d) => (d === "comfortable" ? "compact" : "comfortable"))}
+                  title="Toggle Comfortable vs Compact (44px single-line rows)"
+                  className={`h-9 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer ${
+                    density === "compact"
+                      ? "bg-cyan-500/15 border-cyan-500/30 text-cyan-200"
+                      : "bg-slate-950 border-white/10 text-slate-300 hover:text-white"
+                  }`}
+                >
+                  {density === "compact" ? "Compact" : "Comfortable"}
+                </button>
               )}
 
               {/* Column visibility menu (Table view) */}
@@ -1921,16 +1916,15 @@ export function VaultDesktopWorkspace({
                 </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
-                <HealthTooltip content={isDetailLoaded ? "Edit record" : "Wait until record finishes loading"}>
-                  <button
-                    type="button"
-                    disabled={!isDetailLoaded}
-                    onClick={() => isDetailLoaded && onEditRecord(selectedRecord.id)}
-                    className="h-8 px-2.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Edit className="h-3.5 w-3.5" /> Edit
-                  </button>
-                </HealthTooltip>
+                <button
+                  type="button"
+                  disabled={!isDetailLoaded}
+                  onClick={() => isDetailLoaded && onEditRecord(selectedRecord.id)}
+                  title={isDetailLoaded ? "Edit record" : "Wait until record finishes loading"}
+                  className="h-8 px-2.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Edit className="h-3.5 w-3.5" /> Edit
+                </button>
                 <button
                   type="button"
                   onClick={() => setSelectedRecord(null)}
@@ -2023,33 +2017,33 @@ export function VaultDesktopWorkspace({
                         </div>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
-                        <HealthTooltip content={passwordRevealed ? "Hide password" : "Reveal password (auto-hides in 15s)"}>
-                          <button
-                            type="button"
-                            disabled={!isDetailLoaded}
-                            onClick={handleRevealToggle}
-                            className="h-8 px-2 rounded-lg bg-white/5 hover:bg-white/15 disabled:opacity-40 disabled:cursor-not-allowed text-slate-200 inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            {passwordRevealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                          </button>
-                        </HealthTooltip>
-                        <HealthTooltip content="Copy password (clears clipboard in 30s)">
-                          <button
-                            type="button"
-                            disabled={!isDetailLoaded}
-                            onClick={() =>
-                              isDetailLoaded &&
-                              copySecretWithClear(
-                                drawerDetails?.password || drawerDetails?.item_metadata?.password || "",
-                                "Password",
-                                30
-                              )
-                            }
-                            className="h-8 px-2.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 disabled:opacity-40 disabled:cursor-not-allowed border border-cyan-500/30 text-cyan-200 font-bold inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Copy className="h-3 w-3" /> Copy
-                          </button>
-                        </HealthTooltip>
+                        <button
+                          type="button"
+                          disabled={!isDetailLoaded}
+                          onClick={handleRevealToggle}
+                          title={passwordRevealed ? "Hide password" : "Reveal password (auto-hides in 15s)"}
+                          aria-label={passwordRevealed ? "Hide password" : "Reveal password"}
+                          className="h-8 px-2 rounded-lg bg-white/5 hover:bg-white/15 disabled:opacity-40 disabled:cursor-not-allowed text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          {passwordRevealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!isDetailLoaded}
+                          onClick={() =>
+                            isDetailLoaded &&
+                            copySecretWithClear(
+                              drawerDetails?.password || drawerDetails?.item_metadata?.password || "",
+                              "Password",
+                              30
+                            )
+                          }
+                          title="Copy password (clears clipboard in 30s)"
+                          aria-label="Copy password"
+                          className="h-8 px-2.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 disabled:opacity-40 disabled:cursor-not-allowed border border-cyan-500/30 text-cyan-200 font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Copy className="h-3 w-3" /> Copy
+                        </button>
                       </div>
                     </div>
                   </div>
