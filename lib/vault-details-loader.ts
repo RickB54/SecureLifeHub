@@ -169,12 +169,23 @@ export class VaultDetailsLoader {
       if (!rec?.id) continue
       const cached = this.cacheById.get(rec.id)
       if (cached && hasCompleteVaultDetails(cached)) {
-        const merged = mergeListWithCachedDetails(rec, cached)
-        this.cacheById.set(rec.id, merged)
-        const curState = this.states.get(rec.id)
-        if (curState && curState.status === "loaded") {
-          this.states.set(rec.id, { ...curState, data: merged })
-          changed = true
+        const metaChanged =
+          cached.title !== rec.title ||
+          cached.username !== rec.username ||
+          cached.website !== rec.website ||
+          cached.category !== rec.category ||
+          cached.folder_id !== rec.folder_id ||
+          cached.is_favorite !== rec.is_favorite ||
+          cached.is_archived !== rec.is_archived ||
+          cached.updated_at !== rec.updated_at
+        if (metaChanged) {
+          const merged = mergeListWithCachedDetails(rec, cached)
+          this.cacheById.set(rec.id, merged)
+          const curState = this.states.get(rec.id)
+          if (curState && curState.status === "loaded") {
+            this.states.set(rec.id, { ...curState, data: merged })
+            changed = true
+          }
         }
       } else if (hasCompleteVaultDetails(rec)) {
         this.cacheById.set(rec.id, rec)

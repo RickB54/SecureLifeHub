@@ -15,6 +15,7 @@ import { CSS } from "@dnd-kit/utilities"
 import {
   Archive,
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   Check,
   ChevronDown,
@@ -44,6 +45,7 @@ import {
   RefreshCw,
   Search,
   Shield,
+  SlidersHorizontal,
   Star,
   Table as TableIcon,
   Trash2,
@@ -485,6 +487,7 @@ export interface VaultDesktopWorkspaceProps {
   onOpenSecurityAudit: () => void
   onOpenDeleted: () => void
   onOpenHelp?: (targetId?: string) => void
+  onBack?: () => void
 }
 
 export function VaultDesktopWorkspace({
@@ -519,6 +522,7 @@ export function VaultDesktopWorkspace({
   onOpenSecurityAudit,
   onOpenDeleted,
   onOpenHelp,
+  onBack,
 }: VaultDesktopWorkspaceProps) {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -530,6 +534,7 @@ export function VaultDesktopWorkspace({
 
   const [railCollapsed, setRailCollapsed] = useState(false)
   const [mobileRailOpen, setMobileRailOpen] = useState(false)
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false)
   const [expandedRailFolders, setExpandedRailFolders] = useState<Record<string, boolean>>({})
   const [smartFilter, setSmartFilter] = useState<"all" | "favorites" | "recent" | "archived">("all")
   const [viewMode, setViewMode] = useState<"cards" | "compact" | "table">("cards")
@@ -1256,26 +1261,38 @@ export function VaultDesktopWorkspace({
 
         {/* MAIN AREA */}
         <div className="flex-1 min-w-0 flex flex-col relative">
-          {/* Header + Stat Strip */}
-          <div className="shrink-0 pb-3 space-y-2.5">
-            <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex items-center gap-2">
+          {/* Header + Stat Strip (compact 2-row layout on phone/tablet; full layout on desktop) */}
+          <div className="shrink-0 pb-2 lg:pb-3 space-y-2">
+            {/* Row 1: Back + Folders + Vault title + Help (+ quick add buttons on phone/tablet; full stat strip on desktop) */}
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 min-w-0">
+                {onBack && (
+                  <button
+                    type="button"
+                    onClick={onBack}
+                    title="Back to Dashboard"
+                    aria-label="Back to Dashboard"
+                    className="h-9 w-9 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/10 text-slate-200 hover:text-white inline-flex items-center justify-center cursor-pointer shrink-0"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setMobileRailOpen(true)}
                   aria-label="Open Vault filters and folders"
-                  className="lg:hidden h-9 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/10 text-cyan-300 inline-flex items-center gap-1.5 text-xs font-bold cursor-pointer"
+                  className="lg:hidden h-9 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/10 text-cyan-300 inline-flex items-center gap-1.5 text-xs font-bold cursor-pointer shrink-0"
                 >
                   <PanelLeftOpen className="h-4 w-4" />
                   <span>Folders</span>
                 </button>
-                <h1 className="text-xl font-black text-white tracking-tight">Vault</h1>
+                <h1 className="text-lg lg:text-xl font-black text-white tracking-tight truncate">Vault</h1>
                 {onOpenHelp && (
                   <button
                     type="button"
                     onClick={() => onOpenHelp("passwords")}
                     title="Vault Help Guide"
-                    className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                    className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
                     aria-label="Vault Help"
                   >
                     <HelpCircle className="h-4 w-4" />
@@ -1283,8 +1300,28 @@ export function VaultDesktopWorkspace({
                 )}
               </div>
 
-              {/* Stat Strip (clickable to filter, proper plurals) */}
-              <div className="flex items-center gap-1.5 flex-wrap text-xs">
+              {/* Phone/Tablet compact Add buttons on Row 1 so toolbar stays 1 line */}
+              <div className="flex lg:hidden items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onAddFolder(selectedFolder || undefined)}
+                  title="New folder"
+                  aria-label="New folder"
+                  className="h-9 w-9 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 inline-flex items-center justify-center cursor-pointer"
+                >
+                  <FolderPlus className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onAddPassword(selectedFolder || undefined)}
+                  className="h-9 px-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-xs font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" /> Password
+                </button>
+              </div>
+
+              {/* Desktop Stat Strip (clickable to filter, proper plurals) */}
+              <div className="hidden lg:flex items-center gap-1.5 flex-wrap text-xs">
                 <button
                   type="button"
                   onClick={() => { setSelectedFolder(""); setSmartFilter("all"); setFavoriteFilter(false); setArchivedFilter(false) }}
@@ -1330,177 +1367,313 @@ export function VaultDesktopWorkspace({
               </div>
             </div>
 
-            {/* Sticky Toolbar */}
-            <div className="p-2 rounded-2xl bg-slate-900/90 border border-white/10 flex flex-wrap items-center gap-2 sticky top-0 z-20 backdrop-blur-md">
-              <div className="relative flex-1 min-w-[200px]">
-                <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search Vault... (press /)"
-                  className="w-full h-9 pl-9 pr-8 rounded-xl bg-slate-950 border border-white/10 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery("")}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-
-              {/* View switch: Cards | Compact | Table */}
-              <div className="inline-flex rounded-xl bg-slate-950 border border-white/10 p-0.5">
-                {(
-                  [
-                    { id: "cards", label: "Cards", icon: LayoutGrid },
-                    { id: "compact", label: "Compact", icon: List },
-                    { id: "table", label: "Table", icon: TableIcon },
-                  ] as const
-                ).map((vm) => {
-                  const Icon = vm.icon
-                  const active = viewMode === vm.id
-                  return (
+            {/* Row 2: Sticky Toolbar — single tight line on phone/tablet (Search + View icons + Filters toggle); full controls inline on desktop */}
+            <div className="p-1.5 lg:p-2 rounded-2xl bg-slate-900/90 border border-white/10 space-y-2 sticky top-0 z-20 backdrop-blur-md">
+              <div className="flex items-center gap-1.5 lg:gap-2 lg:flex-wrap">
+                <div className="relative flex-1 min-w-0 lg:min-w-[200px]">
+                  <Search className="h-3.5 w-3.5 lg:h-4 lg:w-4 text-slate-400 absolute left-2.5 lg:left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search Vault..."
+                    className="w-full h-9 pl-8 lg:pl-9 pr-7 rounded-xl bg-slate-950 border border-white/10 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                  />
+                  {searchQuery && (
                     <button
-                      key={vm.id}
                       type="button"
-                      onClick={() => setViewMode(vm.id)}
-                      className={`h-8 px-2.5 rounded-lg text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
-                        active ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
-                      }`}
+                      onClick={() => setSearchQuery("")}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
                     >
-                      <Icon className="h-3.5 w-3.5" />
-                      <span>{vm.label}</span>
+                      <X className="h-3.5 w-3.5" />
                     </button>
-                  )
-                })}
-              </div>
-
-              {/* Sort */}
-              <select
-                aria-label="Sort Vault"
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as any)}
-                className="h-9 px-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-slate-200"
-              >
-                <option value="az">Sort: A–Z</option>
-                <option value="za">Sort: Z–A</option>
-                <option value="updated">Sort: Recently updated</option>
-                <option value="added">Sort: Recently added</option>
-              </select>
-
-              {/* Category filter */}
-              <select
-                aria-label="Filter by category"
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-                className="h-9 px-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-slate-200"
-              >
-                <option value="all">All categories</option>
-                {categories.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-
-              {/* Vault colors setting */}
-              <div
-                title="Vault colors: By letter (default), By category, or Single accent (cyan)"
-                className="inline-flex items-center gap-1 h-9 px-2 rounded-xl bg-slate-950 border border-white/10"
-              >
-                <Palette className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
-                <select
-                  aria-label="Vault colors"
-                  value={colorMode}
-                  onChange={(e) => handleChangeColorMode(e.target.value as VaultColorMode)}
-                  className="bg-transparent text-xs text-slate-200 focus:outline-none cursor-pointer"
-                >
-                  <option value="letter" className="bg-slate-950">Colors: By letter</option>
-                  <option value="category" className="bg-slate-950">Colors: By category</option>
-                  <option value="accent" className="bg-slate-950">Colors: Cyan accent</option>
-                </select>
-              </div>
-
-              {/* Show website icons toggle (routed via /api/vault-favicon with 30-day cache) */}
-              <button
-                type="button"
-                onClick={handleToggleFavicons}
-                title="Show website icons: fetched through our server proxy with 30-day caching (browser never contacts third parties). Turn Off to show letter avatars only."
-                className={`h-9 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                  showFavicons
-                    ? "bg-cyan-500/15 border-cyan-500/30 text-cyan-200"
-                    : "bg-slate-950 border-white/10 text-slate-400 hover:text-white"
-                }`}
-              >
-                <Globe className="h-3.5 w-3.5" />
-                <span>Icons: {showFavicons ? "On" : "Off"}</span>
-              </button>
-
-              {/* Density */}
-              {viewMode !== "table" && (
-                <button
-                  type="button"
-                  onClick={() => setDensity((d) => (d === "comfortable" ? "compact" : "comfortable"))}
-                  title="Toggle Comfortable vs Compact (44px single-line rows)"
-                  className={`h-9 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer ${
-                    density === "compact"
-                      ? "bg-cyan-500/15 border-cyan-500/30 text-cyan-200"
-                      : "bg-slate-950 border-white/10 text-slate-300 hover:text-white"
-                  }`}
-                >
-                  {density === "compact" ? "Compact" : "Comfortable"}
-                </button>
-              )}
-
-              {/* Column visibility menu (Table view) */}
-              {viewMode === "table" && (
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setColMenuOpen((v) => !v)}
-                    className="h-9 px-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs font-semibold text-slate-300 hover:text-white inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Columns className="h-3.5 w-3.5" /> Columns
-                  </button>
-                  {colMenuOpen && (
-                    <div
-                      onMouseLeave={() => setColMenuOpen(false)}
-                      className="absolute right-0 top-full mt-1 z-40 w-44 rounded-xl bg-slate-950 border border-slate-700 p-2 space-y-1 text-xs"
-                    >
-                      {(Object.keys(visibleCols) as Array<keyof typeof visibleCols>).map((col) => (
-                        <label key={col} className="flex items-center gap-2 px-2 py-1 rounded hover:bg-white/5 cursor-pointer capitalize text-slate-200">
-                          <input
-                            type="checkbox"
-                            checked={visibleCols[col]}
-                            onChange={(e) => setVisibleCols((p) => ({ ...p, [col]: e.target.checked }))}
-                            className="accent-cyan-500"
-                          />
-                          <span>{col}</span>
-                        </label>
-                      ))}
-                    </div>
                   )}
                 </div>
+
+                {/* View switch: compact icons on phone, icons + labels on desktop */}
+                <div className="inline-flex rounded-xl bg-slate-950 border border-white/10 p-0.5 shrink-0">
+                  {(
+                    [
+                      { id: "cards", label: "Cards", icon: LayoutGrid },
+                      { id: "compact", label: "Compact", icon: List },
+                      { id: "table", label: "Table", icon: TableIcon },
+                    ] as const
+                  ).map((vm) => {
+                    const Icon = vm.icon
+                    const active = viewMode === vm.id
+                    return (
+                      <button
+                        key={vm.id}
+                        type="button"
+                        title={vm.label}
+                        aria-label={`${vm.label} view`}
+                        onClick={() => setViewMode(vm.id)}
+                        className={`h-8 px-2 lg:px-2.5 rounded-lg text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                          active ? "bg-cyan-600 text-white" : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                        <span className="hidden lg:inline">{vm.label}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+
+                {/* Phone/Tablet Filters & Options drawer toggle */}
+                <button
+                  type="button"
+                  onClick={() => setMobileFiltersOpen((v) => !v)}
+                  aria-expanded={mobileFiltersOpen}
+                  title="Filters, sort & display options"
+                  className={`lg:hidden h-9 px-2.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
+                    mobileFiltersOpen || categoryFilter !== "all" || smartFilter !== "all"
+                      ? "bg-cyan-500/15 border-cyan-500/30 text-cyan-200"
+                      : "bg-slate-950 border-white/10 text-slate-300"
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Options</span>
+                </button>
+
+                {/* Desktop-only inline toolbar controls */}
+                <div className="hidden lg:contents">
+                  {/* Sort */}
+                  <select
+                    aria-label="Sort Vault"
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as any)}
+                    className="h-9 px-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-slate-200"
+                  >
+                    <option value="az">Sort: A–Z</option>
+                    <option value="za">Sort: Z–A</option>
+                    <option value="updated">Sort: Recently updated</option>
+                    <option value="added">Sort: Recently added</option>
+                  </select>
+
+                  {/* Category filter */}
+                  <select
+                    aria-label="Filter by category"
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
+                    className="h-9 px-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-slate-200"
+                  >
+                    <option value="all">All categories</option>
+                    {categories.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+
+                  {/* Vault colors setting */}
+                  <div
+                    title="Vault colors: By letter (default), By category, or Single accent (cyan)"
+                    className="inline-flex items-center gap-1 h-9 px-2 rounded-xl bg-slate-950 border border-white/10"
+                  >
+                    <Palette className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
+                    <select
+                      aria-label="Vault colors"
+                      value={colorMode}
+                      onChange={(e) => handleChangeColorMode(e.target.value as VaultColorMode)}
+                      className="bg-transparent text-xs text-slate-200 focus:outline-none cursor-pointer"
+                    >
+                      <option value="letter" className="bg-slate-950">Colors: By letter</option>
+                      <option value="category" className="bg-slate-950">Colors: By category</option>
+                      <option value="accent" className="bg-slate-950">Colors: Cyan accent</option>
+                    </select>
+                  </div>
+
+                  {/* Show website icons toggle (routed via /api/vault-favicon with 30-day cache) */}
+                  <button
+                    type="button"
+                    onClick={handleToggleFavicons}
+                    title="Show website icons: fetched through our server proxy with 30-day caching (browser never contacts third parties). Turn Off to show letter avatars only."
+                    className={`h-9 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      showFavicons
+                        ? "bg-cyan-500/15 border-cyan-500/30 text-cyan-200"
+                        : "bg-slate-950 border-white/10 text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    <Globe className="h-3.5 w-3.5" />
+                    <span>Icons: {showFavicons ? "On" : "Off"}</span>
+                  </button>
+
+                  {/* Density */}
+                  {viewMode !== "table" && (
+                    <button
+                      type="button"
+                      onClick={() => setDensity((d) => (d === "comfortable" ? "compact" : "comfortable"))}
+                      title="Toggle Comfortable vs Compact (44px single-line rows)"
+                      className={`h-9 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer ${
+                        density === "compact"
+                          ? "bg-cyan-500/15 border-cyan-500/30 text-cyan-200"
+                          : "bg-slate-950 border-white/10 text-slate-300 hover:text-white"
+                      }`}
+                    >
+                      {density === "compact" ? "Compact" : "Comfortable"}
+                    </button>
+                  )}
+
+                  {/* Column visibility menu (Table view) */}
+                  {viewMode === "table" && (
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setColMenuOpen((v) => !v)}
+                        className="h-9 px-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs font-semibold text-slate-300 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Columns className="h-3.5 w-3.5" /> Columns
+                      </button>
+                      {colMenuOpen && (
+                        <div
+                          onMouseLeave={() => setColMenuOpen(false)}
+                          className="absolute right-0 top-full mt-1 z-40 w-44 rounded-xl bg-slate-950 border border-slate-700 p-2 space-y-1 text-xs"
+                        >
+                          {(Object.keys(visibleCols) as Array<keyof typeof visibleCols>).map((col) => (
+                            <label key={col} className="flex items-center gap-2 px-2 py-1 rounded hover:bg-white/5 cursor-pointer capitalize text-slate-200">
+                              <input
+                                type="checkbox"
+                                checked={visibleCols[col]}
+                                onChange={(e) => setVisibleCols((p) => ({ ...p, [col]: e.target.checked }))}
+                                className="accent-cyan-500"
+                              />
+                              <span>{col}</span>
+                            </label>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => onAddFolder(selectedFolder || undefined)}
+                    className="h-9 px-3 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-xs font-bold text-cyan-200 inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <FolderPlus className="h-3.5 w-3.5 text-cyan-300" /> + Folder
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onAddPassword(selectedFolder || undefined)}
+                    className="h-9 px-3.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="h-4 w-4" /> + Password
+                  </button>
+                </div>
+              </div>
+
+              {/* Phone/Tablet collapsible Options panel (collapsed by default so cards start high up!) */}
+              {mobileFiltersOpen && (
+                <div className="lg:hidden pt-2 border-t border-white/10 space-y-2">
+                  {/* Compact stat & filter chips */}
+                  <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => { setSelectedFolder(""); setSmartFilter("all"); setFavoriteFilter(false); setArchivedFilter(false); setMobileFiltersOpen(false) }}
+                      className="px-2 py-1 rounded-lg bg-slate-950 border border-white/10 text-slate-200 font-semibold cursor-pointer"
+                    >
+                      <strong className="text-white">{stats.activeCount}</strong> {stats.activeCount === 1 ? "Record" : "Records"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setMobileFiltersOpen(false); setMobileRailOpen(true) }}
+                      className="px-2 py-1 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-200 font-semibold cursor-pointer"
+                    >
+                      <strong className="text-cyan-100">{stats.foldersCount}</strong> {stats.foldersCount === 1 ? "Folder" : "Folders"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setSelectedFolder(""); setSmartFilter("favorites"); setFavoriteFilter(true); setArchivedFilter(false); setMobileFiltersOpen(false) }}
+                      className="px-2 py-1 rounded-lg bg-slate-950 border border-white/10 text-slate-200 font-semibold cursor-pointer"
+                    >
+                      <strong className="text-amber-300">{stats.favCount}</strong> {stats.favCount === 1 ? "Favorite" : "Favorites"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setSelectedFolder(""); setSmartFilter("recent"); setFavoriteFilter(false); setArchivedFilter(false); setMobileFiltersOpen(false) }}
+                      className="px-2 py-1 rounded-lg bg-slate-950 border border-white/10 text-slate-200 font-semibold cursor-pointer"
+                    >
+                      <strong className="text-sky-300">{stats.addedThisWeek}</strong> Added 7d
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setSelectedFolder(""); setSmartFilter("archived"); setFavoriteFilter(false); setArchivedFilter(true); setMobileFiltersOpen(false) }}
+                      className="px-2 py-1 rounded-lg bg-slate-950 border border-white/10 text-slate-300 font-semibold cursor-pointer"
+                    >
+                      <strong>{stats.archivedCount}</strong> Archived
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setMobileFiltersOpen(false); onOpenSecurityAudit() }}
+                      className="px-2 py-1 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-200 font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Shield className="h-3 w-3" /> Audit
+                    </button>
+                  </div>
+
+                  {/* Tight 2-col controls grid */}
+                  <div className="grid grid-cols-2 gap-1.5 text-xs">
+                    <select
+                      aria-label="Sort Vault"
+                      value={sortBy}
+                      onChange={(e) => setSortBy(e.target.value as any)}
+                      className="h-8 px-2 rounded-lg bg-slate-950 border border-white/10 text-slate-200"
+                    >
+                      <option value="az">Sort: A–Z</option>
+                      <option value="za">Sort: Z–A</option>
+                      <option value="updated">Sort: Updated</option>
+                      <option value="added">Sort: Added</option>
+                    </select>
+                    <select
+                      aria-label="Filter by category"
+                      value={categoryFilter}
+                      onChange={(e) => setCategoryFilter(e.target.value)}
+                      className="h-8 px-2 rounded-lg bg-slate-950 border border-white/10 text-slate-200"
+                    >
+                      <option value="all">All categories</option>
+                      {categories.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Vault colors"
+                      value={colorMode}
+                      onChange={(e) => handleChangeColorMode(e.target.value as VaultColorMode)}
+                      className="h-8 px-2 rounded-lg bg-slate-950 border border-white/10 text-slate-200"
+                    >
+                      <option value="letter">Colors: By letter</option>
+                      <option value="category">Colors: By category</option>
+                      <option value="accent">Colors: Cyan</option>
+                    </select>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleToggleFavicons}
+                        className={`flex-1 h-8 px-2 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer ${
+                          showFavicons
+                            ? "bg-cyan-500/15 border-cyan-500/30 text-cyan-200"
+                            : "bg-slate-950 border-white/10 text-slate-400"
+                        }`}
+                      >
+                        <Globe className="h-3 w-3" /> {showFavicons ? "Icons On" : "Icons Off"}
+                      </button>
+                      {viewMode !== "table" && (
+                        <button
+                          type="button"
+                          onClick={() => setDensity((d) => (d === "comfortable" ? "compact" : "comfortable"))}
+                          className={`flex-1 h-8 px-2 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                            density === "compact"
+                              ? "bg-cyan-500/15 border-cyan-500/30 text-cyan-200"
+                              : "bg-slate-950 border-white/10 text-slate-300"
+                          }`}
+                        >
+                          {density === "compact" ? "Compact" : "Comfy"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
               )}
-
-              <button
-                type="button"
-                onClick={() => onAddFolder(selectedFolder || undefined)}
-                className="h-9 px-3 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-xs font-bold text-cyan-200 inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <FolderPlus className="h-3.5 w-3.5 text-cyan-300" /> + Folder
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onAddPassword(selectedFolder || undefined)}
-                className="h-9 px-3.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Plus className="h-4 w-4" /> + Password
-              </button>
             </div>
           </div>
 

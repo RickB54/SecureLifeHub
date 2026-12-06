@@ -582,7 +582,7 @@ function HomeContent() {
       case "calendar":
         return <CentralCalendarPage records={records} theme={theme} onBack={() => handleBack()} />
       case "passwords":
-        return <Passwords {...commonProps} />
+        return <Passwords {...commonProps} onBack={handleBack} />
       case "personal-info":
         return <PersonalInfo {...commonProps} />
       case "financial-cards":
@@ -864,6 +864,7 @@ function HomeContent() {
         {(() => {
           const hideGlobalChrome =
             isHealthAppPage(activePage) ||
+            activePage === "passwords" ||
             activePage === "type-gdft" ||
             activePage === "type-app-dev-journal" ||
             activePage === "type-ag-tracker" ||

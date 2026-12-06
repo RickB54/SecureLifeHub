@@ -71,6 +71,7 @@ interface PasswordsProps {
   isFullscreen?: boolean
   setIsFullscreen?: (val: boolean) => void
   onOpenHelp?: (targetId?: string) => void
+  onBack?: () => void
   mockSettings?: Record<string, boolean>
   fetchItemDetails?: (id: string) => Promise<any>
 }
@@ -91,6 +92,7 @@ export default function Passwords({
   isFullscreen,
   setIsFullscreen,
   onOpenHelp,
+  onBack,
   mockSettings,
   fetchItemDetails
 }: PasswordsProps) {
@@ -603,8 +605,8 @@ export default function Passwords({
   // Get all folders
   const folders = records.filter((record) => record.type === "folder")
 
-  // Get records based on configuration (strictly passwords/logins only)
-  const displayedRecords = records.filter((r: any) => {
+  // Get records based on configuration (strictly passwords/logins only, memoized so reference is stable)
+  const displayedRecords = useMemo(() => records.filter((r: any) => {
     // 1. Strictly MUST be a password or login type.
     const allowedTypes = ["password", "login"];
     if (!allowedTypes.includes(r.type)) return false;
@@ -620,7 +622,7 @@ export default function Passwords({
       isSpecificMed;
 
     return !isMed
-  })
+  }), [records])
 
   // Handle adding an attachment
   const handleAddAttachment = async (recordId: string, file: File) => {
@@ -2464,7 +2466,7 @@ export default function Passwords({
   };
 
   return (
-    <div className={`space-y-4 px-2 md:px-4 pb-10 relative h-full flex flex-col overflow-visible`}>
+    <div className={`px-2 md:px-4 pt-2 pb-10 relative h-full flex flex-col overflow-visible`}>
       {showMockData && (
         <MockDataBanner 
           onClear={handleClearMockData} 
@@ -2525,6 +2527,7 @@ export default function Passwords({
         onOpenSecurityAudit={() => router.push("/?page=security-audit")}
         onOpenDeleted={() => router.push("/?page=trash")}
         onOpenHelp={onOpenHelp}
+        onBack={onBack || (() => router.push("/?page=dashboard"))}
       />
 
       {/* Unified VaultDesktopWorkspace renders responsively on desktop, tablet, and phone */}
