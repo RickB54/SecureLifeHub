@@ -135,6 +135,12 @@ function SortableFavoriteRow({
 interface DashboardSettingsPanelProps {
   userId?: string | null
   isNarrowScreen?: boolean
+  /** Optional broadcast from full Settings page to collapse/expand all sections together */
+  externalCollapseSignal?: { seq: number; expand: boolean } | null
+  /** Optional callback when user clicks Collapse all / Expand all inside the panel */
+  onGlobalToggleAll?: (expand: boolean) => void
+  /** Hide the panel's own Collapse/Expand button when the host page provides a unified one */
+  hideToggleAllButton?: boolean
 }
 
 type SettingsSectionId = "favorites" | "display" | "privacy" | "apps"
@@ -142,6 +148,9 @@ type SettingsSectionId = "favorites" | "display" | "privacy" | "apps"
 export function DashboardSettingsPanel({
   userId,
   isNarrowScreen = false,
+  externalCollapseSignal = null,
+  onGlobalToggleAll,
+  hideToggleAllButton = false,
 }: DashboardSettingsPanelProps) {
   const { settings, updateSettings } = useDashboardSettings(userId)
   const hiddenSet = new Set(settings.hiddenTiles)
@@ -184,6 +193,19 @@ export function DashboardSettingsPanel({
       return next
     })
   }
+
+  // Obey main Settings page Collapse all / Expand all broadcast
+  useEffect(() => {
+    if (!externalCollapseSignal || externalCollapseSignal.seq === 0) return
+    const expand = externalCollapseSignal.expand
+    updateOpenSections(() => ({
+      favorites: expand,
+      display: expand,
+      privacy: expand,
+      apps: expand,
+    }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalCollapseSignal?.seq])
 
   const allExpanded = Object.values(openSections).every(Boolean)
   const toggleAllSections = () => {
@@ -370,18 +392,23 @@ export function DashboardSettingsPanel({
   return (
     <div className="space-y-3 text-xs">
       {/* Expand all / Collapse all */}
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] text-slate-400">Changes apply immediately and sync across your devices.</span>
-        <HealthTooltip content={allExpanded ? "Collapse all settings sections" : "Expand all settings sections"}>
-          <button
-            type="button"
-            onClick={toggleAllSections}
-            className="min-h-[32px] px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-semibold text-slate-200 cursor-pointer shrink-0"
-          >
-            {allExpanded ? "Collapse all" : "Expand all"}
-          </button>
-        </HealthTooltip>
-      </div>
+      {!hideToggleAllButton && (
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] text-slate-400">Changes apply immediately and sync across your devices.</span>
+          <HealthTooltip content={allExpanded ? "Collapse all settings sections" : "Expand all settings sections"}>
+            <button
+              type="button"
+              onClick={() => {
+                toggleAllSections()
+                onGlobalToggleAll?.(!allExpanded)
+              }}
+              className="min-h-[32px] px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-semibold text-slate-200 cursor-pointer shrink-0"
+            >
+              {allExpanded ? "Collapse all" : "Expand all"}
+            </button>
+          </HealthTooltip>
+        </div>
+      )}
 
       {/* SECTION 1: FAVORITES (at the top, open by default) */}
       <div className="rounded-2xl border border-amber-500/30 bg-slate-900/60 overflow-hidden">

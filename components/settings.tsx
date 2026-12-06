@@ -105,34 +105,123 @@ const isItemMock = (r: any) => {
   return false;
 };
 
-const SettingsCard = ({ title, icon: Icon, children, color = "blue", theme, onOpenHelp, className = "", helpId, hideHeaderHelp = false }: any) => (
-  <div className={`p-6 rounded-3xl border relative overflow-hidden ${theme === "light" ? "bg-white border-gray-200 shadow-xl shadow-gray-200/50" : "bg-[#1a1a1a] border-white/5"} ${className}`}>
-    <div className={`absolute top-0 right-0 p-4 opacity-5 pointer-events-none`}>
-      <Icon className="h-32 w-32" />
-    </div>
-    <div className="relative z-10">
-      <div className="flex items-center gap-3 mb-6">
-        <div className={`p-3 rounded-2xl ${theme === "light" ? `bg-${color}-100 text-${color}-600` : `bg-${color}-500/20 text-${color}-400`}`}>
-          <Icon className="h-6 w-6" />
-        </div>
-        <div className="flex items-center gap-2">
-          <h3 className="text-xl font-bold">{title}</h3>
-          {!hideHeaderHelp && (
-            <button 
-              type="button"
-              onClick={() => onOpenHelp?.(helpId || "settings")}
-              className="p-1 rounded-lg hover:bg-white/10 text-gray-500 hover:text-blue-400 transition-all focus:outline-none opacity-100"
-              title={`Explain ${title}`}
-            >
-              <HelpCircle className="h-4 w-4" />
-            </button>
+const MAIN_SETTINGS_SECTIONS_LS_KEY = "slh_main_settings_sections_v1"
+
+type MainSettingsSectionId =
+  | "account"
+  | "security"
+  | "automation"
+  | "appearance"
+  | "moduleAccess"
+  | "dataManagement"
+  | "dangerZone"
+
+const SETTINGS_CARD_ACCENTS: Record<
+  string,
+  { border: string; titleText: string; iconText: string }
+> = {
+  blue: {
+    border: "border-slate-800",
+    titleText: "text-blue-300",
+    iconText: "text-blue-400",
+  },
+  purple: {
+    border: "border-slate-800",
+    titleText: "text-purple-300",
+    iconText: "text-purple-400",
+  },
+  amber: {
+    border: "border-amber-500/30",
+    titleText: "text-amber-300",
+    iconText: "text-amber-400",
+  },
+  emerald: {
+    border: "border-emerald-500/30",
+    titleText: "text-emerald-300",
+    iconText: "text-emerald-400",
+  },
+  red: {
+    border: "border-rose-500/30",
+    titleText: "text-rose-300",
+    iconText: "text-rose-400",
+  },
+  cyan: {
+    border: "border-cyan-500/30",
+    titleText: "text-cyan-300",
+    iconText: "text-cyan-400",
+  },
+}
+
+const SettingsCard = ({
+  title,
+  icon: Icon,
+  children,
+  color = "blue",
+  onOpenHelp,
+  className = "",
+  helpId,
+  hideHeaderHelp = false,
+  isOpen = true,
+  onToggle,
+  badge,
+}: any) => {
+  const accent = SETTINGS_CARD_ACCENTS[color] || SETTINGS_CARD_ACCENTS.blue
+  return (
+    <div
+      className={`rounded-2xl border ${accent.border} bg-slate-900/60 overflow-hidden ${className}`}
+    >
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={isOpen}
+        onClick={() => onToggle?.()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault()
+            onToggle?.()
+          }
+        }}
+        className="w-full px-3.5 py-2.5 bg-slate-950/90 hover:bg-slate-950 flex items-center justify-between gap-2 text-left cursor-pointer select-none transition-colors"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          {isOpen ? (
+            <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />
+          ) : (
+            <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />
+          )}
+          {Icon && <Icon className={`h-4 w-4 shrink-0 ${accent.iconText}`} />}
+          <span className={`text-xs font-black uppercase tracking-wider truncate ${accent.titleText}`}>
+            {title}
+          </span>
+          {badge && (
+            <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-bold text-slate-300 shrink-0">
+              {badge}
+            </span>
           )}
         </div>
+        {!hideHeaderHelp && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              onOpenHelp?.(helpId || "settings")
+            }}
+            className="p-1 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white transition-colors focus:outline-none shrink-0 cursor-pointer"
+            title={`Explain ${title}`}
+            aria-label={`Explain ${title}`}
+          >
+            <HelpCircle className="h-4 w-4" />
+          </button>
+        )}
       </div>
-      {children}
+      {isOpen && (
+        <div className="p-4 border-t border-white/10 space-y-4">
+          {children}
+        </div>
+      )}
     </div>
-  </div>
-)
+  )
+}
 
 export default function Settings({
   records,
@@ -216,6 +305,70 @@ export default function Settings({
   const [isCustomTimer, setIsCustomTimer] = useState(false)
   const [customTimerValue, setCustomTimerValue] = useState("")
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({})
+
+  // Collapsible state for all main Settings sections (synced with main Collapse all / Expand all toggle)
+  const [openMainSections, setOpenMainSections] = useState<Record<MainSettingsSectionId, boolean>>({
+    account: false,
+    security: false,
+    automation: false,
+    appearance: false,
+    moduleAccess: false,
+    dataManagement: false,
+    dangerZone: false,
+  })
+  const [globalCollapseSignal, setGlobalCollapseSignal] = useState<{ seq: number; expand: boolean }>({
+    seq: 0,
+    expand: false,
+  })
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(MAIN_SETTINGS_SECTIONS_LS_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (parsed && typeof parsed === "object") {
+          setOpenMainSections((prev) => ({
+            account: Boolean(parsed.account ?? prev.account),
+            security: Boolean(parsed.security ?? prev.security),
+            automation: Boolean(parsed.automation ?? prev.automation),
+            appearance: Boolean(parsed.appearance ?? prev.appearance),
+            moduleAccess: Boolean(parsed.moduleAccess ?? prev.moduleAccess),
+            dataManagement: Boolean(parsed.dataManagement ?? prev.dataManagement),
+            dangerZone: Boolean(parsed.dangerZone ?? prev.dangerZone),
+          }))
+        }
+      }
+    } catch {}
+  }, [])
+
+  const toggleMainSection = (id: MainSettingsSectionId) => {
+    setOpenMainSections((prev) => {
+      const next = { ...prev, [id]: !prev[id] }
+      try {
+        localStorage.setItem(MAIN_SETTINGS_SECTIONS_LS_KEY, JSON.stringify(next))
+      } catch {}
+      return next
+    })
+  }
+
+  const allMainSectionsExpanded = Object.values(openMainSections).every(Boolean)
+
+  const handleGlobalToggleAll = (expand: boolean) => {
+    const next: Record<MainSettingsSectionId, boolean> = {
+      account: expand,
+      security: expand,
+      automation: expand,
+      appearance: expand,
+      moduleAccess: expand,
+      dataManagement: expand,
+      dangerZone: expand,
+    }
+    setOpenMainSections(next)
+    try {
+      localStorage.setItem(MAIN_SETTINGS_SECTIONS_LS_KEY, JSON.stringify(next))
+    } catch {}
+    setGlobalCollapseSignal((prev) => ({ seq: prev.seq + 1, expand }))
+  }
 
 
   // Load Biometric State + Session Duration
@@ -523,13 +676,32 @@ export default function Settings({
 
 
   return (
-    <div className="space-y-8 pb-20">
-      {/* Header */}
-      <div className="mb-8">
-        <h1 className="text-4xl font-bold mb-2 bg-clip-text text-transparent bg-gradient-to-r from-blue-400 via-purple-400 to-pink-400">
-          ⚙️ Settings
-        </h1>
-        <p className="text-gray-400">Manage security, automation, and data</p>
+    <div className="space-y-6 pb-20">
+      {/* Header + Unified Collapse / Expand all control */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-4xl font-bold mb-1 bg-clip-text text-transparent bg-gradient-to-r from-blue-400 via-purple-400 to-pink-400">
+            ⚙️ Settings
+          </h1>
+          <p className="text-gray-400 text-sm">Manage dashboard layout, security, automation, and data</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => handleGlobalToggleAll(!allMainSectionsExpanded)}
+          className="min-h-[36px] px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/10 text-xs font-bold text-slate-200 inline-flex items-center gap-2 cursor-pointer transition-colors"
+        >
+          {allMainSectionsExpanded ? (
+            <>
+              <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+              <span>Collapse all</span>
+            </>
+          ) : (
+            <>
+              <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+              <span>Expand all</span>
+            </>
+          )}
+        </button>
       </div>
 
       {/* Dashboard Layout & Privacy Settings */}
@@ -541,7 +713,11 @@ export default function Settings({
             <p className="text-xs text-gray-400">Show/hide tiles, reorder within Native or External Apps, compact mode, and privacy defaults</p>
           </div>
         </div>
-        <DashboardSettingsPanel userId={user?.id} />
+        <DashboardSettingsPanel
+          userId={user?.id}
+          externalCollapseSignal={globalCollapseSignal}
+          onGlobalToggleAll={handleGlobalToggleAll}
+        />
       </div>
 
       {/* Notification */}
@@ -554,10 +730,20 @@ export default function Settings({
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-
+      {/* System, Security, Appearance & Data Sections (Unified Collapsible Style) */}
+      <div className="p-4 sm:p-6 rounded-3xl bg-slate-900/80 border border-white/10 space-y-3">
         {/* Account Section */}
-        <SettingsCard title="Account" icon={User} color="blue" theme={theme} onOpenHelp={onOpenHelp} helpId="settings-account">
+        <SettingsCard
+          title="Account"
+          icon={User}
+          color="blue"
+          theme={theme}
+          onOpenHelp={onOpenHelp}
+          helpId="settings-account"
+          isOpen={openMainSections.account}
+          onToggle={() => toggleMainSection("account")}
+          badge={user?.email ? "Signed in" : undefined}
+        >
           <div className="space-y-4">
             <div className="p-4 rounded-xl bg-black/20 border border-white/5">
               <div className="flex items-center gap-4">
@@ -602,7 +788,17 @@ export default function Settings({
         </SettingsCard>
 
         {/* Security Section */}
-        <SettingsCard title="Security" icon={Shield} color="purple" theme={theme} onOpenHelp={onOpenHelp} helpId="settings-security">
+        <SettingsCard
+          title="Security"
+          icon={Shield}
+          color="purple"
+          theme={theme}
+          onOpenHelp={onOpenHelp}
+          helpId="settings-security"
+          isOpen={openMainSections.security}
+          onToggle={() => toggleMainSection("security")}
+          badge={twoFactorEnabled ? "2FA On" : undefined}
+        >
           <div className="space-y-6">
             {/* Master Password */}
             <div className="p-4 rounded-xl bg-black/20 border border-white/5">
@@ -765,7 +961,16 @@ export default function Settings({
         </SettingsCard>
 
         {/* Automation Section */}
-        <SettingsCard title="Automation" icon={Clock} color="blue" theme={theme} onOpenHelp={onOpenHelp} helpId="settings-automation">
+        <SettingsCard
+          title="Automation"
+          icon={Clock}
+          color="blue"
+          theme={theme}
+          onOpenHelp={onOpenHelp}
+          helpId="settings-automation"
+          isOpen={openMainSections.automation}
+          onToggle={() => toggleMainSection("automation")}
+        >
           <div className="space-y-6">
             {/* Auto-Lock */}
             <div className="p-4 rounded-xl bg-black/20 border border-white/5">
@@ -994,7 +1199,16 @@ export default function Settings({
         </SettingsCard>
 
         {/* Appearance Section */}
-        <SettingsCard title="Appearance" icon={Sun} color="amber" theme={theme} onOpenHelp={onOpenHelp} helpId="settings-appearance">
+        <SettingsCard
+          title="Appearance"
+          icon={Sun}
+          color="amber"
+          theme={theme}
+          onOpenHelp={onOpenHelp}
+          helpId="settings-appearance"
+          isOpen={openMainSections.appearance}
+          onToggle={() => toggleMainSection("appearance")}
+        >
           <div className="space-y-6">
             <div className="flex items-center justify-between p-4 rounded-xl bg-black/20 border border-white/5">
               <div>
@@ -1106,20 +1320,39 @@ export default function Settings({
         </SettingsCard>
 
         {/* Access Control */}
-        <SettingsCard title="Module Access" icon={Lock} color="emerald" className="lg:col-span-2" theme={theme} onOpenHelp={onOpenHelp} helpId="settings-access">
-          <div className="flex items-center gap-2 mb-4">
-            <p className="text-sm opacity-60">Control PIN restriction and mock data demonstration for each module.</p>
+        <SettingsCard
+          title="Module Access"
+          icon={Lock}
+          color="emerald"
+          theme={theme}
+          onOpenHelp={onOpenHelp}
+          helpId="settings-access"
+          isOpen={openMainSections.moduleAccess}
+          onToggle={() => toggleMainSection("moduleAccess")}
+        >
+          <div className="flex items-center gap-2 mb-3">
+            <p className="text-xs text-slate-400">Control PIN restriction and mock data demonstration for each module.</p>
           </div>
-          <ModuleAccessSettings 
-            theme={theme || "dark"} 
+          <ModuleAccessSettings
+            theme={theme || "dark"}
             records={records}
             deleteItem={deleteItem}
             bulkAddItems={bulkAddItems}
+            externalCollapseSignal={globalCollapseSignal}
           />
         </SettingsCard>
 
         {/* Combined Data Management Section */}
-        <SettingsCard title="Data Management" icon={Database} color="blue" theme={theme} onOpenHelp={onOpenHelp} helpId="settings-data" className="lg:col-span-2">
+        <SettingsCard
+          title="Data Management"
+          icon={Database}
+          color="cyan"
+          theme={theme}
+          onOpenHelp={onOpenHelp}
+          helpId="settings-data"
+          isOpen={openMainSections.dataManagement}
+          onToggle={() => toggleMainSection("dataManagement")}
+        >
           <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
             <div className="space-y-4">
               <div className="flex items-center gap-2 mb-2 p-1.5 rounded-lg bg-blue-500/10 w-fit">
@@ -1161,11 +1394,18 @@ export default function Settings({
             </div>
           </div>
         </SettingsCard>
-      </div>
-
-      {/* Advanced & Danger Zone */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-        <SettingsCard title="Danger Zone" icon={AlertCircle} color="red" className="border-red-500/20 lg:col-span-2" theme={theme} onOpenHelp={onOpenHelp} helpId="settings-danger-zone">
+        {/* Advanced & Danger Zone */}
+        <SettingsCard
+          title="Danger Zone"
+          icon={AlertCircle}
+          color="red"
+          theme={theme}
+          onOpenHelp={onOpenHelp}
+          helpId="settings-danger-zone"
+          isOpen={openMainSections.dangerZone}
+          onToggle={() => toggleMainSection("dangerZone")}
+          badge={isDangerZoneUnlocked ? "Unlocked" : "PIN Locked"}
+        >
           {!isDangerZoneUnlocked ? (
             <div className="text-center py-12">
               <div className="h-20 w-20 bg-red-500/10 rounded-full flex items-center justify-center mx-auto mb-6 border border-red-500/20">
@@ -1779,12 +2019,14 @@ function ModuleAccessSettings({
   theme, 
   records, 
   deleteItem,
-  bulkAddItems 
+  bulkAddItems,
+  externalCollapseSignal = null,
 }: { 
   theme: string, 
   records: any[], 
   deleteItem: (id: string, type?: string, options?: any) => Promise<void>,
-  bulkAddItems?: (items: any[]) => Promise<void>
+  bulkAddItems?: (items: any[]) => Promise<void>,
+  externalCollapseSignal?: { seq: number; expand: boolean } | null,
 }) {
   // Single source of truth derived from sidebarSections via MODULE_REGISTRY_GROUPS
   const lockableGroups = MODULE_REGISTRY_GROUPS.map((g) => ({
@@ -2027,18 +2269,41 @@ function ModuleAccessSettings({
 
   const [isOpen, setIsOpen] = useState(false)
 
+  // Obey main Settings Collapse all / Expand all toggle
+  useEffect(() => {
+    if (!externalCollapseSignal || externalCollapseSignal.seq === 0) return
+    setIsOpen(externalCollapseSignal.expand)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalCollapseSignal?.seq])
+
+  const lockedCount = modules.filter((m) => Boolean(securitySettings[m.id]?.isLocked)).length
+
   return (
-    <div>
+    <div className="rounded-2xl border border-slate-800 bg-slate-900/60 overflow-hidden">
       <button
+        type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className={`w-full flex items-center justify-between p-3 rounded-xl transition-all mb-4 ${theme === 'light' ? 'bg-gray-50 hover:bg-gray-100 text-gray-700' : 'bg-white/5 hover:bg-white/10 text-gray-300'}`}
+        aria-expanded={isOpen}
+        className="w-full px-3.5 py-2.5 bg-slate-950/90 hover:bg-slate-950 flex items-center justify-between gap-2 text-left cursor-pointer transition-colors"
       >
-        <span className="font-medium text-sm">Configure Access Controls</span>
-        {isOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+        <div className="flex items-center gap-2 min-w-0">
+          {isOpen ? (
+            <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />
+          ) : (
+            <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />
+          )}
+          <Shield className="h-4 w-4 text-emerald-400 shrink-0" />
+          <span className="text-xs font-black uppercase tracking-wider text-emerald-300 truncate">
+            Configure Access Controls
+          </span>
+          <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-bold text-slate-300 shrink-0">
+            {lockedCount}/{modules.length} locked
+          </span>
+        </div>
       </button>
 
       {isOpen && (
-        <div className="animate-in fade-in slide-in-from-top-2">
+        <div className="p-4 border-t border-white/10 animate-in fade-in slide-in-from-top-2">
           {/* Master Mock Toggle */}
           <div className={`flex items-center justify-between p-4 mb-4 rounded-2xl border transition-all ${theme === 'light' ? 'bg-yellow-50 border-yellow-200' : 'bg-black/40 border-yellow-500/20 shadow-lg shadow-yellow-500/5'}`}>
             <div className="flex items-center gap-3">
