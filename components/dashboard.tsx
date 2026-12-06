@@ -351,10 +351,6 @@ export default function Dashboard({
 
   return (
     <div className="space-y-4 animate-in fade-in duration-300 pb-20">
-      <div className="flex items-center justify-between px-1">
-        <h2 className="text-base sm:text-lg font-black italic uppercase tracking-tight text-white/85">Operational Mapping</h2>
-      </div>
-
       <DashboardTileGrid
         records={records}
         securitySettings={securitySettings}

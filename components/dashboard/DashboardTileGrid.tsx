@@ -511,7 +511,48 @@ export function DashboardTileGrid({
 
   return (
     <div ref={gridContainerRef} className="space-y-4 w-full max-w-full overflow-x-clip">
-      {/* COMPACT FAVORITES BAR: Header row (Favorites label left + icon controls right) + tidy wrapping chips row */}
+      {/* TOP HEADER ROW: Dashboard title left + Hide Details, Collapse all, and Settings cog right */}
+      <div className="flex items-center justify-between gap-2 px-1">
+        <h2 className="text-base sm:text-lg font-black italic uppercase tracking-tight text-white/85">
+          Dashboard
+        </h2>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <HealthTooltip content={hideAllDetails ? "Show tile quick-view details" : "Hide all tile details (privacy mode)"}>
+            <button
+              type="button"
+              onClick={toggleHideAll}
+              aria-label={hideAllDetails ? "Show all details" : "Hide all details"}
+              className={`h-9 min-w-[36px] sm:px-2.5 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                hideAllDetails
+                  ? "bg-amber-500/20 border-amber-500/40 text-amber-200"
+                  : "bg-white/5 hover:bg-white/10 border-white/10 text-slate-200"
+              }`}
+            >
+              {hideAllDetails ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              <span className="hidden sm:inline">{hideAllDetails ? "Details Hidden" : "Hide Details"}</span>
+            </button>
+          </HealthTooltip>
+
+          <CollapseAllToggle
+            allExpanded={allOpen}
+            onToggle={() => updateSections(() => ({ native: !allOpen, external: !allOpen }))}
+          />
+
+          <HealthTooltip content="Dashboard Layout, Favorites order & Privacy Settings">
+            <button
+              type="button"
+              onClick={() => setSettingsModalOpen(true)}
+              aria-label="Dashboard Settings"
+              className="h-9 w-9 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 flex items-center justify-center cursor-pointer"
+            >
+              <Settings className="h-4 w-4 text-blue-400" />
+            </button>
+          </HealthTooltip>
+        </div>
+      </div>
+
+      {/* COMPACT FAVORITES BAR */}
       <div
         ref={favBarRef}
         className="p-2.5 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2"
@@ -520,41 +561,6 @@ export function DashboardTileGrid({
           <span className="text-[10px] font-black uppercase tracking-widest text-amber-400 inline-flex items-center gap-1 shrink-0">
             <Star className="h-3.5 w-3.5 fill-amber-400" /> Favorites
           </span>
-
-          {/* Right-aligned compact icon controls (Eye + Expand/Collapse + Settings gear) */}
-          <div className="flex items-center gap-1 shrink-0">
-            <HealthTooltip content={hideAllDetails ? "Show tile quick-view details" : "Hide all tile details (privacy mode)"}>
-              <button
-                type="button"
-                onClick={toggleHideAll}
-                aria-label={hideAllDetails ? "Show all details" : "Hide all details"}
-                className={`h-9 min-w-[36px] sm:px-2.5 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                  hideAllDetails
-                    ? "bg-amber-500/20 border-amber-500/40 text-amber-200"
-                    : "bg-white/5 hover:bg-white/10 border-white/10 text-slate-200"
-                }`}
-              >
-                {hideAllDetails ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                <span className="hidden sm:inline">{hideAllDetails ? "Details Hidden" : "Hide Details"}</span>
-              </button>
-            </HealthTooltip>
-
-            <CollapseAllToggle
-              allExpanded={allOpen}
-              onToggle={() => updateSections(() => ({ native: !allOpen, external: !allOpen }))}
-            />
-
-            <HealthTooltip content="Dashboard Layout, Favorites order & Privacy Settings">
-              <button
-                type="button"
-                onClick={() => setSettingsModalOpen(true)}
-                aria-label="Dashboard Settings"
-                className="h-9 w-9 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 flex items-center justify-center cursor-pointer"
-              >
-                <Settings className="h-4 w-4 text-blue-400" />
-              </button>
-            </HealthTooltip>
-          </div>
         </div>
 
         {/* Favorites chips row (max 2 rows on phone with 6 favorites; 40px round colored chips in compact mode) */}
