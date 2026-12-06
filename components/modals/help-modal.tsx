@@ -564,8 +564,12 @@ const HELP_PAGES: HelpPage[] = [
                         <p className="text-sm text-gray-400">Press <strong>/</strong> to focus Search, use <strong>↑ / ↓</strong> arrows in Table view to move between rows, drag any card onto a folder tile or sidebar folder to move it (with an <strong>Undo</strong> toast), or select multiple rows in Table view to bulk-move, favorite, archive, or delete.</p>
                     </div>
                     <div className="p-4 border border-emerald-500/20 bg-emerald-500/5 rounded-xl">
-                        <span className="text-xs font-black text-emerald-400 uppercase block mb-1">On-Demand Secrets & Auto-Clear</span>
-                        <p className="text-sm text-gray-300">Passwords are never placed in the list DOM—they load on demand when you open a record or click Copy Password. Revealed passwords auto-hide after <strong>15 seconds</strong>, and copied passwords clear from your clipboard after <strong>30 seconds</strong>.</p>
+                        <span className="text-xs font-black text-emerald-400 uppercase block mb-1">On-Demand Secrets, Retry & Auto-Clear</span>
+                        <p className="text-sm text-gray-300">Passwords are never placed in the list DOM—they load on demand via a per-record cache (with a 10s timeout and Retry button on network errors). Copy, Reveal, and Edit unlock once details finish loading; revealed passwords auto-hide after <strong>15 seconds</strong>, and copied passwords clear from your clipboard after <strong>30 seconds</strong>.</p>
+                    </div>
+                    <div className="p-4 border border-cyan-500/20 bg-cyan-500/5 rounded-xl">
+                        <span className="text-xs font-black text-cyan-300 uppercase block mb-1">Vault Colors & Website Icons Privacy</span>
+                        <p className="text-sm text-gray-300">Switch <strong>Vault colors</strong> between <strong>By letter</strong> (default), <strong>By category</strong>, or <strong>Cyan accent</strong>. When <strong>Show website icons</strong> is On, favicons are fetched through our own server route (<code>/api/vault-favicon</code>) with 30-day caching so your browser never contacts third-party icon services; turn it Off anytime to use letter avatars only.</p>
                     </div>
                     <div className="p-4 border border-white/5 bg-black/20 rounded-xl">
                         <span className="text-xs font-black text-gray-500 uppercase block mb-1">Categories, Generator & Auto-Fill</span>

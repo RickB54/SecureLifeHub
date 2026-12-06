@@ -30,15 +30,18 @@ import {
   FolderInput,
   FolderOpen,
   FolderPlus,
+  Globe,
   GripVertical,
   HelpCircle,
   Key,
   LayoutGrid,
   List,
   MoreHorizontal,
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  RefreshCw,
   Search,
   Shield,
   Star,
@@ -49,6 +52,15 @@ import {
 import { toast } from "sonner"
 import { ModuleIcon } from "@/components/module-icon"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
+import type { VaultDetailsLoader } from "@/lib/vault-details-loader"
+import {
+  getFolderVisualStyle,
+  getVaultLetterHeadingToken,
+  getVaultRecordColorToken,
+  readSavedVaultColorMode,
+  saveVaultColorMode,
+  type VaultColorMode,
+} from "@/lib/vault-colors"
 
 const AZ_LETTERS = [
   "#",
@@ -56,24 +68,8 @@ const AZ_LETTERS = [
   "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
 ] as const
 
-const CATEGORY_TINTS: Record<string, { border: string; bg: string; text: string }> = {
-  Logins: { border: "border-purple-500/30", bg: "bg-purple-500/15", text: "text-purple-300" },
-  Finance: { border: "border-emerald-500/30", bg: "bg-emerald-500/15", text: "text-emerald-300" },
-  Shopping: { border: "border-amber-500/30", bg: "bg-amber-500/15", text: "text-amber-300" },
-  Social: { border: "border-pink-500/30", bg: "bg-pink-500/15", text: "text-pink-300" },
-  Work: { border: "border-blue-500/30", bg: "bg-blue-500/15", text: "text-blue-300" },
-  Health: { border: "border-rose-500/30", bg: "bg-rose-500/15", text: "text-rose-300" },
-  Travel: { border: "border-indigo-500/30", bg: "bg-indigo-500/15", text: "text-indigo-300" },
-  Utilities: { border: "border-cyan-500/30", bg: "bg-cyan-500/15", text: "text-cyan-300" },
-}
-
-function getCategoryTint(cat?: string) {
-  return CATEGORY_TINTS[cat || ""] || {
-    border: "border-white/10",
-    bg: "bg-white/10",
-    text: "text-slate-300",
-  }
-}
+const SHOW_FOLDERS_STORAGE_KEY = "slh_vault_show_folders"
+const SHOW_FAVICONS_STORAGE_KEY = "slh_vault_show_favicons"
 
 function extractDomain(url?: string): string {
   if (!url || !url.trim()) return ""
@@ -90,19 +86,39 @@ function getFirstLetterKey(title?: string): string {
   return ch >= "A" && ch <= "Z" ? ch : "#"
 }
 
-function RecordAvatar({ title, website, category }: { title?: string; website?: string; category?: string }) {
+function RecordAvatar({
+  title,
+  website,
+  category,
+  colorMode,
+  showFavicons,
+  size = "md",
+}: {
+  title?: string
+  website?: string
+  category?: string
+  colorMode: VaultColorMode
+  showFavicons: boolean
+  size?: "sm" | "md"
+}) {
   const [imgErr, setImgErr] = useState(false)
   const domain = extractDomain(website)
-  const tint = getCategoryTint(category)
+  const token = getVaultRecordColorToken(colorMode, title, category)
   const initial = (title || "?").trim().charAt(0).toUpperCase() || "?"
+  const boxCls = size === "sm" ? "h-7 w-7 rounded-lg text-xs" : "h-9 w-9 rounded-xl text-sm"
+  const imgCls = size === "sm" ? "h-4 w-4" : "h-5 w-5"
 
-  if (domain && !imgErr) {
+  useEffect(() => {
+    setImgErr(false)
+  }, [domain, showFavicons])
+
+  if (showFavicons && domain && !imgErr) {
     return (
-      <div className={`h-9 w-9 rounded-xl border ${tint.border} ${tint.bg} flex items-center justify-center shrink-0 overflow-hidden`}>
+      <div className={`${boxCls} border ${token.border} ${token.bg} flex items-center justify-center shrink-0 overflow-hidden`}>
         <img
-          src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=32`}
+          src={`/api/vault-favicon?domain=${encodeURIComponent(domain)}`}
           alt=""
-          className="h-5 w-5 object-contain"
+          className={`${imgCls} object-contain`}
           loading="lazy"
           onError={() => setImgErr(true)}
         />
@@ -111,7 +127,7 @@ function RecordAvatar({ title, website, category }: { title?: string; website?: 
   }
 
   return (
-    <div className={`h-9 w-9 rounded-xl border ${tint.border} ${tint.bg} ${tint.text} flex items-center justify-center shrink-0 text-sm font-black`}>
+    <div className={`${boxCls} border ${token.border} ${token.bg} ${token.text} flex items-center justify-center shrink-0 font-black`}>
       {initial}
     </div>
   )
@@ -130,7 +146,7 @@ function DroppableFolderItem({
   return (
     <div
       ref={setNodeRef}
-      className={`${className || ""} ${isOver ? "ring-2 ring-amber-400 bg-amber-500/15" : ""}`}
+      className={`${className || ""} ${isOver ? "ring-2 ring-cyan-400 bg-cyan-500/15" : ""}`}
     >
       {children}
     </div>
@@ -141,6 +157,8 @@ function DraggableRecordCard({
   record,
   isSelected,
   compact,
+  colorMode,
+  showFavicons,
   onSelect,
   onCopyUsername,
   onCopyPassword,
@@ -154,6 +172,8 @@ function DraggableRecordCard({
   record: any
   isSelected: boolean
   compact: boolean
+  colorMode: VaultColorMode
+  showFavicons: boolean
   onSelect: () => void
   onCopyUsername: () => void
   onCopyPassword: () => void
@@ -172,9 +192,95 @@ function DraggableRecordCard({
     ? { transform: CSS.Translate.toString(transform), zIndex: 40, opacity: 0.85 }
     : undefined
 
-  const tint = getCategoryTint(record.category)
+  const token = getVaultRecordColorToken(colorMode, record.title, record.category)
   const domain = extractDomain(record.website)
   const isFav = Boolean(record.is_favorite || record.isFavorite)
+
+  if (compact) {
+    // Compact single-line density (~44px tall)
+    return (
+      <div
+        ref={setNodeRef}
+        style={style}
+        onClick={onSelect}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault()
+            onSelect()
+          }
+        }}
+        className={`group relative h-11 px-2.5 rounded-xl border transition-colors cursor-pointer select-none flex items-center justify-between gap-2 ${
+          isSelected
+            ? "bg-cyan-500/15 border-cyan-400/50"
+            : `bg-slate-900/90 hover:bg-slate-900 ${token.border}`
+        }`}
+      >
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <span
+            {...attributes}
+            {...listeners}
+            onClick={(e) => e.stopPropagation()}
+            title="Drag onto a folder to move"
+            className="opacity-0 group-hover:opacity-60 hover:!opacity-100 text-slate-400 cursor-grab active:cursor-grabbing -ml-1 shrink-0"
+          >
+            <GripVertical className="h-3 w-3" />
+          </span>
+          <RecordAvatar
+            title={record.title}
+            website={record.website}
+            category={record.category}
+            colorMode={colorMode}
+            showFavicons={showFavicons}
+            size="sm"
+          />
+          <span className="text-xs font-bold text-white truncate">{record.title || "Untitled"}</span>
+          {(record.username || domain) && (
+            <span className="text-[11px] text-slate-400 truncate hidden xl:inline">
+              · {record.username || domain}
+            </span>
+          )}
+        </div>
+
+        <div
+          className="flex items-center gap-1 shrink-0"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+            <HealthTooltip content="Copy password (on demand; clears in 30s)">
+              <button
+                type="button"
+                onClick={onCopyPassword}
+                aria-label="Copy password"
+                className="h-7 w-7 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 inline-flex items-center justify-center cursor-pointer"
+              >
+                <Key className="h-3 w-3" />
+              </button>
+            </HealthTooltip>
+            <HealthTooltip content="Edit">
+              <button
+                type="button"
+                onClick={onEdit}
+                aria-label="Edit"
+                className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
+              >
+                <Edit className="h-3 w-3" />
+              </button>
+            </HealthTooltip>
+          </div>
+          <button
+            type="button"
+            onClick={onToggleFavorite}
+            aria-label={isFav ? "Unfavorite" : "Favorite"}
+            className="h-7 w-7 rounded-lg hover:bg-white/10 inline-flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            <Star className={`h-3.5 w-3.5 ${isFav ? "text-amber-400 fill-amber-400" : "text-slate-600 group-hover:text-slate-400"}`} />
+          </button>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div
@@ -189,13 +295,11 @@ function DraggableRecordCard({
           onSelect()
         }
       }}
-      className={`group relative rounded-2xl border transition-all cursor-pointer select-none ${
-        compact ? "p-2.5" : "p-3.5"
-      } ${
+      className={`group relative rounded-2xl border p-3.5 transition-colors cursor-pointer select-none ${
         isSelected
-          ? "bg-blue-950/35 border-blue-500/60 ring-1 ring-blue-500/40"
-          : `bg-slate-900/90 hover:bg-slate-900 ${tint.border} hover:border-blue-500/40`
-      } ${isDragging ? "shadow-2xl" : "shadow-sm"}`}
+          ? "bg-cyan-500/15 border-cyan-400/50"
+          : `bg-slate-900/90 hover:bg-slate-900 ${token.border}`
+      } ${isDragging ? "opacity-85" : ""}`}
     >
       <div className="flex items-start justify-between gap-2 min-w-0">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -208,11 +312,17 @@ function DraggableRecordCard({
           >
             <GripVertical className="h-3.5 w-3.5" />
           </span>
-          <RecordAvatar title={record.title} website={record.website} category={record.category} />
+          <RecordAvatar
+            title={record.title}
+            website={record.website}
+            category={record.category}
+            colorMode={colorMode}
+            showFavicons={showFavicons}
+          />
           <div className="min-w-0 flex-1">
             <div className="text-sm font-bold text-white truncate leading-tight">{record.title || "Untitled"}</div>
             {domain && <div className="text-[11px] text-slate-400 truncate">{domain}</div>}
-            {!compact && record.username && (
+            {record.username && (
               <div className="text-[11px] text-slate-300 truncate mt-0.5">{record.username}</div>
             )}
           </div>
@@ -233,7 +343,7 @@ function DraggableRecordCard({
 
       {/* Bottom row: category chip + hover quick actions */}
       <div className="mt-2.5 flex items-center justify-between gap-2">
-        <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold truncate max-w-[120px] ${tint.border} ${tint.bg} ${tint.text}`}>
+        <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold truncate max-w-[120px] ${token.border} ${token.bg} ${token.text}`}>
           {record.category || "Logins"}
         </span>
 
@@ -259,7 +369,7 @@ function DraggableRecordCard({
               type="button"
               onClick={onCopyPassword}
               aria-label="Copy password"
-              className="h-7 w-7 rounded-lg bg-purple-500/15 hover:bg-purple-500/30 border border-purple-500/30 text-purple-200 inline-flex items-center justify-center cursor-pointer"
+              className="h-7 w-7 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 inline-flex items-center justify-center cursor-pointer"
             >
               <Key className="h-3 w-3" />
             </button>
@@ -289,16 +399,16 @@ function DraggableRecordCard({
             {menuOpen && (
               <div
                 onMouseLeave={() => setMenuOpen(false)}
-                className="absolute right-0 bottom-full mb-1 z-50 w-36 rounded-xl bg-slate-950 border border-slate-700 shadow-2xl p-1 space-y-0.5 text-xs"
+                className="absolute right-0 bottom-full mb-1 z-50 w-36 rounded-xl bg-slate-950 border border-slate-700 p-1 space-y-0.5 text-xs"
               >
                 <button type="button" onClick={() => { setMenuOpen(false); onEdit() }} className="w-full px-2.5 py-1.5 rounded-lg text-left text-slate-200 hover:bg-white/10 flex items-center gap-2 cursor-pointer">
-                  <Edit className="h-3 w-3 text-blue-400" /> Edit
+                  <Edit className="h-3 w-3 text-cyan-300" /> Edit
                 </button>
                 <button type="button" onClick={() => { setMenuOpen(false); onMove() }} className="w-full px-2.5 py-1.5 rounded-lg text-left text-slate-200 hover:bg-white/10 flex items-center gap-2 cursor-pointer">
-                  <FolderInput className="h-3 w-3 text-amber-400" /> Move
+                  <FolderInput className="h-3 w-3 text-cyan-300" /> Move
                 </button>
                 <button type="button" onClick={() => { setMenuOpen(false); onDuplicate() }} className="w-full px-2.5 py-1.5 rounded-lg text-left text-slate-200 hover:bg-white/10 flex items-center gap-2 cursor-pointer">
-                  <Copy className="h-3 w-3 text-cyan-400" /> Duplicate
+                  <Copy className="h-3 w-3 text-sky-300" /> Duplicate
                 </button>
                 <button type="button" onClick={() => { setMenuOpen(false); onToggleArchive() }} className="w-full px-2.5 py-1.5 rounded-lg text-left text-slate-200 hover:bg-white/10 flex items-center gap-2 cursor-pointer">
                   <Archive className="h-3 w-3 text-slate-400" /> {record.is_archived || record.isArchived ? "Unarchive" : "Archive"}
@@ -332,6 +442,8 @@ export interface VaultDesktopWorkspaceProps {
   archivedFilter: boolean
   setArchivedFilter: (v: boolean) => void
   fetchItemDetails?: (id: string) => Promise<any>
+  detailsLoader: VaultDetailsLoader
+  loaderVersion: number
   updateItem: (id: string, item: any) => Promise<any>
   deleteItem: (id: string, type?: string) => Promise<any>
   onAddPassword: (folderId?: string) => void
@@ -364,6 +476,8 @@ export function VaultDesktopWorkspace({
   archivedFilter,
   setArchivedFilter,
   fetchItemDetails,
+  detailsLoader,
+  loaderVersion,
   updateItem,
   deleteItem,
   onAddPassword,
@@ -408,20 +522,90 @@ export function VaultDesktopWorkspace({
   const [bulkMoveFolderId, setBulkMoveFolderId] = useState<string>("")
   const [showBulkMove, setShowBulkMove] = useState(false)
 
-  // Details drawer state (on-demand cache)
-  const [drawerDetails, setDrawerDetails] = useState<any>(null)
-  const [drawerLoading, setDrawerLoading] = useState(false)
+  // Persisted UI preferences (read in useEffect to avoid hydration mismatch)
+  const [colorMode, setColorMode] = useState<VaultColorMode>("letter")
+  const [showFoldersStrip, setShowFoldersStrip] = useState(false)
+  const [showFavicons, setShowFavicons] = useState(true)
+  const [viewportWidth, setViewportWidth] = useState(1440)
+
+  useEffect(() => {
+    setColorMode(readSavedVaultColorMode())
+    try {
+      const savedFolders = window.localStorage.getItem(SHOW_FOLDERS_STORAGE_KEY)
+      if (savedFolders === "true") setShowFoldersStrip(true)
+      const savedIcons = window.localStorage.getItem(SHOW_FAVICONS_STORAGE_KEY)
+      if (savedIcons === "false") setShowFavicons(false)
+    } catch {
+      // ignore storage errors
+    }
+    const updateWidth = () => setViewportWidth(window.innerWidth)
+    updateWidth()
+    window.addEventListener("resize", updateWidth)
+    return () => window.removeEventListener("resize", updateWidth)
+  }, [])
+
+  const handleChangeColorMode = (mode: VaultColorMode) => {
+    setColorMode(mode)
+    saveVaultColorMode(mode)
+  }
+
+  const handleToggleFoldersStrip = () => {
+    setShowFoldersStrip((prev) => {
+      const next = !prev
+      try {
+        window.localStorage.setItem(SHOW_FOLDERS_STORAGE_KEY, String(next))
+      } catch {}
+      return next
+    })
+  }
+
+  const handleToggleFavicons = () => {
+    setShowFavicons((prev) => {
+      const next = !prev
+      try {
+        window.localStorage.setItem(SHOW_FAVICONS_STORAGE_KEY, String(next))
+      } catch {}
+      return next
+    })
+  }
+
+  // Auto-hide Folder & Category columns in Table view when drawer is open and width < 1280px
+  const narrowWithDrawer = Boolean(selectedRecord) && viewportWidth < 1280
+  const effectiveCols = useMemo(
+    () => ({
+      ...visibleCols,
+      folder: visibleCols.folder && !narrowWithDrawer,
+      category: visibleCols.category && !narrowWithDrawer,
+    }),
+    [visibleCols, narrowWithDrawer]
+  )
+
+  // Details drawer state — read directly from shared per-record VaultDetailsLoader
   const [passwordRevealed, setPasswordRevealed] = useState(false)
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const _tick = loaderVersion
+  const activeDetailState = detailsLoader.getState(selectedRecord?.id)
+  const drawerDetails = activeDetailState.status === "loaded" ? activeDetailState.data : null
+  const isDetailLoaded = activeDetailState.status === "loaded" && Boolean(drawerDetails)
+  const isDetailLoading = activeDetailState.status === "loading" || activeDetailState.status === "idle"
+  const isDetailError = activeDetailState.status === "error"
+
+  // Reset password reveal whenever active record id changes
+  useEffect(() => {
+    setPasswordRevealed(false)
+    if (revealTimerRef.current) clearTimeout(revealTimerRef.current)
+  }, [selectedRecord?.id])
 
   // Sync deep links on mount (?folder=, ?view=, ?q=, ?record=)
   const hydratedDeepLinkRef = useRef(false)
   useEffect(() => {
     if (hydratedDeepLinkRef.current) return
-    hydratedDeepLinkRef.current = true
     const f = searchParams?.get("folder")
     const v = searchParams?.get("view")
     const q = searchParams?.get("q")
     const recId = searchParams?.get("record")
+    if (recId && passwords.length === 0) return // wait for list to hydrate before resolving ?record=
+    hydratedDeepLinkRef.current = true
     if (f) setSelectedFolder(f)
     if (v === "cards" || v === "compact" || v === "table") setViewMode(v)
     if (q) setSearchQuery(q)
@@ -464,35 +648,6 @@ export function VaultDesktopWorkspace({
     return () => window.removeEventListener("keydown", onKey)
   }, [selectedRecord, setSelectedRecord])
 
-  // Load full details on-demand when drawer opens (uses existing fetchItemDetails cache)
-  useEffect(() => {
-    setPasswordRevealed(false)
-    if (revealTimerRef.current) clearTimeout(revealTimerRef.current)
-    if (!selectedRecord) {
-      setDrawerDetails(null)
-      return
-    }
-    if (selectedRecord._detailsLoaded || !fetchItemDetails) {
-      setDrawerDetails(selectedRecord)
-      return
-    }
-    let cancelled = false
-    setDrawerLoading(true)
-    fetchItemDetails(selectedRecord.id)
-      .then((full) => {
-        if (!cancelled) setDrawerDetails(full || selectedRecord)
-      })
-      .catch(() => {
-        if (!cancelled) setDrawerDetails(selectedRecord)
-      })
-      .finally(() => {
-        if (!cancelled) setDrawerLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [selectedRecord, fetchItemDetails])
-
   useEffect(() => {
     return () => {
       if (clipboardTimerRef.current) clearTimeout(clipboardTimerRef.current)
@@ -516,20 +671,22 @@ export function VaultDesktopWorkspace({
   const handleCopyPasswordOnDemand = useCallback(
     async (rec: any) => {
       try {
-        const full =
-          rec._detailsLoaded || !fetchItemDetails
-            ? rec
-            : (await fetchItemDetails(rec.id)) || rec
+        const full = await detailsLoader.load(rec.id, rec)
+        if (!full) {
+          toast.error("Couldn't load password for this record")
+          return
+        }
         const secret = full.password || full.item_metadata?.password || ""
         copySecretWithClear(secret, "Password", 30)
       } catch {
         toast.error("Could not fetch password")
       }
     },
-    [fetchItemDetails, copySecretWithClear]
+    [detailsLoader, copySecretWithClear]
   )
 
   const handleRevealToggle = () => {
+    if (!isDetailLoaded) return
     if (passwordRevealed) {
       setPasswordRevealed(false)
       if (revealTimerRef.current) clearTimeout(revealTimerRef.current)
@@ -542,13 +699,14 @@ export function VaultDesktopWorkspace({
     }, 15000)
   }
 
-  // Stats computed strictly from already-loaded light data
+  // Stats computed strictly from already-loaded light projection (created_at, updated_at)
   const stats = useMemo(() => {
     const now = Date.now()
     const weekAgo = now - 7 * 24 * 60 * 60 * 1000
     let activeCount = 0
     let favCount = 0
     let addedThisWeek = 0
+    let recentCount = 0
     let archivedCount = 0
     for (const p of passwords) {
       const isArch = Boolean(p.is_archived || p.isArchived)
@@ -557,11 +715,13 @@ export function VaultDesktopWorkspace({
       } else {
         activeCount++
         if (p.is_favorite || p.isFavorite) favCount++
-        const ts = new Date(p.created_at || p.updatedAt || 0).getTime()
-        if (ts >= weekAgo) addedThisWeek++
+        const createdTs = new Date(p.created_at || p.createdAt || 0).getTime()
+        if (createdTs >= weekAgo) addedThisWeek++
+        const updatedTs = new Date(p.updated_at || p.updatedAt || p.created_at || p.createdAt || 0).getTime()
+        if (updatedTs >= weekAgo) recentCount++
       }
     }
-    return { activeCount, foldersCount: folders.length, favCount, addedThisWeek, archivedCount }
+    return { activeCount, foldersCount: folders.length, favCount, addedThisWeek, recentCount, archivedCount }
   }, [passwords, folders.length])
 
   const folderMap = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders])
@@ -613,7 +773,7 @@ export function VaultDesktopWorkspace({
         }
         if ((smartFilter === "favorites" || favoriteFilter) && !(p.is_favorite || p.isFavorite)) return false
         if (smartFilter === "recent") {
-          const ts = new Date(p.updatedAt || p.created_at || 0).getTime()
+          const ts = new Date(p.updated_at || p.updatedAt || p.created_at || p.createdAt || 0).getTime()
           if (ts < weekAgo) return false
         }
         if (selectedFolder && !q) {
@@ -762,13 +922,14 @@ export function VaultDesktopWorkspace({
       const recCount = folderRecordCounts.get(f.id) || 0
       const isOpen = Boolean(expandedRailFolders[f.id])
       const isSelected = selectedFolder === f.id
+      const folderVisual = getFolderVisualStyle(f)
       return (
         <div key={f.id}>
           <DroppableFolderItem folderId={f.id} className="rounded-xl">
             <div
               style={{ paddingLeft: `${8 + depth * 12}px` }}
               className={`pr-2 py-1.5 rounded-xl flex items-center justify-between gap-1 text-xs cursor-pointer transition-colors ${
-                isSelected ? "bg-blue-600/25 text-white border border-blue-500/40" : "text-slate-300 hover:bg-white/5 hover:text-white"
+                isSelected ? "bg-cyan-500/15 text-white border border-cyan-500/30" : "text-slate-300 hover:bg-white/5 hover:text-white"
               }`}
               onClick={() => selectFolderWithUrl(f.id)}
             >
@@ -788,9 +949,15 @@ export function VaultDesktopWorkspace({
                   <span className="w-4 shrink-0" />
                 )}
                 {isSelected ? (
-                  <FolderOpen className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                  <FolderOpen
+                    className={`h-3.5 w-3.5 shrink-0 ${folderVisual.customHex ? "" : folderVisual.token.iconText}`}
+                    style={folderVisual.customHex ? { color: folderVisual.customHex } : undefined}
+                  />
                 ) : (
-                  <Folder className="h-3.5 w-3.5 text-amber-400/80 shrink-0" />
+                  <Folder
+                    className={`h-3.5 w-3.5 shrink-0 ${folderVisual.customHex ? "" : folderVisual.token.iconText}`}
+                    style={folderVisual.customHex ? { color: folderVisual.customHex } : undefined}
+                  />
                 )}
                 <span className="truncate font-semibold">{f.title || f.name}</span>
               </div>
@@ -838,9 +1005,9 @@ export function VaultDesktopWorkspace({
                 <div className="px-2 text-[10px] font-black uppercase tracking-widest text-slate-500">Smart Filters</div>
                 {(
                   [
-                    { id: "all", label: "All records", count: stats.activeCount, icon: LayoutGrid, color: "text-blue-400" },
-                    { id: "favorites", label: "Favorites", count: stats.favCount, icon: Star, color: "text-amber-400" },
-                    { id: "recent", label: "Recent (7d)", count: stats.addedThisWeek, icon: Clock, color: "text-cyan-400" },
+                    { id: "all", label: "All records", count: stats.activeCount, icon: LayoutGrid, color: "text-cyan-300" },
+                    { id: "favorites", label: "Favorites", count: stats.favCount, icon: Star, color: "text-amber-300" },
+                    { id: "recent", label: "Recent (7d)", count: stats.recentCount, icon: Clock, color: "text-sky-300" },
                     { id: "archived", label: "Archived", count: stats.archivedCount, icon: Archive, color: "text-slate-400" },
                   ] as const
                 ).map((sf) => {
@@ -938,35 +1105,35 @@ export function VaultDesktopWorkspace({
                 )}
               </div>
 
-              {/* Stat Strip (clickable to filter) */}
+              {/* Stat Strip (clickable to filter, proper plurals) */}
               <div className="flex items-center gap-1.5 flex-wrap text-xs">
                 <button
                   type="button"
                   onClick={() => { setSelectedFolder(""); setSmartFilter("all"); setFavoriteFilter(false); setArchivedFilter(false) }}
-                  className="px-2.5 py-1 rounded-xl bg-slate-900 border border-white/10 hover:border-blue-500/40 text-slate-200 font-semibold cursor-pointer"
+                  className="px-2.5 py-1 rounded-xl bg-slate-900 border border-white/10 hover:border-cyan-500/35 text-slate-200 font-semibold cursor-pointer"
                 >
-                  <strong className="text-white">{stats.activeCount}</strong> Records
+                  <strong className="text-white">{stats.activeCount}</strong> {stats.activeCount === 1 ? "Record" : "Records"}
                 </button>
                 <button
                   type="button"
                   onClick={() => selectFolderWithUrl("")}
-                  className="px-2.5 py-1 rounded-xl bg-slate-900 border border-white/10 hover:border-amber-500/40 text-slate-200 font-semibold cursor-pointer"
+                  className="px-2.5 py-1 rounded-xl bg-cyan-500/15 border border-cyan-500/30 hover:border-cyan-400/50 text-cyan-200 font-semibold cursor-pointer"
                 >
-                  <strong className="text-amber-300">{stats.foldersCount}</strong> Folders
+                  <strong className="text-cyan-100">{stats.foldersCount}</strong> {stats.foldersCount === 1 ? "Folder" : "Folders"}
                 </button>
                 <button
                   type="button"
                   onClick={() => { setSelectedFolder(""); setSmartFilter("favorites"); setFavoriteFilter(true); setArchivedFilter(false) }}
-                  className="px-2.5 py-1 rounded-xl bg-slate-900 border border-white/10 hover:border-amber-500/40 text-slate-200 font-semibold cursor-pointer"
+                  className="px-2.5 py-1 rounded-xl bg-slate-900 border border-white/10 hover:border-cyan-500/35 text-slate-200 font-semibold cursor-pointer"
                 >
-                  <strong className="text-amber-400">{stats.favCount}</strong> Favorites
+                  <strong className="text-amber-300">{stats.favCount}</strong> {stats.favCount === 1 ? "Favorite" : "Favorites"}
                 </button>
                 <button
                   type="button"
                   onClick={() => { setSelectedFolder(""); setSmartFilter("recent"); setFavoriteFilter(false); setArchivedFilter(false) }}
-                  className="px-2.5 py-1 rounded-xl bg-slate-900 border border-white/10 hover:border-cyan-500/40 text-slate-200 font-semibold cursor-pointer"
+                  className="px-2.5 py-1 rounded-xl bg-slate-900 border border-white/10 hover:border-cyan-500/35 text-slate-200 font-semibold cursor-pointer"
                 >
-                  <strong className="text-cyan-300">{stats.addedThisWeek}</strong> Added this week
+                  <strong className="text-sky-300">{stats.addedThisWeek}</strong> Added this week
                 </button>
                 <button
                   type="button"
@@ -978,7 +1145,7 @@ export function VaultDesktopWorkspace({
                 <button
                   type="button"
                   onClick={onOpenSecurityAudit}
-                  className="px-2.5 py-1 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 font-bold inline-flex items-center gap-1 cursor-pointer"
+                  className="px-2.5 py-1 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-200 font-bold inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Shield className="h-3.5 w-3.5" /> Run Security Audit
                 </button>
@@ -1061,13 +1228,50 @@ export function VaultDesktopWorkspace({
                 ))}
               </select>
 
+              {/* Vault colors setting */}
+              <HealthTooltip content="Vault colors: By letter (default), By category, or Single accent (cyan)">
+                <div className="inline-flex items-center gap-1 h-9 px-2 rounded-xl bg-slate-950 border border-white/10">
+                  <Palette className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
+                  <select
+                    aria-label="Vault colors"
+                    value={colorMode}
+                    onChange={(e) => handleChangeColorMode(e.target.value as VaultColorMode)}
+                    className="bg-transparent text-xs text-slate-200 focus:outline-none cursor-pointer"
+                  >
+                    <option value="letter" className="bg-slate-950">Colors: By letter</option>
+                    <option value="category" className="bg-slate-950">Colors: By category</option>
+                    <option value="accent" className="bg-slate-950">Colors: Cyan accent</option>
+                  </select>
+                </div>
+              </HealthTooltip>
+
+              {/* Show website icons toggle (routed via /api/vault-favicon with 30-day cache) */}
+              <HealthTooltip content="Show website icons: fetched through our server proxy with 30-day caching (browser never contacts third parties). Turn Off to show letter avatars only.">
+                <button
+                  type="button"
+                  onClick={handleToggleFavicons}
+                  className={`h-9 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    showFavicons
+                      ? "bg-cyan-500/15 border-cyan-500/30 text-cyan-200"
+                      : "bg-slate-950 border-white/10 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  <Globe className="h-3.5 w-3.5" />
+                  <span>Icons: {showFavicons ? "On" : "Off"}</span>
+                </button>
+              </HealthTooltip>
+
               {/* Density */}
               {viewMode !== "table" && (
-                <HealthTooltip content="Toggle card density">
+                <HealthTooltip content="Toggle Comfortable vs Compact (44px single-line rows)">
                   <button
                     type="button"
                     onClick={() => setDensity((d) => (d === "comfortable" ? "compact" : "comfortable"))}
-                    className="h-9 px-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
+                    className={`h-9 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer ${
+                      density === "compact"
+                        ? "bg-cyan-500/15 border-cyan-500/30 text-cyan-200"
+                        : "bg-slate-950 border-white/10 text-slate-300 hover:text-white"
+                    }`}
                   >
                     {density === "compact" ? "Compact" : "Comfortable"}
                   </button>
@@ -1087,7 +1291,7 @@ export function VaultDesktopWorkspace({
                   {colMenuOpen && (
                     <div
                       onMouseLeave={() => setColMenuOpen(false)}
-                      className="absolute right-0 top-full mt-1 z-40 w-44 rounded-xl bg-slate-950 border border-slate-700 shadow-2xl p-2 space-y-1 text-xs"
+                      className="absolute right-0 top-full mt-1 z-40 w-44 rounded-xl bg-slate-950 border border-slate-700 p-2 space-y-1 text-xs"
                     >
                       {(Object.keys(visibleCols) as Array<keyof typeof visibleCols>).map((col) => (
                         <label key={col} className="flex items-center gap-2 px-2 py-1 rounded hover:bg-white/5 cursor-pointer capitalize text-slate-200">
@@ -1095,7 +1299,7 @@ export function VaultDesktopWorkspace({
                             type="checkbox"
                             checked={visibleCols[col]}
                             onChange={(e) => setVisibleCols((p) => ({ ...p, [col]: e.target.checked }))}
-                            className="accent-blue-500"
+                            className="accent-cyan-500"
                           />
                           <span>{col}</span>
                         </label>
@@ -1108,15 +1312,15 @@ export function VaultDesktopWorkspace({
               <button
                 type="button"
                 onClick={() => onAddFolder(selectedFolder || undefined)}
-                className="h-9 px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                className="h-9 px-3 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-xs font-bold text-cyan-200 inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <FolderPlus className="h-3.5 w-3.5 text-amber-400" /> + Folder
+                <FolderPlus className="h-3.5 w-3.5 text-cyan-300" /> + Folder
               </button>
 
               <button
                 type="button"
                 onClick={() => onAddPassword(selectedFolder || undefined)}
-                className="h-9 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer shadow-lg"
+                className="h-9 px-3.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Plus className="h-4 w-4" /> + Password
               </button>
@@ -1129,7 +1333,7 @@ export function VaultDesktopWorkspace({
               id="vault-main-scroll"
               ref={mainScrollRef}
               data-scroll-container="true"
-              className="flex-1 overflow-y-auto pr-8 pb-20 space-y-4 custom-scrollbar"
+              className="flex-1 overflow-y-auto pr-10 pb-20 space-y-4 custom-scrollbar"
             >
               {/* Breadcrumbs (when inside a folder) */}
               {selectedFolder && (
@@ -1158,11 +1362,11 @@ export function VaultDesktopWorkspace({
                 </div>
               )}
 
-              {/* Subfolder Tiles (when browsing folders and not searching) */}
-              {!searchQuery.trim() && smartFilter === "all" && currentSubfolders.length > 0 && (
+              {/* Inside a folder: show subfolder tiles above current folder's records */}
+              {selectedFolder && !searchQuery.trim() && currentSubfolders.length > 0 && (
                 <div className="space-y-2">
                   <div className="text-[10px] font-black uppercase tracking-widest text-slate-500">
-                    {selectedFolder ? "Subfolders" : "Folders"} ({currentSubfolders.length})
+                    Subfolders ({currentSubfolders.length})
                   </div>
                   <div
                     className="grid gap-2.5"
@@ -1171,14 +1375,18 @@ export function VaultDesktopWorkspace({
                     {currentSubfolders.map((f) => {
                       const recCount = folderRecordCounts.get(f.id) || 0
                       const subCount = folders.filter((sf) => sf.parent_id === f.id).length
+                      const fv = getFolderVisualStyle(f)
                       return (
                         <DroppableFolderItem key={f.id} folderId={f.id} className="rounded-2xl">
                           <button
                             type="button"
                             onClick={() => selectFolderWithUrl(f.id)}
-                            className="w-full p-3 rounded-2xl bg-slate-900/80 hover:bg-slate-900 border border-white/10 hover:border-amber-400/50 text-left flex items-center gap-3 transition-colors cursor-pointer"
+                            className={`w-full p-3 rounded-2xl bg-slate-900/80 hover:bg-slate-900 border ${fv.token.border} text-left flex items-center gap-3 transition-colors cursor-pointer`}
                           >
-                            <div className="h-9 w-9 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center shrink-0">
+                            <div
+                              className={`h-9 w-9 rounded-xl border ${fv.token.bg} ${fv.token.border} ${fv.customHex ? "" : fv.token.iconText} flex items-center justify-center shrink-0`}
+                              style={fv.customHex ? { color: fv.customHex } : undefined}
+                            >
                               <Folder className="h-5 w-5" />
                             </div>
                             <div className="min-w-0 flex-1">
@@ -1198,19 +1406,19 @@ export function VaultDesktopWorkspace({
 
               {/* Table View Bulk Bar */}
               {viewMode === "table" && checkedIds.length > 0 && (
-                <div className="p-2.5 rounded-xl bg-blue-950/50 border border-blue-500/40 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-bold text-blue-200">{checkedIds.length} selected</span>
+                <div className="p-2.5 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-cyan-200">{checkedIds.length} selected</span>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <button type="button" onClick={() => setShowBulkMove((v) => !v)} className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-white font-semibold cursor-pointer">
                       Move
                     </button>
-                    <button type="button" onClick={() => handleBulkAction("favorite")} className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 font-semibold cursor-pointer">
+                    <button type="button" onClick={() => handleBulkAction("favorite")} className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-200 font-semibold cursor-pointer">
                       Favorite
                     </button>
                     <button type="button" onClick={() => handleBulkAction("archive")} className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-slate-200 font-semibold cursor-pointer">
                       Archive
                     </button>
-                    <button type="button" onClick={() => handleBulkAction("delete")} className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 font-semibold cursor-pointer">
+                    <button type="button" onClick={() => handleBulkAction("delete")} className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-200 font-semibold cursor-pointer">
                       Delete
                     </button>
                     <button type="button" onClick={() => setCheckedIds([])} className="px-2 py-1 text-slate-400 hover:text-white cursor-pointer">
@@ -1232,7 +1440,7 @@ export function VaultDesktopWorkspace({
                       <button
                         type="button"
                         onClick={() => handleBulkAction("move", bulkMoveFolderId)}
-                        className="h-8 px-3 rounded-lg bg-blue-600 text-white font-bold cursor-pointer"
+                        className="h-8 px-3 rounded-lg bg-cyan-600 text-white font-bold cursor-pointer"
                       >
                         Move here
                       </button>
@@ -1241,7 +1449,7 @@ export function VaultDesktopWorkspace({
                 </div>
               )}
 
-              {/* Records: Empty / Table / Cards-Compact grouped by sticky letter */}
+              {/* Records FIRST: Empty / Table / Cards-Compact grouped by sticky letter */}
               {filteredRecords.length === 0 ? (
                 <div className="p-10 rounded-2xl bg-slate-900/60 border border-dashed border-white/10 text-center space-y-2">
                   <Key className="h-8 w-8 text-slate-600 mx-auto" />
@@ -1259,7 +1467,7 @@ export function VaultDesktopWorkspace({
                             onChange={(e) =>
                               setCheckedIds(e.target.checked ? visibleRecords.map((r) => r.id) : [])
                             }
-                            className="accent-blue-500"
+                            className="accent-cyan-500"
                           />
                         </th>
                         <th className="p-2.5 cursor-pointer hover:text-white" onClick={() => setSortBy(sortBy === "az" ? "za" : "az")}>
@@ -1267,11 +1475,11 @@ export function VaultDesktopWorkspace({
                             Name {sortBy === "az" ? <ArrowUp className="h-3 w-3" /> : sortBy === "za" ? <ArrowDown className="h-3 w-3" /> : null}
                           </span>
                         </th>
-                        {visibleCols.username && <th className="p-2.5">Username</th>}
-                        {visibleCols.website && <th className="p-2.5">Website</th>}
-                        {visibleCols.category && <th className="p-2.5">Category</th>}
-                        {visibleCols.folder && <th className="p-2.5">Folder</th>}
-                        {visibleCols.updated && (
+                        {effectiveCols.username && <th className="p-2.5">Username</th>}
+                        {effectiveCols.website && <th className="p-2.5">Website</th>}
+                        {effectiveCols.category && <th className="p-2.5">Category</th>}
+                        {effectiveCols.folder && <th className="p-2.5">Folder</th>}
+                        {effectiveCols.updated && (
                           <th className="p-2.5 cursor-pointer hover:text-white" onClick={() => setSortBy("updated")}>
                             Updated
                           </th>
@@ -1298,7 +1506,7 @@ export function VaultDesktopWorkspace({
                               }
                             }}
                             className={`group cursor-pointer transition-colors ${
-                              isSel ? "bg-blue-600/20" : "hover:bg-white/[0.04]"
+                              isSel ? "bg-cyan-500/15" : "hover:bg-white/[0.04]"
                             }`}
                           >
                             <td className="p-2.5" onClick={(e) => e.stopPropagation()}>
@@ -1306,27 +1514,34 @@ export function VaultDesktopWorkspace({
                                 type="checkbox"
                                 checked={checkedIds.includes(r.id)}
                                 onChange={() => toggleCheck(r.id)}
-                                className="accent-blue-500"
+                                className="accent-cyan-500"
                               />
                             </td>
                             <td className="p-2.5 font-bold text-white">
                               <div className="flex items-center gap-2 min-w-0">
-                                <RecordAvatar title={r.title} website={r.website} category={r.category} />
+                                <RecordAvatar
+                                  title={r.title}
+                                  website={r.website}
+                                  category={r.category}
+                                  colorMode={colorMode}
+                                  showFavicons={showFavicons}
+                                  size="sm"
+                                />
                                 <span className="truncate max-w-[200px]">{r.title}</span>
                               </div>
                             </td>
-                            {visibleCols.username && <td className="p-2.5 text-slate-300 truncate max-w-[160px]">{r.username || "—"}</td>}
-                            {visibleCols.website && <td className="p-2.5 text-slate-400 truncate max-w-[160px]">{extractDomain(r.website) || "—"}</td>}
-                            {visibleCols.category && <td className="p-2.5 text-slate-300">{r.category || "Logins"}</td>}
-                            {visibleCols.folder && <td className="p-2.5 text-slate-400">{folderName}</td>}
-                            {visibleCols.updated && (
+                            {effectiveCols.username && <td className="p-2.5 text-slate-300 truncate max-w-[160px]">{r.username || "—"}</td>}
+                            {effectiveCols.website && <td className="p-2.5 text-slate-400 truncate max-w-[160px]">{extractDomain(r.website) || "—"}</td>}
+                            {effectiveCols.category && <td className="p-2.5 text-slate-300">{r.category || "Logins"}</td>}
+                            {effectiveCols.folder && <td className="p-2.5 text-slate-400">{folderName}</td>}
+                            {effectiveCols.updated && (
                               <td className="p-2.5 text-slate-500 font-mono">
-                                {r.updatedAt || r.created_at ? new Date(r.updatedAt || r.created_at).toLocaleDateString() : "—"}
+                                {r.updated_at || r.updatedAt || r.created_at ? new Date(r.updated_at || r.updatedAt || r.created_at).toLocaleDateString() : "—"}
                               </td>
                             )}
                             <td className="p-2.5 text-right" onClick={(e) => e.stopPropagation()}>
                               <div className="inline-flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                                <button type="button" onClick={() => handleCopyPasswordOnDemand(r)} title="Copy password" className="p-1.5 rounded-lg bg-purple-500/15 hover:bg-purple-500/30 text-purple-200 cursor-pointer">
+                                <button type="button" onClick={() => handleCopyPasswordOnDemand(r)} title="Copy password" className="p-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 cursor-pointer">
                                   <Key className="h-3.5 w-3.5" />
                                 </button>
                                 <button type="button" onClick={() => onEditRecord(r.id)} title="Edit" className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 cursor-pointer">
@@ -1342,44 +1557,53 @@ export function VaultDesktopWorkspace({
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {letterGroups.map(([letter, items]) => (
-                    <section key={letter} id={`vault-letter-${letter}`} className="space-y-2">
-                      <div className="sticky top-0 z-10 py-1 px-2 rounded-lg bg-slate-950/90 backdrop-blur-sm border-b border-white/10 flex items-center justify-between">
-                        <span className="text-xs font-black text-blue-300">{letter}</span>
-                        <span className="text-[10px] text-slate-500 font-mono">{items.length}</span>
-                      </div>
-                      <div
-                        className="grid gap-2.5"
-                        style={{
-                          gridTemplateColumns:
-                            viewMode === "compact"
-                              ? "repeat(auto-fill, minmax(240px, 1fr))"
-                              : "repeat(auto-fill, minmax(280px, 1fr))",
-                        }}
-                      >
-                        {items.map((rec) => (
-                          <DraggableRecordCard
-                            key={rec.id}
-                            record={rec}
-                            isSelected={selectedRecord?.id === rec.id}
-                            compact={viewMode === "compact" || density === "compact"}
-                            onSelect={() => setSelectedRecord(rec)}
-                            onCopyUsername={() => {
-                              navigator.clipboard.writeText(rec.username || "")
-                              toast.success("Username copied")
-                            }}
-                            onCopyPassword={() => handleCopyPasswordOnDemand(rec)}
-                            onToggleFavorite={() => onToggleFavorite(rec.id)}
-                            onEdit={() => onEditRecord(rec.id)}
-                            onMove={() => onMoveRecord(rec)}
-                            onDuplicate={() => onDuplicateRecord(rec)}
-                            onToggleArchive={() => onToggleArchive(rec.id)}
-                            onDelete={() => onDeleteRecord(rec.id)}
-                          />
-                        ))}
-                      </div>
-                    </section>
-                  ))}
+                  {letterGroups.map(([letter, items]) => {
+                    const headingToken = getVaultLetterHeadingToken(colorMode, letter)
+                    const isCompactGrid = viewMode === "compact" || density === "compact"
+                    return (
+                      <section key={letter} id={`vault-letter-${letter}`} className="space-y-2">
+                        <div className={`sticky top-0 z-10 py-1 px-2.5 rounded-lg bg-slate-950/95 backdrop-blur-sm border ${headingToken.headingBorder} flex items-center justify-between`}>
+                          <span className={`text-xs font-black ${headingToken.headingText}`}>{letter}</span>
+                          <span className="text-[10px] text-slate-400 font-mono">{items.length}</span>
+                        </div>
+                        <div
+                          className={
+                            isCompactGrid
+                              ? "grid grid-cols-2 xl:grid-cols-3 gap-2"
+                              : "grid gap-2.5"
+                          }
+                          style={
+                            isCompactGrid
+                              ? undefined
+                              : { gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))" }
+                          }
+                        >
+                          {items.map((rec) => (
+                            <DraggableRecordCard
+                              key={rec.id}
+                              record={rec}
+                              isSelected={selectedRecord?.id === rec.id}
+                              compact={isCompactGrid}
+                              colorMode={colorMode}
+                              showFavicons={showFavicons}
+                              onSelect={() => setSelectedRecord(rec)}
+                              onCopyUsername={() => {
+                                navigator.clipboard.writeText(rec.username || "")
+                                toast.success("Username copied")
+                              }}
+                              onCopyPassword={() => handleCopyPasswordOnDemand(rec)}
+                              onToggleFavorite={() => onToggleFavorite(rec.id)}
+                              onEdit={() => onEditRecord(rec.id)}
+                              onMove={() => onMoveRecord(rec)}
+                              onDuplicate={() => onDuplicateRecord(rec)}
+                              onToggleArchive={() => onToggleArchive(rec.id)}
+                              onDelete={() => onDeleteRecord(rec.id)}
+                            />
+                          ))}
+                        </div>
+                      </section>
+                    )
+                  })}
                 </div>
               )}
 
@@ -1395,12 +1619,69 @@ export function VaultDesktopWorkspace({
                   </button>
                 </div>
               )}
+
+              {/* All records / Favorites / Recent / Archived / Search: collapsed Folders (N) strip below records */}
+              {(!selectedFolder || Boolean(searchQuery.trim())) && folders.length > 0 && (
+                <div className="rounded-2xl bg-slate-900/75 border border-cyan-500/30 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-bold text-cyan-200">
+                      <Folder className="h-4 w-4 text-cyan-300" />
+                      <span>Folders ({folders.length})</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleToggleFoldersStrip}
+                      className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-[11px] font-bold text-cyan-200 cursor-pointer"
+                    >
+                      {showFoldersStrip ? "Hide folders" : "Show folders"}
+                    </button>
+                  </div>
+                  {showFoldersStrip && (
+                    <div
+                      className="grid gap-2.5 pt-1"
+                      style={{ gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))" }}
+                    >
+                      {folders
+                        .filter((f) => !f.parent_id)
+                        .sort((a, b) => (a.title || a.name || "").localeCompare(b.title || b.name || ""))
+                        .map((f) => {
+                          const recCount = folderRecordCounts.get(f.id) || 0
+                          const subCount = folders.filter((sf) => sf.parent_id === f.id).length
+                          const fv = getFolderVisualStyle(f)
+                          return (
+                            <DroppableFolderItem key={f.id} folderId={f.id} className="rounded-2xl">
+                              <button
+                                type="button"
+                                onClick={() => selectFolderWithUrl(f.id)}
+                                className={`w-full p-3 rounded-2xl bg-slate-950/80 hover:bg-slate-900 border ${fv.token.border} text-left flex items-center gap-3 transition-colors cursor-pointer`}
+                              >
+                                <div
+                                  className={`h-9 w-9 rounded-xl border ${fv.token.bg} ${fv.token.border} ${fv.customHex ? "" : fv.token.iconText} flex items-center justify-center shrink-0`}
+                                  style={fv.customHex ? { color: fv.customHex } : undefined}
+                                >
+                                  <Folder className="h-5 w-5" />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-xs font-bold text-white truncate">{f.title || f.name}</div>
+                                  <div className="text-[10px] text-slate-400">
+                                    {recCount} {recCount === 1 ? "record" : "records"}
+                                    {subCount > 0 ? ` • ${subCount} ${subCount === 1 ? "folder" : "folders"}` : ""}
+                                  </div>
+                                </div>
+                              </button>
+                            </DroppableFolderItem>
+                          )
+                        })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* A-Z RULER on right edge of main area (touch + pointer drag) */}
             <div
               data-vault-az-ruler="true"
-              className="absolute right-0 top-2 bottom-4 z-20 flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 rounded-full bg-slate-950/85 border border-white/10 select-none touch-none"
+              className="absolute right-0 top-2 bottom-4 z-20 flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 rounded-full bg-slate-950/90 border border-white/10 select-none touch-none"
               onPointerMove={(e) => {
                 if (e.buttons !== 1) return
                 const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null
@@ -1411,6 +1692,7 @@ export function VaultDesktopWorkspace({
               {AZ_LETTERS.map((letter) => {
                 const has = availableLettersSet.has(letter)
                 const isActive = activeAZLetter === letter
+                const letterToken = getVaultLetterHeadingToken(colorMode, letter)
                 return (
                   <button
                     key={letter}
@@ -1420,7 +1702,7 @@ export function VaultDesktopWorkspace({
                     onClick={() => has && jumpToLetter(letter)}
                     className={`w-5 h-4 text-[10px] font-black rounded flex items-center justify-center transition-colors ${
                       isActive
-                        ? "bg-blue-600 text-white scale-110"
+                        ? `${letterToken.rulerActiveBg} ${letterToken.rulerActiveText} scale-110`
                         : has
                           ? "text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
                           : "text-slate-700 cursor-default"
@@ -1436,13 +1718,15 @@ export function VaultDesktopWorkspace({
 
         {/* RIGHT DETAILS DRAWER (380px; opens on record selection, closes with X or Esc) */}
         {selectedRecord && (
-          <aside className="w-[380px] shrink-0 rounded-2xl bg-slate-900/95 border border-white/15 flex flex-col overflow-hidden shadow-2xl">
+          <aside className="w-[380px] shrink-0 rounded-2xl bg-slate-900/95 border border-white/15 flex flex-col overflow-hidden">
             <div className="p-3.5 border-b border-white/10 flex items-center justify-between gap-2 bg-slate-950/80">
               <div className="flex items-center gap-2.5 min-w-0">
                 <RecordAvatar
                   title={selectedRecord.title}
                   website={selectedRecord.website}
                   category={selectedRecord.category}
+                  colorMode={colorMode}
+                  showFavicons={showFavicons}
                 />
                 <div className="min-w-0">
                   <h3 className="text-sm font-black text-white truncate">{selectedRecord.title}</h3>
@@ -1450,13 +1734,16 @@ export function VaultDesktopWorkspace({
                 </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => onEditRecord(selectedRecord.id)}
-                  className="h-8 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Edit className="h-3.5 w-3.5" /> Edit
-                </button>
+                <HealthTooltip content={isDetailLoaded ? "Edit record" : "Wait until record finishes loading"}>
+                  <button
+                    type="button"
+                    disabled={!isDetailLoaded}
+                    onClick={() => isDetailLoaded && onEditRecord(selectedRecord.id)}
+                    className="h-8 px-2.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Edit className="h-3.5 w-3.5" /> Edit
+                  </button>
+                </HealthTooltip>
                 <button
                   type="button"
                   onClick={() => setSelectedRecord(null)}
@@ -1469,7 +1756,21 @@ export function VaultDesktopWorkspace({
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs custom-scrollbar">
-              {drawerLoading ? (
+              {isDetailError ? (
+                <div className="p-5 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-center space-y-3">
+                  <div className="text-sm font-black text-rose-200">Couldn&apos;t load this record</div>
+                  <p className="text-xs text-rose-200/85 break-words">
+                    {activeDetailState.error || "An unexpected error occurred while fetching record details."}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => detailsLoader.retry(selectedRecord.id, selectedRecord)}
+                    className="px-3.5 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" /> Retry
+                  </button>
+                </div>
+              ) : isDetailLoading ? (
                 <div className="space-y-3 animate-pulse">
                   <div className="h-12 rounded-xl bg-white/5" />
                   <div className="h-12 rounded-xl bg-white/5" />
@@ -1492,7 +1793,7 @@ export function VaultDesktopWorkspace({
                         }
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-blue-300 font-bold inline-flex items-center gap-1 shrink-0"
+                        className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-cyan-200 font-bold inline-flex items-center gap-1 shrink-0"
                       >
                         Open <ExternalLink className="h-3 w-3" />
                       </a>
@@ -1508,11 +1809,13 @@ export function VaultDesktopWorkspace({
                       </div>
                       <button
                         type="button"
+                        disabled={!isDetailLoaded}
                         onClick={() => {
+                          if (!isDetailLoaded) return
                           navigator.clipboard.writeText(drawerDetails?.username || selectedRecord.username || "")
                           toast.success("Username copied")
                         }}
-                        className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-200 font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                        className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 disabled:opacity-40 disabled:cursor-not-allowed text-slate-200 font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
                       >
                         <Copy className="h-3 w-3" /> Copy
                       </button>
@@ -1520,10 +1823,10 @@ export function VaultDesktopWorkspace({
                   )}
 
                   {/* Password (masked; Reveal auto-hides after 15s; Copy clears clipboard after 30s) */}
-                  <div className="p-3 rounded-xl bg-slate-950 border border-purple-500/25 space-y-2">
+                  <div className="p-3 rounded-xl bg-slate-950 border border-cyan-500/30 space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-purple-300">Password</div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-cyan-200">Password</div>
                         <div className="text-white font-mono text-sm break-all">
                           {passwordRevealed
                             ? drawerDetails?.password || drawerDetails?.item_metadata?.password || "(none)"
@@ -1534,8 +1837,9 @@ export function VaultDesktopWorkspace({
                         <HealthTooltip content={passwordRevealed ? "Hide password" : "Reveal password (auto-hides in 15s)"}>
                           <button
                             type="button"
+                            disabled={!isDetailLoaded}
                             onClick={handleRevealToggle}
-                            className="h-8 px-2 rounded-lg bg-white/5 hover:bg-white/15 text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                            className="h-8 px-2 rounded-lg bg-white/5 hover:bg-white/15 disabled:opacity-40 disabled:cursor-not-allowed text-slate-200 inline-flex items-center gap-1 cursor-pointer"
                           >
                             {passwordRevealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                           </button>
@@ -1543,14 +1847,16 @@ export function VaultDesktopWorkspace({
                         <HealthTooltip content="Copy password (clears clipboard in 30s)">
                           <button
                             type="button"
+                            disabled={!isDetailLoaded}
                             onClick={() =>
+                              isDetailLoaded &&
                               copySecretWithClear(
                                 drawerDetails?.password || drawerDetails?.item_metadata?.password || "",
                                 "Password",
                                 30
                               )
                             }
-                            className="h-8 px-2.5 rounded-lg bg-purple-600/30 hover:bg-purple-600/50 border border-purple-500/40 text-purple-100 font-bold inline-flex items-center gap-1 cursor-pointer"
+                            className="h-8 px-2.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 disabled:opacity-40 disabled:cursor-not-allowed border border-cyan-500/30 text-cyan-200 font-bold inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Copy className="h-3 w-3" /> Copy
                           </button>

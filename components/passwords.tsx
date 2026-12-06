@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect, useMemo } from "react"
 import { useRouter } from "next/navigation"
 import { VaultDesktopWorkspace } from "./vault/VaultDesktopWorkspace"
+import { VaultDetailsLoader, hasCompleteVaultDetails } from "@/lib/vault-details-loader"
 import {
   Plus,
   Lock,
@@ -212,33 +213,52 @@ export default function Passwords({
 
   // State for showing password in details panel
   const [showPasswordInDetails, setShowPasswordInDetails] = useState(false);
-  const [loadingDetails, setLoadingDetails] = useState(false);
+  const [loaderVersion, setLoaderVersion] = useState(0);
 
-  // Automatically hydrate Tier-2 full details (password, notes, item_metadata) whenever ANY record is selected
+  // Single shared per-record details loader + independent id-keyed cache (desktop drawer + phone sheet)
+  const detailsLoaderRef = useRef<VaultDetailsLoader | null>(null);
+  if (!detailsLoaderRef.current) {
+    detailsLoaderRef.current = new VaultDetailsLoader({ fetcher: fetchItemDetails });
+  }
+  const detailsLoader = detailsLoaderRef.current;
+
   useEffect(() => {
-    const id = selectedRecord?.id
-    if (!id || selectedRecord?.type === "folder" || selectedRecord?._detailsLoaded) return
-    if (String(id).startsWith("m") || String(id).includes("mock")) return
-    if (!fetchItemDetails) return
+    detailsLoader.setFetcher(fetchItemDetails);
+  }, [detailsLoader, fetchItemDetails]);
 
-    let cancelled = false
-    setLoadingDetails(true)
-    fetchItemDetails(id)
-      .then((fullDetails) => {
-        if (!cancelled && fullDetails) {
-          setSelectedRecord((prev: any) =>
-            prev?.id === id ? { ...prev, ...fullDetails, _detailsLoaded: true } : prev
-          )
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingDetails(false)
-      })
-
+  useEffect(() => {
+    const unsub = detailsLoader.subscribe(() => setLoaderVersion((v) => v + 1));
     return () => {
-      cancelled = true
+      unsub();
+    };
+  }, [detailsLoader]);
+
+  useEffect(() => {
+    return () => {
+      detailsLoader.dispose();
+    };
+  }, [detailsLoader]);
+
+  // Select active record in the shared loader keyed ONLY by record id (never by list object ref)
+  const selectedRecordId = selectedRecord?.type === "folder" ? null : (selectedRecord?.id ?? null);
+  useEffect(() => {
+    setShowPasswordInDetails(false);
+    if (!selectedRecordId) {
+      detailsLoader.select(null);
+      return;
     }
-  }, [selectedRecord?.id, selectedRecord?._detailsLoaded, selectedRecord?.type, fetchItemDetails])
+    detailsLoader.select(selectedRecordId, selectedRecord);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedRecordId, detailsLoader]);
+
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const _loaderTick = loaderVersion;
+  const activeDetailState = detailsLoader.getState(selectedRecordId);
+  const loadingDetails = activeDetailState.status === "loading";
+  const resolvedSelectedRecord =
+    activeDetailState.status === "loaded" && activeDetailState.data
+      ? activeDetailState.data
+      : selectedRecord;
 
   // A-Z Selector States
   const [isDraggingAZ, setIsDraggingAZ] = useState(false);
@@ -481,34 +501,20 @@ export default function Passwords({
     }
   }
 
-  // Handle edit password - now shows in side panel instead of modal with on-demand full details
+  // Handle edit password - selects record in shared loader (never duplicates requests)
   const handleEditPassword = async (id: string) => {
     const passwordToEdit = records.find((record) => record.id === id)
+    if (!passwordToEdit) return
     setSelectedRecord(passwordToEdit)
-    setShowPasswordInDetails(false) // Reset password visibility when selecting new record
-
-    // Tier 2 Lazy-Loading: Always fetch full record details if not yet hydrated
-    if (fetchItemDetails && passwordToEdit && !passwordToEdit._detailsLoaded && !String(id).startsWith('m')) {
-      setLoadingDetails(true)
-      try {
-        const fullDetails = await fetchItemDetails(id)
-        if (fullDetails) {
-          setSelectedRecord((prev: any) => prev?.id === id ? { ...prev, ...fullDetails, _detailsLoaded: true } : prev)
-        }
-      } finally {
-        setLoadingDetails(false)
-      }
-    }
+    setShowPasswordInDetails(false)
+    await detailsLoader.select(id, passwordToEdit)
   }
 
   // Handle duplicate password
   const handleDuplicatePassword = async (password: any) => {
     try {
-      let source = password
-      if (fetchItemDetails && !password._detailsLoaded && !String(password.id).startsWith('m')) {
-        const full = await fetchItemDetails(password.id)
-        if (full) source = { ...password, ...full }
-      }
+      const loaded = await detailsLoader.load(password.id, password)
+      const source = loaded || password
       const { id, created_at, updated_at, _detailsLoaded, ...rest } = source
       await addItem({
         ...rest,
@@ -520,10 +526,17 @@ export default function Passwords({
     }
   }
 
-  // Handle save edited password
+  // Handle save edited password (blocked if details are not loaded so empty values never overwrite stored data)
   const handleSaveEditedPassword = async (updatedData: any) => {
     if (!selectedRecord) {
       console.error("No record selected for update")
+      return
+    }
+
+    const currentState = detailsLoader.getState(selectedRecord.id)
+    const baseRecord = currentState.status === "loaded" && currentState.data ? currentState.data : selectedRecord
+    if (!hasCompleteVaultDetails(baseRecord)) {
+      toast.error("Record details are not loaded yet. Wait for loading or retry before saving.")
       return
     }
 
@@ -539,8 +552,9 @@ export default function Passwords({
       await updateItem(selectedRecord.id, dataToSave)
       setEditPasswordModalOpen(false)
 
-      // Refresh selected record with updated data
-      const updatedRecord = { ...selectedRecord, ...dataToSave }
+      // Refresh selected record & independent details cache with updated data
+      const updatedRecord = { ...baseRecord, ...dataToSave, _detailsLoaded: true }
+      detailsLoader.seedCache(selectedRecord.id, updatedRecord)
       setSelectedRecord(updatedRecord)
     } catch (error) {
       console.error("Failed to update password:", error)
@@ -650,6 +664,11 @@ export default function Passwords({
     }
     return displayedRecords;
   }, [showMockData, displayedRecords]);
+
+  // Keep independent id-keyed details cache merged whenever list records refresh
+  useEffect(() => {
+    detailsLoader.syncListRecords(passwords);
+  }, [passwords, detailsLoader]);
 
   const vaultCategories = useMemo(() => {
     const set = new Set<string>();
@@ -1901,22 +1920,13 @@ export default function Passwords({
                 </button>
               </div>
               <button
-                onClick={async () => {
-                  if (fetchItemDetails && !record._detailsLoaded && !String(record.id).startsWith('m')) {
-                    setLoadingDetails(true)
-                    try {
-                      const full = await fetchItemDetails(record.id)
-                      if (full) {
-                        setSelectedRecord((prev: any) => prev?.id === record.id ? { ...prev, ...full, _detailsLoaded: true } : prev)
-                      }
-                    } finally {
-                      setLoadingDetails(false)
-                    }
-                  }
+                disabled={activeDetailState.status !== "loaded"}
+                onClick={() => {
+                  if (activeDetailState.status !== "loaded") return
                   setEditPasswordModalOpen(true)
                 }}
-                className={`p-2 rounded-lg transition-colors ${theme === 'light' ? 'bg-gray-100 text-gray-600 hover:bg-gray-200' : 'bg-white/5 text-gray-300 hover:bg-white/10'}`}
-                title="Edit"
+                className={`p-2 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${theme === 'light' ? 'bg-gray-100 text-gray-600 hover:bg-gray-200' : 'bg-white/5 text-gray-300 hover:bg-white/10'}`}
+                title={activeDetailState.status === "loaded" ? "Edit" : "Loading record details..."}
               >
                 <Edit className="h-5 w-5" />
               </button>
@@ -2029,6 +2039,22 @@ export default function Passwords({
 
         {/* Content */}
         <div className={`flex-1 overflow-y-auto p-4 sm:p-8 space-y-8 ${theme === 'light' ? 'bg-white' : 'bg-[#1a1a1a]'}`}>
+          {activeDetailState.status === "error" ? (
+            <div className="max-w-md mx-auto p-6 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-center space-y-3">
+              <div className="text-sm font-black text-rose-200">Couldn&apos;t load this record</div>
+              <p className="text-xs text-rose-300/90 break-words">
+                {activeDetailState.error || "Unknown error loading record details."}
+              </p>
+              <button
+                type="button"
+                onClick={() => detailsLoader.retry(record.id, record)}
+                className="px-4 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-100 text-xs font-bold cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          ) : (
+          <>
           {/* Section: Credentials */}
           <div className="max-w-4xl space-y-6">
             {/* Title Field */}
@@ -2060,43 +2086,30 @@ export default function Passwords({
               <label className="text-xs font-bold text-gray-500 uppercase tracking-widest block mb-1">Password</label>
               <div className="flex items-center gap-4 py-2 hover:bg-white/5 rounded-lg pr-4 -ml-4 pl-4 transition-colors">
                 <div
-                  className={`flex-1 font-mono text-xl tracking-tight cursor-pointer ${showPasswordInDetails ? 'text-white font-bold' : 'text-gray-500 font-bold overflow-hidden'} hover:text-blue-400`}
-                  onClick={async () => {
-                      let pw = record.password
-                      if (!record._detailsLoaded && fetchItemDetails && !String(record.id).startsWith('m')) {
-                        const full = await fetchItemDetails(record.id)
-                        if (full) {
-                          pw = full.password
-                          setSelectedRecord((prev: any) => prev?.id === record.id ? { ...prev, ...full, _detailsLoaded: true } : prev)
-                        }
-                      }
-                      navigator.clipboard.writeText(pw || "");
-                      toast.success(pw ? "Password copied" : "No password saved on this record");
+                  className={`flex-1 font-mono text-xl tracking-tight ${activeDetailState.status === "loaded" ? "cursor-pointer hover:text-blue-400" : "opacity-50 cursor-not-allowed"} ${showPasswordInDetails ? 'text-white font-bold' : 'text-gray-500 font-bold overflow-hidden'}`}
+                  onClick={() => {
+                    if (activeDetailState.status !== "loaded") return
+                    const pw = activeDetailState.data?.password || activeDetailState.data?.item_metadata?.password || ""
+                    navigator.clipboard.writeText(pw)
+                    toast.success(pw ? "Password copied" : "No password saved on this record")
                   }}
-                  title="Click to Copy"
+                  title={activeDetailState.status === "loaded" ? "Click to Copy" : "Loading record details..."}
                   style={{ wordBreak: 'break-all', overflowWrap: 'anywhere' }}
                 >
-                  {showPasswordInDetails
-                    ? (loadingDetails && !record._detailsLoaded ? "Loading..." : (record.password || "(No password saved)"))
-                    : "••••••••••••"}
+                  {activeDetailState.status === "loading"
+                    ? "Loading..."
+                    : showPasswordInDetails
+                      ? (activeDetailState.data?.password || activeDetailState.data?.item_metadata?.password || "(No password saved)")
+                      : "••••••••••••"}
                 </div>
                 <button
-                  onClick={async (e) => {
+                  disabled={activeDetailState.status !== "loaded"}
+                  onClick={(e) => {
                     e.stopPropagation()
-                    if (!showPasswordInDetails && !record._detailsLoaded && fetchItemDetails && !String(record.id).startsWith('m')) {
-                      setLoadingDetails(true)
-                      try {
-                        const full = await fetchItemDetails(record.id)
-                        if (full) {
-                          setSelectedRecord((prev: any) => prev?.id === record.id ? { ...prev, ...full, _detailsLoaded: true } : prev)
-                        }
-                      } finally {
-                        setLoadingDetails(false)
-                      }
-                    }
+                    if (activeDetailState.status !== "loaded") return
                     setShowPasswordInDetails(!showPasswordInDetails)
                   }}
-                  className={`p-2 rounded-lg transition-colors ${theme === 'light' ? 'hover:bg-gray-100' : 'hover:bg-white/10'}`}
+                  className={`p-2 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${theme === 'light' ? 'hover:bg-gray-100' : 'hover:bg-white/10'}`}
                 >
                   {showPasswordInDetails ? <EyeOff className="h-5 w-5 text-gray-400" /> : <Eye className="h-5 w-5 text-gray-400" />}
                 </button>
@@ -2267,6 +2280,8 @@ export default function Passwords({
                 )}
               </div>
           </div>
+          </>
+          )}
         </div>
       </div >
     )
@@ -2477,6 +2492,8 @@ export default function Passwords({
         archivedFilter={archivedFilter}
         setArchivedFilter={setArchivedFilter}
         fetchItemDetails={fetchItemDetails}
+        detailsLoader={detailsLoader}
+        loaderVersion={loaderVersion}
         updateItem={updateItem}
         deleteItem={deleteItem}
         onAddPassword={(folderId) => {
@@ -3058,7 +3075,7 @@ export default function Passwords({
         <EditPasswordModal
           onClose={() => setEditPasswordModalOpen(false)}
           onSave={handleSaveEditedPassword}
-          passwordData={selectedRecord}
+          passwordData={resolvedSelectedRecord}
           folders={folders}
           theme={theme}
           onOpenHelp={onOpenHelp}
