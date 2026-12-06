@@ -833,13 +833,16 @@ export default function Settings({
                   <Grid className="h-4 w-4" />
                 </div>
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <h4 className="font-black text-sm uppercase tracking-widest">Startup View Configuration</h4>
                     <button type="button" onClick={() => onOpenHelp?.("settings-automation")} className="text-blue-400 hover:text-white transform hover:scale-110 transition-all focus:outline-none">
                       <HelpCircle className="h-3 w-3" />
                     </button>
+                    <span className="px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-500/35 text-[10px] font-bold text-blue-300">
+                      Current: {ALL_REGISTRY_MODULES.find((m) => m.id === (startupPage || "dashboard"))?.label || "Dashboard"}
+                    </span>
                   </div>
-                  <p className="text-[10px] text-gray-500">Choose your landing page after login.</p>
+                  <p className="text-[10px] text-gray-500">Choose your landing page after login or when opening the app.</p>
                 </div>
               </div>
 
@@ -862,13 +865,23 @@ export default function Settings({
                       }`}
                     >
                       <button
+                        type="button"
                         onClick={() => {
+                          if (section.items.length === 1) {
+                            const onlyItem = section.items[0]
+                            setStartupPage?.(onlyItem.id)
+                            localStorage.setItem("hub_startup_page", onlyItem.id)
+                            toast.success(`Startup view set to ${onlyItem.label}`, {
+                              icon: <Check className={`h-4 w-4 text-${section.color}-400`} />,
+                            })
+                            return
+                          }
                           setExpandedSections(prev => ({
                             ...prev,
                             [section.id]: !prev[section.id]
                           }))
                         }}
-                        className="w-full flex flex-col p-3 text-left transition-colors hover:bg-white/5 group"
+                        className="w-full flex flex-col p-3 text-left transition-colors hover:bg-white/5 group cursor-pointer"
                       >
                         <div className="flex items-center justify-between pointer-events-none">
                           <div className="flex items-center gap-2 min-w-0">
@@ -877,7 +890,11 @@ export default function Settings({
                               {section.title}
                             </span>
                           </div>
-                          <ChevronDown className={`h-3 w-3 text-gray-600 transition-transform duration-300 ${expandedSections[section.id] ? 'rotate-180' : ''}`} />
+                          {section.items.length === 1 ? (
+                            isSectionActive ? <Check className="h-3.5 w-3.5 text-emerald-400 shrink-0" /> : null
+                          ) : (
+                            <ChevronDown className={`h-3 w-3 text-gray-600 transition-transform duration-300 ${expandedSections[section.id] ? 'rotate-180' : ''}`} />
+                          )}
                         </div>
                         
                         {isSectionActive && (

@@ -294,7 +294,7 @@ function HomeContent() {
     if (savedStartup !== startupPage) setStartupPage(savedStartup)
 
     // A. Unified Landing Logic (Startup preference vs URL sync vs Session Override)
-    let forcePage = null
+    let forcePage: string | null = null
     if (typeof window !== 'undefined') {
       forcePage = sessionStorage.getItem('slh_target_page')
       if (forcePage) sessionStorage.removeItem('slh_target_page')
@@ -303,15 +303,17 @@ function HomeContent() {
     const isNavigated = navHistory.length > 0
     const desiredPage = forcePage || pageParam || (isNavigated || isRecovery ? "dashboard" : savedStartup)
 
-    if (desiredPage !== activePage && !isLocked && user) {
-      console.log(`🚀 Navigating to: ${desiredPage} (Context: ${forcePage ? 'Session' : pageParam ? 'URL' : 'Startup'})`)
-      const mainEl = document.getElementById("main-scroll-container")
-      if (mainEl && typeof window !== "undefined") scrollPositions.current[activePage] = mainEl.scrollTop
-      setActivePage(desiredPage)
-      
-      // If we landed on a non-root page via startup, update URL to match
+    if (!isLocked && user) {
+      if (desiredPage !== activePage) {
+        console.log(`🚀 Navigating to: ${desiredPage} (Context: ${forcePage ? 'Session' : pageParam ? 'URL' : 'Startup'})`)
+        const mainEl = document.getElementById("main-scroll-container")
+        if (mainEl && typeof window !== "undefined") scrollPositions.current[activePage] = mainEl.scrollTop
+        setActivePage(desiredPage)
+      }
+
+      // Always sync URL when landing on a non-dashboard page via Startup preference
       if (!pageParam && desiredPage !== "dashboard") {
-        router.push(`/?page=${desiredPage}`)
+        router.replace(`/?page=${encodeURIComponent(desiredPage)}`, { scroll: false })
       }
     }
 

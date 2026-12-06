@@ -39,10 +39,12 @@ export default function Login({ isUnlockMode = false }: LoginProps) {
     const isRecovery = type === 'recovery'
     const requestedPage = params.get('page') || hashParams.get('page')
 
-    // Persist the requested page across auth redirects/reloads
-    if (requestedPage) {
+    // Persist deep-linked target page across auth redirects (never override Startup View with dashboard/settings)
+    if (requestedPage && requestedPage !== "dashboard" && requestedPage !== "settings") {
       console.log("📌 Capturing requested page for post-login:", requestedPage)
       sessionStorage.setItem('slh_target_page', requestedPage)
+    } else if (requestedPage === "dashboard" || requestedPage === "settings") {
+      sessionStorage.removeItem('slh_target_page')
     }
 
     if (isRecovery) {
