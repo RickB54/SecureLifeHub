@@ -76,6 +76,7 @@ function findActiveScrollContainer(preferred?: Window | HTMLElement | null): {
 
   document.querySelectorAll<HTMLElement>('[data-scroll-container="true"]').forEach((el) => checkEl(el))
 
+  checkEl(document.getElementById("health-hub-scroll-pane"))
   checkEl(document.getElementById("main-scroll-container"))
 
   return { el: bestEl, scrollTop: bestTop }
@@ -183,21 +184,35 @@ export default function ScrollToTopButton() {
   if (!enabled || !visible) return null
 
   const handleScrollToTop = () => {
+    const scrollEl = (el: HTMLElement | null | undefined) => {
+      if (!el || !document.contains(el) || el.scrollTop <= 0) return
+      try {
+        el.scrollTo({ top: 0, behavior: "smooth" })
+      } catch {
+        el.scrollTop = 0
+      }
+    }
+
     const target = scrollTargetRef.current
-    if (target && target !== window && target instanceof HTMLElement && document.contains(target) && target.scrollTop > 0) {
-      target.scrollTo({ top: 0, behavior: "smooth" })
+    if (target && target !== window && target instanceof HTMLElement) {
+      scrollEl(target)
     }
-    registeredContainers.forEach((el) => {
-      if (document.contains(el) && el.scrollTop > 0) el.scrollTo({ top: 0, behavior: "smooth" })
+    registeredContainers.forEach((el) => scrollEl(el))
+    document.querySelectorAll<HTMLElement>('[data-scroll-container="true"]').forEach((el) => scrollEl(el))
+    scrollEl(document.getElementById("health-hub-scroll-pane"))
+    scrollEl(document.getElementById("main-scroll-container"))
+
+    // Fallback: also scroll any large visible overflow container that is currently scrolled down
+    document.querySelectorAll<HTMLElement>(".overflow-y-auto, .overflow-auto").forEach((el) => {
+      if (el.scrollTop > 0 && isScrollableElement(el)) {
+        const rect = el.getBoundingClientRect()
+        if (rect.height >= window.innerHeight * 0.35 && rect.width >= window.innerWidth * 0.35) {
+          scrollEl(el)
+        }
+      }
     })
-    document.querySelectorAll<HTMLElement>('[data-scroll-container="true"]').forEach((el) => {
-      if (el.scrollTop > 0) el.scrollTo({ top: 0, behavior: "smooth" })
-    })
-    const main = document.getElementById("main-scroll-container")
-    if (main && main.scrollTop > 0) {
-      main.scrollTo({ top: 0, behavior: "smooth" })
-    }
-    if (window.scrollY > 0) {
+
+    if (window.scrollY > 0 || (document.scrollingElement && document.scrollingElement.scrollTop > 0)) {
       window.scrollTo({ top: 0, behavior: "smooth" })
     }
   }

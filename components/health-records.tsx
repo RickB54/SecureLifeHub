@@ -3239,7 +3239,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                 onOpenHelp={onOpenHelp}
             />
 
-            <div id="health-hub-scroll-pane" className="flex-1 overflow-y-auto custom-scrollbar">
+            <div id="health-hub-scroll-pane" data-scroll-container="true" className="flex-1 overflow-y-auto custom-scrollbar">
                 {activeTab === 'dashboard' && <div className="px-4 md:px-8 pb-8">{renderDashboard()}</div>}
                 {activeTab === 'issues' && (
                     <div className="px-4 md:px-8 pb-8">

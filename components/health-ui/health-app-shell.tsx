@@ -385,7 +385,7 @@ export function HealthAppShell({
       </header>
 
       {/* MAIN CONTENT */}
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden relative">{children}</div>
+      <div data-scroll-container="true" className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden relative">{children}</div>
 
       {/* ALWAYS-VISIBLE SLIM LEFT-EDGE HANDLE TO OPEN HEALTH MENU */}
       {!menuOpen && (
