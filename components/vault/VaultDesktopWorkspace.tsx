@@ -52,7 +52,7 @@ import {
 import { toast } from "sonner"
 import { ModuleIcon } from "@/components/module-icon"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
-import type { VaultDetailsLoader } from "@/lib/vault-details-loader"
+import { VaultDetailsLoader } from "@/lib/vault-details-loader"
 import {
   getFolderVisualStyle,
   getVaultLetterHeadingToken,
@@ -442,8 +442,8 @@ export interface VaultDesktopWorkspaceProps {
   archivedFilter: boolean
   setArchivedFilter: (v: boolean) => void
   fetchItemDetails?: (id: string) => Promise<any>
-  detailsLoader: VaultDetailsLoader
-  loaderVersion: number
+  detailsLoader?: VaultDetailsLoader
+  loaderVersion?: number
   updateItem: (id: string, item: any) => Promise<any>
   deleteItem: (id: string, type?: string) => Promise<any>
   onAddPassword: (folderId?: string) => void
@@ -477,7 +477,7 @@ export function VaultDesktopWorkspace({
   setArchivedFilter,
   fetchItemDetails,
   detailsLoader,
-  loaderVersion,
+  loaderVersion = 0,
   updateItem,
   deleteItem,
   onAddPassword,
@@ -581,10 +581,33 @@ export function VaultDesktopWorkspace({
   )
 
   // Details drawer state — read directly from shared per-record VaultDetailsLoader
+  // (with a safe fallback loader instance so HMR/Fast Refresh never crashes if prop is briefly undefined)
+  const fallbackLoaderRef = useRef<VaultDetailsLoader | null>(null)
+  if (!detailsLoader && !fallbackLoaderRef.current) {
+    fallbackLoaderRef.current = new VaultDetailsLoader({ fetcher: fetchItemDetails })
+  }
+  const activeLoader = detailsLoader ?? fallbackLoaderRef.current!
+  const [fallbackTick, setFallbackTick] = useState(0)
+
+  useEffect(() => {
+    if (detailsLoader) return
+    activeLoader.setFetcher(fetchItemDetails)
+    const unsub = activeLoader.subscribe(() => setFallbackTick((v) => v + 1))
+    return () => {
+      unsub()
+    }
+  }, [detailsLoader, activeLoader, fetchItemDetails])
+
+  useEffect(() => {
+    if (detailsLoader) return
+    activeLoader.select(selectedRecord?.id ?? null, selectedRecord)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detailsLoader, activeLoader, selectedRecord?.id])
+
   const [passwordRevealed, setPasswordRevealed] = useState(false)
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const _tick = loaderVersion
-  const activeDetailState = detailsLoader.getState(selectedRecord?.id)
+  const _tick = loaderVersion + fallbackTick
+  const activeDetailState = activeLoader.getState(selectedRecord?.id)
   const drawerDetails = activeDetailState.status === "loaded" ? activeDetailState.data : null
   const isDetailLoaded = activeDetailState.status === "loaded" && Boolean(drawerDetails)
   const isDetailLoading = activeDetailState.status === "loading" || activeDetailState.status === "idle"
@@ -671,7 +694,7 @@ export function VaultDesktopWorkspace({
   const handleCopyPasswordOnDemand = useCallback(
     async (rec: any) => {
       try {
-        const full = await detailsLoader.load(rec.id, rec)
+        const full = await activeLoader.load(rec.id, rec)
         if (!full) {
           toast.error("Couldn't load password for this record")
           return
@@ -682,7 +705,7 @@ export function VaultDesktopWorkspace({
         toast.error("Could not fetch password")
       }
     },
-    [detailsLoader, copySecretWithClear]
+    [activeLoader, copySecretWithClear]
   )
 
   const handleRevealToggle = () => {
@@ -1764,7 +1787,7 @@ export function VaultDesktopWorkspace({
                   </p>
                   <button
                     type="button"
-                    onClick={() => detailsLoader.retry(selectedRecord.id, selectedRecord)}
+                    onClick={() => activeLoader.retry(selectedRecord.id, selectedRecord)}
                     className="px-3.5 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <RefreshCw className="h-3.5 w-3.5" /> Retry
