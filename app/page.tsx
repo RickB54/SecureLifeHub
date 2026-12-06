@@ -660,19 +660,19 @@ function HomeContent() {
         )
       case "type-social-security":
         return (
-          <div data-disable-scroll-to-top="true" className="h-full">
+          <div className="h-full">
             <SocialSecurityApp {...commonProps} />
           </div>
         )
       case "type-app-dev-journal":
         return (
-          <div data-disable-scroll-to-top="true" className="h-full">
+          <div className="h-full">
             <AppDevJournalShell key="journal" setActivePage={handleNavigate} theme={theme} initialOpenTracker={false} onOpenHelp={commonProps.onOpenHelp} />
           </div>
         )
       case "type-ag-tracker":
         return (
-          <div data-disable-scroll-to-top="true" className="h-full">
+          <div className="h-full">
             <AppDevJournalShell key="ag-tracker" setActivePage={handleNavigate} theme={theme} initialOpenTracker={true} onOpenHelp={commonProps.onOpenHelp} />
           </div>
         )

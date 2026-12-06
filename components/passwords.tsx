@@ -1,6 +1,8 @@
 "use client"
 
 import { useState, useRef, useEffect, useMemo } from "react"
+import { useRouter } from "next/navigation"
+import { VaultDesktopWorkspace } from "./vault/VaultDesktopWorkspace"
 import {
   Plus,
   Lock,
@@ -92,6 +94,7 @@ export default function Passwords({
   fetchItemDetails
 }: PasswordsProps) {
   // State for view mode (folder only now)
+  const router = useRouter()
   const [viewMode, setViewMode] = useState("folder")
 
   // State for filters
@@ -647,6 +650,16 @@ export default function Passwords({
     }
     return displayedRecords;
   }, [showMockData, displayedRecords]);
+
+  const vaultCategories = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of passwords) {
+      if (p?.category && typeof p.category === "string" && p.category.trim()) {
+        set.add(p.category.trim());
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [passwords]);
 
   // Get all unique categories
   const categories = [
@@ -2437,8 +2450,6 @@ export default function Passwords({
 
   return (
     <div className={`space-y-4 px-2 md:px-4 pb-10 relative h-full flex flex-col overflow-visible`}>
-      {renderAZSidebar()}
-
       {showMockData && (
         <MockDataBanner 
           onClear={handleClearMockData} 
@@ -2447,6 +2458,61 @@ export default function Passwords({
           pageName="Vault"
         />
       )}
+
+      {/* DESKTOP 3-PANE VAULT WORKSPACE (1024px+ / lg:) */}
+      <VaultDesktopWorkspace
+        passwords={passwords}
+        folders={folders}
+        categories={vaultCategories}
+        selectedFolder={selectedFolder}
+        setSelectedFolder={setSelectedFolder}
+        selectedRecord={selectedRecord}
+        setSelectedRecord={setSelectedRecord}
+        searchQuery={searchQuery}
+        setSearchQuery={setSearchQuery}
+        categoryFilter={categoryFilter}
+        setCategoryFilter={setCategoryFilter}
+        favoriteFilter={favoriteFilter}
+        setFavoriteFilter={setFavoriteFilter}
+        archivedFilter={archivedFilter}
+        setArchivedFilter={setArchivedFilter}
+        fetchItemDetails={fetchItemDetails}
+        updateItem={updateItem}
+        deleteItem={deleteItem}
+        onAddPassword={(folderId) => {
+          setInitialFolderId(folderId || "")
+          setAddPasswordModalOpen(true)
+        }}
+        onAddFolder={(parentId) => {
+          setInitialParentFolderId(parentId)
+          setAddFolderModalOpen(true)
+        }}
+        onEditRecord={(id) => {
+          handleEditPassword(id)
+          setEditPasswordModalOpen(true)
+        }}
+        onDuplicateRecord={(rec) => handleDuplicatePassword(rec)}
+        onMoveRecord={(rec) => {
+          setSelectedRecord(rec)
+          setMoveToFolderModalOpen(true)
+        }}
+        onDeleteRecord={(id) => {
+          const rec = passwords.find((p: any) => p.id === id)
+          if (rec) {
+            setSelectedRecord(rec)
+            setDeleteConfirmModalOpen(true)
+          }
+        }}
+        onToggleFavorite={(id) => handleToggleFavorite(id)}
+        onToggleArchive={(id) => handleToggleArchive(id)}
+        onOpenSecurityAudit={() => router.push("/?page=security-audit")}
+        onOpenDeleted={() => router.push("/?page=trash")}
+        onOpenHelp={onOpenHelp}
+      />
+
+      {/* PHONE / NARROW LAYOUT (<1024px) — UNCHANGED */}
+      <div className="lg:hidden flex flex-col flex-1 min-h-0 space-y-4">
+      {renderAZSidebar()}
 
       {/* COMPACT HEADER: Always visible, integrated search and counts */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 py-2 border-b border-white/5 bg-background/50 backdrop-blur-sm sticky top-0 z-10">
@@ -2953,6 +3019,7 @@ export default function Passwords({
              )}
           </div>
         )}
+      </div>
       </div>
 
       {/* MODALS */}

@@ -469,7 +469,7 @@ function App() {
         />
       </div>
 
-      <Button size="icon" aria-label="Back to top" title="Back to top" className="fixed bottom-24 right-4 z-40 border border-border" onClick={() => window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })}><ArrowUp size={22} /></Button>
+      {/* Global universal Back-to-top button handles scroll-to-top */}
 
       {isRecordView && currentView !== 'projects' && <div className="journal-list-print"><h1>{currentView === 'favorites' ? 'Favorite Records' : currentView === 'slh' ? 'SLH Apps' : 'Hidden Records'}</h1>{filteredProjects.map(project => <article key={project.id}>{reportFields(project).map(([label, value]) => <p key={label}><strong>{label}: </strong>{value}</p>)}</article>)}</div>}
       <BottomNav

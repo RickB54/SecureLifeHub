@@ -1,0 +1,1629 @@
+"use client"
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useRouter, useSearchParams } from "next/navigation"
+import {
+  DndContext,
+  PointerSensor,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core"
+import { CSS } from "@dnd-kit/utilities"
+import {
+  Archive,
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Columns,
+  Copy,
+  Edit,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Folder,
+  FolderInput,
+  FolderOpen,
+  FolderPlus,
+  GripVertical,
+  HelpCircle,
+  Key,
+  LayoutGrid,
+  List,
+  MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Search,
+  Shield,
+  Star,
+  Table as TableIcon,
+  Trash2,
+  X,
+} from "lucide-react"
+import { toast } from "sonner"
+import { ModuleIcon } from "@/components/module-icon"
+import { HealthTooltip } from "@/components/health-ui/health-tooltip"
+
+const AZ_LETTERS = [
+  "#",
+  "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+  "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+] as const
+
+const CATEGORY_TINTS: Record<string, { border: string; bg: string; text: string }> = {
+  Logins: { border: "border-purple-500/30", bg: "bg-purple-500/15", text: "text-purple-300" },
+  Finance: { border: "border-emerald-500/30", bg: "bg-emerald-500/15", text: "text-emerald-300" },
+  Shopping: { border: "border-amber-500/30", bg: "bg-amber-500/15", text: "text-amber-300" },
+  Social: { border: "border-pink-500/30", bg: "bg-pink-500/15", text: "text-pink-300" },
+  Work: { border: "border-blue-500/30", bg: "bg-blue-500/15", text: "text-blue-300" },
+  Health: { border: "border-rose-500/30", bg: "bg-rose-500/15", text: "text-rose-300" },
+  Travel: { border: "border-indigo-500/30", bg: "bg-indigo-500/15", text: "text-indigo-300" },
+  Utilities: { border: "border-cyan-500/30", bg: "bg-cyan-500/15", text: "text-cyan-300" },
+}
+
+function getCategoryTint(cat?: string) {
+  return CATEGORY_TINTS[cat || ""] || {
+    border: "border-white/10",
+    bg: "bg-white/10",
+    text: "text-slate-300",
+  }
+}
+
+function extractDomain(url?: string): string {
+  if (!url || !url.trim()) return ""
+  try {
+    const withProto = /^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`
+    return new URL(withProto).hostname.replace(/^www\./i, "")
+  } catch {
+    return url.trim().replace(/^https?:\/\//i, "").split("/")[0] || ""
+  }
+}
+
+function getFirstLetterKey(title?: string): string {
+  const ch = (title || "").trim().charAt(0).toUpperCase()
+  return ch >= "A" && ch <= "Z" ? ch : "#"
+}
+
+function RecordAvatar({ title, website, category }: { title?: string; website?: string; category?: string }) {
+  const [imgErr, setImgErr] = useState(false)
+  const domain = extractDomain(website)
+  const tint = getCategoryTint(category)
+  const initial = (title || "?").trim().charAt(0).toUpperCase() || "?"
+
+  if (domain && !imgErr) {
+    return (
+      <div className={`h-9 w-9 rounded-xl border ${tint.border} ${tint.bg} flex items-center justify-center shrink-0 overflow-hidden`}>
+        <img
+          src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=32`}
+          alt=""
+          className="h-5 w-5 object-contain"
+          loading="lazy"
+          onError={() => setImgErr(true)}
+        />
+      </div>
+    )
+  }
+
+  return (
+    <div className={`h-9 w-9 rounded-xl border ${tint.border} ${tint.bg} ${tint.text} flex items-center justify-center shrink-0 text-sm font-black`}>
+      {initial}
+    </div>
+  )
+}
+
+function DroppableFolderItem({
+  folderId,
+  className,
+  children,
+}: {
+  folderId: string
+  className?: string
+  children: React.ReactNode
+}) {
+  const { isOver, setNodeRef } = useDroppable({ id: `folder:${folderId}` })
+  return (
+    <div
+      ref={setNodeRef}
+      className={`${className || ""} ${isOver ? "ring-2 ring-amber-400 bg-amber-500/15" : ""}`}
+    >
+      {children}
+    </div>
+  )
+}
+
+function DraggableRecordCard({
+  record,
+  isSelected,
+  compact,
+  onSelect,
+  onCopyUsername,
+  onCopyPassword,
+  onToggleFavorite,
+  onEdit,
+  onMove,
+  onDuplicate,
+  onToggleArchive,
+  onDelete,
+}: {
+  record: any
+  isSelected: boolean
+  compact: boolean
+  onSelect: () => void
+  onCopyUsername: () => void
+  onCopyPassword: () => void
+  onToggleFavorite: () => void
+  onEdit: () => void
+  onMove: () => void
+  onDuplicate: () => void
+  onToggleArchive: () => void
+  onDelete: () => void
+}) {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
+    id: `record:${record.id}`,
+  })
+  const style: React.CSSProperties | undefined = transform
+    ? { transform: CSS.Translate.toString(transform), zIndex: 40, opacity: 0.85 }
+    : undefined
+
+  const tint = getCategoryTint(record.category)
+  const domain = extractDomain(record.website)
+  const isFav = Boolean(record.is_favorite || record.isFavorite)
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      onClick={onSelect}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault()
+          onSelect()
+        }
+      }}
+      className={`group relative rounded-2xl border transition-all cursor-pointer select-none ${
+        compact ? "p-2.5" : "p-3.5"
+      } ${
+        isSelected
+          ? "bg-blue-950/35 border-blue-500/60 ring-1 ring-blue-500/40"
+          : `bg-slate-900/90 hover:bg-slate-900 ${tint.border} hover:border-blue-500/40`
+      } ${isDragging ? "shadow-2xl" : "shadow-sm"}`}
+    >
+      <div className="flex items-start justify-between gap-2 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <span
+            {...attributes}
+            {...listeners}
+            onClick={(e) => e.stopPropagation()}
+            title="Drag onto a folder to move"
+            className="opacity-0 group-hover:opacity-60 hover:!opacity-100 text-slate-400 cursor-grab active:cursor-grabbing -ml-1 shrink-0"
+          >
+            <GripVertical className="h-3.5 w-3.5" />
+          </span>
+          <RecordAvatar title={record.title} website={record.website} category={record.category} />
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-bold text-white truncate leading-tight">{record.title || "Untitled"}</div>
+            {domain && <div className="text-[11px] text-slate-400 truncate">{domain}</div>}
+            {!compact && record.username && (
+              <div className="text-[11px] text-slate-300 truncate mt-0.5">{record.username}</div>
+            )}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation()
+            onToggleFavorite()
+          }}
+          aria-label={isFav ? "Unfavorite" : "Favorite"}
+          className="h-7 w-7 rounded-lg hover:bg-white/10 inline-flex items-center justify-center shrink-0 cursor-pointer"
+        >
+          <Star className={`h-3.5 w-3.5 ${isFav ? "text-amber-400 fill-amber-400" : "text-slate-600 group-hover:text-slate-400"}`} />
+        </button>
+      </div>
+
+      {/* Bottom row: category chip + hover quick actions */}
+      <div className="mt-2.5 flex items-center justify-between gap-2">
+        <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold truncate max-w-[120px] ${tint.border} ${tint.bg} ${tint.text}`}>
+          {record.category || "Logins"}
+        </span>
+
+        {/* Hover quick actions (passwords are NEVER in the list DOM!) */}
+        <div
+          className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {record.username && (
+            <HealthTooltip content="Copy username">
+              <button
+                type="button"
+                onClick={onCopyUsername}
+                aria-label="Copy username"
+                className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
+              >
+                <Copy className="h-3 w-3" />
+              </button>
+            </HealthTooltip>
+          )}
+          <HealthTooltip content="Copy password (fetched on demand; clipboard clears in 30s)">
+            <button
+              type="button"
+              onClick={onCopyPassword}
+              aria-label="Copy password"
+              className="h-7 w-7 rounded-lg bg-purple-500/15 hover:bg-purple-500/30 border border-purple-500/30 text-purple-200 inline-flex items-center justify-center cursor-pointer"
+            >
+              <Key className="h-3 w-3" />
+            </button>
+          </HealthTooltip>
+          {record.website && (
+            <HealthTooltip content="Open website">
+              <a
+                href={/^https?:\/\//i.test(record.website) ? record.website : `https://${record.website}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Open website"
+                className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white inline-flex items-center justify-center"
+              >
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </HealthTooltip>
+          )}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-label="More actions"
+              className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
+            >
+              <MoreHorizontal className="h-3.5 w-3.5" />
+            </button>
+            {menuOpen && (
+              <div
+                onMouseLeave={() => setMenuOpen(false)}
+                className="absolute right-0 bottom-full mb-1 z-50 w-36 rounded-xl bg-slate-950 border border-slate-700 shadow-2xl p-1 space-y-0.5 text-xs"
+              >
+                <button type="button" onClick={() => { setMenuOpen(false); onEdit() }} className="w-full px-2.5 py-1.5 rounded-lg text-left text-slate-200 hover:bg-white/10 flex items-center gap-2 cursor-pointer">
+                  <Edit className="h-3 w-3 text-blue-400" /> Edit
+                </button>
+                <button type="button" onClick={() => { setMenuOpen(false); onMove() }} className="w-full px-2.5 py-1.5 rounded-lg text-left text-slate-200 hover:bg-white/10 flex items-center gap-2 cursor-pointer">
+                  <FolderInput className="h-3 w-3 text-amber-400" /> Move
+                </button>
+                <button type="button" onClick={() => { setMenuOpen(false); onDuplicate() }} className="w-full px-2.5 py-1.5 rounded-lg text-left text-slate-200 hover:bg-white/10 flex items-center gap-2 cursor-pointer">
+                  <Copy className="h-3 w-3 text-cyan-400" /> Duplicate
+                </button>
+                <button type="button" onClick={() => { setMenuOpen(false); onToggleArchive() }} className="w-full px-2.5 py-1.5 rounded-lg text-left text-slate-200 hover:bg-white/10 flex items-center gap-2 cursor-pointer">
+                  <Archive className="h-3 w-3 text-slate-400" /> {record.is_archived || record.isArchived ? "Unarchive" : "Archive"}
+                </button>
+                <button type="button" onClick={() => { setMenuOpen(false); onDelete() }} className="w-full px-2.5 py-1.5 rounded-lg text-left text-rose-300 hover:bg-rose-500/20 flex items-center gap-2 cursor-pointer">
+                  <Trash2 className="h-3 w-3" /> Delete
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export interface VaultDesktopWorkspaceProps {
+  passwords: any[]
+  folders: any[]
+  categories: string[]
+  selectedFolder: string
+  setSelectedFolder: (id: string) => void
+  selectedRecord: any
+  setSelectedRecord: (rec: any) => void
+  searchQuery: string
+  setSearchQuery: (q: string) => void
+  categoryFilter: string
+  setCategoryFilter: (cat: string) => void
+  favoriteFilter: boolean
+  setFavoriteFilter: (v: boolean) => void
+  archivedFilter: boolean
+  setArchivedFilter: (v: boolean) => void
+  fetchItemDetails?: (id: string) => Promise<any>
+  updateItem: (id: string, item: any) => Promise<any>
+  deleteItem: (id: string, type?: string) => Promise<any>
+  onAddPassword: (folderId?: string) => void
+  onAddFolder: (parentId?: string) => void
+  onEditRecord: (id: string) => void
+  onDuplicateRecord: (rec: any) => void
+  onMoveRecord: (rec: any) => void
+  onDeleteRecord: (id: string) => void
+  onToggleFavorite: (id: string) => void
+  onToggleArchive: (id: string) => void
+  onOpenSecurityAudit: () => void
+  onOpenDeleted: () => void
+  onOpenHelp?: (targetId?: string) => void
+}
+
+export function VaultDesktopWorkspace({
+  passwords,
+  folders,
+  categories,
+  selectedFolder,
+  setSelectedFolder,
+  selectedRecord,
+  setSelectedRecord,
+  searchQuery,
+  setSearchQuery,
+  categoryFilter,
+  setCategoryFilter,
+  favoriteFilter,
+  setFavoriteFilter,
+  archivedFilter,
+  setArchivedFilter,
+  fetchItemDetails,
+  updateItem,
+  deleteItem,
+  onAddPassword,
+  onAddFolder,
+  onEditRecord,
+  onDuplicateRecord,
+  onMoveRecord,
+  onDeleteRecord,
+  onToggleFavorite,
+  onToggleArchive,
+  onOpenSecurityAudit,
+  onOpenDeleted,
+  onOpenHelp,
+}: VaultDesktopWorkspaceProps) {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const mainScrollRef = useRef<HTMLDivElement>(null)
+  const loadMoreRef = useRef<HTMLDivElement>(null)
+  const clipboardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const [railCollapsed, setRailCollapsed] = useState(false)
+  const [expandedRailFolders, setExpandedRailFolders] = useState<Record<string, boolean>>({})
+  const [smartFilter, setSmartFilter] = useState<"all" | "favorites" | "recent" | "archived">("all")
+  const [viewMode, setViewMode] = useState<"cards" | "compact" | "table">("cards")
+  const [sortBy, setSortBy] = useState<"az" | "za" | "updated" | "added">("az")
+  const [density, setDensity] = useState<"comfortable" | "compact">("comfortable")
+  const [visibleLimit, setVisibleLimit] = useState(80)
+  const [activeAZLetter, setActiveAZLetter] = useState<string | null>(null)
+
+  // Table view state
+  const [checkedIds, setCheckedIds] = useState<string[]>([])
+  const [colMenuOpen, setColMenuOpen] = useState(false)
+  const [visibleCols, setVisibleCols] = useState({
+    username: true,
+    website: true,
+    category: true,
+    folder: true,
+    updated: true,
+  })
+  const [bulkMoveFolderId, setBulkMoveFolderId] = useState<string>("")
+  const [showBulkMove, setShowBulkMove] = useState(false)
+
+  // Details drawer state (on-demand cache)
+  const [drawerDetails, setDrawerDetails] = useState<any>(null)
+  const [drawerLoading, setDrawerLoading] = useState(false)
+  const [passwordRevealed, setPasswordRevealed] = useState(false)
+
+  // Sync deep links on mount (?folder=, ?view=, ?q=, ?record=)
+  const hydratedDeepLinkRef = useRef(false)
+  useEffect(() => {
+    if (hydratedDeepLinkRef.current) return
+    hydratedDeepLinkRef.current = true
+    const f = searchParams?.get("folder")
+    const v = searchParams?.get("view")
+    const q = searchParams?.get("q")
+    const recId = searchParams?.get("record")
+    if (f) setSelectedFolder(f)
+    if (v === "cards" || v === "compact" || v === "table") setViewMode(v)
+    if (q) setSearchQuery(q)
+    if (recId) {
+      const found = passwords.find((p) => p.id === recId)
+      if (found) setSelectedRecord(found)
+    }
+  }, [searchParams, passwords, setSelectedFolder, setSearchQuery, setSelectedRecord])
+
+  // Sync ?folder= to URL so Back works cleanly
+  const selectFolderWithUrl = useCallback(
+    (folderId: string) => {
+      setSelectedFolder(folderId)
+      setSmartFilter("all")
+      setFavoriteFilter(false)
+      setArchivedFilter(false)
+      if (typeof window !== "undefined") {
+        const url = new URL(window.location.href)
+        if (folderId) url.searchParams.set("folder", folderId)
+        else url.searchParams.delete("folder")
+        router.push(url.pathname + url.search, { scroll: false })
+      }
+    },
+    [router, setSelectedFolder, setFavoriteFilter, setArchivedFilter]
+  )
+
+  // Keyboard shortcuts: "/" focuses search, Esc closes drawer, ArrowUp/Down in Table view
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName
+      const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT"
+      if (e.key === "/" && !inInput) {
+        e.preventDefault()
+        searchInputRef.current?.focus()
+      } else if (e.key === "Escape" && selectedRecord) {
+        setSelectedRecord(null)
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [selectedRecord, setSelectedRecord])
+
+  // Load full details on-demand when drawer opens (uses existing fetchItemDetails cache)
+  useEffect(() => {
+    setPasswordRevealed(false)
+    if (revealTimerRef.current) clearTimeout(revealTimerRef.current)
+    if (!selectedRecord) {
+      setDrawerDetails(null)
+      return
+    }
+    if (selectedRecord._detailsLoaded || !fetchItemDetails) {
+      setDrawerDetails(selectedRecord)
+      return
+    }
+    let cancelled = false
+    setDrawerLoading(true)
+    fetchItemDetails(selectedRecord.id)
+      .then((full) => {
+        if (!cancelled) setDrawerDetails(full || selectedRecord)
+      })
+      .catch(() => {
+        if (!cancelled) setDrawerDetails(selectedRecord)
+      })
+      .finally(() => {
+        if (!cancelled) setDrawerLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [selectedRecord, fetchItemDetails])
+
+  useEffect(() => {
+    return () => {
+      if (clipboardTimerRef.current) clearTimeout(clipboardTimerRef.current)
+      if (revealTimerRef.current) clearTimeout(revealTimerRef.current)
+    }
+  }, [])
+
+  const copySecretWithClear = useCallback((text: string, label: string, clearAfterSec = 30) => {
+    if (!text) {
+      toast.error(`No ${label.toLowerCase()} saved`)
+      return
+    }
+    navigator.clipboard.writeText(text)
+    toast.success(`${label} copied (clipboard clears in ${clearAfterSec}s)`)
+    if (clipboardTimerRef.current) clearTimeout(clipboardTimerRef.current)
+    clipboardTimerRef.current = setTimeout(() => {
+      navigator.clipboard.writeText("").catch(() => {})
+    }, clearAfterSec * 1000)
+  }, [])
+
+  const handleCopyPasswordOnDemand = useCallback(
+    async (rec: any) => {
+      try {
+        const full =
+          rec._detailsLoaded || !fetchItemDetails
+            ? rec
+            : (await fetchItemDetails(rec.id)) || rec
+        const secret = full.password || full.item_metadata?.password || ""
+        copySecretWithClear(secret, "Password", 30)
+      } catch {
+        toast.error("Could not fetch password")
+      }
+    },
+    [fetchItemDetails, copySecretWithClear]
+  )
+
+  const handleRevealToggle = () => {
+    if (passwordRevealed) {
+      setPasswordRevealed(false)
+      if (revealTimerRef.current) clearTimeout(revealTimerRef.current)
+      return
+    }
+    setPasswordRevealed(true)
+    if (revealTimerRef.current) clearTimeout(revealTimerRef.current)
+    revealTimerRef.current = setTimeout(() => {
+      setPasswordRevealed(false)
+    }, 15000)
+  }
+
+  // Stats computed strictly from already-loaded light data
+  const stats = useMemo(() => {
+    const now = Date.now()
+    const weekAgo = now - 7 * 24 * 60 * 60 * 1000
+    let activeCount = 0
+    let favCount = 0
+    let addedThisWeek = 0
+    let archivedCount = 0
+    for (const p of passwords) {
+      const isArch = Boolean(p.is_archived || p.isArchived)
+      if (isArch) {
+        archivedCount++
+      } else {
+        activeCount++
+        if (p.is_favorite || p.isFavorite) favCount++
+        const ts = new Date(p.created_at || p.updatedAt || 0).getTime()
+        if (ts >= weekAgo) addedThisWeek++
+      }
+    }
+    return { activeCount, foldersCount: folders.length, favCount, addedThisWeek, archivedCount }
+  }, [passwords, folders.length])
+
+  const folderMap = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders])
+
+  const folderRecordCounts = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const p of passwords) {
+      if (p.is_archived || p.isArchived) continue
+      if (p.folder_id) map.set(p.folder_id, (map.get(p.folder_id) || 0) + 1)
+    }
+    return map
+  }, [passwords])
+
+  // Breadcrumbs for current folder
+  const breadcrumbs = useMemo(() => {
+    const chain: any[] = []
+    let curId = selectedFolder
+    let guard = 0
+    while (curId && guard < 12) {
+      const f = folderMap.get(curId)
+      if (!f) break
+      chain.unshift(f)
+      curId = f.parent_id || ""
+      guard++
+    }
+    return chain
+  }, [selectedFolder, folderMap])
+
+  const currentSubfolders = useMemo(
+    () =>
+      folders
+        .filter((f) => (selectedFolder ? f.parent_id === selectedFolder : !f.parent_id))
+        .sort((a, b) => (a.title || a.name || "").localeCompare(b.title || b.name || "")),
+    [folders, selectedFolder]
+  )
+
+  // Filtered & sorted records (UI-only, zero mutation)
+  const filteredRecords = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
+
+    return passwords
+      .filter((p) => {
+        const isArch = Boolean(p.is_archived || p.isArchived)
+        if (smartFilter === "archived" || archivedFilter) {
+          if (!isArch) return false
+        } else {
+          if (isArch) return false
+        }
+        if ((smartFilter === "favorites" || favoriteFilter) && !(p.is_favorite || p.isFavorite)) return false
+        if (smartFilter === "recent") {
+          const ts = new Date(p.updatedAt || p.created_at || 0).getTime()
+          if (ts < weekAgo) return false
+        }
+        if (selectedFolder && !q) {
+          if (p.folder_id !== selectedFolder) return false
+        }
+        if (categoryFilter !== "all" && !q) {
+          if ((p.category || "Logins") !== categoryFilter) return false
+        }
+        if (q) {
+          const hay = `${p.title || ""} ${p.username || ""} ${p.website || ""} ${p.category || ""}`.toLowerCase()
+          if (!hay.includes(q)) return false
+        }
+        return true
+      })
+      .sort((a, b) => {
+        if (sortBy === "za") return (b.title || "").localeCompare(a.title || "")
+        if (sortBy === "updated") {
+          return new Date(b.updatedAt || b.created_at || 0).getTime() - new Date(a.updatedAt || a.created_at || 0).getTime()
+        }
+        if (sortBy === "added") {
+          return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+        }
+        return (a.title || "").localeCompare(b.title || "")
+      })
+  }, [passwords, smartFilter, archivedFilter, favoriteFilter, selectedFolder, categoryFilter, searchQuery, sortBy])
+
+  // Reset chunked render limit on filter change
+  useEffect(() => {
+    setVisibleLimit(80)
+  }, [smartFilter, selectedFolder, categoryFilter, searchQuery, sortBy, viewMode])
+
+  // Chunked rendering auto-expand on scroll (600+ records stay silky smooth)
+  useEffect(() => {
+    const sentinel = loadMoreRef.current
+    if (!sentinel || visibleLimit >= filteredRecords.length) return
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleLimit((v) => Math.min(filteredRecords.length, v + 80))
+        }
+      },
+      { root: mainScrollRef.current, rootMargin: "300px" }
+    )
+    io.observe(sentinel)
+    return () => io.disconnect()
+  }, [visibleLimit, filteredRecords.length])
+
+  const visibleRecords = useMemo(
+    () => filteredRecords.slice(0, visibleLimit),
+    [filteredRecords, visibleLimit]
+  )
+
+  const letterGroups = useMemo(() => {
+    const map = new Map<string, any[]>()
+    for (const r of visibleRecords) {
+      const k = getFirstLetterKey(r.title)
+      const arr = map.get(k) || []
+      arr.push(r)
+      map.set(k, arr)
+    }
+    return Array.from(map.entries())
+  }, [visibleRecords])
+
+  const availableLettersSet = useMemo(() => {
+    const set = new Set<string>()
+    for (const r of filteredRecords) set.add(getFirstLetterKey(r.title))
+    return set
+  }, [filteredRecords])
+
+  const jumpToLetter = useCallback(
+    (letter: string) => {
+      setActiveAZLetter(letter)
+      // Ensure chunked list includes this letter
+      const firstIdx = filteredRecords.findIndex((r) => getFirstLetterKey(r.title) === letter)
+      if (firstIdx >= 0 && firstIdx >= visibleLimit) {
+        setVisibleLimit(firstIdx + 60)
+      }
+      requestAnimationFrame(() => {
+        const el = document.getElementById(`vault-letter-${letter}`)
+        if (el) el.scrollIntoView({ behavior: "smooth", block: "start" })
+      })
+      setTimeout(() => setActiveAZLetter((cur) => (cur === letter ? null : cur)), 700)
+    },
+    [filteredRecords, visibleLimit]
+  )
+
+  // @dnd-kit drag record onto folder (tile or rail) with Undo toast
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
+  const handleDragEnd = async (event: DragEndEvent) => {
+    const { active, over } = event
+    if (!over) return
+    const activeId = String(active.id)
+    const overId = String(over.id)
+    if (!activeId.startsWith("record:") || !overId.startsWith("folder:")) return
+    const recordId = activeId.slice("record:".length)
+    const targetFolderId = overId.slice("folder:".length)
+    const rec = passwords.find((p) => p.id === recordId)
+    if (!rec || rec.folder_id === targetFolderId) return
+    const prevFolderId = rec.folder_id || null
+    const targetName = targetFolderId === "" ? "All Vault" : folderMap.get(targetFolderId)?.title || folderMap.get(targetFolderId)?.name || "folder"
+    try {
+      await updateItem(recordId, { folder_id: targetFolderId || null })
+      toast.success(`Moved "${rec.title}" to ${targetName}`, {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            updateItem(recordId, { folder_id: prevFolderId }).catch(() => {})
+          },
+        },
+      })
+    } catch {
+      toast.error("Failed to move record")
+    }
+  }
+
+  // Table view bulk actions
+  const toggleCheck = (id: string) => {
+    setCheckedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  }
+
+  const handleBulkAction = async (action: "favorite" | "archive" | "delete" | "move", folderId?: string) => {
+    if (checkedIds.length === 0) return
+    if (action === "delete" && !window.confirm(`Move ${checkedIds.length} selected record(s) to Deleted?`)) return
+    const ids = [...checkedIds]
+    setCheckedIds([])
+    for (const id of ids) {
+      try {
+        if (action === "favorite") await updateItem(id, { is_favorite: true, isFavorite: true })
+        else if (action === "archive") await updateItem(id, { is_archived: true, isArchived: true })
+        else if (action === "move") await updateItem(id, { folder_id: folderId || null })
+        else if (action === "delete") await deleteItem(id)
+      } catch {}
+    }
+    toast.success(`Updated ${ids.length} record(s)`)
+    setShowBulkMove(false)
+  }
+
+  // Render recursive folder tree in left rail
+  const renderRailFolderTree = (parentId: string | null, depth = 0) => {
+    const list = folders
+      .filter((f) => (parentId ? f.parent_id === parentId : !f.parent_id))
+      .sort((a, b) => (a.title || a.name || "").localeCompare(b.title || b.name || ""))
+    if (list.length === 0) return null
+    return list.map((f) => {
+      const subCount = folders.filter((sf) => sf.parent_id === f.id).length
+      const recCount = folderRecordCounts.get(f.id) || 0
+      const isOpen = Boolean(expandedRailFolders[f.id])
+      const isSelected = selectedFolder === f.id
+      return (
+        <div key={f.id}>
+          <DroppableFolderItem folderId={f.id} className="rounded-xl">
+            <div
+              style={{ paddingLeft: `${8 + depth * 12}px` }}
+              className={`pr-2 py-1.5 rounded-xl flex items-center justify-between gap-1 text-xs cursor-pointer transition-colors ${
+                isSelected ? "bg-blue-600/25 text-white border border-blue-500/40" : "text-slate-300 hover:bg-white/5 hover:text-white"
+              }`}
+              onClick={() => selectFolderWithUrl(f.id)}
+            >
+              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                {subCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setExpandedRailFolders((p) => ({ ...p, [f.id]: !p[f.id] }))
+                    }}
+                    className="p-0.5 text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    {isOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                  </button>
+                ) : (
+                  <span className="w-4 shrink-0" />
+                )}
+                {isSelected ? (
+                  <FolderOpen className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                ) : (
+                  <Folder className="h-3.5 w-3.5 text-amber-400/80 shrink-0" />
+                )}
+                <span className="truncate font-semibold">{f.title || f.name}</span>
+              </div>
+              <span className="text-[10px] text-slate-400 font-mono shrink-0">{recCount}</span>
+            </div>
+          </DroppableFolderItem>
+          {isOpen && renderRailFolderTree(f.id, depth + 1)}
+        </div>
+      )
+    })
+  }
+
+  return (
+    <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
+      <div className="hidden lg:flex w-full h-full min-h-[calc(100vh-80px)] gap-3 relative">
+        {/* LEFT RAIL: Smart filters + Collapsible Folder tree */}
+        <aside
+          className={`${
+            railCollapsed ? "w-14" : "w-64"
+          } shrink-0 rounded-2xl bg-slate-900/85 border border-white/10 flex flex-col overflow-hidden transition-all`}
+        >
+          <div className="p-2.5 border-b border-white/10 flex items-center justify-between gap-2">
+            {!railCollapsed && (
+              <div className="flex items-center gap-2 min-w-0">
+                <ModuleIcon id="passwords" size={18} />
+                <span className="text-xs font-black uppercase tracking-wider text-white truncate">Vault</span>
+              </div>
+            )}
+            <HealthTooltip content={railCollapsed ? "Expand Vault sidebar" : "Collapse Vault sidebar"}>
+              <button
+                type="button"
+                onClick={() => setRailCollapsed((v) => !v)}
+                className="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 inline-flex items-center justify-center cursor-pointer mx-auto"
+                aria-label={railCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              >
+                {railCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+              </button>
+            </HealthTooltip>
+          </div>
+
+          {!railCollapsed && (
+            <div className="flex-1 overflow-y-auto p-2 space-y-4 custom-scrollbar">
+              {/* Smart Filters */}
+              <div className="space-y-1">
+                <div className="px-2 text-[10px] font-black uppercase tracking-widest text-slate-500">Smart Filters</div>
+                {(
+                  [
+                    { id: "all", label: "All records", count: stats.activeCount, icon: LayoutGrid, color: "text-blue-400" },
+                    { id: "favorites", label: "Favorites", count: stats.favCount, icon: Star, color: "text-amber-400" },
+                    { id: "recent", label: "Recent (7d)", count: stats.addedThisWeek, icon: Clock, color: "text-cyan-400" },
+                    { id: "archived", label: "Archived", count: stats.archivedCount, icon: Archive, color: "text-slate-400" },
+                  ] as const
+                ).map((sf) => {
+                  const active = smartFilter === sf.id && !selectedFolder
+                  const Icon = sf.icon
+                  return (
+                    <button
+                      key={sf.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedFolder("")
+                        setSmartFilter(sf.id)
+                        setFavoriteFilter(sf.id === "favorites")
+                        setArchivedFilter(sf.id === "archived")
+                      }}
+                      className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 text-xs font-semibold transition-colors cursor-pointer ${
+                        active ? "bg-blue-600/25 text-white border border-blue-500/40" : "text-slate-300 hover:bg-white/5 hover:text-white"
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 truncate">
+                        <Icon className={`h-3.5 w-3.5 ${sf.color} shrink-0`} />
+                        <span>{sf.label}</span>
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-400">{sf.count}</span>
+                    </button>
+                  )
+                })}
+                <button
+                  type="button"
+                  onClick={onOpenDeleted}
+                  className="w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 text-xs font-semibold text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                    <span>Deleted</span>
+                  </span>
+                </button>
+              </div>
+
+              {/* Folders Tree */}
+              <div className="space-y-1">
+                <div className="px-2 flex items-center justify-between">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">
+                    Folders ({folders.length})
+                  </span>
+                  <HealthTooltip content="New folder">
+                    <button
+                      type="button"
+                      onClick={() => onAddFolder(selectedFolder || undefined)}
+                      className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                      aria-label="New folder"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </HealthTooltip>
+                </div>
+                <DroppableFolderItem folderId="" className="rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => selectFolderWithUrl("")}
+                    className={`w-full px-2.5 py-1.5 rounded-xl flex items-center justify-between text-xs font-semibold cursor-pointer ${
+                      !selectedFolder && smartFilter === "all"
+                        ? "bg-white/10 text-white"
+                        : "text-slate-400 hover:bg-white/5 hover:text-white"
+                    }`}
+                  >
+                    <span>All Folders</span>
+                    <span className="text-[10px] font-mono">{stats.activeCount}</span>
+                  </button>
+                </DroppableFolderItem>
+                <div className="space-y-0.5">{renderRailFolderTree(null, 0)}</div>
+              </div>
+            </div>
+          )}
+        </aside>
+
+        {/* MAIN AREA */}
+        <div className="flex-1 min-w-0 flex flex-col relative">
+          {/* Header + Stat Strip */}
+          <div className="shrink-0 pb-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2.5">
+                <h1 className="text-xl font-black text-white tracking-tight">Vault</h1>
+                {onOpenHelp && (
+                  <HealthTooltip content="Vault Help Guide">
+                    <button
+                      type="button"
+                      onClick={() => onOpenHelp("passwords")}
+                      className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                      aria-label="Vault Help"
+                    >
+                      <HelpCircle className="h-4 w-4" />
+                    </button>
+                  </HealthTooltip>
+                )}
+              </div>
+
+              {/* Stat Strip (clickable to filter) */}
+              <div className="flex items-center gap-1.5 flex-wrap text-xs">
+                <button
+                  type="button"
+                  onClick={() => { setSelectedFolder(""); setSmartFilter("all"); setFavoriteFilter(false); setArchivedFilter(false) }}
+                  className="px-2.5 py-1 rounded-xl bg-slate-900 border border-white/10 hover:border-blue-500/40 text-slate-200 font-semibold cursor-pointer"
+                >
+                  <strong className="text-white">{stats.activeCount}</strong> Records
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectFolderWithUrl("")}
+                  className="px-2.5 py-1 rounded-xl bg-slate-900 border border-white/10 hover:border-amber-500/40 text-slate-200 font-semibold cursor-pointer"
+                >
+                  <strong className="text-amber-300">{stats.foldersCount}</strong> Folders
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setSelectedFolder(""); setSmartFilter("favorites"); setFavoriteFilter(true); setArchivedFilter(false) }}
+                  className="px-2.5 py-1 rounded-xl bg-slate-900 border border-white/10 hover:border-amber-500/40 text-slate-200 font-semibold cursor-pointer"
+                >
+                  <strong className="text-amber-400">{stats.favCount}</strong> Favorites
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setSelectedFolder(""); setSmartFilter("recent"); setFavoriteFilter(false); setArchivedFilter(false) }}
+                  className="px-2.5 py-1 rounded-xl bg-slate-900 border border-white/10 hover:border-cyan-500/40 text-slate-200 font-semibold cursor-pointer"
+                >
+                  <strong className="text-cyan-300">{stats.addedThisWeek}</strong> Added this week
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setSelectedFolder(""); setSmartFilter("archived"); setFavoriteFilter(false); setArchivedFilter(true) }}
+                  className="px-2.5 py-1 rounded-xl bg-slate-900 border border-white/10 hover:border-white/25 text-slate-300 font-semibold cursor-pointer"
+                >
+                  <strong>{stats.archivedCount}</strong> Archived
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenSecurityAudit}
+                  className="px-2.5 py-1 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Shield className="h-3.5 w-3.5" /> Run Security Audit
+                </button>
+              </div>
+            </div>
+
+            {/* Sticky Toolbar */}
+            <div className="p-2 rounded-2xl bg-slate-900/90 border border-white/10 flex flex-wrap items-center gap-2 sticky top-0 z-20 backdrop-blur-md">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search Vault... (press /)"
+                  className="w-full h-9 pl-9 pr-8 rounded-xl bg-slate-950 border border-white/10 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* View switch: Cards | Compact | Table */}
+              <div className="inline-flex rounded-xl bg-slate-950 border border-white/10 p-0.5">
+                {(
+                  [
+                    { id: "cards", label: "Cards", icon: LayoutGrid },
+                    { id: "compact", label: "Compact", icon: List },
+                    { id: "table", label: "Table", icon: TableIcon },
+                  ] as const
+                ).map((vm) => {
+                  const Icon = vm.icon
+                  const active = viewMode === vm.id
+                  return (
+                    <button
+                      key={vm.id}
+                      type="button"
+                      onClick={() => setViewMode(vm.id)}
+                      className={`h-8 px-2.5 rounded-lg text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                        active ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      <span>{vm.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+
+              {/* Sort */}
+              <select
+                aria-label="Sort Vault"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as any)}
+                className="h-9 px-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-slate-200"
+              >
+                <option value="az">Sort: A–Z</option>
+                <option value="za">Sort: Z–A</option>
+                <option value="updated">Sort: Recently updated</option>
+                <option value="added">Sort: Recently added</option>
+              </select>
+
+              {/* Category filter */}
+              <select
+                aria-label="Filter by category"
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="h-9 px-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-slate-200"
+              >
+                <option value="all">All categories</option>
+                {categories.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+
+              {/* Density */}
+              {viewMode !== "table" && (
+                <HealthTooltip content="Toggle card density">
+                  <button
+                    type="button"
+                    onClick={() => setDensity((d) => (d === "comfortable" ? "compact" : "comfortable"))}
+                    className="h-9 px-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
+                  >
+                    {density === "compact" ? "Compact" : "Comfortable"}
+                  </button>
+                </HealthTooltip>
+              )}
+
+              {/* Column visibility menu (Table view) */}
+              {viewMode === "table" && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setColMenuOpen((v) => !v)}
+                    className="h-9 px-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs font-semibold text-slate-300 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Columns className="h-3.5 w-3.5" /> Columns
+                  </button>
+                  {colMenuOpen && (
+                    <div
+                      onMouseLeave={() => setColMenuOpen(false)}
+                      className="absolute right-0 top-full mt-1 z-40 w-44 rounded-xl bg-slate-950 border border-slate-700 shadow-2xl p-2 space-y-1 text-xs"
+                    >
+                      {(Object.keys(visibleCols) as Array<keyof typeof visibleCols>).map((col) => (
+                        <label key={col} className="flex items-center gap-2 px-2 py-1 rounded hover:bg-white/5 cursor-pointer capitalize text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={visibleCols[col]}
+                            onChange={(e) => setVisibleCols((p) => ({ ...p, [col]: e.target.checked }))}
+                            className="accent-blue-500"
+                          />
+                          <span>{col}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => onAddFolder(selectedFolder || undefined)}
+                className="h-9 px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <FolderPlus className="h-3.5 w-3.5 text-amber-400" /> + Folder
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onAddPassword(selectedFolder || undefined)}
+                className="h-9 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer shadow-lg"
+              >
+                <Plus className="h-4 w-4" /> + Password
+              </button>
+            </div>
+          </div>
+
+          {/* Scrollable Main Content + Right A-Z Ruler */}
+          <div className="flex-1 min-h-0 flex relative">
+            <div
+              id="vault-main-scroll"
+              ref={mainScrollRef}
+              data-scroll-container="true"
+              className="flex-1 overflow-y-auto pr-8 pb-20 space-y-4 custom-scrollbar"
+            >
+              {/* Breadcrumbs (when inside a folder) */}
+              {selectedFolder && (
+                <div className="flex items-center gap-1.5 text-xs text-slate-400 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => selectFolderWithUrl("")}
+                    className="hover:text-white font-semibold cursor-pointer"
+                  >
+                    All Vault
+                  </button>
+                  {breadcrumbs.map((b) => (
+                    <React.Fragment key={b.id}>
+                      <ChevronRight className="h-3.5 w-3.5 text-slate-600" />
+                      <button
+                        type="button"
+                        onClick={() => selectFolderWithUrl(b.id)}
+                        className={`font-semibold cursor-pointer ${
+                          b.id === selectedFolder ? "text-white" : "hover:text-white"
+                        }`}
+                      >
+                        {b.title || b.name}
+                      </button>
+                    </React.Fragment>
+                  ))}
+                </div>
+              )}
+
+              {/* Subfolder Tiles (when browsing folders and not searching) */}
+              {!searchQuery.trim() && smartFilter === "all" && currentSubfolders.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-[10px] font-black uppercase tracking-widest text-slate-500">
+                    {selectedFolder ? "Subfolders" : "Folders"} ({currentSubfolders.length})
+                  </div>
+                  <div
+                    className="grid gap-2.5"
+                    style={{ gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))" }}
+                  >
+                    {currentSubfolders.map((f) => {
+                      const recCount = folderRecordCounts.get(f.id) || 0
+                      const subCount = folders.filter((sf) => sf.parent_id === f.id).length
+                      return (
+                        <DroppableFolderItem key={f.id} folderId={f.id} className="rounded-2xl">
+                          <button
+                            type="button"
+                            onClick={() => selectFolderWithUrl(f.id)}
+                            className="w-full p-3 rounded-2xl bg-slate-900/80 hover:bg-slate-900 border border-white/10 hover:border-amber-400/50 text-left flex items-center gap-3 transition-colors cursor-pointer"
+                          >
+                            <div className="h-9 w-9 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center shrink-0">
+                              <Folder className="h-5 w-5" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-bold text-white truncate">{f.title || f.name}</div>
+                              <div className="text-[10px] text-slate-400">
+                                {recCount} {recCount === 1 ? "record" : "records"}
+                                {subCount > 0 ? ` • ${subCount} ${subCount === 1 ? "folder" : "folders"}` : ""}
+                              </div>
+                            </div>
+                          </button>
+                        </DroppableFolderItem>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Table View Bulk Bar */}
+              {viewMode === "table" && checkedIds.length > 0 && (
+                <div className="p-2.5 rounded-xl bg-blue-950/50 border border-blue-500/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-blue-200">{checkedIds.length} selected</span>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button type="button" onClick={() => setShowBulkMove((v) => !v)} className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-white font-semibold cursor-pointer">
+                      Move
+                    </button>
+                    <button type="button" onClick={() => handleBulkAction("favorite")} className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 font-semibold cursor-pointer">
+                      Favorite
+                    </button>
+                    <button type="button" onClick={() => handleBulkAction("archive")} className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-slate-200 font-semibold cursor-pointer">
+                      Archive
+                    </button>
+                    <button type="button" onClick={() => handleBulkAction("delete")} className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 font-semibold cursor-pointer">
+                      Delete
+                    </button>
+                    <button type="button" onClick={() => setCheckedIds([])} className="px-2 py-1 text-slate-400 hover:text-white cursor-pointer">
+                      Clear
+                    </button>
+                  </div>
+                  {showBulkMove && (
+                    <div className="w-full flex items-center gap-2 pt-1">
+                      <select
+                        value={bulkMoveFolderId}
+                        onChange={(e) => setBulkMoveFolderId(e.target.value)}
+                        className="h-8 px-2 rounded-lg bg-slate-950 border border-white/15 text-xs text-white"
+                      >
+                        <option value="">No folder (Root)</option>
+                        {folders.map((f) => (
+                          <option key={f.id} value={f.id}>{f.title || f.name}</option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => handleBulkAction("move", bulkMoveFolderId)}
+                        className="h-8 px-3 rounded-lg bg-blue-600 text-white font-bold cursor-pointer"
+                      >
+                        Move here
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Records: Empty / Table / Cards-Compact grouped by sticky letter */}
+              {filteredRecords.length === 0 ? (
+                <div className="p-10 rounded-2xl bg-slate-900/60 border border-dashed border-white/10 text-center space-y-2">
+                  <Key className="h-8 w-8 text-slate-600 mx-auto" />
+                  <p className="text-sm font-semibold text-slate-300">No Vault records match this view.</p>
+                </div>
+              ) : viewMode === "table" ? (
+                <div className="rounded-2xl border border-white/10 bg-slate-900/80 overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead className="sticky top-0 bg-slate-950 border-b border-white/10 text-[10px] uppercase tracking-wider text-slate-400">
+                      <tr>
+                        <th className="p-2.5 w-8">
+                          <input
+                            type="checkbox"
+                            checked={visibleRecords.length > 0 && visibleRecords.every((r) => checkedIds.includes(r.id))}
+                            onChange={(e) =>
+                              setCheckedIds(e.target.checked ? visibleRecords.map((r) => r.id) : [])
+                            }
+                            className="accent-blue-500"
+                          />
+                        </th>
+                        <th className="p-2.5 cursor-pointer hover:text-white" onClick={() => setSortBy(sortBy === "az" ? "za" : "az")}>
+                          <span className="inline-flex items-center gap-1">
+                            Name {sortBy === "az" ? <ArrowUp className="h-3 w-3" /> : sortBy === "za" ? <ArrowDown className="h-3 w-3" /> : null}
+                          </span>
+                        </th>
+                        {visibleCols.username && <th className="p-2.5">Username</th>}
+                        {visibleCols.website && <th className="p-2.5">Website</th>}
+                        {visibleCols.category && <th className="p-2.5">Category</th>}
+                        {visibleCols.folder && <th className="p-2.5">Folder</th>}
+                        {visibleCols.updated && (
+                          <th className="p-2.5 cursor-pointer hover:text-white" onClick={() => setSortBy("updated")}>
+                            Updated
+                          </th>
+                        )}
+                        <th className="p-2.5 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {visibleRecords.map((r, idx) => {
+                        const isSel = selectedRecord?.id === r.id
+                        const folderName = r.folder_id ? folderMap.get(r.folder_id)?.title || folderMap.get(r.folder_id)?.name || "—" : "—"
+                        return (
+                          <tr
+                            key={r.id}
+                            tabIndex={0}
+                            onClick={() => setSelectedRecord(r)}
+                            onKeyDown={(e) => {
+                              if (e.key === "ArrowDown" && idx < visibleRecords.length - 1) {
+                                e.preventDefault()
+                                setSelectedRecord(visibleRecords[idx + 1])
+                              } else if (e.key === "ArrowUp" && idx > 0) {
+                                e.preventDefault()
+                                setSelectedRecord(visibleRecords[idx - 1])
+                              }
+                            }}
+                            className={`group cursor-pointer transition-colors ${
+                              isSel ? "bg-blue-600/20" : "hover:bg-white/[0.04]"
+                            }`}
+                          >
+                            <td className="p-2.5" onClick={(e) => e.stopPropagation()}>
+                              <input
+                                type="checkbox"
+                                checked={checkedIds.includes(r.id)}
+                                onChange={() => toggleCheck(r.id)}
+                                className="accent-blue-500"
+                              />
+                            </td>
+                            <td className="p-2.5 font-bold text-white">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <RecordAvatar title={r.title} website={r.website} category={r.category} />
+                                <span className="truncate max-w-[200px]">{r.title}</span>
+                              </div>
+                            </td>
+                            {visibleCols.username && <td className="p-2.5 text-slate-300 truncate max-w-[160px]">{r.username || "—"}</td>}
+                            {visibleCols.website && <td className="p-2.5 text-slate-400 truncate max-w-[160px]">{extractDomain(r.website) || "—"}</td>}
+                            {visibleCols.category && <td className="p-2.5 text-slate-300">{r.category || "Logins"}</td>}
+                            {visibleCols.folder && <td className="p-2.5 text-slate-400">{folderName}</td>}
+                            {visibleCols.updated && (
+                              <td className="p-2.5 text-slate-500 font-mono">
+                                {r.updatedAt || r.created_at ? new Date(r.updatedAt || r.created_at).toLocaleDateString() : "—"}
+                              </td>
+                            )}
+                            <td className="p-2.5 text-right" onClick={(e) => e.stopPropagation()}>
+                              <div className="inline-flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                <button type="button" onClick={() => handleCopyPasswordOnDemand(r)} title="Copy password" className="p-1.5 rounded-lg bg-purple-500/15 hover:bg-purple-500/30 text-purple-200 cursor-pointer">
+                                  <Key className="h-3.5 w-3.5" />
+                                </button>
+                                <button type="button" onClick={() => onEditRecord(r.id)} title="Edit" className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 cursor-pointer">
+                                  <Edit className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {letterGroups.map(([letter, items]) => (
+                    <section key={letter} id={`vault-letter-${letter}`} className="space-y-2">
+                      <div className="sticky top-0 z-10 py-1 px-2 rounded-lg bg-slate-950/90 backdrop-blur-sm border-b border-white/10 flex items-center justify-between">
+                        <span className="text-xs font-black text-blue-300">{letter}</span>
+                        <span className="text-[10px] text-slate-500 font-mono">{items.length}</span>
+                      </div>
+                      <div
+                        className="grid gap-2.5"
+                        style={{
+                          gridTemplateColumns:
+                            viewMode === "compact"
+                              ? "repeat(auto-fill, minmax(240px, 1fr))"
+                              : "repeat(auto-fill, minmax(280px, 1fr))",
+                        }}
+                      >
+                        {items.map((rec) => (
+                          <DraggableRecordCard
+                            key={rec.id}
+                            record={rec}
+                            isSelected={selectedRecord?.id === rec.id}
+                            compact={viewMode === "compact" || density === "compact"}
+                            onSelect={() => setSelectedRecord(rec)}
+                            onCopyUsername={() => {
+                              navigator.clipboard.writeText(rec.username || "")
+                              toast.success("Username copied")
+                            }}
+                            onCopyPassword={() => handleCopyPasswordOnDemand(rec)}
+                            onToggleFavorite={() => onToggleFavorite(rec.id)}
+                            onEdit={() => onEditRecord(rec.id)}
+                            onMove={() => onMoveRecord(rec)}
+                            onDuplicate={() => onDuplicateRecord(rec)}
+                            onToggleArchive={() => onToggleArchive(rec.id)}
+                            onDelete={() => onDeleteRecord(rec.id)}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  ))}
+                </div>
+              )}
+
+              {/* Chunked loading sentinel */}
+              {visibleLimit < filteredRecords.length && (
+                <div ref={loadMoreRef} className="py-4 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleLimit((v) => Math.min(filteredRecords.length, v + 100))}
+                    className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-slate-300 cursor-pointer"
+                  >
+                    Showing {visibleLimit} of {filteredRecords.length} — Load more
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* A-Z RULER on right edge of main area (touch + pointer drag) */}
+            <div
+              data-vault-az-ruler="true"
+              className="absolute right-0 top-2 bottom-4 z-20 flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 rounded-full bg-slate-950/85 border border-white/10 select-none touch-none"
+              onPointerMove={(e) => {
+                if (e.buttons !== 1) return
+                const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null
+                const letter = el?.dataset?.azLetter
+                if (letter && availableLettersSet.has(letter)) jumpToLetter(letter)
+              }}
+            >
+              {AZ_LETTERS.map((letter) => {
+                const has = availableLettersSet.has(letter)
+                const isActive = activeAZLetter === letter
+                return (
+                  <button
+                    key={letter}
+                    type="button"
+                    data-az-letter={letter}
+                    disabled={!has}
+                    onClick={() => has && jumpToLetter(letter)}
+                    className={`w-5 h-4 text-[10px] font-black rounded flex items-center justify-center transition-colors ${
+                      isActive
+                        ? "bg-blue-600 text-white scale-110"
+                        : has
+                          ? "text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                          : "text-slate-700 cursor-default"
+                    }`}
+                  >
+                    {letter}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* RIGHT DETAILS DRAWER (380px; opens on record selection, closes with X or Esc) */}
+        {selectedRecord && (
+          <aside className="w-[380px] shrink-0 rounded-2xl bg-slate-900/95 border border-white/15 flex flex-col overflow-hidden shadow-2xl">
+            <div className="p-3.5 border-b border-white/10 flex items-center justify-between gap-2 bg-slate-950/80">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <RecordAvatar
+                  title={selectedRecord.title}
+                  website={selectedRecord.website}
+                  category={selectedRecord.category}
+                />
+                <div className="min-w-0">
+                  <h3 className="text-sm font-black text-white truncate">{selectedRecord.title}</h3>
+                  <p className="text-[11px] text-slate-400 truncate">{selectedRecord.category || "Logins"}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onEditRecord(selectedRecord.id)}
+                  className="h-8 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Edit className="h-3.5 w-3.5" /> Edit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedRecord(null)}
+                  aria-label="Close details drawer"
+                  className="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs custom-scrollbar">
+              {drawerLoading ? (
+                <div className="space-y-3 animate-pulse">
+                  <div className="h-12 rounded-xl bg-white/5" />
+                  <div className="h-12 rounded-xl bg-white/5" />
+                  <div className="h-24 rounded-xl bg-white/5" />
+                </div>
+              ) : (
+                <>
+                  {/* Website */}
+                  {(drawerDetails?.website || selectedRecord.website) && (
+                    <div className="p-3 rounded-xl bg-slate-950 border border-white/10 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Website</div>
+                        <div className="text-slate-200 truncate">{drawerDetails?.website || selectedRecord.website}</div>
+                      </div>
+                      <a
+                        href={
+                          /^https?:\/\//i.test(drawerDetails?.website || selectedRecord.website)
+                            ? drawerDetails?.website || selectedRecord.website
+                            : `https://${drawerDetails?.website || selectedRecord.website}`
+                        }
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-blue-300 font-bold inline-flex items-center gap-1 shrink-0"
+                      >
+                        Open <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                  )}
+
+                  {/* Username */}
+                  {(drawerDetails?.username || selectedRecord.username) && (
+                    <div className="p-3 rounded-xl bg-slate-950 border border-white/10 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Username</div>
+                        <div className="text-white font-semibold truncate">{drawerDetails?.username || selectedRecord.username}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(drawerDetails?.username || selectedRecord.username || "")
+                          toast.success("Username copied")
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-200 font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        <Copy className="h-3 w-3" /> Copy
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Password (masked; Reveal auto-hides after 15s; Copy clears clipboard after 30s) */}
+                  <div className="p-3 rounded-xl bg-slate-950 border border-purple-500/25 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-purple-300">Password</div>
+                        <div className="text-white font-mono text-sm break-all">
+                          {passwordRevealed
+                            ? drawerDetails?.password || drawerDetails?.item_metadata?.password || "(none)"
+                            : "••••••••••••"}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <HealthTooltip content={passwordRevealed ? "Hide password" : "Reveal password (auto-hides in 15s)"}>
+                          <button
+                            type="button"
+                            onClick={handleRevealToggle}
+                            className="h-8 px-2 rounded-lg bg-white/5 hover:bg-white/15 text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            {passwordRevealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                          </button>
+                        </HealthTooltip>
+                        <HealthTooltip content="Copy password (clears clipboard in 30s)">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              copySecretWithClear(
+                                drawerDetails?.password || drawerDetails?.item_metadata?.password || "",
+                                "Password",
+                                30
+                              )
+                            }
+                            className="h-8 px-2.5 rounded-lg bg-purple-600/30 hover:bg-purple-600/50 border border-purple-500/40 text-purple-100 font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Copy className="h-3 w-3" /> Copy
+                          </button>
+                        </HealthTooltip>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Notes */}
+                  {(drawerDetails?.notes || drawerDetails?.item_metadata?.notes) && (
+                    <div className="p-3 rounded-xl bg-slate-950 border border-white/10 space-y-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Notes</div>
+                      <p className="text-slate-300 whitespace-pre-wrap leading-relaxed">
+                        {drawerDetails?.notes || drawerDetails?.item_metadata?.notes}
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Custom Fields */}
+                  {Array.isArray(drawerDetails?.custom_fields || drawerDetails?.item_metadata?.custom_fields) &&
+                    (drawerDetails?.custom_fields || drawerDetails?.item_metadata?.custom_fields).length > 0 && (
+                      <div className="p-3 rounded-xl bg-slate-950 border border-white/10 space-y-2">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Custom Fields</div>
+                        {(drawerDetails?.custom_fields || drawerDetails?.item_metadata?.custom_fields).map((cf: any, i: number) => (
+                          <div key={i} className="flex items-center justify-between gap-2 border-t border-white/5 pt-1.5 first:border-0 first:pt-0">
+                            <span className="text-slate-400">{cf.label || cf.name}</span>
+                            <span className="text-white font-semibold truncate">{cf.value}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                  {/* Tags & Folder & Dates */}
+                  <div className="p-3 rounded-xl bg-slate-950 border border-white/10 space-y-1.5 text-[11px]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">Folder</span>
+                      <span className="text-slate-200 font-semibold">
+                        {selectedRecord.folder_id
+                          ? folderMap.get(selectedRecord.folder_id)?.title || folderMap.get(selectedRecord.folder_id)?.name || "Folder"
+                          : "Root (No folder)"}
+                      </span>
+                    </div>
+                    {Array.isArray(drawerDetails?.tags || selectedRecord.tags) &&
+                      (drawerDetails?.tags || selectedRecord.tags).length > 0 && (
+                        <div className="flex items-center gap-1 flex-wrap pt-1">
+                          {(drawerDetails?.tags || selectedRecord.tags).map((t: string, i: number) => (
+                            <span key={i} className="px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] text-slate-300">
+                              #{t}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    <div className="flex items-center justify-between pt-1 border-t border-white/5">
+                      <span className="text-slate-500">Created</span>
+                      <span className="text-slate-400 font-mono">
+                        {selectedRecord.created_at ? new Date(selectedRecord.created_at).toLocaleDateString() : "—"}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">Updated</span>
+                      <span className="text-slate-400 font-mono">
+                        {selectedRecord.updatedAt || selectedRecord.created_at
+                          ? new Date(selectedRecord.updatedAt || selectedRecord.created_at).toLocaleDateString()
+                          : "—"}
+                      </span>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          </aside>
+        )}
+      </div>
+    </DndContext>
+  )
+}

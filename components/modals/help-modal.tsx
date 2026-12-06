@@ -553,19 +553,23 @@ const HELP_PAGES: HelpPage[] = [
         icon: Key,
         content: (
             <div className="space-y-4">
-                <p className="text-gray-300">Beyond just passwords—store everything that needs to stay secret.</p>
+                <p className="text-gray-300">Beyond just passwords—store everything that needs to stay secret with on-demand decryption and a desktop 3-pane workspace.</p>
                 <div className="space-y-4">
-                    <div className="p-4 border border-white/5 bg-black/20 rounded-xl">
-                        <span className="text-xs font-black text-gray-500 uppercase block mb-1">Categories</span>
-                        <p className="text-sm text-gray-400">Organize by Logins, Servers, SSH Keys, Databases, Software Licenses, and Secure Notes.</p>
+                    <div className="p-4 border border-blue-500/20 bg-blue-500/5 rounded-xl">
+                        <span className="text-xs font-black text-blue-400 uppercase block mb-1">Desktop 3-Pane Workspace</span>
+                        <p className="text-sm text-gray-300">On desktop screens, Vault uses a collapsible left rail (All, Favorites, Recent, Archived, Deleted + folder tree), a main list with <strong>Cards</strong>, <strong>Compact</strong>, and <strong>Table</strong> views plus a right-edge <strong>A–Z ruler</strong>, and a slide-in details drawer on the right (press <strong>Esc</strong> to close).</p>
                     </div>
                     <div className="p-4 border border-white/5 bg-black/20 rounded-xl">
-                        <span className="text-xs font-black text-gray-500 uppercase block mb-1">Generator</span>
-                        <p className="text-sm text-gray-400">Use the built-in generator to create military-grade passwords for any service.</p>
+                        <span className="text-xs font-black text-gray-500 uppercase block mb-1">Shortcuts, Drag-to-Folder & Bulk Actions</span>
+                        <p className="text-sm text-gray-400">Press <strong>/</strong> to focus Search, use <strong>↑ / ↓</strong> arrows in Table view to move between rows, drag any card onto a folder tile or sidebar folder to move it (with an <strong>Undo</strong> toast), or select multiple rows in Table view to bulk-move, favorite, archive, or delete.</p>
+                    </div>
+                    <div className="p-4 border border-emerald-500/20 bg-emerald-500/5 rounded-xl">
+                        <span className="text-xs font-black text-emerald-400 uppercase block mb-1">On-Demand Secrets & Auto-Clear</span>
+                        <p className="text-sm text-gray-300">Passwords are never placed in the list DOM—they load on demand when you open a record or click Copy Password. Revealed passwords auto-hide after <strong>15 seconds</strong>, and copied passwords clear from your clipboard after <strong>30 seconds</strong>.</p>
                     </div>
                     <div className="p-4 border border-white/5 bg-black/20 rounded-xl">
-                        <span className="text-xs font-black text-gray-500 uppercase block mb-1">Auto-Fill</span>
-                        <p className="text-sm text-gray-400">Install the Chrome Extension to automatically fill your credentials on any website.</p>
+                        <span className="text-xs font-black text-gray-500 uppercase block mb-1">Categories, Generator & Auto-Fill</span>
+                        <p className="text-sm text-gray-400">Organize by Logins, Finance, Shopping, Social, Work, Health, Travel, Utilities, and custom folders. Use the built-in password generator or Chrome Extension to auto-fill credentials.</p>
                     </div>
                     <div className="p-4 border border-yellow-500/10 bg-yellow-500/5 rounded-xl">
                         <span className="text-xs font-black text-yellow-500 uppercase block mb-1">Mock Data Warning</span>
