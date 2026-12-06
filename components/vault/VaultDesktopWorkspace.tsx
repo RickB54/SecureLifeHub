@@ -71,8 +71,8 @@ const AZ_LETTERS = [
 const SHOW_FOLDERS_STORAGE_KEY = "slh_vault_show_folders"
 const SHOW_FAVICONS_STORAGE_KEY = "slh_vault_show_favicons"
 
-function extractDomain(url?: string): string {
-  if (!url || !url.trim()) return ""
+function extractDomain(url?: unknown): string {
+  if (!url || typeof url !== "string" || !url.trim()) return ""
   try {
     const withProto = /^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`
     return new URL(withProto).hostname.replace(/^www\./i, "")
@@ -81,9 +81,43 @@ function extractDomain(url?: string): string {
   }
 }
 
-function getFirstLetterKey(title?: string): string {
-  const ch = (title || "").trim().charAt(0).toUpperCase()
+function getFirstLetterKey(title?: unknown): string {
+  const ch = String(title ?? "").trim().charAt(0).toUpperCase()
   return ch >= "A" && ch <= "Z" ? ch : "#"
+}
+
+function formatSafeDate(value?: unknown): string {
+  if (!value) return "—"
+  const d = new Date(value as any)
+  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString()
+}
+
+async function safeCopyToClipboard(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    // fall through to textarea fallback
+  }
+  try {
+    if (typeof document !== "undefined") {
+      const ta = document.createElement("textarea")
+      ta.value = text
+      ta.setAttribute("readonly", "")
+      ta.style.position = "fixed"
+      ta.style.opacity = "0"
+      document.body.appendChild(ta)
+      ta.select()
+      const ok = document.execCommand("copy")
+      document.body.removeChild(ta)
+      return ok
+    }
+  } catch {
+    // ignore fallback errors
+  }
+  return false
 }
 
 function RecordAvatar({
@@ -103,8 +137,8 @@ function RecordAvatar({
 }) {
   const [imgErr, setImgErr] = useState(false)
   const domain = extractDomain(website)
-  const token = getVaultRecordColorToken(colorMode, title, category)
-  const initial = (title || "?").trim().charAt(0).toUpperCase() || "?"
+  const token = getVaultRecordColorToken(colorMode, String(title ?? ""), String(category ?? ""))
+  const initial = String(title ?? "?").trim().charAt(0).toUpperCase() || "?"
   const boxCls = size === "sm" ? "h-7 w-7 rounded-lg text-xs" : "h-9 w-9 rounded-xl text-sm"
   const imgCls = size === "sm" ? "h-4 w-4" : "h-5 w-5"
 
@@ -247,27 +281,25 @@ function DraggableRecordCard({
           className="flex items-center gap-1 shrink-0"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-            <HealthTooltip content="Copy password (on demand; clears in 30s)">
-              <button
-                type="button"
-                onClick={onCopyPassword}
-                aria-label="Copy password"
-                className="h-7 w-7 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 inline-flex items-center justify-center cursor-pointer"
-              >
-                <Key className="h-3 w-3" />
-              </button>
-            </HealthTooltip>
-            <HealthTooltip content="Edit">
-              <button
-                type="button"
-                onClick={onEdit}
-                aria-label="Edit"
-                className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
-              >
-                <Edit className="h-3 w-3" />
-              </button>
-            </HealthTooltip>
+          <div className="flex items-center gap-0.5 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100 transition-opacity">
+            <button
+              type="button"
+              onClick={onCopyPassword}
+              title="Copy password (on demand; clears in 30s)"
+              aria-label="Copy password"
+              className="h-7 w-7 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 inline-flex items-center justify-center cursor-pointer"
+            >
+              <Key className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={onEdit}
+              title="Edit"
+              aria-label="Edit"
+              className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
+            >
+              <Edit className="h-3 w-3" />
+            </button>
           </div>
           <button
             type="button"
@@ -347,45 +379,42 @@ function DraggableRecordCard({
           {record.category || "Logins"}
         </span>
 
-        {/* Hover quick actions (passwords are NEVER in the list DOM!) */}
+        {/* Hover quick actions (always reachable on touch/phone; hover on desktop; passwords NEVER in list DOM!) */}
         <div
-          className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
+          className="flex items-center gap-1 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100 transition-opacity"
           onClick={(e) => e.stopPropagation()}
         >
           {record.username && (
-            <HealthTooltip content="Copy username">
-              <button
-                type="button"
-                onClick={onCopyUsername}
-                aria-label="Copy username"
-                className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
-              >
-                <Copy className="h-3 w-3" />
-              </button>
-            </HealthTooltip>
-          )}
-          <HealthTooltip content="Copy password (fetched on demand; clipboard clears in 30s)">
             <button
               type="button"
-              onClick={onCopyPassword}
-              aria-label="Copy password"
-              className="h-7 w-7 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 inline-flex items-center justify-center cursor-pointer"
+              onClick={onCopyUsername}
+              title="Copy username"
+              aria-label="Copy username"
+              className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
             >
-              <Key className="h-3 w-3" />
+              <Copy className="h-3 w-3" />
             </button>
-          </HealthTooltip>
+          )}
+          <button
+            type="button"
+            onClick={onCopyPassword}
+            title="Copy password (fetched on demand; clipboard clears in 30s)"
+            aria-label="Copy password"
+            className="h-7 w-7 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 inline-flex items-center justify-center cursor-pointer"
+          >
+            <Key className="h-3 w-3" />
+          </button>
           {record.website && (
-            <HealthTooltip content="Open website">
-              <a
-                href={/^https?:\/\//i.test(record.website) ? record.website : `https://${record.website}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Open website"
-                className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white inline-flex items-center justify-center"
-              >
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            </HealthTooltip>
+            <a
+              href={/^https?:\/\//i.test(record.website) ? record.website : `https://${record.website}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Open website"
+              aria-label="Open website"
+              className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white inline-flex items-center justify-center"
+            >
+              <ExternalLink className="h-3 w-3" />
+            </a>
           )}
           <div className="relative">
             <button
@@ -501,6 +530,7 @@ export function VaultDesktopWorkspace({
   const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const [railCollapsed, setRailCollapsed] = useState(false)
+  const [mobileRailOpen, setMobileRailOpen] = useState(false)
   const [expandedRailFolders, setExpandedRailFolders] = useState<Record<string, boolean>>({})
   const [smartFilter, setSmartFilter] = useState<"all" | "favorites" | "recent" | "archived">("all")
   const [viewMode, setViewMode] = useState<"cards" | "compact" | "table">("cards")
@@ -645,11 +675,16 @@ export function VaultDesktopWorkspace({
       setSmartFilter("all")
       setFavoriteFilter(false)
       setArchivedFilter(false)
+      setMobileRailOpen(false)
       if (typeof window !== "undefined") {
-        const url = new URL(window.location.href)
-        if (folderId) url.searchParams.set("folder", folderId)
-        else url.searchParams.delete("folder")
-        router.push(url.pathname + url.search, { scroll: false })
+        try {
+          const url = new URL(window.location.href)
+          if (folderId) url.searchParams.set("folder", folderId)
+          else url.searchParams.delete("folder")
+          router.push(url.pathname + url.search, { scroll: false })
+        } catch {
+          // ignore malformed URL
+        }
       }
     },
     [router, setSelectedFolder, setFavoriteFilter, setArchivedFilter]
@@ -683,11 +718,16 @@ export function VaultDesktopWorkspace({
       toast.error(`No ${label.toLowerCase()} saved`)
       return
     }
-    navigator.clipboard.writeText(text)
-    toast.success(`${label} copied (clipboard clears in ${clearAfterSec}s)`)
+    safeCopyToClipboard(text).then((ok) => {
+      if (ok) {
+        toast.success(`${label} copied (clipboard clears in ${clearAfterSec}s)`)
+      } else {
+        toast.error(`Unable to copy ${label.toLowerCase()} on this browser`)
+      }
+    })
     if (clipboardTimerRef.current) clearTimeout(clipboardTimerRef.current)
     clipboardTimerRef.current = setTimeout(() => {
-      navigator.clipboard.writeText("").catch(() => {})
+      safeCopyToClipboard("").catch(() => {})
     }, clearAfterSec * 1000)
   }, [])
 
@@ -775,9 +815,9 @@ export function VaultDesktopWorkspace({
 
   const currentSubfolders = useMemo(
     () =>
-      folders
+      (folders || [])
         .filter((f) => (selectedFolder ? f.parent_id === selectedFolder : !f.parent_id))
-        .sort((a, b) => (a.title || a.name || "").localeCompare(b.title || b.name || "")),
+        .sort((a, b) => String(a?.title || a?.name || "").localeCompare(String(b?.title || b?.name || ""))),
     [folders, selectedFolder]
   )
 
@@ -786,8 +826,9 @@ export function VaultDesktopWorkspace({
     const q = searchQuery.trim().toLowerCase()
     const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
 
-    return passwords
+    return (passwords || [])
       .filter((p) => {
+        if (!p) return false
         const isArch = Boolean(p.is_archived || p.isArchived)
         if (smartFilter === "archived" || archivedFilter) {
           if (!isArch) return false
@@ -797,7 +838,7 @@ export function VaultDesktopWorkspace({
         if ((smartFilter === "favorites" || favoriteFilter) && !(p.is_favorite || p.isFavorite)) return false
         if (smartFilter === "recent") {
           const ts = new Date(p.updated_at || p.updatedAt || p.created_at || p.createdAt || 0).getTime()
-          if (ts < weekAgo) return false
+          if (Number.isNaN(ts) || ts < weekAgo) return false
         }
         if (selectedFolder && !q) {
           if (p.folder_id !== selectedFolder) return false
@@ -812,14 +853,14 @@ export function VaultDesktopWorkspace({
         return true
       })
       .sort((a, b) => {
-        if (sortBy === "za") return (b.title || "").localeCompare(a.title || "")
+        if (sortBy === "za") return String(b?.title || "").localeCompare(String(a?.title || ""))
         if (sortBy === "updated") {
-          return new Date(b.updatedAt || b.created_at || 0).getTime() - new Date(a.updatedAt || a.created_at || 0).getTime()
+          return new Date(b.updated_at || b.updatedAt || b.created_at || 0).getTime() - new Date(a.updated_at || a.updatedAt || a.created_at || 0).getTime()
         }
         if (sortBy === "added") {
           return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
         }
-        return (a.title || "").localeCompare(b.title || "")
+        return String(a?.title || "").localeCompare(String(b?.title || ""))
       })
   }, [passwords, smartFilter, archivedFilter, favoriteFilter, selectedFolder, categoryFilter, searchQuery, sortBy])
 
@@ -995,12 +1036,121 @@ export function VaultDesktopWorkspace({
 
   return (
     <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
-      <div className="hidden lg:flex w-full h-full min-h-[calc(100vh-80px)] gap-3 relative">
-        {/* LEFT RAIL: Smart filters + Collapsible Folder tree */}
+      <div className="flex w-full h-full min-h-[calc(100vh-80px)] gap-3 relative">
+        {/* MOBILE / TABLET SLIDE-OVER RAIL (<1024px) */}
+        {mobileRailOpen && (
+          <div className="fixed inset-0 z-50 lg:hidden flex">
+            <div
+              className="fixed inset-0 bg-black/70 backdrop-blur-sm"
+              onClick={() => setMobileRailOpen(false)}
+            />
+            <aside className="relative z-10 w-72 max-w-[85vw] h-full bg-slate-950 border-r border-white/15 flex flex-col overflow-hidden shadow-2xl">
+              <div className="p-3 border-b border-white/10 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <ModuleIcon id="passwords" size={18} />
+                  <span className="text-xs font-black uppercase tracking-wider text-white truncate">Vault Filters &amp; Folders</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileRailOpen(false)}
+                  aria-label="Close Vault sidebar"
+                  className="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 inline-flex items-center justify-center cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-2.5 space-y-4 custom-scrollbar">
+                <div className="space-y-1">
+                  <div className="px-2 text-[10px] font-black uppercase tracking-widest text-slate-500">Smart Filters</div>
+                  {(
+                    [
+                      { id: "all", label: "All records", count: stats.activeCount, icon: LayoutGrid, color: "text-cyan-300" },
+                      { id: "favorites", label: "Favorites", count: stats.favCount, icon: Star, color: "text-amber-300" },
+                      { id: "recent", label: "Recent (7d)", count: stats.recentCount, icon: Clock, color: "text-sky-300" },
+                      { id: "archived", label: "Archived", count: stats.archivedCount, icon: Archive, color: "text-slate-400" },
+                    ] as const
+                  ).map((sf) => {
+                    const active = smartFilter === sf.id && !selectedFolder
+                    const Icon = sf.icon
+                    return (
+                      <button
+                        key={`mob-${sf.id}`}
+                        type="button"
+                        onClick={() => {
+                          setSelectedFolder("")
+                          setSmartFilter(sf.id)
+                          setFavoriteFilter(sf.id === "favorites")
+                          setArchivedFilter(sf.id === "archived")
+                          setMobileRailOpen(false)
+                        }}
+                        className={`w-full px-2.5 py-2.5 rounded-xl flex items-center justify-between gap-2 text-xs font-semibold transition-colors cursor-pointer ${
+                          active ? "bg-cyan-500/15 text-white border border-cyan-500/30" : "text-slate-300 hover:bg-white/5 hover:text-white"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <Icon className={`h-3.5 w-3.5 ${sf.color} shrink-0`} />
+                          <span>{sf.label}</span>
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-400">{sf.count}</span>
+                      </button>
+                    )
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileRailOpen(false)
+                      onOpenDeleted()
+                    }}
+                    className="w-full px-2.5 py-2.5 rounded-xl flex items-center justify-between gap-2 text-xs font-semibold text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                      <span>Deleted</span>
+                    </span>
+                  </button>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="px-2 flex items-center justify-between">
+                    <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">
+                      Folders ({folders.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileRailOpen(false)
+                        onAddFolder(selectedFolder || undefined)
+                      }}
+                      className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                      aria-label="New folder"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => selectFolderWithUrl("")}
+                    className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between text-xs font-semibold cursor-pointer ${
+                      !selectedFolder && smartFilter === "all"
+                        ? "bg-white/10 text-white"
+                        : "text-slate-400 hover:bg-white/5 hover:text-white"
+                    }`}
+                  >
+                    <span>All Folders</span>
+                    <span className="text-[10px] font-mono">{stats.activeCount}</span>
+                  </button>
+                  <div className="space-y-0.5">{renderRailFolderTree(null, 0)}</div>
+                </div>
+              </div>
+            </aside>
+          </div>
+        )}
+
+        {/* DESKTOP LEFT RAIL: Smart filters + Collapsible Folder tree (1024px+) */}
         <aside
-          className={`${
+          className={`hidden lg:flex ${
             railCollapsed ? "w-14" : "w-64"
-          } shrink-0 rounded-2xl bg-slate-900/85 border border-white/10 flex flex-col overflow-hidden transition-all`}
+          } shrink-0 rounded-2xl bg-slate-900/85 border border-white/10 flex-col overflow-hidden transition-all`}
         >
           <div className="p-2.5 border-b border-white/10 flex items-center justify-between gap-2">
             {!railCollapsed && (
@@ -1112,7 +1262,16 @@ export function VaultDesktopWorkspace({
           {/* Header + Stat Strip */}
           <div className="shrink-0 pb-3 space-y-2.5">
             <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMobileRailOpen(true)}
+                  aria-label="Open Vault filters and folders"
+                  className="lg:hidden h-9 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/10 text-cyan-300 inline-flex items-center gap-1.5 text-xs font-bold cursor-pointer"
+                >
+                  <PanelLeftOpen className="h-4 w-4" />
+                  <span>Folders</span>
+                </button>
                 <h1 className="text-xl font-black text-white tracking-tight">Vault</h1>
                 {onOpenHelp && (
                   <HealthTooltip content="Vault Help Guide">
@@ -1592,13 +1751,8 @@ export function VaultDesktopWorkspace({
                         <div
                           className={
                             isCompactGrid
-                              ? "grid grid-cols-2 xl:grid-cols-3 gap-2"
-                              : "grid gap-2.5"
-                          }
-                          style={
-                            isCompactGrid
-                              ? undefined
-                              : { gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))" }
+                              ? "grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2"
+                              : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-2.5"
                           }
                         >
                           {items.map((rec) => (
@@ -1611,8 +1765,10 @@ export function VaultDesktopWorkspace({
                               showFavicons={showFavicons}
                               onSelect={() => setSelectedRecord(rec)}
                               onCopyUsername={() => {
-                                navigator.clipboard.writeText(rec.username || "")
-                                toast.success("Username copied")
+                                safeCopyToClipboard(rec.username || "").then((ok) => {
+                                  if (ok) toast.success("Username copied")
+                                  else toast.error("Unable to copy username on this browser")
+                                })
                               }}
                               onCopyPassword={() => handleCopyPasswordOnDemand(rec)}
                               onToggleFavorite={() => onToggleFavorite(rec.id)}
@@ -1711,6 +1867,13 @@ export function VaultDesktopWorkspace({
                 const letter = el?.dataset?.azLetter
                 if (letter && availableLettersSet.has(letter)) jumpToLetter(letter)
               }}
+              onTouchMove={(e) => {
+                const touch = e.touches[0]
+                if (!touch) return
+                const el = document.elementFromPoint(touch.clientX, touch.clientY) as HTMLElement | null
+                const letter = el?.dataset?.azLetter
+                if (letter && availableLettersSet.has(letter)) jumpToLetter(letter)
+              }}
             >
               {AZ_LETTERS.map((letter) => {
                 const has = availableLettersSet.has(letter)
@@ -1739,9 +1902,10 @@ export function VaultDesktopWorkspace({
           </div>
         </div>
 
-        {/* RIGHT DETAILS DRAWER (380px; opens on record selection, closes with X or Esc) */}
+        {/* DETAILS DRAWER: 380px right side panel on desktop (lg:), full slide-over sheet on phone/tablet (<lg) */}
         {selectedRecord && (
-          <aside className="w-[380px] shrink-0 rounded-2xl bg-slate-900/95 border border-white/15 flex flex-col overflow-hidden">
+          <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex justify-end lg:static lg:inset-auto lg:z-auto lg:bg-transparent lg:backdrop-blur-none lg:block lg:shrink-0">
+            <aside className="w-full max-w-md lg:max-w-none lg:w-[380px] h-full lg:h-full lg:rounded-2xl bg-slate-900/95 border-l lg:border border-white/15 flex flex-col overflow-hidden">
             <div className="p-3.5 border-b border-white/10 flex items-center justify-between gap-2 bg-slate-950/80">
               <div className="flex items-center gap-2.5 min-w-0">
                 <RecordAvatar
@@ -1835,8 +1999,10 @@ export function VaultDesktopWorkspace({
                         disabled={!isDetailLoaded}
                         onClick={() => {
                           if (!isDetailLoaded) return
-                          navigator.clipboard.writeText(drawerDetails?.username || selectedRecord.username || "")
-                          toast.success("Username copied")
+                          safeCopyToClipboard(drawerDetails?.username || selectedRecord.username || "").then((ok) => {
+                            if (ok) toast.success("Username copied")
+                            else toast.error("Unable to copy username on this browser")
+                          })
                         }}
                         className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 disabled:opacity-40 disabled:cursor-not-allowed text-slate-200 font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
                       >
@@ -1951,6 +2117,7 @@ export function VaultDesktopWorkspace({
               )}
             </div>
           </aside>
+          </div>
         )}
       </div>
     </DndContext>
