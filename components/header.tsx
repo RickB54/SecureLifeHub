@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { Lock, Clock, Moon, Sun, User, Menu, ChevronDown, ArrowLeft, Settings, Maximize, Minimize, HelpCircle, Shield } from "lucide-react"
+import { Lock, Clock, Moon, Sun, User, Menu, ChevronDown, ArrowLeft, Settings, Maximize, Minimize, HelpCircle, Shield, LayoutDashboard } from "lucide-react"
 import { HealthTooltip } from "./health-ui/health-tooltip"
 
 import { useAuth } from "./auth-provider"
@@ -82,21 +82,39 @@ export default function Header({
         <div className="flex items-center min-w-0">
 
           {activePage !== "dashboard" && (
-            <HealthTooltip content="Back to previous page (or SLH Dashboard)">
-              <button
-                type="button"
-                onClick={onBack}
-                aria-label="Back to previous page"
-                className={`mr-2.5 min-h-[38px] min-w-[38px] px-2 sm:px-3 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1 shrink-0 transition-colors cursor-pointer ${
-                  theme === "light"
-                    ? "bg-gray-100 hover:bg-gray-200 border-gray-300 text-gray-800"
-                    : "bg-white/5 hover:bg-white/10 border-white/15 text-gray-100 hover:text-white"
-                }`}
-              >
-                <ArrowLeft className="h-4 w-4 shrink-0" />
-                <span className="hidden sm:inline">Back</span>
-              </button>
-            </HealthTooltip>
+            <>
+              <HealthTooltip content="Back to previous page">
+                <button
+                  type="button"
+                  onClick={onBack}
+                  aria-label="Back to previous page"
+                  className={`mr-1.5 min-h-[38px] min-w-[38px] px-2 sm:px-3 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1 shrink-0 transition-colors cursor-pointer ${
+                    theme === "light"
+                      ? "bg-gray-100 hover:bg-gray-200 border-gray-300 text-gray-800"
+                      : "bg-white/5 hover:bg-white/10 border-white/15 text-gray-100 hover:text-white"
+                  }`}
+                >
+                  <ArrowLeft className="h-4 w-4 shrink-0" />
+                  <span className="hidden sm:inline">Back</span>
+                </button>
+              </HealthTooltip>
+
+              <HealthTooltip content="Go directly to SLH Dashboard">
+                <button
+                  type="button"
+                  onClick={() => onNavigate("dashboard")}
+                  aria-label="Dashboard"
+                  className={`mr-2.5 min-h-[38px] px-2.5 sm:px-3 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
+                    theme === "light"
+                      ? "bg-blue-50 hover:bg-blue-100 border-blue-200 text-blue-700"
+                      : "bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/35 text-cyan-200 hover:text-white"
+                  }`}
+                >
+                  <LayoutDashboard className="h-4 w-4 shrink-0" />
+                  <span>Dashboard</span>
+                </button>
+              </HealthTooltip>
+            </>
           )}
 
           <div className="flex items-center">

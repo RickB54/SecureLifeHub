@@ -12,6 +12,7 @@ import {
   ChevronRight,
   ChevronUp,
   HelpCircle,
+  LayoutDashboard,
   LogOut,
   Menu,
   Search,
@@ -226,13 +227,9 @@ export function HealthAppShell({
     smartBack(fallback)
   }
 
-  const handleExitHealth = () => {
+  const handleGoToDashboard = () => {
     setMenuOpen(false)
-    if (onExit) {
-      onExit()
-      return
-    }
-    router.push(getSlhReturnUrl())
+    router.push("/?page=dashboard")
   }
 
   const handleNavigateEntry = (entry: HealthRouteEntry) => {
@@ -357,15 +354,15 @@ export function HealthAppShell({
               </button>
             </HealthTooltip>
 
-            <HealthTooltip content="Exit Health Hub">
+            <HealthTooltip content="Go directly to SLH Dashboard">
               <button
                 type="button"
-                onClick={handleExitHealth}
-                aria-label="Exit Health Hub"
-                className="min-h-[40px] min-w-[38px] px-2 sm:px-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 hover:text-white text-xs font-bold inline-flex items-center justify-center gap-1 shrink-0 transition-colors cursor-pointer"
+                onClick={handleGoToDashboard}
+                aria-label="Dashboard"
+                className="min-h-[40px] px-2.5 sm:px-3 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-200 hover:text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors cursor-pointer"
               >
-                <LogOut className="h-4 w-4 shrink-0" />
-                <span className="hidden sm:inline">Exit</span>
+                <LayoutDashboard className="h-4 w-4 shrink-0" />
+                <span>Dashboard</span>
               </button>
             </HealthTooltip>
 
@@ -565,14 +562,14 @@ export function HealthAppShell({
                   </div>
                 )}
 
-                <HealthTooltip content="Exit the Health app and return to Secure Life Hub">
+                <HealthTooltip content="Go directly to SLH Dashboard">
                   <button
                     type="button"
-                    onClick={handleExitHealth}
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 hover:text-white text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                    onClick={handleGoToDashboard}
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-200 hover:text-white text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <LogOut className="h-4 w-4" />
-                    <span>Exit Health</span>
+                    <LayoutDashboard className="h-4 w-4" />
+                    <span>Dashboard</span>
                   </button>
                 </HealthTooltip>
 

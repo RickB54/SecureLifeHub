@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react"
 import {
   ArrowLeft,
+  LayoutDashboard,
   LogOut,
   Calendar,
   Clock,
@@ -2022,18 +2023,18 @@ export default function DoctorVisitHub({
             </button>
           </HealthTooltip>
 
-          {/* Exit Health Hub Button */}
-          <HealthTooltip content="Exit Health Hub">
+          {/* Dashboard Button */}
+          <HealthTooltip content="Go directly to SLH Dashboard">
             <button
               type="button"
               onClick={() => {
-                window.location.href = getSlhReturnUrl()
+                window.location.href = "/?page=dashboard"
               }}
-              aria-label="Exit Health Hub"
-              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 hover:text-white font-bold text-xs transition-all cursor-pointer shrink-0"
+              aria-label="Dashboard"
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-200 hover:text-white font-bold text-xs transition-all cursor-pointer shrink-0"
             >
-              <LogOut className="h-4 w-4 shrink-0" />
-              <span className="hidden sm:inline">Exit</span>
+              <LayoutDashboard className="h-4 w-4 shrink-0" />
+              <span>Dashboard</span>
             </button>
           </HealthTooltip>
         </div>

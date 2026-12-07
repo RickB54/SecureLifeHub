@@ -35,6 +35,7 @@ import {
   GripVertical,
   HelpCircle,
   Key,
+  LayoutDashboard,
   LayoutGrid,
   List,
   MoreHorizontal,
@@ -1266,17 +1267,16 @@ export function VaultDesktopWorkspace({
             {/* Row 1: Back + Folders + Vault title + Help (+ quick add buttons on phone/tablet; full stat strip on desktop) */}
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-1.5 min-w-0">
-                {onBack && (
-                  <button
-                    type="button"
-                    onClick={onBack}
-                    title="Back to Dashboard"
-                    aria-label="Back to Dashboard"
-                    className="h-9 w-9 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/10 text-slate-200 hover:text-white inline-flex items-center justify-center cursor-pointer shrink-0"
-                  >
-                    <ArrowLeft className="h-4 w-4" />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => router.push("/?page=dashboard")}
+                  title="Go directly to Dashboard"
+                  aria-label="Dashboard"
+                  className="h-9 px-2.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-200 hover:text-white inline-flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer shrink-0 transition-colors"
+                >
+                  <LayoutDashboard className="h-4 w-4 shrink-0" />
+                  <span>Dashboard</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setMobileRailOpen(true)}

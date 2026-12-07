@@ -7,6 +7,7 @@ import {
   ChevronRight,
   EyeOff,
   HelpCircle,
+  LayoutDashboard,
   LogOut,
   Menu,
   Search,
@@ -243,13 +244,7 @@ export function SocialSecurityShell({
         sessionStorage.removeItem("slh_unlocked_type-social-security")
       } catch {}
     }
-    let dest = "/?page=dashboard"
-    if (settings.startup.exitTarget !== "slh_dashboard") {
-      try {
-        const entry = sessionStorage.getItem(SS_ENTRY_URL_KEY)
-        if (entry && !entry.includes("type-social-security")) dest = entry
-      } catch {}
-    }
+    const dest = "/?page=dashboard"
     onExitToSlh(dest)
   }
 
@@ -382,15 +377,15 @@ export function SocialSecurityShell({
             </button>
           </HealthTooltip>
 
-          <HealthTooltip content="Exit Social Security">
+          <HealthTooltip content="Go directly to SLH Dashboard">
             <button
               type="button"
               onClick={handleRequestExit}
-              aria-label="Exit Social Security"
-              className="min-h-[40px] min-w-[38px] px-2 sm:px-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 hover:text-white text-xs font-bold inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer"
+              aria-label="Dashboard"
+              className="min-h-[40px] px-2.5 sm:px-3 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-200 hover:text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
             >
-              <LogOut className="h-4 w-4 shrink-0" />
-              <span className="hidden sm:inline">Exit</span>
+              <LayoutDashboard className="h-4 w-4 shrink-0" />
+              <span>Dashboard</span>
             </button>
           </HealthTooltip>
         </div>
@@ -651,9 +646,9 @@ export function SocialSecurityShell({
               <button
                 type="button"
                 onClick={handleRequestExit}
-                className="w-full min-h-[42px] px-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-xs font-bold text-red-200 hover:text-white flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[42px] px-3 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-xs font-bold text-cyan-200 hover:text-white flex items-center justify-center gap-2 cursor-pointer"
               >
-                <LogOut className="h-4 w-4" /> Exit Social Security
+                <LayoutDashboard className="h-4 w-4" /> Dashboard
               </button>
 
               <button

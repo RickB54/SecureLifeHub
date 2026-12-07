@@ -11,6 +11,7 @@ import {
   Eye,
   EyeOff,
   HelpCircle,
+  LayoutDashboard,
   LogOut,
   Menu,
   Search,
@@ -205,10 +206,7 @@ export function ExternalAppShell({
     setSearchOpen(false)
     setCompactSettingsOpen(false)
     setExitPromptOpen(false)
-    const dest =
-      settings.exitTarget === "slh_dashboard"
-        ? "/?page=dashboard"
-        : entryInfo.url || "/?page=dashboard"
+    const dest = "/?page=dashboard"
     if (onExit) {
       onExit(dest)
     } else {
@@ -357,15 +355,15 @@ export function ExternalAppShell({
               </button>
             </HealthTooltip>
 
-            <HealthTooltip content={`Exit ${appTitle}`}>
+            <HealthTooltip content="Go directly to SLH Dashboard">
               <button
                 type="button"
                 onClick={handleRequestExit}
-                aria-label={`Exit ${appTitle}`}
-                className="min-h-[40px] min-w-[38px] px-2 sm:px-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 hover:text-white text-xs font-bold inline-flex items-center justify-center gap-1 shrink-0 transition-colors cursor-pointer"
+                aria-label="Dashboard"
+                className="min-h-[40px] px-2.5 sm:px-3 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-200 hover:text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors cursor-pointer"
               >
-                <LogOut className="h-4 w-4 shrink-0" />
-                <span className="hidden sm:inline">Exit</span>
+                <LayoutDashboard className="h-4 w-4 shrink-0" />
+                <span>Dashboard</span>
               </button>
             </HealthTooltip>
           </div>
@@ -532,9 +530,9 @@ export function ExternalAppShell({
               <button
                 type="button"
                 onClick={handleRequestExit}
-                className="w-full min-h-[42px] px-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-xs font-bold text-red-200 hover:text-white flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[42px] px-3 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-xs font-bold text-cyan-200 hover:text-white flex items-center justify-center gap-2 cursor-pointer"
               >
-                <LogOut className="h-4 w-4" /> Exit {appTitle}
+                <LayoutDashboard className="h-4 w-4" /> Dashboard
               </button>
 
               {/* Account row so login info is never lost */}
