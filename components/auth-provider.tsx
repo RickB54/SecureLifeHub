@@ -212,11 +212,15 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
             try {
                 const { data: { session: currentSession }, error } = await supabase.auth.getSession()
                 if (error) {
-                    if (error.message.includes("Refresh Token Not Found") || 
-                        error.message.includes("invalid_refresh_token") ||
-                        error.message.includes("Already Used")) {
-                        console.warn("Auth session error, signing out:", error.message)
-                        await supabase.auth.signOut()
+                    const msg = error.message || ""
+                    if (
+                        msg.includes("Refresh Token Not Found") ||
+                        msg.includes("Invalid Refresh Token") ||
+                        msg.includes("invalid_refresh_token") ||
+                        msg.includes("Already Used")
+                    ) {
+                        console.warn("Auth session expired or already rotated, clearing local session:", msg)
+                        await supabase.auth.signOut({ scope: "local" }).catch(() => {})
                     }
                 }
                 if (!initialized) {
@@ -225,7 +229,18 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
                     setLoading(false)
                     initialized = true
                 }
-            } catch (err) {
+            } catch (err: any) {
+                const msg = err?.message || ""
+                if (
+                    msg.includes("Refresh Token") ||
+                    msg.includes("Already Used") ||
+                    msg.includes("invalid_refresh_token")
+                ) {
+                    console.warn("Caught stale refresh token error, clearing local session:", msg)
+                    await supabase.auth.signOut({ scope: "local" }).catch(() => {})
+                    setSession(null)
+                    setUser(null)
+                }
                 setLoading(false)
                 initialized = true
             }
