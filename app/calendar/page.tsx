@@ -1,11 +1,15 @@
 "use client"
 
-import React, { Suspense } from "react"
+import React, { Suspense, useEffect } from "react"
 import CentralCalendarPage from "@/components/central-calendar-page"
 import { useVault } from "@/hooks/use-vault"
+import { recordPageVisit } from "@/lib/recent-visits"
 
 function CalendarRouteContent() {
   const { items } = useVault()
+  useEffect(() => {
+    recordPageVisit("calendar", "Calendar", "/calendar")
+  }, [])
   return <CentralCalendarPage records={items || []} standalone={true} />
 }
 

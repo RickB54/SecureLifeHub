@@ -15,6 +15,7 @@ import {
   stripTransientModalParams,
 } from "@/hooks/use-smart-back"
 import { useAuth } from "@/components/auth-provider"
+import { recordPageVisit } from "@/lib/recent-visits"
 import {
   HEALTH_HUB_LAST_PAGE_LS_KEY,
   useHealthHubSettings,
@@ -31,6 +32,14 @@ function DoctorVisitHubContent() {
   const viewParam = searchParams.get("view") as "visit_mode" | "classic" | null
   const issueParam = searchParams.get("issue") || undefined
   const { smartBack } = useSmartBack()
+
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    const label = sectionParam
+      ? `Doctor Visit Hub · ${sectionParam.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}`
+      : "Doctor Visit Hub"
+    recordPageVisit("doctor-visit-hub", label, window.location.pathname + window.location.search)
+  }, [sectionParam, viewParam])
 
   const handleLeaveVisitHub = () => {
     const target = hubSettings.startup.visitHubExitTarget || "previous"

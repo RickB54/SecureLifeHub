@@ -1956,8 +1956,8 @@ export default function DoctorVisitHub({
 
       {/* 1. TOP HEADER (Doctor Visit Hub only) */}
       {!standaloneSection && (
-      <header className="flex-shrink-0 bg-slate-900/90 border-b border-slate-800 px-4 py-3 flex items-center justify-between gap-3 backdrop-blur-md">
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+      <header className="flex-shrink-0 bg-slate-900/90 border-b border-slate-800 px-2.5 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-2 backdrop-blur-md">
+        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 shrink-0 sm:shrink">
           <HealthTooltip content="Back to the previous page">
             <button
               type="button"
@@ -1969,24 +1969,24 @@ export default function DoctorVisitHub({
               <span className="hidden sm:inline">Back</span>
             </button>
           </HealthTooltip>
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="p-1.5 rounded-lg bg-blue-500/20 text-blue-400 border border-blue-500/30">
-              <Stethoscope className="h-5 w-5" />
+          <div className="flex items-center gap-2 min-w-0 shrink-0">
+            <div className="p-1.5 rounded-lg bg-blue-500/20 text-blue-400 border border-blue-500/30 shrink-0">
+              <Stethoscope className="h-4 w-4 sm:h-5 sm:w-5" />
             </div>
-            <h1 className="text-base md:text-lg font-black tracking-tight text-white truncate">
+            <h1 className="hidden sm:block text-base md:text-lg font-black tracking-tight text-white truncate">
               Doctor Visit Hub
             </h1>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <CalendarShortcut section="health" fromLabel="Doctor Visit Hub" compact />
           {/* Global Expand All / Collapse All Toggle Icon */}
           <HealthTooltip content={allExpanded ? "Collapse all sections and item cards" : "Expand all sections and item cards"}>
             <button
               type="button"
               onClick={handleToggleGlobalExpandAll}
-              className="p-1.5 sm:p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700/60 transition-all cursor-pointer"
+              className="p-1.5 sm:p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700/60 transition-all cursor-pointer shrink-0"
               aria-label={allExpanded ? "Collapse all sections and items" : "Expand all sections and items"}
             >
               {allExpanded ? (
@@ -1997,16 +1997,17 @@ export default function DoctorVisitHub({
             </button>
           </HealthTooltip>
 
-          {/* Try Visit Mode Button (new Before / During / After doctor screen) */}
+          {/* Try Visit Mode Button (icon-only on phone; full icon + text on tablet & desktop) */}
           {onSwitchToVisitMode && (
-            <HealthTooltip content="Switch to the streamlined Before / During / After Visit Mode screen">
+            <HealthTooltip content="Try Visit Mode — streamlined Before / During / After doctor screen">
               <button
                 type="button"
                 onClick={onSwitchToVisitMode}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-600/25 hover:bg-teal-600/40 text-teal-200 border border-teal-500/40 font-bold text-xs md:text-sm transition-all cursor-pointer"
+                aria-label="Try Visit Mode"
+                className="flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-teal-600/25 hover:bg-teal-600/40 text-teal-200 border border-teal-500/40 font-bold text-xs md:text-sm transition-all cursor-pointer shrink-0 whitespace-nowrap"
               >
-                <Stethoscope className="h-4 w-4" />
-                <span>Try Visit Mode</span>
+                <Stethoscope className="h-4 w-4 shrink-0" />
+                <span className="hidden sm:inline">Try Visit Mode</span>
               </button>
             </HealthTooltip>
           )}

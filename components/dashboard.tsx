@@ -21,6 +21,7 @@ import { toast } from "sonner"
 import { useRouter } from "next/navigation"
 import { DashboardTileGrid } from "./dashboard/DashboardTileGrid"
 import { DASH_HIDE_ALL_LS_KEY, useDashboardSettings } from "@/lib/dashboard-settings"
+import { readRecentPageVisits, RECENT_VISITS_EVENT, type RecentPageVisit } from "@/lib/recent-visits"
 import { useAuth } from "@/components/auth-provider"
 import { getSharedCalendarCache, setSharedCalendarCache } from "@/lib/calendar-section-config"
 import type { GoogleCalendarEventItem } from "@/lib/google-calendar"
@@ -316,7 +317,26 @@ export default function Dashboard({
     return "passwords"
   }
 
+  const [recentVisits, setRecentVisits] = useState<RecentPageVisit[]>([])
+
+  useEffect(() => {
+    const syncVisits = () => {
+      setRecentVisits(readRecentPageVisits(10, clearedAt))
+    }
+    syncVisits()
+    window.addEventListener(RECENT_VISITS_EVENT, syncVisits)
+    window.addEventListener("storage", syncVisits)
+    return () => {
+      window.removeEventListener(RECENT_VISITS_EVENT, syncVisits)
+      window.removeEventListener("storage", syncVisits)
+    }
+  }, [clearedAt])
+
   const recentItems = useMemo(() => {
+    // Prefer real page-visit instances (last 10 across ALL pages); fall back to Vault records if none logged yet
+    if (recentVisits.length > 0) {
+      return recentVisits.slice(0, 10)
+    }
     return [...records]
       .filter((item: any) => {
         const ts = new Date(item.updatedAt || item.updated_at || item.created_at || 0).getTime()
@@ -329,7 +349,8 @@ export default function Dashboard({
           new Date(b.updatedAt || b.updated_at || b.created_at || 0).getTime() -
           new Date(a.updatedAt || a.updated_at || a.created_at || 0).getTime()
       )
-  }, [records, clearedAt, dashSettings.includeSensitiveInRecents])
+      .slice(0, 10)
+  }, [recentVisits, records, clearedAt, dashSettings.includeSensitiveInRecents])
 
   // -- Unified Life Wheel Calculation --
   const lifeWheelData = useMemo(() => {
@@ -417,7 +438,7 @@ export default function Dashboard({
                 <div className="mt-3 space-y-2">
                   {(() => {
                     const hideDetails = typeof window !== "undefined" && localStorage.getItem(DASH_HIDE_ALL_LS_KEY) === "true"
-                    const shown = recentItems.slice(0, recentsLimit)
+                    const shown = recentItems.slice(0, 10)
                     if (shown.length === 0) {
                       return <div className="text-center py-4 opacity-40 text-xs">No recent activity</div>
                     }
@@ -428,8 +449,8 @@ export default function Dashboard({
                       { label: "Yesterday", items: [] },
                       { label: "Earlier", items: [] },
                     ]
-                    shown.forEach((it) => {
-                      const ds = new Date(it.updatedAt || it.updated_at || it.created_at || 0).toDateString()
+                    shown.forEach((it: any) => {
+                      const ds = new Date(it.visitedAt || it.updatedAt || it.updated_at || it.created_at || 0).toDateString()
                       if (ds === todayStr) buckets[0].items.push(it)
                       else if (ds === yestStr) buckets[1].items.push(it)
                       else buckets[2].items.push(it)
@@ -439,43 +460,47 @@ export default function Dashboard({
                         {buckets.filter((b) => b.items.length > 0).map((b) => (
                           <div key={b.label} className="space-y-1">
                             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-1">{b.label}</div>
-                            {b.items.map((item) => {
-                              const ts = new Date(item.updatedAt || item.updated_at || item.created_at || 0)
-                              const appChip = item.category || item.type || "Item"
+                            {b.items.map((item: any) => {
+                              const isVisit = typeof item.visitedAt === "number"
+                              const ts = new Date(item.visitedAt || item.updatedAt || item.updated_at || item.created_at || 0)
+                              const timeStr = isNaN(ts.getTime())
+                                ? ""
+                                : isVisit
+                                  ? ts.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+                                  : ts.toLocaleDateString()
+                              const appChip = isVisit ? "Page" : (item.category || item.type || "Item")
+                              const titleText = isVisit ? item.label : (item.title || "Untitled record")
                               return (
                                 <button
                                   key={item.id}
                                   type="button"
-                                  onClick={() => setActivePage(routeForRecord(item))}
+                                  onClick={() => {
+                                    if (isVisit && item.url) {
+                                      router.push(item.url)
+                                    } else {
+                                      setActivePage(routeForRecord(item))
+                                    }
+                                  }}
                                   className="w-full flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] text-left transition-colors cursor-pointer"
                                 >
                                   <div className="flex items-center gap-2 min-w-0">
-                                    <span className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 text-[10px] font-bold shrink-0">
+                                    <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 text-[10px] font-bold shrink-0">
                                       {appChip}
                                     </span>
-                                    {!hideDetails && (
+                                    {(!hideDetails || isVisit) && (
                                       <span className="text-xs font-medium text-white truncate">
-                                        {item.title || "Untitled record"}
+                                        {titleText}
                                       </span>
                                     )}
                                   </div>
-                                  <span className="text-[10px] text-slate-400 shrink-0">
-                                    {isNaN(ts.getTime()) ? "" : ts.toLocaleDateString()}
+                                  <span className="text-[10px] text-slate-400 shrink-0 font-mono">
+                                    {timeStr}
                                   </span>
                                 </button>
                               )
                             })}
                           </div>
                         ))}
-                        {recentItems.length > recentsLimit && (
-                          <button
-                            type="button"
-                            onClick={() => setRecentsLimit((n) => n + 10)}
-                            className="w-full py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-bold text-blue-300 cursor-pointer"
-                          >
-                            Show more ({recentItems.length - recentsLimit} more)
-                          </button>
-                        )}
                       </>
                     )
                   })()}

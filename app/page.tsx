@@ -8,6 +8,7 @@ import PinAuthScreen from "@/components/security/pin-auth-screen"
 import { ensurePinReset1234 } from "@/lib/pin-security"
 import { useAuth } from "@/components/auth-provider"
 import { useVault } from "@/hooks/use-vault"
+import { recordPageVisit } from "@/lib/recent-visits"
 
 import Header from "@/components/header"
 import Sidebar from "@/components/sidebar"
@@ -229,6 +230,14 @@ function HomeContent() {
       router.push("/?page=dashboard", { scroll: false })
     }
   }
+
+  // Record every non-dashboard page visit so Dashboard Recents Log shows the last 10 instances across all pages
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    if (!activePage || activePage === "dashboard") return
+    const currentUrl = window.location.pathname + window.location.search
+    recordPageVisit(activePage, undefined, currentUrl)
+  }, [activePage, searchParams])
 
   // Restore scroll positions when activePage changes
   useEffect(() => {
