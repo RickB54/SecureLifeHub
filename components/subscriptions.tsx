@@ -21,6 +21,11 @@ import { toast } from "sonner"
 import { CalendarShortcut } from "./calendar-shortcut"
 import { MOCKED_SUBSCRIPTIONS } from "../lib/mock-data"
 import MockDataBanner from "./ui/mock-data-banner"
+import {
+  PAID_SERVICES_STORAGE_KEY,
+  PAID_SERVICES_EVENT,
+  type PaidServiceItem,
+} from "./app-dev-journal/PaidServicesModal"
 
 interface SubscriptionsProps {
   records: any[]
@@ -119,14 +124,110 @@ export default function Subscriptions({
   // Mock data state (preserves existing behavior)
   const [showMockData, setShowMockData] = useState(false)
   const [isForcedMock, setIsForcedMock] = useState(false)
+  const [paidServicesLocal, setPaidServicesLocal] = useState<PaidServiceItem[]>([])
+  const syncedPaidIdsRef = useRef<Set<string>>(new Set())
+
+  // Read shared Paid Accounts & Services (from AG Tracker & App Dev Journal) and listen for changes
+  useEffect(() => {
+    const loadPaid = () => {
+      try {
+        const raw = localStorage.getItem(PAID_SERVICES_STORAGE_KEY)
+        if (!raw) {
+          setPaidServicesLocal([])
+          return
+        }
+        const parsed = JSON.parse(raw)
+        if (Array.isArray(parsed)) setPaidServicesLocal(parsed)
+      } catch {
+        setPaidServicesLocal([])
+      }
+    }
+    loadPaid()
+    window.addEventListener(PAID_SERVICES_EVENT, loadPaid)
+    window.addEventListener("storage", loadPaid)
+    return () => {
+      window.removeEventListener(PAID_SERVICES_EVENT, loadPaid)
+      window.removeEventListener("storage", loadPaid)
+    }
+  }, [])
+
+  // Automatically sync any Paid Accounts & Services into Vault Subscriptions (zero duplicates)
+  useEffect(() => {
+    if (!paidServicesLocal.length || !addItem) return
+    const existingSubs = records.filter(
+      (r) => r.category === "Subscriptions" || r.type === "subscription"
+    )
+    const existingByPaidId = new Set(
+      existingSubs.map((r) => r.item_metadata?.paid_service_id).filter(Boolean)
+    )
+    const existingByName = new Set(
+      existingSubs.map((r) => String(r.title || r.name || "").trim().toLowerCase()).filter(Boolean)
+    )
+
+    const toImport = paidServicesLocal.filter((ps) => {
+      if (!ps?.id || !ps?.name) return false
+      if (syncedPaidIdsRef.current.has(ps.id)) return false
+      if (existingByPaidId.has(ps.id)) return false
+      if (existingByName.has(ps.name.trim().toLowerCase())) return false
+      return true
+    })
+
+    if (toImport.length === 0) return
+
+    toImport.forEach((ps) => syncedPaidIdsRef.current.add(ps.id))
+
+    ;(async () => {
+      let imported = 0
+      for (const ps of toImport) {
+        try {
+          const normalizedStatus =
+            ps.status === "Free trial" ? "Trial" : (ps.status || "Active")
+          const normalizedCategory =
+            ps.type === "AI Agent" || ps.type === "Platform" || ps.type === "AI Tool"
+              ? "AI Agents & Platforms"
+              : ps.type || "Software"
+          const projectsText = Array.isArray(ps.linkedProjects) && ps.linkedProjects.length > 0
+            ? `Projects: ${ps.linkedProjects.map((p) => p.name).join(", ")}`
+            : ""
+          const combinedNotes = [projectsText, ps.notes || ""].filter(Boolean).join(" • ")
+
+          await addItem({
+            title: ps.name,
+            type: "subscription",
+            category: "Subscriptions",
+            item_metadata: {
+              paid_service_id: ps.id,
+              source: "AG Tracker / Paid Services",
+              plan: ps.plan || "",
+              cost: String(ps.cost ?? 0),
+              billing_cycle: ps.billingCycle === "Custom" ? "Monthly" : (ps.billingCycle || "Monthly"),
+              status: normalizedStatus,
+              renewal_date: ps.renewalDate || "",
+              sub_category: normalizedCategory,
+              account: Array.isArray(ps.accounts) ? ps.accounts.join(", ") : "",
+              payment_method: ps.paymentMethod || "",
+              auto_renew: ps.autoRenew !== false,
+              notes: combinedNotes,
+            },
+          })
+          imported++
+        } catch (err) {
+          console.error("[Subscriptions] Failed to auto-sync paid service:", ps.name, err)
+        }
+      }
+      if (imported > 0) {
+        toast.success(`Auto-synced ${imported} paid service${imported === 1 ? "" : "s"} from AG Tracker / Journal`)
+      }
+    })()
+  }, [paidServicesLocal, records, addItem])
 
   useEffect(() => {
     if (typeof window !== "undefined") {
       const dismissed = localStorage.getItem("subs_mock_dismissed") === "true"
       const localMock = mockSettings?.["type-subscriptions"] || false
-      const realRecordsCount = records.filter(
-        (r) => r.category === "Subscriptions" || r.type === "subscription"
-      ).length
+      const realRecordsCount =
+        records.filter((r) => r.category === "Subscriptions" || r.type === "subscription").length +
+        paidServicesLocal.length
 
       setIsForcedMock(localMock)
       if (realRecordsCount > 0) setShowMockData(false)
@@ -134,7 +235,7 @@ export default function Subscriptions({
       else if (realRecordsCount === 0 && !dismissed) setShowMockData(true)
       else setShowMockData(false)
     }
-  }, [records, mockSettings])
+  }, [records, mockSettings, paidServicesLocal.length])
 
   // Optional ?from=ag-tracker or ?category= deep-link awareness
   useEffect(() => {
@@ -349,6 +450,21 @@ export default function Subscriptions({
     if (!deleteItem) return
     if (!window.confirm(`Delete "${sub.title || sub.name}" from Subscriptions?`)) return
     await deleteItem(sub.id)
+    // Also remove from journal-paid-services if it was synced from there so it won't re-import
+    const paidId = sub.item_metadata?.paid_service_id
+    if (paidId && typeof window !== "undefined") {
+      try {
+        const raw = localStorage.getItem(PAID_SERVICES_STORAGE_KEY)
+        if (raw) {
+          const parsed = JSON.parse(raw)
+          if (Array.isArray(parsed)) {
+            const next = parsed.filter((p: any) => p?.id !== paidId)
+            localStorage.setItem(PAID_SERVICES_STORAGE_KEY, JSON.stringify(next))
+            window.dispatchEvent(new Event(PAID_SERVICES_EVENT))
+          }
+        }
+      } catch {}
+    }
     toast.success("Subscription deleted")
   }
 

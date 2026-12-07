@@ -2623,6 +2623,7 @@ function AgAccountTrackerModalInner({
   const [quickLogOpen, setQuickLogOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
+  const router = useRouter()
   const [paidServicesOpen, setPaidServicesOpen] = useState(false)
   const [currentAppOpen, setCurrentAppOpen] = useState(false)
   const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>(loadExpandedRows)
@@ -4483,11 +4484,7 @@ function AgAccountTrackerModalInner({
               <button
                 type="button"
                 className="ag-tracker-btn ag-btn-utility"
-                onClick={() => {
-                  if (typeof window !== "undefined") {
-                    window.location.href = "/?page=type-subscriptions&from=ag-tracker"
-                  }
-                }}
+                onClick={() => router.push("/?page=type-subscriptions&from=ag-tracker", { scroll: false })}
                 title="Open Subscriptions (Paid Accounts & Services)"
                 aria-label="Open Subscriptions"
                 style={{ fontSize: "0.75rem", padding: "0.2rem 0.4rem", height: "26px" }}
@@ -4606,11 +4603,7 @@ function AgAccountTrackerModalInner({
                 type="button"
                 className="ag-tracker-btn ag-btn-utility"
                 style={{ flex: 1, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
-                onClick={() => {
-                  if (typeof window !== "undefined") {
-                    window.location.href = "/?page=type-subscriptions&from=ag-tracker"
-                  }
-                }}
+                onClick={() => router.push("/?page=type-subscriptions&from=ag-tracker", { scroll: false })}
                 title="Open Subscriptions (Paid Accounts & Services)"
                 aria-label="Open Subscriptions"
               >

@@ -206,17 +206,27 @@ function HomeContent() {
       return
     }
 
-    if (navHistory.length === 0) {
-      setActivePage("dashboard")
-      router.push("/?page=dashboard", { scroll: false })
+    // Use real browser history so Back always steps back through every visited page
+    // (including Subscriptions -> AG Tracker, and Dashboard -> previous page all the way back)
+    if (typeof window !== "undefined" && window.history.length > 1) {
+      router.back()
       return
     }
-    const newHistory = [...navHistory]
-    const prevPage = newHistory.pop()
-    setNavHistory(newHistory)
-    if (prevPage) {
-      setActivePage(prevPage)
-      router.push(`/?page=${prevPage}`, { scroll: false })
+
+    if (navHistory.length > 0) {
+      const newHistory = [...navHistory]
+      const prevPage = newHistory.pop()
+      setNavHistory(newHistory)
+      if (prevPage) {
+        setActivePage(prevPage)
+        router.push(`/?page=${prevPage}`, { scroll: false })
+        return
+      }
+    }
+
+    if (activePage !== "dashboard") {
+      setActivePage("dashboard")
+      router.push("/?page=dashboard", { scroll: false })
     }
   }
 
