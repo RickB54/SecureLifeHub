@@ -2231,19 +2231,55 @@ export function VaultDesktopWorkspace({
                     </div>
                   )}
 
-                  {/* Custom Fields */}
-                  {Array.isArray(drawerDetails?.custom_fields || drawerDetails?.item_metadata?.custom_fields) &&
-                    (drawerDetails?.custom_fields || drawerDetails?.item_metadata?.custom_fields).length > 0 && (
+                  {/* Custom Fields (supports camelCase customFields from EditPasswordModal and snake_case custom_fields) */}
+                  {(() => {
+                    const customFieldsList =
+                      drawerDetails?.item_metadata?.customFields ||
+                      drawerDetails?.customFields ||
+                      drawerDetails?.item_metadata?.custom_fields ||
+                      drawerDetails?.custom_fields ||
+                      []
+                    if (!Array.isArray(customFieldsList) || customFieldsList.length === 0) return null
+                    return (
                       <div className="p-3 rounded-xl bg-slate-950 border border-white/10 space-y-2">
                         <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Custom Fields</div>
-                        {(drawerDetails?.custom_fields || drawerDetails?.item_metadata?.custom_fields).map((cf: any, i: number) => (
-                          <div key={i} className="flex items-center justify-between gap-2 border-t border-white/5 pt-1.5 first:border-0 first:pt-0">
-                            <span className="text-slate-400">{cf.label || cf.name}</span>
-                            <span className="text-white font-semibold truncate">{cf.value}</span>
-                          </div>
-                        ))}
+                        {customFieldsList.map((cf: any, i: number) => {
+                          const isSecret = cf?.type === "password" || cf?.type === "hidden" || cf?.type === "pin"
+                          const valStr = String(cf?.value ?? "")
+                          return (
+                            <div key={cf?.id || i} className="flex items-start justify-between gap-2 border-t border-white/5 pt-2 first:border-0 first:pt-0">
+                              <div className="min-w-0 flex-1">
+                                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                  {cf?.label || cf?.name || "Field"}
+                                </div>
+                                <div className="text-white font-semibold whitespace-pre-wrap break-words mt-0.5">
+                                  {isSecret && !passwordRevealed ? "••••••••" : (valStr || "—")}
+                                </div>
+                              </div>
+                              {valStr && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isSecret) {
+                                      copySecretWithClear(valStr, cf?.label || cf?.name || "Field", 30)
+                                    } else {
+                                      safeCopyToClipboard(valStr).then((ok) => {
+                                        if (ok) toast.success(`${cf?.label || cf?.name || "Field"} copied`)
+                                      })
+                                    }
+                                  }}
+                                  title={`Copy ${cf?.label || cf?.name || "field"}`}
+                                  className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                                >
+                                  <Copy className="h-3 w-3" />
+                                </button>
+                              )}
+                            </div>
+                          )
+                        })}
                       </div>
-                    )}
+                    )
+                  })()}
 
                   {/* Tags & Folder & Dates */}
                   <div className="p-3 rounded-xl bg-slate-950 border border-white/10 space-y-1.5 text-[11px]">
