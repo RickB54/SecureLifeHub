@@ -99,8 +99,15 @@ class JournalSyncService {
   private setState(state: SyncState, message: string) {
     this.state = state
     this.statusMessage = message
-    for (const listener of this.listeners) {
-      listener(state, message)
+    const notify = () => {
+      for (const listener of this.listeners) {
+        listener(this.state, this.statusMessage)
+      }
+    }
+    if (typeof queueMicrotask === "function") {
+      queueMicrotask(notify)
+    } else {
+      setTimeout(notify, 0)
     }
   }
 
