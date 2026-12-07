@@ -2,6 +2,7 @@
 "use client"
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react"
+import { useRouter } from "next/navigation"
 import { createPortal } from "react-dom"
 import {
   X,
@@ -4482,9 +4483,13 @@ function AgAccountTrackerModalInner({
               <button
                 type="button"
                 className="ag-tracker-btn ag-btn-utility"
-                onClick={() => setPaidServicesOpen(true)}
-                title="Track paid accounts & services"
-                aria-label="Track paid accounts & services"
+                onClick={() => {
+                  if (typeof window !== "undefined") {
+                    window.location.href = "/?page=type-subscriptions&from=ag-tracker"
+                  }
+                }}
+                title="Open Subscriptions (Paid Accounts & Services)"
+                aria-label="Open Subscriptions"
                 style={{ fontSize: "0.75rem", padding: "0.2rem 0.4rem", height: "26px" }}
               >
                 <CreditCard className="h-3.5 w-3.5 text-emerald-400" />
@@ -4601,9 +4606,13 @@ function AgAccountTrackerModalInner({
                 type="button"
                 className="ag-tracker-btn ag-btn-utility"
                 style={{ flex: 1, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
-                onClick={() => setPaidServicesOpen(true)}
-                title="Track paid accounts & services"
-                aria-label="Track paid accounts & services"
+                onClick={() => {
+                  if (typeof window !== "undefined") {
+                    window.location.href = "/?page=type-subscriptions&from=ag-tracker"
+                  }
+                }}
+                title="Open Subscriptions (Paid Accounts & Services)"
+                aria-label="Open Subscriptions"
               >
                 <CreditCard className="h-5 w-5 text-emerald-400" />
                 <span style={{ fontSize: "10px", lineHeight: 1 }}>Paid</span>

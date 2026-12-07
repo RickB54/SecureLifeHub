@@ -1,634 +1,1032 @@
 "use client"
 
-import { CalendarShortcut } from "./calendar-shortcut"
-
-import { useState, useMemo } from "react"
-import { 
-    CreditCard, Plus, Search, Calendar, DollarSign, Trash2, Edit2, X, Check, 
-    RefreshCw, Tag, AlertTriangle, HelpCircle, BarChart3, Bell, Wallet, 
-    ArrowUpRight, TrendingUp, List, ShieldAlert, Sparkles, PieChart as PieIcon,
-    ArrowDownLeft, Clock, Zap
+import { useState, useMemo, useEffect, useRef } from "react"
+import { useSearchParams } from "next/navigation"
+import {
+  CreditCard,
+  Plus,
+  Search,
+  Calendar,
+  Trash2,
+  Pencil,
+  Copy,
+  X,
+  Upload,
+  Download,
+  Printer,
+  Sparkles,
+  ArrowUpDown,
 } from "lucide-react"
-import { 
-    PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RechartsTooltip,
-    BarChart, Bar, XAxis, YAxis, CartesianGrid
-} from 'recharts'
 import { toast } from "sonner"
+import { CalendarShortcut } from "./calendar-shortcut"
 import { MOCKED_SUBSCRIPTIONS } from "../lib/mock-data"
 import MockDataBanner from "./ui/mock-data-banner"
-import { useEffect } from "react"
 
 interface SubscriptionsProps {
-    records: any[]
-    setRecords?: (records: any[]) => void
-    addItem: (item: any) => Promise<any>
-    updateItem?: (id: string, item: any) => Promise<any>
-    deleteItem?: (id: string) => Promise<any>
-    theme: string
-    onOpenHelp?: (id?: string) => void
-    mockSettings?: Record<string, boolean>
+  records: any[]
+  setRecords?: (records: any[]) => void
+  addItem: (item: any) => Promise<any>
+  updateItem?: (id: string, item: any) => Promise<any>
+  deleteItem?: (id: string, type?: string) => Promise<any>
+  theme: string
+  onOpenHelp?: (id?: string) => void
+  mockSettings?: Record<string, boolean>
 }
 
-const BILLING_CYCLES = ["Monthly", "Yearly", "Weekly", "Quarterly"]
-const CATEGORIES = ["Streaming", "Software", "Gaming", "Music", "Cloud Storage", "News", "Fitness", "Finance", "Utilities", "Other"]
+const BILLING_CYCLES = ["Monthly", "Yearly", "Quarterly", "Weekly", "One-time"] as const
+const STATUS_OPTIONS = ["Active", "Trial", "Paused", "Cancelled"] as const
+const CATEGORIES = [
+  "AI Agents & Platforms",
+  "Streaming",
+  "Software",
+  "Cloud Storage",
+  "Gaming",
+  "Music",
+  "News",
+  "Fitness",
+  "Finance",
+  "Utilities",
+  "Other",
+] as const
 
-function getDaysUntil(dateStr: string): number | null {
-    if (!dateStr) return null
-    const renewal = new Date(dateStr)
-    const now = new Date()
-    now.setHours(0, 0, 0, 0)
-    renewal.setHours(0, 0, 0, 0)
-    const diff = Math.ceil((renewal.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
-    return diff
+type SortOption = "renewal" | "price_desc" | "price_asc" | "name_az" | "name_za"
+
+function getDaysUntil(dateStr?: string): number | null {
+  if (!dateStr) return null
+  const d = new Date(dateStr)
+  if (Number.isNaN(d.getTime())) return null
+  const now = new Date()
+  now.setHours(0, 0, 0, 0)
+  d.setHours(0, 0, 0, 0)
+  return Math.ceil((d.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
 }
 
-export default function Subscriptions({ records = [], addItem, updateItem, deleteItem, theme, onOpenHelp, mockSettings }: SubscriptionsProps) {
-    const [searchTerm, setSearchTerm] = useState("")
-    const [isAddModalOpen, setIsAddModalOpen] = useState(false)
-    const [editingItem, setEditingItem] = useState<any>(null)
-    const [activeView, setActiveView] = useState<"list" | "insights" | "reminders">("list")
-    const [formData, setFormData] = useState({
-        name: "", cost: "", cycle: "Monthly", date: "", category: "Other", notes: "", color: "#3B82F6", paymentMethodId: "", autoRenew: true
+function formatMMDDYYYY(dateStr?: string): string {
+  if (!dateStr) return ""
+  const d = new Date(dateStr)
+  if (Number.isNaN(d.getTime())) return dateStr
+  const mm = String(d.getMonth() + 1).padStart(2, "0")
+  const dd = String(d.getDate()).padStart(2, "0")
+  const yyyy = d.getFullYear()
+  return `${mm}-${dd}-${yyyy}`
+}
+
+function getMonthlyAndYearly(costRaw: any, cycleRaw?: string): { monthly: number; yearly: number } {
+  const cost = parseFloat(String(costRaw || "0")) || 0
+  const cycle = String(cycleRaw || "Monthly").toLowerCase()
+  if (cycle === "yearly" || cycle === "annual") return { monthly: cost / 12, yearly: cost }
+  if (cycle === "quarterly") return { monthly: cost / 3, yearly: cost * 4 }
+  if (cycle === "weekly") return { monthly: cost * 4.333, yearly: cost * 52 }
+  if (cycle === "one-time") return { monthly: 0, yearly: 0 }
+  return { monthly: cost, yearly: cost * 12 }
+}
+
+export default function Subscriptions({
+  records = [],
+  addItem,
+  updateItem,
+  deleteItem,
+  theme,
+  mockSettings,
+}: SubscriptionsProps) {
+  const searchParams = useSearchParams()
+  const importInputRef = useRef<HTMLInputElement>(null)
+
+  const [searchTerm, setSearchTerm] = useState("")
+  const [statusFilter, setStatusFilter] = useState<string>("all")
+  const [categoryFilter, setCategoryFilter] = useState<string>("all")
+  const [cycleFilter, setCycleFilter] = useState<string>("all")
+  const [sortBy, setSortBy] = useState<SortOption>("renewal")
+  const [renewingOnly, setRenewingOnly] = useState(false)
+
+  const [isModalOpen, setIsModalOpen] = useState(false)
+  const [editingItem, setEditingItem] = useState<any>(null)
+  const [formData, setFormData] = useState({
+    name: "",
+    plan: "",
+    cost: "",
+    cycle: "Monthly",
+    status: "Active",
+    date: "",
+    category: "Software",
+    account: "",
+    paymentMethod: "",
+    paymentMethodId: "",
+    autoRenew: true,
+    notes: "",
+  })
+
+  // Mock data state (preserves existing behavior)
+  const [showMockData, setShowMockData] = useState(false)
+  const [isForcedMock, setIsForcedMock] = useState(false)
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const dismissed = localStorage.getItem("subs_mock_dismissed") === "true"
+      const localMock = mockSettings?.["type-subscriptions"] || false
+      const realRecordsCount = records.filter(
+        (r) => r.category === "Subscriptions" || r.type === "subscription"
+      ).length
+
+      setIsForcedMock(localMock)
+      if (realRecordsCount > 0) setShowMockData(false)
+      else if (localMock) setShowMockData(true)
+      else if (realRecordsCount === 0 && !dismissed) setShowMockData(true)
+      else setShowMockData(false)
+    }
+  }, [records, mockSettings])
+
+  // Optional ?from=ag-tracker or ?category= deep-link awareness
+  useEffect(() => {
+    const cat = searchParams?.get("category")
+    if (cat) setCategoryFilter(cat)
+  }, [searchParams])
+
+  const handleClearMockData = () => {
+    setShowMockData(false)
+    if (typeof window !== "undefined") {
+      const saved = localStorage.getItem("hub_mock_settings")
+      const mocks = saved ? JSON.parse(saved) : {}
+      mocks["type-subscriptions"] = false
+      localStorage.setItem("hub_mock_settings", JSON.stringify(mocks))
+      localStorage.setItem("subs_mock_dismissed", "true")
+      localStorage.setItem("subs_mock_enabled", "false")
+      window.dispatchEvent(new Event("storage"))
+    }
+  }
+
+  const paymentCards = useMemo(
+    () => records.filter((r) => r.type === "financial-card"),
+    [records]
+  )
+
+  // All subscription records
+  const allSubscriptions = useMemo(() => {
+    const base = showMockData ? MOCKED_SUBSCRIPTIONS : records
+    return base.filter((r) => r.category === "Subscriptions" || r.type === "subscription")
+  }, [records, showMockData])
+
+  // Dynamic categories list combining defaults + user categories
+  const availableCategories = useMemo(() => {
+    const set = new Set<string>(CATEGORIES)
+    allSubscriptions.forEach((s) => {
+      const c = s.item_metadata?.sub_category
+      if (c && typeof c === "string") set.add(c)
     })
+    return Array.from(set)
+  }, [allSubscriptions])
 
-    const isDark = theme === "dark" || theme !== "light"
+  // KPI Metrics (computed across all subscriptions, active-aware)
+  const kpis = useMemo(() => {
+    let totalMonthly = 0
+    let totalYearly = 0
+    let activeCount = 0
+    let renewingSoon = 0
 
-    // Mock data state
-    const [showMockData, setShowMockData] = useState(false)
-    const [isForcedMock, setIsForcedMock] = useState(false)
-
-    useEffect(() => {
-        if (typeof window !== 'undefined') {
-            const dismissed = localStorage.getItem('subs_mock_dismissed') === 'true'
-            const localMock = mockSettings?.['type-subscriptions'] || false
-            const realRecordsCount = records.filter(r => r.category === "Subscriptions" || r.type === "subscription").length
-            
-            setIsForcedMock(localMock)
-            
-            // RULE: If there are ANY real records, NEVER show mock data
-            if (realRecordsCount > 0) {
-                setShowMockData(false)
-            } else if (localMock) {
-                setShowMockData(true)
-            } else if (realRecordsCount === 0 && !dismissed) {
-                setShowMockData(true)
-            } else {
-                setShowMockData(false)
-            }
+    for (const sub of allSubscriptions) {
+      const status = String(sub.item_metadata?.status || "Active")
+      const isActive = status !== "Cancelled" && status !== "Paused"
+      if (isActive) {
+        activeCount++
+        const { monthly, yearly } = getMonthlyAndYearly(
+          sub.item_metadata?.cost,
+          sub.item_metadata?.billing_cycle
+        )
+        totalMonthly += monthly
+        totalYearly += yearly
+        const days = getDaysUntil(sub.item_metadata?.renewal_date)
+        if (days !== null && days >= 0 && days <= 30) {
+          renewingSoon++
         }
-    }, [records, mockSettings])
-
-    const handleClearMockData = () => {
-        setShowMockData(false)
-        if (typeof window !== 'undefined') {
-            const saved = localStorage.getItem("hub_mock_settings")
-            let mocks = saved ? JSON.parse(saved) : {}
-            mocks['type-subscriptions'] = false
-            localStorage.setItem("hub_mock_settings", JSON.stringify(mocks))
-
-            localStorage.setItem('subs_mock_dismissed', 'true')
-            localStorage.setItem('subs_mock_enabled', 'false')
-            window.dispatchEvent(new Event('storage'))
-        }
+      }
     }
 
-    // Filtered data
-    const subscriptions = useMemo(() => {
-        const base = showMockData ? MOCKED_SUBSCRIPTIONS : records;
-        return base.filter(r => r.category === "Subscriptions" || r.type === "subscription")
-            .filter(r => {
-                const name = (r.title || r.name || "").toLowerCase()
-                const cat = (r.item_metadata?.sub_category || "").toLowerCase()
-                const query = searchTerm.toLowerCase()
-                return name.includes(query) || cat.includes(query)
-            })
-    }, [records, searchTerm, showMockData])
+    return {
+      totalMonthly,
+      totalYearly,
+      activeCount,
+      totalCount: allSubscriptions.length,
+      renewingSoon,
+    }
+  }, [allSubscriptions])
 
-    // Financials
-    const totalMonthly = useMemo(() => subscriptions.reduce((sum, sub) => {
-        const cost = parseFloat(sub.item_metadata?.cost || "0")
-        const freq = (sub.item_metadata?.billing_cycle || "monthly").toLowerCase()
-        if (freq === "yearly") return sum + (cost / 12)
-        if (freq === "weekly") return sum + (cost * 4.33)
-        if (freq === "quarterly") return sum + (cost / 3)
-        return sum + cost
-    }, 0), [subscriptions])
+  // Filtered & sorted subscriptions
+  const filteredSubscriptions = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase()
+    return allSubscriptions
+      .filter((sub) => {
+        const meta = sub.item_metadata || {}
+        const status = String(meta.status || "Active")
+        const cat = String(meta.sub_category || "Other")
+        const cycle = String(meta.billing_cycle || "Monthly")
+        const days = getDaysUntil(meta.renewal_date)
 
-    const totalYearly = totalMonthly * 12
+        if (renewingOnly && (days === null || days < 0 || days > 30)) return false
+        if (statusFilter !== "all" && status.toLowerCase() !== statusFilter.toLowerCase()) return false
+        if (categoryFilter !== "all" && cat.toLowerCase() !== categoryFilter.toLowerCase()) return false
+        if (cycleFilter !== "all" && cycle.toLowerCase() !== cycleFilter.toLowerCase()) return false
 
-    // Budget Integration
-    const budgetRecords = useMemo(() => records.filter(r => r.category === "Budget" || r.item_metadata?.is_budget), [records])
-    const monthlyIncome = useMemo(() => budgetRecords
-        .filter(r => r.item_metadata?.entry_type === 'income')
-        .reduce((sum, r) => sum + (parseFloat(r.item_metadata?.amount) || 0), 0),
-    [budgetRecords])
+        if (q) {
+          const hay = [
+            sub.title || sub.name || "",
+            meta.plan || "",
+            cat,
+            meta.account || "",
+            meta.payment_method || "",
+            meta.notes || "",
+          ]
+            .join(" ")
+            .toLowerCase()
+          if (!hay.includes(q)) return false
+        }
+        return true
+      })
+      .sort((a, b) => {
+        const ma = a.item_metadata || {}
+        const mb = b.item_metadata || {}
+        if (sortBy === "name_az") return String(a.title || "").localeCompare(String(b.title || ""))
+        if (sortBy === "name_za") return String(b.title || "").localeCompare(String(a.title || ""))
+        if (sortBy === "price_desc") {
+          return getMonthlyAndYearly(mb.cost, mb.billing_cycle).monthly - getMonthlyAndYearly(ma.cost, ma.billing_cycle).monthly
+        }
+        if (sortBy === "price_asc") {
+          return getMonthlyAndYearly(ma.cost, ma.billing_cycle).monthly - getMonthlyAndYearly(mb.cost, mb.billing_cycle).monthly
+        }
+        // Default: next renewal soonest first
+        const da = getDaysUntil(ma.renewal_date)
+        const db = getDaysUntil(mb.renewal_date)
+        return (da ?? 99999) - (db ?? 99999)
+      })
+  }, [allSubscriptions, searchTerm, statusFilter, categoryFilter, cycleFilter, sortBy, renewingOnly])
 
-    const incomeImpact = monthlyIncome > 0 ? (totalMonthly / monthlyIncome) * 100 : 0
+  const openAdd = () => {
+    setFormData({
+      name: "",
+      plan: "",
+      cost: "",
+      cycle: "Monthly",
+      status: "Active",
+      date: "",
+      category: categoryFilter !== "all" ? categoryFilter : "Software",
+      account: "",
+      paymentMethod: "",
+      paymentMethodId: "",
+      autoRenew: true,
+      notes: "",
+    })
+    setEditingItem(null)
+    setIsModalOpen(true)
+  }
 
-    // Reminders
-    const reminders = useMemo(() =>
-        subscriptions
-            .filter(s => s.item_metadata?.renewal_date)
-            .map(s => ({ ...s, daysUntil: getDaysUntil(s.item_metadata.renewal_date) }))
-            .filter(s => s.daysUntil !== null && s.daysUntil >= -1 && s.daysUntil <= 30)
-            .sort((a, b) => (a.daysUntil ?? 99) - (b.daysUntil ?? 99)),
-        [subscriptions]
-    )
+  const openEdit = (sub: any) => {
+    const meta = sub.item_metadata || {}
+    setFormData({
+      name: sub.title || sub.name || "",
+      plan: meta.plan || "",
+      cost: String(meta.cost ?? ""),
+      cycle: meta.billing_cycle || "Monthly",
+      status: meta.status || "Active",
+      date: meta.renewal_date || "",
+      category: meta.sub_category || "Other",
+      account: meta.account || "",
+      paymentMethod: meta.payment_method || "",
+      paymentMethodId: meta.paymentMethodId || "",
+      autoRenew: meta.auto_renew !== false,
+      notes: meta.notes || "",
+    })
+    setEditingItem(sub)
+    setIsModalOpen(true)
+  }
 
-    const paymentCards = useMemo(() => 
-        records.filter(r => r.type === "financial-card"),
-        [records]
-    )
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!formData.name.trim()) {
+      toast.error("Please enter a service name")
+      return
+    }
+    const payload = {
+      title: formData.name.trim(),
+      type: "subscription",
+      category: "Subscriptions",
+      item_metadata: {
+        ...(editingItem?.item_metadata || {}),
+        plan: formData.plan.trim(),
+        cost: formData.cost,
+        billing_cycle: formData.cycle,
+        status: formData.status,
+        renewal_date: formData.date,
+        sub_category: formData.category,
+        account: formData.account.trim(),
+        payment_method: formData.paymentMethod.trim(),
+        paymentMethodId: formData.paymentMethodId,
+        auto_renew: formData.autoRenew,
+        notes: formData.notes.trim(),
+      },
+    }
 
-    const categoryData = useMemo(() => {
-        const data: Record<string, number> = {}
-        subscriptions.forEach(sub => {
-            const cat = sub.item_metadata?.sub_category || "Other"
-            const cost = parseFloat(sub.item_metadata?.cost || "0")
-            const freq = (sub.item_metadata?.billing_cycle || "monthly").toLowerCase()
-            let mCost = cost
-            if (freq === "yearly") mCost = cost / 12
-            if (freq === "weekly") mCost = cost * 4.33
-            if (freq === "quarterly") mCost = cost / 3
-            data[cat] = (data[cat] || 0) + mCost
+    if (editingItem && updateItem) {
+      await updateItem(editingItem.id, payload)
+      toast.success("Subscription updated")
+    } else {
+      await addItem(payload)
+      toast.success("Subscription added")
+    }
+    setIsModalOpen(false)
+  }
+
+  const handleDuplicate = async (sub: any) => {
+    const meta = sub.item_metadata || {}
+    await addItem({
+      title: `${sub.title || sub.name || "Subscription"} (Copy)`,
+      type: "subscription",
+      category: "Subscriptions",
+      item_metadata: { ...meta },
+    })
+    toast.success("Subscription duplicated")
+  }
+
+  const handleDelete = async (sub: any) => {
+    if (!deleteItem) return
+    if (!window.confirm(`Delete "${sub.title || sub.name}" from Subscriptions?`)) return
+    await deleteItem(sub.id)
+    toast.success("Subscription deleted")
+  }
+
+  // Export CSV
+  const handleExportCSV = () => {
+    const headers = ["Name", "Plan", "Category", "Status", "Cost", "Cycle", "Monthly", "Yearly", "Renewal Date", "Auto Renew", "Account", "Payment Method", "Notes"]
+    const rows = filteredSubscriptions.map((s) => {
+      const m = s.item_metadata || {}
+      const { monthly, yearly } = getMonthlyAndYearly(m.cost, m.billing_cycle)
+      return [
+        s.title || s.name || "",
+        m.plan || "",
+        m.sub_category || "Other",
+        m.status || "Active",
+        m.cost || "0",
+        m.billing_cycle || "Monthly",
+        monthly.toFixed(2),
+        yearly.toFixed(2),
+        m.renewal_date || "",
+        m.auto_renew !== false ? "Auto" : "Manual",
+        m.account || "",
+        m.payment_method || "",
+        m.notes || "",
+      ]
+        .map((v) => `"${String(v).replace(/"/g, '""')}"`)
+        .join(",")
+    })
+    const blob = new Blob([[headers.join(","), ...rows].join("\n")], { type: "text/csv;charset=utf-8;" })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = `subscriptions-${new Date().toISOString().slice(0, 10)}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+    toast.success("Exported CSV")
+  }
+
+  // Export JSON
+  const handleExportJSON = () => {
+    const payload = filteredSubscriptions.map((s) => ({
+      name: s.title || s.name || "",
+      ...(s.item_metadata || {}),
+    }))
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = `subscriptions-${new Date().toISOString().slice(0, 10)}.json`
+    a.click()
+    URL.revokeObjectURL(url)
+    toast.success("Exported JSON")
+  }
+
+  // Import JSON
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    try {
+      const text = await file.text()
+      const parsed = JSON.parse(text)
+      const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.services) ? parsed.services : []
+      if (list.length === 0) {
+        toast.error("No subscription items found in JSON file")
+        return
+      }
+      let added = 0
+      for (const item of list) {
+        const name = item.name || item.title
+        if (!name) continue
+        await addItem({
+          title: String(name),
+          type: "subscription",
+          category: "Subscriptions",
+          item_metadata: {
+            plan: item.plan || "",
+            cost: String(item.cost ?? item.price ?? "0"),
+            billing_cycle: item.billing_cycle || item.cycle || item.billingCycle || "Monthly",
+            status: item.status || "Active",
+            renewal_date: item.renewal_date || item.renewalDate || "",
+            sub_category: item.sub_category || item.category || item.type || "Other",
+            account: item.account || (Array.isArray(item.accounts) ? item.accounts.join(", ") : ""),
+            payment_method: item.payment_method || item.paymentMethod || "",
+            auto_renew: item.auto_renew !== false && item.autoRenew !== false,
+            notes: item.notes || "",
+          },
         })
-        return Object.entries(data).map(([name, value]) => ({ name, value }))
-    }, [subscriptions])
-
-    const COLORS = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#06B6D4', '#6366F1']
-
-    const openAdd = () => {
-        setFormData({ name: "", cost: "", cycle: "Monthly", date: "", category: "Other", notes: "", color: "#3B82F6", paymentMethodId: "", autoRenew: true })
-        setEditingItem(null)
-        setIsAddModalOpen(true)
+        added++
+      }
+      toast.success(`Imported ${added} subscription${added === 1 ? "" : "s"}`)
+    } catch {
+      toast.error("Could not parse JSON file")
+    } finally {
+      e.target.value = ""
     }
+  }
 
-    const openEdit = (sub: any) => {
-        setFormData({
-            name: sub.title || "",
-            cost: sub.item_metadata?.cost || "",
-            cycle: sub.item_metadata?.billing_cycle || "Monthly",
-            date: sub.item_metadata?.renewal_date || "",
-            category: sub.item_metadata?.sub_category || "Other",
-            notes: sub.item_metadata?.notes || "",
-            color: sub.item_metadata?.color || "#3B82F6",
-            paymentMethodId: sub.item_metadata?.paymentMethodId || "",
-            autoRenew: sub.item_metadata?.auto_renew !== false
-        })
-        setEditingItem(sub)
-        setIsAddModalOpen(true)
-    }
+  // Print clean summary
+  const handlePrint = () => {
+    const win = window.open("", "_blank", "width=900,height=700")
+    if (!win) return
+    const rowsHtml = filteredSubscriptions
+      .map((s) => {
+        const m = s.item_metadata || {}
+        const { monthly, yearly } = getMonthlyAndYearly(m.cost, m.billing_cycle)
+        return `<tr>
+          <td><strong>${String(s.title || s.name || "")}</strong>${m.plan ? ` (${m.plan})` : ""}</td>
+          <td>${m.sub_category || "Other"}</td>
+          <td>${m.status || "Active"}</td>
+          <td>$${(parseFloat(m.cost || "0") || 0).toFixed(2)} / ${m.billing_cycle || "Monthly"}</td>
+          <td>$${monthly.toFixed(2)}/mo · $${yearly.toFixed(2)}/yr</td>
+          <td>${formatMMDDYYYY(m.renewal_date) || "—"}</td>
+        </tr>`
+      })
+      .join("")
+    win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"/><title>Subscriptions</title>
+      <style>body{font-family:system-ui,sans-serif;padding:24px;color:#111}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{border:1px solid #ddd;padding:8px;text-align:left;font-size:12px}th{background:#f4f4f5}</style>
+      </head><body><h2>Subscriptions</h2>
+      <p>Total Monthly: <strong>$${kpis.totalMonthly.toFixed(2)}/mo</strong> | Total Yearly: <strong>$${kpis.totalYearly.toFixed(2)}/yr</strong> | Active: <strong>${kpis.activeCount}/${kpis.totalCount}</strong></p>
+      <table><thead><tr><th>Service</th><th>Category</th><th>Status</th><th>Price</th><th>Normalized</th><th>Renews</th></tr></thead><tbody>${rowsHtml}</tbody></table></body></html>`)
+    win.document.close()
+    win.focus()
+    win.print()
+  }
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault()
-        const payload = {
-            title: formData.name,
-            type: "subscription",
-            category: "Subscriptions",
-            item_metadata: {
-                cost: formData.cost,
-                billing_cycle: formData.cycle,
-                renewal_date: formData.date,
-                sub_category: formData.category,
-                notes: formData.notes,
-                color: formData.color,
-                paymentMethodId: formData.paymentMethodId,
-                auto_renew: formData.autoRenew
-            }
-        }
-        if (editingItem && updateItem) {
-            await updateItem(editingItem.id, payload)
-            toast.success("Subscription updated")
-        } else {
-            await addItem(payload)
-            toast.success("Subscription added to vault")
-        }
-        setIsAddModalOpen(false)
-    }
+  const activeFilterPills: Array<{ label: string; onClear: () => void }> = []
+  if (categoryFilter !== "all") activeFilterPills.push({ label: categoryFilter, onClear: () => setCategoryFilter("all") })
+  if (statusFilter !== "all") activeFilterPills.push({ label: `Status: ${statusFilter}`, onClear: () => setStatusFilter("all") })
+  if (cycleFilter !== "all") activeFilterPills.push({ label: `Cycle: ${cycleFilter}`, onClear: () => setCycleFilter("all") })
+  if (renewingOnly) activeFilterPills.push({ label: "Renewing ≤30d", onClear: () => setRenewingOnly(false) })
 
-    const handleDelete = async (sub: any) => {
-        if (!deleteItem) return
-        if (!confirm(`Archive "${sub.title}" tracking data?`)) return
-        await deleteItem(sub.id)
-        toast.success("Subscription data purged")
-    }
-
-    return (
-        <div className={`min-h-full pb-20 p-4 md:p-8 animate-in fade-in duration-500 ${isDark ? "text-white" : "text-gray-900"}`}>
-            {showMockData && (
-                <MockDataBanner theme={theme} onClear={handleClearMockData} isForced={isForcedMock} pageName="Subscriptions" />
-            )}
-            {/* Header */}
-            <div className="mb-8">
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-2">
-                    <div>
-                        <h1 className="text-3xl md:text-5xl font-black bg-clip-text text-transparent bg-gradient-to-r from-emerald-400 via-teal-400 to-blue-500 italic tracking-tighter">
-                            Billing Architect
-                        </h1>
-                        <p className={`text-xs font-black uppercase tracking-[0.3em] mt-1 ${isDark ? "text-gray-500" : "text-gray-400"}`}>Intelligent Recurring Expense Engine</p>
-                    </div>
-                    <div className="flex items-center gap-3">
-                        <CalendarShortcut section="subscriptions" fromLabel="Subscription Manager" />
-                        <button onClick={openAdd}
-                            className="flex items-center gap-2 px-6 py-3 bg-emerald-600 hover:bg-emerald-500 rounded-2xl font-black text-xs text-white shadow-2xl shadow-emerald-900/30 transition-all active:scale-95 uppercase tracking-widest">
-                            <Plus className="h-4 w-4" /> Secure New Service
-                        </button>
-                    </div>
-                </div>
-            </div>
-
-            {/* Navigation Tabs */}
-            <div className="flex flex-wrap gap-2 mb-8 bg-black/20 p-1.5 rounded-2xl border border-white/5 w-fit">
-                {[
-                    { id: "list", label: "Active Nodes", icon: List },
-                    { id: "reminders", label: "Signal Alerts", icon: Bell },
-                    { id: "insights", label: "Execution Matrix", icon: BarChart3 }
-                ].map(tab => (
-                    <button 
-                        key={tab.id}
-                        onClick={() => setActiveView(tab.id as any)}
-                        className={`flex items-center gap-2 px-6 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${activeView === tab.id ? "bg-emerald-600 text-white shadow-xl shadow-emerald-500/20" : "text-gray-500 hover:text-white hover:bg-white/5"}`}
-                    >
-                        <tab.icon className="h-3.5 w-3.5" /> {tab.label}
-                    </button>
-                ))}
-            </div>
-
-            {/* Quick Stats Grid */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-                <div className={`p-6 rounded-3xl border ${isDark ? "bg-white/5 border-white/5 shadow-2xl" : "bg-white border-gray-100 shadow-md"}`}>
-                    <div className="flex items-center gap-2 mb-3">
-                        <div className="p-2 bg-emerald-500/10 rounded-xl"><DollarSign className="h-4 w-4 text-emerald-400" /></div>
-                        <span className="text-[10px] font-black opacity-40 uppercase tracking-[0.2em]">Monthly Drift</span>
-                    </div>
-                    <p className="text-3xl font-black tracking-tighter italic">${totalMonthly.toFixed(2)}</p>
-                </div>
-                <div className={`p-6 rounded-3xl border ${isDark ? "bg-white/5 border-white/5 shadow-2xl" : "bg-white border-gray-100 shadow-md"}`}>
-                    <div className="flex items-center gap-2 mb-3">
-                        <div className="p-2 bg-blue-500/10 rounded-xl"><Zap className="h-4 w-4 text-blue-400" /></div>
-                        <span className="text-[10px] font-black opacity-40 uppercase tracking-[0.2em]">Annual Load</span>
-                    </div>
-                    <p className="text-3xl font-black tracking-tighter italic">${totalYearly.toFixed(0)}</p>
-                </div>
-                <div className={`p-6 rounded-3xl border ${isDark ? "bg-white/5 border-white/5 shadow-2xl" : "bg-white border-gray-100 shadow-md"}`}>
-                    <div className="flex items-center gap-2 mb-3">
-                        <div className="p-2 bg-purple-500/10 rounded-xl"><Clock className="h-4 w-4 text-purple-400" /></div>
-                        <span className="text-[10px] font-black opacity-40 uppercase tracking-[0.2em]">Income Impact</span>
-                    </div>
-                    <p className="text-3xl font-black tracking-tighter italic">{incomeImpact.toFixed(1)}%</p>
-                </div>
-                <div className={`p-6 rounded-3xl border ${isDark ? "bg-white/5 border-white/5 shadow-2xl" : "bg-white border-gray-100 shadow-md"}`}>
-                    <div className="flex items-center gap-2 mb-3">
-                        <div className="p-2 bg-amber-500/10 rounded-xl"><ShieldAlert className="h-4 w-4 text-amber-400" /></div>
-                        <span className="text-[10px] font-black opacity-40 uppercase tracking-[0.2em]">Active Nodes</span>
-                    </div>
-                    <p className="text-3xl font-black tracking-tighter italic">{subscriptions.length}</p>
-                </div>
-            </div>
-
-            {activeView === "list" && (
-                <div className="space-y-6 animate-in slide-in-from-bottom-4 duration-500">
-                    <div className="relative group">
-                        <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500 group-focus-within:text-emerald-400 transition-colors" />
-                        <input 
-                            type="text" 
-                            placeholder="RESONATE ACROSS SERVICE NODES..." 
-                            value={searchTerm} 
-                            onChange={e => setSearchTerm(e.target.value)}
-                            className={`w-full pl-12 pr-6 py-4 rounded-[2rem] border text-xs font-black uppercase tracking-widest outline-none transition-all ${isDark ? "bg-black/40 border-white/10 focus:border-emerald-500/50 text-white placeholder:text-gray-700" : "bg-white border-gray-200 focus:border-emerald-400 text-gray-900"}`} 
-                        />
-                    </div>
-
-                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-                        {subscriptions.length === 0 ? (
-                            <div className="col-span-full text-center py-32 opacity-20">
-                                <Plus className="h-20 w-20 mx-auto mb-6 opacity-30 animate-pulse" />
-                                <p className="font-black text-xl uppercase tracking-[0.5em]">No Nodes Detected</p>
-                                <p className="text-xs mt-4">Initiate tracking for recurring financial streams</p>
-                            </div>
-                        ) : (
-                            subscriptions.map(sub => {
-                                const cost = parseFloat(sub.item_metadata?.cost || "0")
-                                const cycle = sub.item_metadata?.billing_cycle || "Monthly"
-                                const days = getDaysUntil(sub.item_metadata?.renewal_date)
-                                const color = sub.item_metadata?.color || "#3B82F6"
-                                const isDueSoon = days !== null && days >= 0 && days <= 7
-                                const cardId = sub.item_metadata?.paymentMethodId
-                                const card = paymentCards.find(c => c.id === cardId)
-
-                                return (
-                                    <div key={sub.id}
-                                        className={`group relative flex flex-col md:flex-row md:items-center gap-6 p-6 rounded-[2.5rem] border transition-all hover:scale-[1.01] active:scale-[0.99] ${isDark ? "bg-[#161616]/60 backdrop-blur-md border-white/5 hover:border-emerald-500/30 shadow-2xl" : "bg-white border-gray-100 shadow-xl hover:shadow-2xl"}`}>
-                                        
-                                        {/* Graphic Icon */}
-                                        <div className="h-16 w-16 rounded-[1.5rem] flex items-center justify-center font-black text-lg flex-shrink-0 relative overflow-hidden"
-                                            style={{ backgroundColor: color + "15" }}>
-                                            <div className="absolute inset-0 opacity-10" style={{ backgroundColor: color }} />
-                                            <span style={{ color }}>{(sub.title || "?").slice(0, 2).toUpperCase()}</span>
-                                        </div>
-
-                                        {/* Node Signature */}
-                                        <div className="flex-1 min-w-0">
-                                            <div className="flex items-center gap-3 flex-wrap mb-2">
-                                                <h3 className="text-xl font-black italic tracking-tighter text-white group-hover:text-emerald-400 transition-colors uppercase">{sub.title}</h3>
-                                                {sub.item_metadata?.sub_category && (
-                                                    <span className="text-[8px] font-black uppercase tracking-[0.2em] px-3 py-1 rounded-full bg-white/5 text-gray-500 border border-white/5">
-                                                        {sub.item_metadata.sub_category}
-                                                    </span>
-                                                )}
-                                                {isDueSoon && (
-                                                    <span className="text-[8px] font-black uppercase tracking-[0.2em] px-3 py-1 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20 flex items-center gap-2 animate-pulse">
-                                                        <Zap className="h-2.5 w-2.5" /> Renewing
-                                                    </span>
-                                                )}
-                                            </div>
-                                            
-                                            <div className={`flex items-center gap-4 text-[10px] font-black uppercase tracking-widest ${isDark ? "text-gray-500" : "text-gray-400"}`}>
-                                                <span className="flex items-center gap-1.5"><RefreshCw className="h-3 w-3" /> {cycle}</span>
-                                                {sub.item_metadata?.renewal_date && <span className="flex items-center gap-1.5"><Calendar className="h-3 w-3" /> {new Date(sub.item_metadata.renewal_date).toLocaleDateString()}</span>}
-                                                {card && <span className="flex items-center gap-1.5 text-emerald-400/70"><Wallet className="h-3 w-3" /> {card.title}</span>}
-                                            </div>
-                                        </div>
-
-                                        {/* Load Output */}
-                                        <div className="flex items-center justify-between md:flex-col md:items-end gap-2 flex-shrink-0">
-                                            <div className="flex flex-col md:items-end">
-                                                <p className="text-3xl font-black italic tracking-tighter">${cost.toFixed(2)}</p>
-                                                <p className="text-[8px] font-black uppercase tracking-[0.3em] opacity-30">Cycle Terminal</p>
-                                            </div>
-                                            
-                                            <div className="flex items-center gap-1">
-                                                <button onClick={() => openEdit(sub)}
-                                                    className="p-3 rounded-2xl bg-white/5 hover:bg-emerald-500/10 text-gray-600 hover:text-emerald-400 transition-all">
-                                                    <Edit2 className="h-4 w-4" />
-                                                </button>
-                                                <button onClick={() => handleDelete(sub)}
-                                                    className="p-3 rounded-2xl bg-white/5 hover:bg-red-500/10 text-gray-600 hover:text-red-400 transition-all">
-                                                    <Trash2 className="h-4 w-4" />
-                                                </button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                )
-                            })
-                        )}
-                    </div>
-                </div>
-            )}
-
-            {activeView === "reminders" && (
-                <div className="space-y-8 animate-in zoom-in-95 duration-500">
-                    <div className="p-8 rounded-[3rem] bg-emerald-500/5 border border-emerald-500/10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-                        <div className="flex items-center gap-6">
-                            <div className="h-16 w-16 rounded-[2rem] bg-emerald-500 flex items-center justify-center shadow-2xl shadow-emerald-500/40">
-                                <Bell className="h-8 w-8 text-black" />
-                            </div>
-                            <div>
-                                <h3 className="text-3xl font-black italic text-white uppercase tracking-tighter">Temporal Signal Ops</h3>
-                                <p className="text-xs font-bold text-emerald-400 uppercase tracking-widest mt-1">Imminent renewal detection & alerts</p>
-                            </div>
-                        </div>
-                        <div className="text-left md:text-right">
-                            <p className="text-[10px] font-black text-gray-500 uppercase tracking-widest mb-1">Upcoming Node Load</p>
-                            <p className="text-2xl font-black italic text-white">${reminders.reduce((acc, r) => acc + (parseFloat(r.item_metadata.cost) || 0), 0).toFixed(2)}</p>
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                        {reminders.length === 0 ? (
-                            <div className="col-span-full py-20 text-center opacity-30 italic font-black uppercase text-xs tracking-[0.3em]">
-                                No temporal triggers detected for next 30 solar cycles
-                            </div>
-                        ) : (
-                            reminders.map(sub => (
-                                <div key={sub.id} className="p-6 rounded-[2rem] bg-white/5 border border-white/5 flex items-center justify-between group hover:border-emerald-500/30 transition-all">
-                                    <div className="flex items-center gap-4">
-                                        <div className={`h-1.5 w-1.5 rounded-full ${sub.daysUntil <= 3 ? 'bg-red-500 shadow-[0_0_12px_rgba(239,68,68,0.6)]' : 'bg-emerald-500 animate-pulse'}`} />
-                                        <div>
-                                            <p className="text-sm font-black uppercase text-white tracking-tight">{sub.title}</p>
-                                            <p className="text-[8px] font-black uppercase text-gray-500 tracking-widest">
-                                                {sub.daysUntil === 0 ? "Firing Today" : sub.daysUntil < 0 ? "Overdue" : `Sync in ${sub.daysUntil} Days`}
-                                            </p>
-                                        </div>
-                                    </div>
-                                    <div className="text-right">
-                                        <p className="text-lg font-black italic text-emerald-400">${parseFloat(sub.item_metadata.cost).toFixed(2)}</p>
-                                        <p className="text-[8px] font-black uppercase text-gray-600 tracking-tighter">{sub.item_metadata.billing_cycle}</p>
-                                    </div>
-                                </div>
-                            ))
-                        )}
-                    </div>
-                </div>
-            )}
-
-            {activeView === "insights" && (
-                <div className="space-y-8 animate-in fade-in slide-in-from-bottom-6 duration-500">
-                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                        {/* Matrix Column 1: Financial DNA */}
-                        <div className="lg:col-span-2 space-y-8">
-                            <div className={`p-10 rounded-[3rem] border ${isDark ? "bg-[#161616]/80 border-white/5 shadow-2xl" : "bg-white border-gray-100 shadow-xl"}`}>
-                                <h3 className="text-sm font-black uppercase tracking-[0.3em] text-gray-500 mb-10 flex items-center gap-3">
-                                    <TrendingUp className="h-5 w-5 text-emerald-500" /> Sector Volume Distribution
-                                </h3>
-                                <div className="h-[350px] w-full">
-                                    <ResponsiveContainer width="100%" height="100%">
-                                        <PieChart>
-                                            <Pie
-                                                data={categoryData}
-                                                innerRadius={90}
-                                                outerRadius={120}
-                                                paddingAngle={8}
-                                                dataKey="value"
-                                                stroke="none"
-                                            >
-                                                {categoryData.map((entry, index) => (
-                                                    <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                                                ))}
-                                            </Pie>
-                                            <RechartsTooltip 
-                                                contentStyle={{ backgroundColor: '#121212', borderRadius: '24px', border: '1px solid rgba(255,255,255,0.1)', padding: '20px' }}
-                                                itemStyle={{ fontSize: '12px', fontWeight: 'black', textTransform: 'uppercase' }}
-                                            />
-                                        </PieChart>
-                                    </ResponsiveContainer>
-                                </div>
-                                <div className="mt-8 grid grid-cols-2 md:grid-cols-4 gap-6">
-                                    {categoryData.map((err, idx) => (
-                                        <div key={idx} className="flex flex-col gap-1 p-4 rounded-3xl bg-white/2 hover:bg-white/5 transition-all">
-                                            <div className="flex items-center gap-2">
-                                                <div className="h-2 w-2 rounded-full" style={{ backgroundColor: COLORS[idx % COLORS.length] }} />
-                                                <span className="text-[8px] font-black uppercase tracking-widest text-gray-500 truncate">{err.name}</span>
-                                            </div>
-                                            <p className="text-xl font-black italic tracking-tighter text-white">${err.value.toFixed(0)}</p>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-
-                            {/* Monthly Projection */}
-                            <div className={`p-10 rounded-[3rem] border ${isDark ? "bg-[#161616]/80 border-white/5" : "bg-white border-gray-100 shadow-xl"}`}>
-                                <h3 className="text-sm font-black uppercase tracking-[0.3em] text-gray-500 mb-10 flex items-center gap-3">
-                                    <ArrowDownLeft className="h-5 w-5 text-blue-500" /> Subscription Drift (Cash-Flow Impact)
-                                </h3>
-                                <div className="space-y-8">
-                                    <div className="relative h-4 w-full bg-white/5 rounded-full overflow-hidden border border-white/5">
-                                        <div className="absolute top-0 left-0 h-full bg-gradient-to-r from-blue-500 via-emerald-500 to-red-500 transition-all duration-1000" style={{ width: `${Math.min(100, incomeImpact)}%` }} />
-                                        {incomeImpact > 10 && (
-                                            <div className="absolute top-0 h-full w-0.5 bg-white opacity-40 shadow-[0_0_10px_white]" style={{ left: '10%' }} />
-                                        )}
-                                    </div>
-                                    
-                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                                        <div className="p-6 rounded-[2rem] bg-white/2 border border-white/5">
-                                            <p className="text-[8px] font-black uppercase text-gray-500 mb-2">Efficiency Rating</p>
-                                            <p className={`text-xl font-black italic ${incomeImpact < 5 ? 'text-emerald-500' : incomeImpact < 15 ? 'text-amber-500' : 'text-red-500'}`}>
-                                                {incomeImpact < 5 ? 'OPTIMAL' : incomeImpact < 15 ? 'NOMINAL' : 'CRITICAL'}
-                                            </p>
-                                        </div>
-                                        <div className="p-6 rounded-[2rem] bg-white/2 border border-white/5">
-                                            <p className="text-[8px] font-black uppercase text-gray-500 mb-2">Monthly Leakage</p>
-                                            <p className="text-xl font-black italic text-white">${totalMonthly.toFixed(2)}</p>
-                                        </div>
-                                        <div className="p-6 rounded-[2rem] bg-white/2 border border-white/5">
-                                            <p className="text-[8px] font-black uppercase text-gray-500 mb-2">Retention Cost</p>
-                                            <p className="text-xl font-black italic text-white">${(totalMonthly * 0.85).toFixed(0)}+ Est.</p>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Node Creep Analysis */}
-                        <div className="space-y-8 lg:col-span-1">
-                            <div className={`p-8 rounded-[3rem] border h-full ${isDark ? "bg-white/5 border-white/5 shadow-2xl relative overflow-hidden" : "bg-white border-gray-100 shadow-xl"}`}>
-                                <div className="absolute -top-12 -right-12 h-40 w-40 bg-orange-500/10 blur-[60px] rounded-full" />
-                                
-                                <h3 className="text-xs font-black uppercase tracking-[0.2em] text-amber-500 mb-8 flex items-center gap-3 font-mono">
-                                    <ShieldAlert className="h-4 w-4" /> NODE CREEP ANALYSIS
-                                </h3>
-
-                                <div className="space-y-8 relative z-10">
-                                    <div className="p-8 rounded-[2.5rem] bg-orange-500/5 border border-orange-500/10 text-center">
-                                        <p className="text-[8px] font-black uppercase text-orange-200 opacity-60 mb-2 tracking-widest">Aggregate Annual Load</p>
-                                        <p className="text-5xl font-black italic text-orange-500 tracking-tighter">${totalYearly.toFixed(0)}</p>
-                                        <p className="text-[10px] text-gray-600 mt-4 leading-relaxed font-bold italic lowercase first-letter:uppercase">Structural integrity requires constant re-evaluation of recurring nodes.</p>
-                                    </div>
-
-                                    <div className="space-y-4">
-                                        <span className="text-[9px] font-black uppercase tracking-[0.3em] text-gray-500 block underline">OPTIMIZATION TARGETS</span>
-                                        {subscriptions.sort((a,b) => parseFloat(b.item_metadata?.cost) - parseFloat(a.item_metadata?.cost)).slice(0, 3).map(sub => (
-                                            <div key={sub.id} className="flex items-center justify-between p-4 rounded-2xl bg-white/2 border border-white/5 hover:bg-white/5 transition-all group">
-                                                <div className="flex items-center gap-3">
-                                                    <div className="h-2 w-2 rounded-full bg-red-500 opacity-50 group-hover:opacity-100 transition-opacity" />
-                                                    <span className="text-[10px] font-black text-gray-300 uppercase tracking-tighter">{sub.title}</span>
-                                                </div>
-                                                <p className="text-sm font-black italic text-white">${parseFloat(sub.item_metadata.cost).toFixed(0)}</p>
-                                            </div>
-                                        ))}
-                                    </div>
-
-                                    <div className="p-6 rounded-[2rem] bg-emerald-500/5 border border-emerald-500/10">
-                                        <h4 className="text-[9px] font-black uppercase text-emerald-400 mb-2 flex items-center gap-2">
-                                            <Sparkles className="h-3 w-3" /> STRATEGIC INTEL
-                                        </h4>
-                                        <p className="text-[10px] leading-relaxed text-gray-400 font-bold italic">
-                                            {subscriptions.length > 8 
-                                                ? "Node density is at high capacity. Consolidating 2-3 services could recover $340/year based on market pattern overlap."
-                                                : "Node density remains nominal. Continue monitoring for recurring stream overlap."}
-                                        </p>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* Modal Components */}
-            {isAddModalOpen && (
-                <div className="fixed inset-0 bg-black/80 backdrop-blur-xl z-[100] flex items-end md:items-center justify-center p-0 md:p-6 animate-in fade-in"
-                    onClick={() => setIsAddModalOpen(false)}>
-                    <div onClick={e => e.stopPropagation()}
-                        className={`w-full md:max-w-xl rounded-t-[3rem] md:rounded-[3rem] p-10 shadow-3xl border animate-in slide-in-from-bottom-12 duration-500 relative overflow-hidden ${isDark ? "bg-[#0c0c0c] border-white/10" : "bg-white border-gray-100"}`}>
-                        
-                        {/* Background Glow */}
-                        <div className="absolute -top-20 -left-20 h-64 w-64 bg-emerald-500/10 blur-[100px] rounded-full" />
-
-                        <div className="relative z-10">
-                            <div className="flex items-center justify-between mb-10">
-                                <div>
-                                    <h2 className="text-3xl font-black italic text-white uppercase tracking-tighter">{editingItem ? "RECONFIGURE NODE" : "INITIALIZE NODE"}</h2>
-                                    <p className="text-[10px] font-black uppercase text-gray-500 tracking-[0.2em] mt-1">Assign periodic financial load parameters</p>
-                                </div>
-                                <button onClick={() => setIsAddModalOpen(false)} className="h-12 w-12 rounded-2xl bg-white/5 hover:bg-white/10 text-gray-400 transition-all flex items-center justify-center">
-                                    <X className="h-6 w-6" />
-                                </button>
-                            </div>
-                            
-                            <form onSubmit={handleSubmit} className="space-y-6">
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                    <div className="md:col-span-2">
-                                        <label className="block text-[10px] font-black uppercase tracking-widest text-gray-500 mb-3">SERVICE CALLSIGN *</label>
-                                        <input required value={formData.name} onChange={e => setFormData(p => ({ ...p, name: e.target.value }))}
-                                            className={`w-full px-6 py-4 rounded-2xl border text-sm font-bold placeholder:opacity-30 outline-none transition-all ${isDark ? "bg-white/5 border-white/10 focus:border-emerald-500/50 text-white" : "bg-gray-50 border-gray-200 focus:border-emerald-500"}`}
-                                            placeholder="FLUX, SPECTER, CORE..." />
-                                    </div>
-
-                                    <div>
-                                        <label className="block text-[10px] font-black uppercase tracking-widest text-gray-500 mb-3">FUNDING SIGNAL</label>
-                                        <select value={formData.paymentMethodId} onChange={e => setFormData(p => ({ ...p, paymentMethodId: e.target.value }))}
-                                            className={`w-full px-6 py-4 rounded-2xl border text-sm font-black uppercase tracking-tighter outline-none appearance-none ${isDark ? "bg-white/5 border-white/10 text-white" : "bg-gray-50 border-gray-200"}`}>
-                                            <option value="">STANDALONE</option>
-                                            {paymentCards.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
-                                        </select>
-                                    </div>
-
-                                    <div>
-                                        <label className="block text-[10px] font-black uppercase tracking-widest text-gray-500 mb-3">RECURRING LOAD *</label>
-                                        <div className="relative">
-                                            <span className="absolute left-6 top-1/2 -translate-y-1/2 text-emerald-500 font-black text-sm">$</span>
-                                            <input required type="number" step="0.01" min="0" value={formData.cost}
-                                                onChange={e => setFormData(p => ({ ...p, cost: e.target.value }))}
-                                                className={`w-full pl-10 pr-6 py-4 rounded-2xl border text-sm font-black italic outline-none transition-all ${isDark ? "bg-white/5 border-white/10 text-white" : "bg-gray-50 border-gray-200"}`}
-                                                placeholder="0.00" />
-                                        </div>
-                                    </div>
-
-                                    <div>
-                                        <label className="block text-[10px] font-black uppercase tracking-widest text-gray-500 mb-3">FREQUENCY CYCLE</label>
-                                        <select value={formData.cycle} onChange={e => setFormData(p => ({ ...p, cycle: e.target.value }))}
-                                            className={`w-full px-6 py-4 rounded-2xl border text-sm font-black uppercase outline-none appearance-none ${isDark ? "bg-white/5 border-white/10 text-white" : "bg-gray-50 border-gray-200"}`}>
-                                            {BILLING_CYCLES.map(c => <option key={c}>{c}</option>)}
-                                        </select>
-                                    </div>
-
-                                    <div>
-                                        <label className="block text-[10px] font-black uppercase tracking-widest text-gray-500 mb-3">NODE SECTOR</label>
-                                        <select value={formData.category} onChange={e => setFormData(p => ({ ...p, category: e.target.value }))}
-                                            className={`w-full px-6 py-4 rounded-2xl border text-sm font-black uppercase outline-none appearance-none ${isDark ? "bg-white/5 border-white/10 text-white" : "bg-gray-50 border-gray-200"}`}>
-                                            {CATEGORIES.map(c => <option key={c}>{c}</option>)}
-                                        </select>
-                                    </div>
-
-                                    <div className="md:col-span-2">
-                                        <label className="block text-[10px] font-black uppercase tracking-widest text-gray-500 mb-3">NEXT TEMPORAL SYNC (RENEWAL)</label>
-                                        <input type="date" value={formData.date} onChange={e => setFormData(p => ({ ...p, date: e.target.value }))}
-                                            className={`w-full px-6 py-4 rounded-2xl border text-sm font-black outline-none ${isDark ? "bg-white/5 border-white/10 text-white" : "bg-gray-50 border-gray-200"}`} />
-                                    </div>
-                                </div>
-
-                                <div className="flex items-center gap-4 pt-4">
-                                    <button type="submit"
-                                        className="flex-1 py-5 rounded-[2rem] bg-emerald-600 hover:bg-emerald-500 text-white font-black uppercase italic tracking-tighter text-sm shadow-2xl shadow-emerald-900/40 active:scale-95 transition-all flex items-center justify-center gap-3">
-                                        <Check className="h-5 w-5" /> {editingItem ? "COMMIT CHANGES" : "SECURE NODE"}
-                                    </button>
-                                </div>
-                            </form>
-                        </div>
-                    </div>
-                </div>
-            )}
+  return (
+    <div className="min-h-full pb-20 max-w-6xl mx-auto">
+      {showMockData && (
+        <div className="mb-3">
+          <MockDataBanner
+            theme={theme}
+            onClear={handleClearMockData}
+            isForced={isForcedMock}
+            pageName="Subscriptions"
+          />
         </div>
-    )
+      )}
+
+      {/* Main Dark Navy Container matching Paid Accounts & Services */}
+      <div className="rounded-2xl bg-[#0d111a] border border-slate-800/90 p-4 sm:p-6 space-y-4 shadow-2xl text-white">
+        {/* Header Row */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-9 w-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0">
+              <CreditCard className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-lg sm:text-xl font-black text-white tracking-tight truncate">
+                Subscriptions &amp; Paid Services
+              </h1>
+              <p className="text-xs text-slate-400 truncate">
+                Manage recurring subscriptions, renewals &amp; paid accounts
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={handleImportFile}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => importInputRef.current?.click()}
+              className="h-9 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Upload className="h-3.5 w-3.5 text-slate-400" />
+              <span>Import</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportCSV}
+              className="h-9 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Download className="h-3.5 w-3.5 text-slate-400" />
+              <span>CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportJSON}
+              className="h-9 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Download className="h-3.5 w-3.5 text-slate-400" />
+              <span>JSON</span>
+            </button>
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="h-9 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Printer className="h-3.5 w-3.5 text-slate-400" />
+              <span>Print</span>
+            </button>
+            <CalendarShortcut section="subscriptions" fromLabel="Subscriptions" />
+            <button
+              type="button"
+              onClick={openAdd}
+              className="h-9 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-xs font-black text-slate-950 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Add service</span>
+            </button>
+          </div>
+        </div>
+
+        {/* 4 KPI Summary Cards (exact Paid Accounts & Services style) */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="p-3.5 rounded-xl bg-emerald-950/35 border border-emerald-500/30">
+            <div className="text-[10px] font-black uppercase tracking-wider text-emerald-400">
+              Total Monthly
+            </div>
+            <div className="text-xl sm:text-2xl font-black text-emerald-400 mt-0.5">
+              ${kpis.totalMonthly.toFixed(2)}/mo
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-blue-950/35 border border-blue-500/30">
+            <div className="text-[10px] font-black uppercase tracking-wider text-blue-400">
+              Total Yearly
+            </div>
+            <div className="text-xl sm:text-2xl font-black text-blue-400 mt-0.5">
+              ${kpis.totalYearly.toFixed(2)}/yr
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setRenewingOnly(false)
+              setStatusFilter(statusFilter === "Active" ? "all" : "Active")
+            }}
+            className={`p-3.5 rounded-xl bg-slate-900/75 border text-left cursor-pointer transition-colors ${
+              statusFilter === "Active" ? "border-cyan-400/60" : "border-slate-800 hover:border-slate-700"
+            }`}
+          >
+            <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+              Active
+            </div>
+            <div className="text-xl sm:text-2xl font-black text-white mt-0.5">
+              {kpis.activeCount} <span className="text-sm font-semibold text-slate-500">/ {kpis.totalCount}</span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setRenewingOnly((v) => !v)}
+            className={`p-3.5 rounded-xl bg-amber-950/25 border text-left cursor-pointer transition-colors ${
+              renewingOnly ? "border-amber-400 ring-1 ring-amber-400/40" : "border-amber-500/35 hover:border-amber-400/60"
+            }`}
+          >
+            <div className="text-[10px] font-black uppercase tracking-wider text-amber-400">
+              Renewing ≤30D
+            </div>
+            <div className="text-xl sm:text-2xl font-black text-amber-300 mt-0.5">
+              {kpis.renewingSoon}
+            </div>
+          </button>
+        </div>
+
+        {/* Search + Status + Category + Cycle + Sort Toolbar */}
+        <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2">
+          <div className="relative flex-1 min-w-0">
+            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search service, account, category, notes..."
+              className="w-full h-10 pl-9 pr-8 rounded-xl bg-[#131926] border border-slate-700/80 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500/60"
+            />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm("")}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
+            <select
+              aria-label="Filter by status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="h-10 px-3 rounded-xl bg-[#131926] border border-slate-700/80 text-xs font-semibold text-slate-200 cursor-pointer"
+            >
+              <option value="all">All Statuses</option>
+              {STATUS_OPTIONS.map((st) => (
+                <option key={st} value={st}>{st}</option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by category"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="h-10 px-3 rounded-xl bg-[#131926] border border-slate-700/80 text-xs font-semibold text-slate-200 cursor-pointer"
+            >
+              <option value="all">All Categories</option>
+              {availableCategories.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by billing cycle"
+              value={cycleFilter}
+              onChange={(e) => setCycleFilter(e.target.value)}
+              className="h-10 px-3 rounded-xl bg-[#131926] border border-slate-700/80 text-xs font-semibold text-slate-200 cursor-pointer"
+            >
+              <option value="all">All Cycles</option>
+              {BILLING_CYCLES.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+
+            <div className="inline-flex items-center gap-1 h-10 px-2.5 rounded-xl bg-[#131926] border border-slate-700/80">
+              <ArrowUpDown className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+              <select
+                aria-label="Sort subscriptions"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as SortOption)}
+                className="bg-transparent text-xs font-semibold text-slate-200 focus:outline-none cursor-pointer"
+              >
+                <option value="renewal" className="bg-slate-950">Sort: Next Renewal</option>
+                <option value="price_desc" className="bg-slate-950">Sort: Price High → Low</option>
+                <option value="price_asc" className="bg-slate-950">Sort: Price Low → High</option>
+                <option value="name_az" className="bg-slate-950">Sort: Name A–Z</option>
+                <option value="name_za" className="bg-slate-950">Sort: Name Z–A</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {/* Active Filter Pills (matching screenshot pill strip) */}
+        {activeFilterPills.length > 0 && (
+          <div className="flex items-center gap-2 flex-wrap">
+            {activeFilterPills.map((pill) => (
+              <button
+                key={pill.label}
+                type="button"
+                onClick={pill.onClear}
+                className="px-3 py-1 rounded-full bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-indigo-500/30 cursor-pointer"
+              >
+                <Sparkles className="h-3 w-3" />
+                <span>{pill.label}</span>
+                <X className="h-3 w-3" />
+              </button>
+            ))}
+            <span className="text-xs text-slate-400">
+              Showing {filteredSubscriptions.length} of {allSubscriptions.length} — tap × to view all
+            </span>
+          </div>
+        )}
+
+        {/* Service List Rows (exact Paid Accounts & Services row layout) */}
+        <div className="space-y-2.5">
+          {filteredSubscriptions.length === 0 ? (
+            <div className="p-10 rounded-xl bg-[#131926]/60 border border-dashed border-slate-800 text-center space-y-2">
+              <CreditCard className="h-8 w-8 text-slate-600 mx-auto" />
+              <p className="text-sm font-semibold text-slate-300">No subscriptions match your filters.</p>
+              <button
+                type="button"
+                onClick={openAdd}
+                className="mt-1 h-9 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-xs font-black text-slate-950 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="h-4 w-4" /> Add your first service
+              </button>
+            </div>
+          ) : (
+            filteredSubscriptions.map((sub) => {
+              const meta = sub.item_metadata || {}
+              const costNum = parseFloat(String(meta.cost || "0")) || 0
+              const cycle = meta.billing_cycle || "Monthly"
+              const { monthly, yearly } = getMonthlyAndYearly(costNum, cycle)
+              const days = getDaysUntil(meta.renewal_date)
+              const status = String(meta.status || "Active")
+              const autoRenew = meta.auto_renew !== false
+              const linkedCard = paymentCards.find((c) => c.id === meta.paymentMethodId)
+              const payDisplay = meta.payment_method || linkedCard?.title || ""
+
+              return (
+                <div
+                  key={sub.id}
+                  className="p-4 rounded-xl bg-[#131926] hover:bg-[#171f2e] border border-slate-800/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    {/* Row 1: Title + Plan + Category badge + Status badge */}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm sm:text-base font-black text-white">
+                        {sub.title || sub.name || "Untitled"}
+                      </span>
+                      {meta.plan && (
+                        <span className="text-xs text-slate-400">({meta.plan})</span>
+                      )}
+                      <span className="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[11px] font-semibold text-slate-300">
+                        {meta.sub_category || "Other"}
+                      </span>
+                      {status !== "Active" && (
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
+                            status === "Cancelled"
+                              ? "bg-rose-500/15 text-rose-300 border border-rose-500/30"
+                              : status === "Paused"
+                                ? "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                                : "bg-cyan-500/15 text-cyan-300 border border-cyan-500/30"
+                          }`}
+                        >
+                          {status}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Row 2: Price + Normalized + Renewal Date + Warning */}
+                    <div className="flex items-center gap-2.5 flex-wrap text-xs">
+                      <span className="font-bold text-emerald-400">
+                        ${costNum.toFixed(2)} / {cycle}
+                      </span>
+                      {cycle.toLowerCase() !== "one-time" && (
+                        <span className="text-slate-400">
+                          (${monthly.toFixed(2)}/mo · ${yearly.toFixed(2)}/yr)
+                        </span>
+                      )}
+                      {meta.renewal_date && (
+                        <span className="inline-flex items-center gap-1 text-slate-300">
+                          <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                          <span>
+                            Renews {formatMMDDYYYY(meta.renewal_date)}
+                            {days !== null ? ` (${days >= 0 ? `${days}d` : `${Math.abs(days)}d ago`})` : ""}
+                            {autoRenew ? " · Auto" : " · Manual"}
+                          </span>
+                        </span>
+                      )}
+                      {days !== null && days >= 0 && days <= 30 && status === "Active" && (
+                        <span className="font-bold text-amber-400">
+                          {days === 0 ? "Renews today" : `${days}d left to cancel`}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Row 3: Accounts / Payment / Notes */}
+                    {(meta.account || payDisplay || meta.notes) && (
+                      <div className="flex items-center gap-3 flex-wrap text-xs pt-0.5">
+                        {meta.account && (
+                          <span className="text-sky-400">
+                            Account: <strong className="font-semibold">{meta.account}</strong>
+                          </span>
+                        )}
+                        {payDisplay && (
+                          <span className="text-slate-400">
+                            Pay: <span className="text-slate-300">{payDisplay}</span>
+                          </span>
+                        )}
+                        {meta.notes && (
+                          <span className="text-violet-300/90 truncate max-w-md">
+                            {meta.notes}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Right Action Buttons (Edit, Duplicate, Delete) */}
+                  <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+                    <button
+                      type="button"
+                      onClick={() => openEdit(sub)}
+                      title="Edit subscription"
+                      aria-label="Edit subscription"
+                      className="h-9 w-9 rounded-xl bg-slate-900 hover:bg-blue-500/20 border border-slate-700/80 hover:border-blue-500/40 text-blue-400 inline-flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDuplicate(sub)}
+                      title="Duplicate subscription"
+                      aria-label="Duplicate subscription"
+                      className="h-9 w-9 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-slate-300 hover:text-white inline-flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      <Copy className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(sub)}
+                      title="Delete subscription"
+                      aria-label="Delete subscription"
+                      className="h-9 w-9 rounded-xl bg-rose-950/40 hover:bg-rose-500/25 border border-rose-500/30 text-rose-400 inline-flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              )
+            })
+          )}
+        </div>
+      </div>
+
+      {/* Add / Edit Subscription Modal */}
+      {isModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-[#0d111a] border border-slate-700 shadow-2xl overflow-hidden text-white">
+            <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+              <h3 className="text-base font-black flex items-center gap-2">
+                <CreditCard className="h-4 w-4 text-emerald-400" />
+                <span>{editingItem ? "Edit Service" : "Add Service"}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(false)}
+                className="h-8 w-8 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white inline-flex items-center justify-center cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="p-5 space-y-3.5 text-xs max-h-[80vh] overflow-y-auto custom-scrollbar">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-400 mb-1">Service Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={formData.name}
+                    onChange={(e) => setFormData((p) => ({ ...p, name: e.target.value }))}
+                    placeholder="e.g. Google Pro, Netflix"
+                    className="w-full h-9 px-3 rounded-xl bg-[#131926] border border-slate-700 text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-400 mb-1">Plan / Tier</label>
+                  <input
+                    type="text"
+                    value={formData.plan}
+                    onChange={(e) => setFormData((p) => ({ ...p, plan: e.target.value }))}
+                    placeholder="e.g. Pro, Family, Plus"
+                    className="w-full h-9 px-3 rounded-xl bg-[#131926] border border-slate-700 text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-400 mb-1">Price ($)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={formData.cost}
+                    onChange={(e) => setFormData((p) => ({ ...p, cost: e.target.value }))}
+                    placeholder="20.00"
+                    className="w-full h-9 px-3 rounded-xl bg-[#131926] border border-slate-700 text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-400 mb-1">Billing Cycle</label>
+                  <select
+                    value={formData.cycle}
+                    onChange={(e) => setFormData((p) => ({ ...p, cycle: e.target.value }))}
+                    className="w-full h-9 px-2.5 rounded-xl bg-[#131926] border border-slate-700 text-white"
+                  >
+                    {BILLING_CYCLES.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-400 mb-1">Status</label>
+                  <select
+                    value={formData.status}
+                    onChange={(e) => setFormData((p) => ({ ...p, status: e.target.value }))}
+                    className="w-full h-9 px-2.5 rounded-xl bg-[#131926] border border-slate-700 text-white"
+                  >
+                    {STATUS_OPTIONS.map((st) => (
+                      <option key={st} value={st}>{st}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-400 mb-1">Category</label>
+                  <select
+                    value={formData.category}
+                    onChange={(e) => setFormData((p) => ({ ...p, category: e.target.value }))}
+                    className="w-full h-9 px-2.5 rounded-xl bg-[#131926] border border-slate-700 text-white"
+                  >
+                    {availableCategories.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-400 mb-1">Next Renewal Date</label>
+                  <input
+                    type="date"
+                    value={formData.date}
+                    onChange={(e) => setFormData((p) => ({ ...p, date: e.target.value }))}
+                    className="w-full h-9 px-3 rounded-xl bg-[#131926] border border-slate-700 text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-400 mb-1">Account / Email</label>
+                  <input
+                    type="text"
+                    value={formData.account}
+                    onChange={(e) => setFormData((p) => ({ ...p, account: e.target.value }))}
+                    placeholder="e.g. RB54"
+                    className="w-full h-9 px-3 rounded-xl bg-[#131926] border border-slate-700 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-400 mb-1">Payment Method</label>
+                  <input
+                    type="text"
+                    value={formData.paymentMethod}
+                    onChange={(e) => setFormData((p) => ({ ...p, paymentMethod: e.target.value }))}
+                    placeholder="e.g. PayPal, Visa ••4242"
+                    className="w-full h-9 px-3 rounded-xl bg-[#131926] border border-slate-700 text-white"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-slate-300 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={formData.autoRenew}
+                  onChange={(e) => setFormData((p) => ({ ...p, autoRenew: e.target.checked }))}
+                  className="accent-emerald-500"
+                />
+                <span>Auto-renew enabled</span>
+              </label>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-400 mb-1">Notes</label>
+                <textarea
+                  rows={3}
+                  value={formData.notes}
+                  onChange={(e) => setFormData((p) => ({ ...p, notes: e.target.value }))}
+                  placeholder="Projects, cancellation reminders, login hints..."
+                  className="w-full p-3 rounded-xl bg-[#131926] border border-slate-700 text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(false)}
+                  className="h-9 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="h-9 px-5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black cursor-pointer"
+                >
+                  {editingItem ? "Save Changes" : "Add Service"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  )
 }
