@@ -4484,7 +4484,7 @@ function AgAccountTrackerModalInner({
               <button
                 type="button"
                 className="ag-tracker-btn ag-btn-utility"
-                onClick={() => router.push("/?page=type-subscriptions&from=ag-tracker", { scroll: false })}
+                onClick={() => router.push("/?page=type-subscriptions&add=1&returnTo=type-ag-tracker&category=AI%20Agents%20%26%20Platforms", { scroll: false })}
                 title="Open Subscriptions (Paid Accounts & Services)"
                 aria-label="Open Subscriptions"
                 style={{ fontSize: "0.75rem", padding: "0.2rem 0.4rem", height: "26px" }}
@@ -4603,7 +4603,7 @@ function AgAccountTrackerModalInner({
                 type="button"
                 className="ag-tracker-btn ag-btn-utility"
                 style={{ flex: 1, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
-                onClick={() => router.push("/?page=type-subscriptions&from=ag-tracker", { scroll: false })}
+                onClick={() => router.push("/?page=type-subscriptions&add=1&returnTo=type-ag-tracker&category=AI%20Agents%20%26%20Platforms", { scroll: false })}
                 title="Open Subscriptions (Paid Accounts & Services)"
                 aria-label="Open Subscriptions"
               >

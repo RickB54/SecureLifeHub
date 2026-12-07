@@ -1,6 +1,7 @@
 "use client"
 
 import { CalendarShortcut } from "./calendar-shortcut"
+import { PaidSubscriptionButton } from "./paid-subscription-button"
 
 import { useState, useRef, useEffect } from "react"
 import {
@@ -721,6 +722,7 @@ export default function FinancialCards({ records, addItem, updateItem, deleteIte
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <PaidSubscriptionButton returnTo="type-financial-cards" category="Finance" />
           <CalendarShortcut section="bills" fromLabel="Payment Cards" />
           <button
             onClick={() => setAddModalOpen(true)}

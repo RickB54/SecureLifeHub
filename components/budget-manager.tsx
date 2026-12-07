@@ -1,6 +1,7 @@
 "use client"
 
 import { CalendarShortcut } from "./calendar-shortcut"
+import { PaidSubscriptionButton } from "./paid-subscription-button"
 
 import { useState, useEffect, useMemo } from "react"
 import { 
@@ -378,6 +379,7 @@ export default function BudgetManager({ records, addItem, deleteItem, theme, onO
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                        <PaidSubscriptionButton returnTo="type-budget" category="Finance" />
                         <CalendarShortcut section="budget" fromLabel="Budget Manager" compact />
                         <div className="flex items-center gap-2 mr-2">
                              <div className="relative">

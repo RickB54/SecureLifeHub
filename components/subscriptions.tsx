@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useMemo, useEffect, useRef } from "react"
-import { useSearchParams } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import {
   CreditCard,
   Plus,
@@ -94,8 +94,11 @@ export default function Subscriptions({
   theme,
   mockSettings,
 }: SubscriptionsProps) {
+  const router = useRouter()
   const searchParams = useSearchParams()
   const importInputRef = useRef<HTMLInputElement>(null)
+  const handledAddParamRef = useRef<string | null>(null)
+  const [returnToPage, setReturnToPage] = useState<string | null>(null)
 
   const [searchTerm, setSearchTerm] = useState("")
   const [statusFilter, setStatusFilter] = useState<string>("all")
@@ -237,11 +240,51 @@ export default function Subscriptions({
     }
   }, [records, mockSettings, paidServicesLocal.length])
 
-  // Optional ?from=ag-tracker or ?category= deep-link awareness
+  // Deep-link params: ?category=, ?add=1, ?returnTo=<page>, ?name=, ?account=, ?notes=
   useEffect(() => {
     const cat = searchParams?.get("category")
+    const addFlag = searchParams?.get("add")
+    const ret = searchParams?.get("returnTo")
+    const preName = searchParams?.get("name") || ""
+    const preAccount = searchParams?.get("account") || ""
+    const preNotes = searchParams?.get("notes") || ""
+    const prePay = searchParams?.get("paymentMethod") || ""
+
     if (cat) setCategoryFilter(cat)
+    if (ret) setReturnToPage(ret)
+
+    const key = `${addFlag || ""}|${ret || ""}|${preName}|${cat || ""}`
+    if (addFlag === "1" && handledAddParamRef.current !== key) {
+      handledAddParamRef.current = key
+      setFormData({
+        name: preName,
+        plan: "",
+        cost: "",
+        cycle: "Monthly",
+        status: "Active",
+        date: "",
+        category: cat || "Software",
+        account: preAccount,
+        paymentMethod: prePay,
+        paymentMethodId: "",
+        autoRenew: true,
+        notes: preNotes,
+      })
+      setEditingItem(null)
+      setIsModalOpen(true)
+    }
   }, [searchParams])
+
+  const returnToCallerIfNeeded = () => {
+    if (!returnToPage) return
+    const target = returnToPage
+    setReturnToPage(null)
+    if (typeof window !== "undefined" && window.history.length > 1) {
+      router.back()
+    } else {
+      router.push(`/?page=${encodeURIComponent(target)}`, { scroll: false })
+    }
+  }
 
   const handleClearMockData = () => {
     setShowMockData(false)
@@ -433,6 +476,7 @@ export default function Subscriptions({
       toast.success("Subscription added")
     }
     setIsModalOpen(false)
+    returnToCallerIfNeeded()
   }
 
   const handleDuplicate = async (sub: any) => {
@@ -985,7 +1029,10 @@ export default function Subscriptions({
               </h3>
               <button
                 type="button"
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => {
+                  setIsModalOpen(false)
+                  returnToCallerIfNeeded()
+                }}
                 className="h-8 w-8 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white inline-flex items-center justify-center cursor-pointer"
               >
                 <X className="h-4 w-4" />
@@ -1127,16 +1174,19 @@ export default function Subscriptions({
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => {
+                    setIsModalOpen(false)
+                    returnToCallerIfNeeded()
+                  }}
                   className="h-9 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold cursor-pointer"
                 >
-                  Cancel
+                  {returnToPage ? "Cancel & Return" : "Cancel"}
                 </button>
                 <button
                   type="submit"
                   className="h-9 px-5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black cursor-pointer"
                 >
-                  {editingItem ? "Save Changes" : "Add Service"}
+                  {editingItem ? "Save Changes" : returnToPage ? "Add Service & Return" : "Add Service"}
                 </button>
               </div>
             </form>

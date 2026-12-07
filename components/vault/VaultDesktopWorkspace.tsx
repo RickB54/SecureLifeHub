@@ -54,6 +54,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { ModuleIcon } from "@/components/module-icon"
+import { PaidSubscriptionButton } from "@/components/paid-subscription-button"
 import { VaultDetailsLoader } from "@/lib/vault-details-loader"
 import {
   getFolderVisualStyle,
@@ -2089,6 +2090,13 @@ export function VaultDesktopWorkspace({
                 </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
+                <PaidSubscriptionButton
+                  returnTo="passwords"
+                  name={selectedRecord.title || ""}
+                  account={selectedRecord.username || ""}
+                  notes={selectedRecord.website || ""}
+                  compact
+                />
                 <button
                   type="button"
                   disabled={!isDetailLoaded}

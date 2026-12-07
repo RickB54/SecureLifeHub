@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Plus, Search, HelpCircle, ArrowUp, ArrowUpDown, RotateCcw, ChevronsDownUp, ChevronDown, ChevronUp, CreditCard } from 'lucide-react';
 import PaidServicesModal from '../PaidServicesModal';
+import { PaidSubscriptionButton } from '@/components/paid-subscription-button';
 import Settings from './components/Settings';
 import CheckboxFilter from './components/CheckboxFilter';
 import { loadSettings, saveSettings, type JournalSettings } from './settings';
@@ -376,7 +377,7 @@ function App() {
                 <span className="sm:hidden text-journal-label text-[10px]" aria-label="Mobile record count">{filteredProjects.length}/{projects.length}</span>
                 <ExportMenu kind="pdf" projects={pageProjects} filtered={filteredProjects} sort={spreadsheetSort} direction={sortDirection} filter={filterLabel} search={searchTerm} defaultScope={settings.exportScope} defaultOrientation={settings.pdfOrientation} />
                 <ExportMenu kind="xlsx" projects={pageProjects} filtered={filteredProjects} sort={spreadsheetSort} direction={sortDirection} filter={filterLabel} search={searchTerm} defaultScope={settings.exportScope} defaultOrientation={settings.pdfOrientation} />
-                <Button variant="secondary" size="icon" aria-label="Track paid accounts & services" title="Track paid accounts & services" onClick={() => setShowPaidServices(true)}><CreditCard size={18} className="text-emerald-400" /></Button>
+                <PaidSubscriptionButton returnTo="type-app-dev-journal" category="AI Agents & Platforms" compact />
                 <Button variant="secondary" size="icon" aria-label="Help" title="Help" onClick={() => setShowHelp(true)}><HelpCircle size={18} /></Button>
               </div>
               <div className="journal-header-filters">

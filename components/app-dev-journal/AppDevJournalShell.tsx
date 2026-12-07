@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic"
 import { Activity, BookOpen } from "lucide-react"
 import { useState, useEffect, useMemo } from "react"
+import { useRouter } from "next/navigation"
 import SyncStatusIndicator from "./sync/SyncStatusIndicator"
 import { ExternalAppShell, type ExternalAppPageItem } from "@/components/shared/ExternalAppShell"
 import { readExternalAppEntry, writeDashboardAppSummary } from "@/lib/external-app-settings"
@@ -51,6 +52,7 @@ export default function AppDevJournalShell({
   initialOpenTracker = false,
   onOpenHelp,
 }: AppDevJournalShellProps) {
+  const router = useRouter()
   const [isTrackerOpen, setIsTrackerOpen] = useState(Boolean(initialOpenTracker))
   const [activeSubPage, setActiveSubPage] = useState<string>(initialOpenTracker ? "ag-tracker" : "home")
 
@@ -156,6 +158,13 @@ export default function AppDevJournalShell({
   }
 
   const handleSelectPage = (id: string) => {
+    if (id === "paid-services") {
+      router.push(
+        "/?page=type-subscriptions&add=1&returnTo=type-app-dev-journal&category=AI%20Agents%20%26%20Platforms",
+        { scroll: false }
+      )
+      return
+    }
     if (id === "ag-tracker") {
       setIsTrackerOpen(true)
       setActiveSubPage("ag-tracker")
