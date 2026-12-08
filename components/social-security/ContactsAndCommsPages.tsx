@@ -8,20 +8,27 @@ import {
   ExternalLink,
   Filter,
   Key,
+  Pencil,
   Phone,
   Plus,
   RotateCcw,
+  Search,
   Star,
   Trash2,
   X,
 } from "lucide-react"
+import { toast } from "sonner"
 import { CollapseAllToggle } from "@/components/health-ui/collapse-all-toggle"
+import { SmartSelect } from "@/components/health-ui/smart-select"
+import { useDevicePref } from "@/lib/ss-ui-prefs"
 import {
+  formatIsoDate,
   formatUsDate,
   type SSContactRecord,
   type SSCorrespondenceEntry,
   type SSLinkRecord,
 } from "@/lib/social-security-types"
+import { SSSensitiveDisplay, SSSensitiveInput } from "./SSSensitiveField"
 
 const VERIFIED_CONTACTS: SSContactRecord[] = [
   {
@@ -132,21 +139,32 @@ export function CorrespondencePage({
   )
 
   const [showFilters, setShowFilters] = useState(false)
+  const [search, setSearch] = useState("")
+  const [sortOrder, setSortOrder] = useDevicePref<"newest" | "oldest">("slh_ss_corr_sort_v1", "newest")
   const [filterAgency, setFilterAgency] = useState("all")
   const [filterStatus, setFilterStatus] = useState("all")
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({})
+  const [expandedIds, setExpandedIds] = useDevicePref<Record<string, boolean>>("slh_ss_corr_exp_v1", {})
   const [modalOpen, setModalOpen] = useState(false)
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [form, setForm] = useState<SSCorrespondenceEntry>(EMPTY_CORR)
 
-  const filtered = useMemo(
-    () =>
-      entries.filter(({ data }) => {
-        if (filterAgency !== "all" && data.agency !== filterAgency) return false
-        if (filterStatus !== "all" && data.followUpStatus !== filterStatus) return false
-        return true
-      }),
-    [entries, filterAgency, filterStatus]
-  )
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    const list = entries.filter(({ data }) => {
+      if (filterAgency !== "all" && data.agency !== filterAgency) return false
+      if (filterStatus !== "all" && data.followUpStatus !== filterStatus) return false
+      if (q) {
+        const hay = `${data.subject} ${data.agency} ${data.method} ${data.summary} ${data.personName}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+    return [...list].sort((a, b) =>
+      sortOrder === "newest"
+        ? (b.data.dateTime || "").localeCompare(a.data.dateTime || "")
+        : (a.data.dateTime || "").localeCompare(b.data.dateTime || "")
+    )
+  }, [entries, filterAgency, filterStatus, search, sortOrder])
 
   // Group by month YYYY-MM
   const grouped = useMemo(() => {
@@ -182,12 +200,20 @@ export function CorrespondencePage({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
-    await addItem({
+    const payload = {
       type: "social-security",
       category: "Social Security",
       title: form.subject || `${form.agency} (${form.method})`,
       item_metadata: { ssKind: "correspondence", correspondence: form },
-    })
+    }
+    if (editingId) {
+      await updateItem(editingId, payload)
+      toast.success("Correspondence updated")
+    } else {
+      await addItem(payload)
+      toast.success("Correspondence logged")
+    }
+    setEditingId(null)
     setModalOpen(false)
   }
 
@@ -207,6 +233,18 @@ export function CorrespondencePage({
             <Plus className="h-4 w-4" /> Log Contact
           </button>
         </div>
+      </div>
+
+      {/* Search & Sort Bar */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[180px]">
+          <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search calls, subject, summary..." className="w-full h-9 pl-9 pr-3 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white" />
+        </div>
+        <select aria-label="Sort call log" value={sortOrder} onChange={(e) => setSortOrder(e.target.value as "newest" | "oldest")} className="h-9 px-3 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+          <option value="newest">Call log: Newest first</option>
+          <option value="oldest">Call log: Oldest first</option>
+        </select>
       </div>
 
       {/* Quick Templates */}
@@ -258,7 +296,7 @@ export function CorrespondencePage({
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-400 mt-0.5">
-                        {formatUsDate(data.dateTime.slice(0, 10))} {data.referenceNumber && `• Ref: ${data.referenceNumber}`}
+                        {formatUsDate(data.dateTime.slice(0, 10))} {data.referenceNumber && "• Ref # saved (expand to reveal)"}
                       </div>
                     </div>
                     {isOpen ? <ChevronDown className="h-4 w-4 text-slate-400" /> : <ChevronRight className="h-4 w-4 text-slate-400" />}
@@ -266,12 +304,32 @@ export function CorrespondencePage({
                   {isOpen && (
                     <div className="px-3 pb-3 pt-2 border-t border-slate-800 space-y-2">
                       {data.summary && <p className="text-slate-200">{data.summary}</p>}
-                      <div className="text-[11px] text-slate-400 flex flex-wrap gap-3">
+                      <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-3">
                         {data.personName && <span>Person: {data.personName} ({data.personRole})</span>}
-                        {data.trackingNumber && <span>Tracking: {data.trackingNumber}</span>}
+                        {data.referenceNumber && (
+                          <span className="inline-flex items-center gap-1">
+                            Ref #: <SSSensitiveDisplay value={data.referenceNumber} kind="ref" label="Reference number" />
+                          </span>
+                        )}
+                        {data.trackingNumber && (
+                          <span className="inline-flex items-center gap-1">
+                            Tracking: <SSSensitiveDisplay value={data.trackingNumber} kind="ref" label="Tracking number" />
+                          </span>
+                        )}
                         {data.followUpDate && <span>Follow-up: {formatUsDate(data.followUpDate)}</span>}
                       </div>
                       <div className="flex flex-wrap gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingId(id)
+                            setForm({ ...EMPTY_CORR, ...data })
+                            setModalOpen(true)
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Pencil className="h-3 w-3" /> Edit
+                        </button>
                         <button
                           type="button"
                           onClick={() =>
@@ -336,8 +394,8 @@ export function CorrespondencePage({
             <textarea rows={2} placeholder="Summary of call / letter / outcome" value={form.summary} onChange={(e) => setForm({ ...form, summary: e.target.value })} className="w-full p-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input type="text" placeholder="Person name" value={form.personName} onChange={(e) => setForm({ ...form, personName: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
-              <input type="text" placeholder="Reference / Confirmation #" value={form.referenceNumber} onChange={(e) => setForm({ ...form, referenceNumber: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
-              <input type="text" placeholder="Tracking #" value={form.trackingNumber} onChange={(e) => setForm({ ...form, trackingNumber: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
+              <SSSensitiveInput value={form.referenceNumber} onChange={(v) => setForm({ ...form, referenceNumber: v })} placeholder="Reference / Confirmation # (masked)" label="Reference number" />
+              <SSSensitiveInput value={form.trackingNumber} onChange={(v) => setForm({ ...form, trackingNumber: v })} placeholder="Tracking # (masked)" label="Tracking number" />
               <input type="date" value={form.followUpDate} onChange={(e) => setForm({ ...form, followUpDate: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
             </div>
             <div className="flex justify-end gap-2 pt-2">
@@ -352,13 +410,26 @@ export function CorrespondencePage({
 }
 
 // ==================== C5: CONTACTS ====================
+const CONTACT_CATEGORY_DEFAULTS = [
+  "SSA local office",
+  "SSA national line",
+  "SHINE / MassOptions",
+  "MassHealth",
+  "Prescription Advantage",
+  "Wife's employer HR",
+  "Insurer",
+  "Custom",
+]
+
 export function ContactsPage({
   ssRecords,
   addItem,
+  updateItem,
   deleteItem,
 }: {
   ssRecords: any[]
   addItem: (item: any) => Promise<any>
+  updateItem?: (id: string, updates: any) => Promise<any>
   deleteItem: (id: string) => Promise<any>
 }) {
   const saved = useMemo(
@@ -368,10 +439,30 @@ export function ContactsPage({
         .map((r) => ({ id: r.id as string, data: r.item_metadata.contact as SSContactRecord })),
     [ssRecords]
   )
-  const combined = [...saved, ...VERIFIED_CONTACTS.map((c, i) => ({ id: `seed-c-${i}`, data: c }))]
+  const [search, setSearch] = useState("")
+  const [sortBy, setSortBy] = useDevicePref<"name" | "organization" | "last_contacted" | "type">("slh_ss_contacts_sort_v1", "name")
+  const [allExpanded, setAllExpanded] = useDevicePref<boolean>("slh_ss_contacts_exp_v1", true)
+  const [editingId, setEditingId] = useState<string | null>(null)
+
+  const combined = useMemo(() => {
+    const all = [...saved, ...VERIFIED_CONTACTS.map((c, i) => ({ id: `seed-c-${i}`, data: c }))]
+    const q = search.trim().toLowerCase()
+    const filtered = q
+      ? all.filter(({ data }) => `${data.name} ${data.organization || ""} ${data.category} ${data.phone} ${data.notes}`.toLowerCase().includes(q))
+      : all
+    return [...filtered].sort((a, b) => {
+      if (sortBy === "name") return (a.data.name || "").localeCompare(b.data.name || "")
+      if (sortBy === "organization") return (a.data.organization || a.data.name || "").localeCompare(b.data.organization || b.data.name || "")
+      if (sortBy === "last_contacted") return (b.data.lastContacted || "").localeCompare(a.data.lastContacted || "")
+      if (sortBy === "type") return (a.data.category || "").localeCompare(b.data.category || "")
+      return 0
+    })
+  }, [saved, search, sortBy])
 
   const [newC, setNewC] = useState<SSContactRecord>({
     name: "",
+    organization: "",
+    lastContacted: "",
     category: "Custom",
     phone: "",
     fax: "",
@@ -383,9 +474,25 @@ export function ContactsPage({
 
   return (
     <div className="max-w-4xl mx-auto space-y-4 pb-10">
-      <div>
-        <h1 className="text-base sm:text-lg font-black text-white">Contacts</h1>
-        <p className="text-xs text-slate-400">Official SSA, SHINE/MassOptions, and MassHealth numbers (verify before use) plus your local office &amp; HR.</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="text-base sm:text-lg font-black text-white">Contacts</h1>
+          <p className="text-xs text-slate-400">Official SSA, SHINE/MassOptions, and MassHealth numbers (verify before use) plus your local office &amp; HR.</p>
+        </div>
+        <CollapseAllToggle allExpanded={allExpanded} onToggle={() => setAllExpanded((v) => !v)} />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[180px]">
+          <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search contacts..." className="w-full h-9 pl-9 pr-3 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white" />
+        </div>
+        <select aria-label="Sort contacts" value={sortBy} onChange={(e) => setSortBy(e.target.value as any)} className="h-9 px-3 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+          <option value="name">Sort: Name (A–Z)</option>
+          <option value="organization">Sort: Organization</option>
+          <option value="last_contacted">Sort: Last contacted</option>
+          <option value="type">Sort: Type</option>
+        </select>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -394,28 +501,49 @@ export function ContactsPage({
             <div className="flex items-start justify-between gap-2">
               <div>
                 <div className="font-black text-white">{data.name}</div>
-                <div className="text-[11px] text-blue-300">{data.category}</div>
+                <div className="text-[11px] text-blue-300">
+                  {data.category}{data.organization ? ` • ${data.organization}` : ""}
+                </div>
               </div>
               {!id.startsWith("seed-") && (
-                <button type="button" onClick={() => deleteItem(id)} className="text-rose-400 cursor-pointer"><Trash2 className="h-3.5 w-3.5" /></button>
+                <div className="flex items-center gap-1">
+                  {updateItem && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingId(id)
+                        setNewC({ ...data })
+                      }}
+                      className="text-slate-300 hover:text-white cursor-pointer"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                  <button type="button" onClick={() => deleteItem(id)} className="text-rose-400 cursor-pointer"><Trash2 className="h-3.5 w-3.5" /></button>
+                </div>
               )}
             </div>
-            {data.phone && (
-              <div className="text-emerald-300 font-bold flex items-center gap-1.5">
-                <Phone className="h-3.5 w-3.5" /> {data.phone}
-              </div>
+            {allExpanded && (
+              <>
+                {data.phone && (
+                  <div className="text-emerald-300 font-bold flex items-center gap-1.5">
+                    <Phone className="h-3.5 w-3.5" /> {data.phone}
+                  </div>
+                )}
+                {data.fax && <div className="text-slate-300">Fax: {data.fax}</div>}
+                {data.address && <div className="text-slate-300">{data.address}</div>}
+                {data.lastContacted && <div className="text-[11px] text-amber-200">Last contacted: {formatUsDate(data.lastContacted)}</div>}
+                {data.notes && <div className="text-[11px] text-slate-400">{data.notes}</div>}
+                <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500 pt-1">
+                  {data.verifiedOn && <span>Verified: {formatUsDate(data.verifiedOn)} (verify before use)</span>}
+                  {data.website && (
+                    <a href={data.website} target="_blank" rel="noreferrer" className="text-blue-400 underline inline-flex items-center gap-0.5">
+                      Website <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                </div>
+              </>
             )}
-            {data.fax && <div className="text-slate-300">Fax: {data.fax}</div>}
-            {data.address && <div className="text-slate-300">{data.address}</div>}
-            {data.notes && <div className="text-[11px] text-slate-400">{data.notes}</div>}
-            <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500 pt-1">
-              {data.verifiedOn && <span>Verified: {formatUsDate(data.verifiedOn)} (verify before use)</span>}
-              {data.website && (
-                <a href={data.website} target="_blank" rel="noreferrer" className="text-blue-400 underline inline-flex items-center gap-0.5">
-                  Website <ExternalLink className="h-3 w-3" />
-                </a>
-              )}
-            </div>
           </div>
         ))}
       </div>
@@ -424,22 +552,39 @@ export function ContactsPage({
         onSubmit={async (e) => {
           e.preventDefault()
           if (!newC.name) return
-          await addItem({
+          const payload = {
             type: "social-security",
             category: "Social Security",
             title: `Contact: ${newC.name}`,
-            item_metadata: { ssKind: "contact", contact: { ...newC, verifiedOn: new Date().toISOString().slice(0, 10) } },
-          })
-          setNewC({ name: "", category: "Custom", phone: "", fax: "", address: "", hours: "", website: "", notes: "" })
+            item_metadata: { ssKind: "contact", contact: { ...newC, verifiedOn: formatIsoDate(new Date()) } },
+          }
+          if (editingId && updateItem) {
+            await updateItem(editingId, payload)
+            setEditingId(null)
+            toast.success("Contact updated")
+          } else {
+            await addItem(payload)
+            toast.success("Contact added")
+          }
+          setNewC({ name: "", organization: "", lastContacted: "", category: "Custom", phone: "", fax: "", address: "", hours: "", website: "", notes: "" })
         }}
         className="p-4 rounded-2xl bg-slate-900 border border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs"
       >
         <input type="text" required placeholder="Contact name (e.g. Local SSA Office)" value={newC.name} onChange={(e) => setNewC({ ...newC, name: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
+        <input type="text" placeholder="Organization" value={newC.organization || ""} onChange={(e) => setNewC({ ...newC, organization: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
+        <SmartSelect
+          fieldKey="ss_contact_category"
+          value={newC.category}
+          onChange={(v) => setNewC({ ...newC, category: v })}
+          defaults={CONTACT_CATEGORY_DEFAULTS}
+          compact
+        />
         <input type="text" placeholder="Phone" value={newC.phone} onChange={(e) => setNewC({ ...newC, phone: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
         <input type="text" placeholder="Fax" value={newC.fax} onChange={(e) => setNewC({ ...newC, fax: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
+        <input type="date" title="Last contacted" value={newC.lastContacted || ""} onChange={(e) => setNewC({ ...newC, lastContacted: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
         <input type="text" placeholder="Address" value={newC.address} onChange={(e) => setNewC({ ...newC, address: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white sm:col-span-2" />
         <button type="submit" className="h-9 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold inline-flex items-center justify-center gap-1 cursor-pointer">
-          <Plus className="h-3.5 w-3.5" /> Add Contact
+          <Plus className="h-3.5 w-3.5" /> {editingId ? "Update Contact" : "Add Contact"}
         </button>
       </form>
     </div>
@@ -450,11 +595,13 @@ export function ContactsPage({
 export function LinksPage({
   ssRecords,
   addItem,
+  updateItem,
   deleteItem,
   onOpenVault,
 }: {
   ssRecords: any[]
   addItem: (item: any) => Promise<any>
+  updateItem?: (id: string, updates: any) => Promise<any>
   deleteItem: (id: string) => Promise<any>
   onOpenVault: () => void
 }) {
@@ -465,8 +612,23 @@ export function LinksPage({
         .map((r) => ({ id: r.id as string, data: r.item_metadata.link as SSLinkRecord })),
     [ssRecords]
   )
-  const combined = [...saved, ...VERIFIED_LINKS.map((l, i) => ({ id: `seed-l-${i}`, data: l }))]
+  const [search, setSearch] = useState("")
+  const [sortBy, setSortBy] = useDevicePref<"title" | "category">("slh_ss_links_sort_v1", "category")
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [newLink, setNewLink] = useState({ title: "", url: "", notes: "" })
+
+  const combined = useMemo(() => {
+    const all = [...saved, ...VERIFIED_LINKS.map((l, i) => ({ id: `seed-l-${i}`, data: l }))]
+    const q = search.trim().toLowerCase()
+    const filtered = q
+      ? all.filter(({ data }) => `${data.title} ${data.category} ${data.notes} ${data.url}`.toLowerCase().includes(q))
+      : all
+    return [...filtered].sort((a, b) =>
+      sortBy === "title"
+        ? a.data.title.localeCompare(b.data.title)
+        : a.data.category.localeCompare(b.data.category) || a.data.title.localeCompare(b.data.title)
+    )
+  }, [saved, search, sortBy])
 
   return (
     <div className="max-w-4xl mx-auto space-y-4 pb-10">
@@ -478,6 +640,17 @@ export function LinksPage({
         <button type="button" onClick={onOpenVault} className="min-h-[38px] px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
           <Key className="h-3.5 w-3.5" /> Open Passwords &amp; Secrets
         </button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[180px]">
+          <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search links..." className="w-full h-9 pl-9 pr-3 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white" />
+        </div>
+        <select aria-label="Sort links" value={sortBy} onChange={(e) => setSortBy(e.target.value as "title" | "category")} className="h-9 px-3 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+          <option value="category">Sort: Category</option>
+          <option value="title">Sort: Name (A–Z)</option>
+        </select>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
@@ -494,7 +667,21 @@ export function LinksPage({
               </div>
             </div>
             {!id.startsWith("seed-") && (
-              <button type="button" onClick={() => deleteItem(id)} className="text-rose-400 cursor-pointer"><Trash2 className="h-3.5 w-3.5" /></button>
+              <div className="flex items-center gap-1">
+                {updateItem && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingId(id)
+                      setNewLink({ title: data.title, url: data.url, notes: data.notes || "" })
+                    }}
+                    className="text-slate-300 hover:text-white cursor-pointer"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <button type="button" onClick={() => deleteItem(id)} className="text-rose-400 cursor-pointer"><Trash2 className="h-3.5 w-3.5" /></button>
+              </div>
             )}
           </div>
         ))}
@@ -504,7 +691,7 @@ export function LinksPage({
         onSubmit={async (e) => {
           e.preventDefault()
           if (!newLink.title || !newLink.url) return
-          await addItem({
+          const payload = {
             type: "social-security",
             category: "Social Security",
             title: `Link: ${newLink.title}`,
@@ -515,10 +702,18 @@ export function LinksPage({
                 url: newLink.url,
                 category: "Custom",
                 notes: newLink.notes,
-                verifiedOn: new Date().toISOString().slice(0, 10),
+                verifiedOn: formatIsoDate(new Date()),
               },
             },
-          })
+          }
+          if (editingId && updateItem) {
+            await updateItem(editingId, payload)
+            setEditingId(null)
+            toast.success("Link updated")
+          } else {
+            await addItem(payload)
+            toast.success("Link added")
+          }
           setNewLink({ title: "", url: "", notes: "" })
         }}
         className="p-4 rounded-2xl bg-slate-900 border border-slate-800 grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs"
@@ -527,7 +722,7 @@ export function LinksPage({
         <input type="url" required placeholder="https://..." value={newLink.url} onChange={(e) => setNewLink({ ...newLink, url: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
         <input type="text" placeholder="Notes" value={newLink.notes} onChange={(e) => setNewLink({ ...newLink, notes: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
         <button type="submit" className="h-9 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold inline-flex items-center justify-center gap-1 cursor-pointer">
-          <Plus className="h-3.5 w-3.5" /> Add Link
+          <Plus className="h-3.5 w-3.5" /> {editingId ? "Update Link" : "Add Link"}
         </button>
       </form>
     </div>

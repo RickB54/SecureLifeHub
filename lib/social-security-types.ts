@@ -33,6 +33,7 @@ export type SSRecordKind =
   | "profile"
   | "ledger"
   | "cola"
+  | "cola_reconciliation"
   | "deposit"
   | "key_figure"
   | "medicare_decision"
@@ -128,9 +129,31 @@ export interface SSColaEntry {
   isSeeded?: boolean
 }
 
+export interface SSColaReconciliation {
+  year: number
+  oldGross: number
+  colaPct: number
+  colaSourceNote?: string
+  noticeAmount: number
+  noticeBasis: "gross" | "net"
+  partBPremium: number
+  partDOrIrmaa: number
+  federalTax: number
+  otherDeductions: number
+  expectedNewGross: number
+  impliedNoticeGross: number
+  impliedOldGross: number
+  gapAmount: number
+  gapPercent: number
+  checkedReasons: string[]
+  notes: string
+  savedAt: string
+}
+
 export interface SSDepositEntry {
   date: string
   amount: number
+  expectedAmount?: number
   note: string
 }
 
@@ -152,6 +175,16 @@ export type SSMedicareStatus =
   | "declined_confirmed"
   | "other"
 
+export interface SSMedicareChecklistItem {
+  id: string
+  title: string
+  status: string
+  dueDate: string
+  linkedDocId: string
+  notes: string
+  calendarReminderSet?: boolean
+}
+
 export interface SSMedicareDecision {
   status: SSMedicareStatus
   medicareNumberStatus: "not_assigned" | "assigned" | "unknown"
@@ -169,6 +202,7 @@ export interface SSMedicareDecision {
   notes: string
   afterJanNoPartBDeductionChecked: boolean
   afterJanWrittenConfirmationKept: boolean
+  partBRefusalChecklist?: SSMedicareChecklistItem[]
   wifeCoverage: {
     employer: string
     insurer: string
@@ -294,7 +328,9 @@ export interface SSCorrespondenceEntry {
 
 export interface SSContactRecord {
   name: string
-  category: "SSA local office" | "SSA national line" | "SHINE / MassOptions" | "MassHealth" | "Prescription Advantage" | "Wife's employer HR" | "Insurer" | "Custom"
+  organization?: string
+  lastContacted?: string
+  category: string
   phone: string
   fax: string
   address: string
@@ -330,6 +366,8 @@ export interface SSTaskRecord {
   title: string
   dueDate: string
   done: boolean
+  priority?: "High" | "Medium" | "Low" | string
+  status?: "To do" | "Waiting" | "Done" | string
   category: string
   checklist: Array<{ id: string; text: string; done: boolean }>
   notes: string

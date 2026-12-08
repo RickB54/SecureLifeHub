@@ -900,8 +900,16 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
         body: "Track your profile, SSA estimates (62/67/70), monthly payment changes (with Gross vs Net chart and 'Why Did My Check Change?' checker), verified COLA adjustments (2026 = 2.8%, 2027 = 3.6%), 65-day appeal deadlines, overpayment checklists, official forms (including CMS-1763 worksheet & calculator), and your Medicare Decision File (declining Part B, card return tracking, and optional spouse employer coverage 8-month SEP).",
       },
       {
-        heading: "Privacy & Built-In Help Center",
-        body: "Only the last 4 digits of SSN and Medicare numbers are stored (masked by default); never store passwords or bank numbers in Social Security (use Passwords & Secrets). Open the built-in Help Center (?) for 21 verified plain-language walkthroughs, a 19-term glossary, Info Cards, and one-page SSA call/visit print summaries.",
+        heading: "Paperwork Uploads, Phone Scan-to-PDF & Private Signed Links",
+        body: "Open Paperwork → Documents and tap '+ Add document' to drag-and-drop multiple PDFs/images (PDF up to 10 MB; JPG/PNG/WebP/HEIC automatically resized in your browser to max 2000px under 600 KB) or switch to 'Scan pages' to snap multiple photos, reorder/delete pages, and combine them into ONE PDF locally. Files are stored in the private ss-paperwork bucket with 5-minute signed URLs created only when viewed, support linking to calls, Medicare checklist items, and tasks, and create generic-title Calendar reminders for Action Due dates. Paperwork is excluded from Export Vault unless you explicitly check it.",
+      },
+      {
+        heading: "COLA Notice Reconciler & Part B Refusal Checklist",
+        body: "In COLA Tracker, enter Old Monthly Gross, COLA % (pre-filled with 2027's 3.6% announced 10-14-2026), Notice amount, select Gross vs. Net, and adjust deductions (default 2027 Part B $209.40) to compare Gross and Net side by side, see the implied prior gross, review possible gap reasons (>1.5%) with an 'Ask SSA' call script, and save reconciliations by year. In Medicare, use the editable 8-step Part B Refusal Checklist to link uploaded paperwork, set due dates, and create generic Calendar reminders.",
+      },
+      {
+        heading: "Sensitive Fields, Sorting & Built-In Help Center",
+        body: "SSN last 4, Medicare numbers, tracking numbers, and SSA reference numbers are masked by default (never placed in list DOM unmasked) with 15-second auto-hide Reveal and 30-second clipboard-clear Copy, and are excluded from Export Vault unless ticked. Every list includes device-remembered Sort, Search, and Expand/Collapse all controls, plus a Back-to-top button and page-specific Help (?) routing.",
       },
     ],
   },

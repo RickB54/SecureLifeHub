@@ -10,7 +10,8 @@ import {
   maskLast4,
   type SSProfileData,
 } from "@/lib/social-security-types"
-import { readSSCollapseState, writeSSCollapseState } from "@/lib/social-security-settings"
+import { useDevicePref } from "@/lib/ss-ui-prefs"
+import { SSSensitiveInput } from "./SSSensitiveField"
 
 const DEFAULT_PROFILE: SSProfileData = {
   fullName: "",
@@ -62,28 +63,21 @@ export function BenefitSummaryPage({
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [savedMsg, setSavedMsg] = useState<string | null>(null)
-  const [revealSsn, setRevealSsn] = useState(false)
 
-  const [openSec, setOpenSec] = useState<Record<string, boolean>>(() =>
-    readSSCollapseState("benefit_summary", {
-      profile: true,
-      claiming: true,
-      estimates: true,
-      yearly: true,
-      notes: false,
-    })
-  )
+  const [openSec, setOpenSec] = useDevicePref<Record<string, boolean>>("slh_ss_benefit_summary_sec_v1", {
+    profile: true,
+    claiming: true,
+    estimates: true,
+    yearly: true,
+    notes: false,
+  })
 
   useEffect(() => {
     if (!dirty) setForm(initialData)
   }, [initialData, dirty])
 
   const updateOpen = (updater: (p: Record<string, boolean>) => Record<string, boolean>) => {
-    setOpenSec((prev) => {
-      const next = updater(prev)
-      if (rememberCollapse) writeSSCollapseState("benefit_summary", next)
-      return next
-    })
+    setOpenSec((prev) => updater(prev))
   }
   const allOpen = Object.values(openSec).every(Boolean)
   const toggleAll = () => {
@@ -245,28 +239,15 @@ export function BenefitSummaryPage({
           </div>
           <div>
             <label className="text-[11px] font-bold text-slate-400 block mb-1">SSN (Last 4 digits only — masked)</label>
-            <div className="flex items-center gap-2">
-              <input
-                type={revealSsn ? "text" : "password"}
-                inputMode="numeric"
-                maxLength={4}
-                data-no-voice="true"
-                value={form.ssnLast4}
-                onChange={(e) => patch((p) => ({ ...p, ssnLast4: e.target.value.replace(/\D/g, "").slice(0, 4) }))}
-                placeholder="Last 4 digits"
-                className="flex-1 h-10 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white"
-              />
-              <button
-                type="button"
-                onClick={() => setRevealSsn((v) => !v)}
-                aria-label={revealSsn ? "Mask SSN last 4" : "Reveal SSN last 4"}
-                className="min-h-[40px] min-w-[40px] rounded-xl bg-slate-800 hover:bg-slate-700 flex items-center justify-center text-slate-200 cursor-pointer"
-              >
-                {revealSsn ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
-            </div>
+            <SSSensitiveInput
+              value={form.ssnLast4}
+              maxLength={4}
+              onChange={(v) => patch((p) => ({ ...p, ssnLast4: v.replace(/\D/g, "").slice(0, 4) }))}
+              placeholder="Last 4 digits"
+              label="SSN last 4"
+            />
             <div className="text-[10px] text-slate-500 mt-1">
-              Display: {revealSsn ? (form.ssnLast4 || "—") : maskLast4(form.ssnLast4, "ssn")} (full SSN not stored here)
+              Masked: {maskLast4(form.ssnLast4, "ssn")} (full SSN not stored here; Reveal auto-hides in 15s)
             </div>
           </div>
           <div className="sm:col-span-2">

@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react"
 import {
   ArrowLeft,
+  ArrowUp,
   ChevronDown,
   ChevronRight,
   EyeOff,
@@ -73,6 +74,7 @@ export function SocialSecurityShell({
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [showHiddenInFooter, setShowHiddenInFooter] = useState(false)
   const [exitPromptOpen, setExitPromptOpen] = useState(false)
+  const [showBackToTop, setShowBackToTop] = useState(false)
   const touchStartRef = useRef<{ x: number; y: number } | null>(null)
   const drawerTouchRef = useRef<{ x: number; y: number } | null>(null)
 
@@ -479,9 +481,27 @@ export function SocialSecurityShell({
       )}
 
       {/* MAIN SCROLLABLE PAGE CONTENT */}
-      <main id="ss-main-scroll" className="flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-5 py-4">
+      <main
+        id="ss-main-scroll"
+        onScroll={(e) => setShowBackToTop((e.currentTarget.scrollTop || 0) > 220)}
+        className="flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-5 py-4"
+      >
         {children}
       </main>
+
+      {/* FLOATING BACK-TO-TOP BUTTON */}
+      {showBackToTop && (
+        <HealthTooltip content="Back to top">
+          <button
+            type="button"
+            onClick={() => document.getElementById("ss-main-scroll")?.scrollTo({ top: 0, behavior: "smooth" })}
+            aria-label="Back to top"
+            className="fixed bottom-5 right-5 z-30 h-10 w-10 rounded-full bg-blue-600/90 hover:bg-blue-500 text-white shadow-lg border border-blue-400/40 flex items-center justify-center cursor-pointer"
+          >
+            <ArrowUp className="h-4 w-4" />
+          </button>
+        </HealthTooltip>
+      )}
 
       {/* SLIDE-OUT MENU DRAWER */}
       {menuOpen && (

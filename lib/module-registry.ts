@@ -116,8 +116,8 @@ export const EXTRA_HELP_ALIASES: Record<string, string> = {
   "financial-cards": "finance",
   subscriptions: "social",
   gdft: "health:health-insurance-portals-diary",
-  "social-security-app": "intro",
-  "type-social-security": "intro",
+  "social-security-app": "health:social-security-app",
+  "type-social-security": "health:social-security-app",
   "app-dev-journal": "knowledge",
   "sticky-notes": "sticky-notes",
   notes: "health:notes-letters-referrals-questions-summary",
@@ -313,17 +313,57 @@ function readLocalModuleData(moduleId: string): any[] | null {
   return null
 }
 
+const SENSITIVE_SS_KEYS = new Set([
+  "ssnLast4",
+  "medicareNumberLast4",
+  "medicareLast4",
+  "referenceNumber",
+  "reference_number",
+  "trackingNumber",
+  "trackingOrFaxRef",
+  "ssaConfirmationRef",
+])
+
+function stripSensitiveSSFields(value: any): any {
+  if (Array.isArray(value)) return value.map(stripSensitiveSSFields)
+  if (value && typeof value === "object") {
+    const out: Record<string, any> = {}
+    for (const [k, v] of Object.entries(value)) {
+      if (SENSITIVE_SS_KEYS.has(k)) {
+        out[k] = v ? "[REDACTED]" : ""
+        continue
+      }
+      out[k] = stripSensitiveSSFields(v)
+    }
+    return out
+  }
+  return value
+}
+
 /**
  * Builds a clean, grouped, secret-free export bundle for all selected module IDs.
  * NEVER includes user_google_tokens, OAuth tokens, API keys, or secrets.
+ * Excludes Social Security Paperwork & sensitive SS numbers unless explicitly opted in.
  */
-export function buildModulesExportBundle(selectedIds: string[], records: any[]) {
+export function buildModulesExportBundle(
+  selectedIds: string[],
+  records: any[],
+  opts?: { includeSSPaperwork?: boolean; includeSSSensitive?: boolean }
+) {
   const selectedSet = new Set(selectedIds)
   const modulesPayload: Record<string, { label: string; section: string; count: number; items: any[] }> = {}
 
   for (const mod of ALL_REGISTRY_MODULES) {
     if (!mod.exportable || !selectedSet.has(mod.id)) continue
-    const vaultRows = getRecordsForItem(mod.id, records || [])
+    let vaultRows = getRecordsForItem(mod.id, records || [])
+    if (mod.id === "type-social-security" || mod.id === "social-security-app") {
+      if (!opts?.includeSSPaperwork) {
+        vaultRows = vaultRows.filter((r) => r?.item_metadata?.ssKind !== "document")
+      }
+      if (!opts?.includeSSSensitive) {
+        vaultRows = vaultRows.map(stripSensitiveSSFields)
+      }
+    }
     const localRows = readLocalModuleData(mod.id)
     const combined = [
       ...vaultRows.map(stripSecretsFromExport),
@@ -341,7 +381,9 @@ export function buildModulesExportBundle(selectedIds: string[], records: any[]) 
     exportedAt: new Date().toISOString(),
     app: "Secure Life Hub",
     excludesSecrets: true,
-    note: "OAuth tokens (user_google_tokens), API keys, and system secrets are strictly excluded.",
+    includesSSPaperwork: Boolean(opts?.includeSSPaperwork),
+    includesSSSensitive: Boolean(opts?.includeSSSensitive),
+    note: "OAuth tokens (user_google_tokens), API keys, and system secrets are strictly excluded. Social Security Paperwork & sensitive IDs are excluded unless explicitly checked.",
     modules: modulesPayload,
   }
 }

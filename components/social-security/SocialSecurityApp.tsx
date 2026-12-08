@@ -16,7 +16,9 @@ import { BenefitSummaryPage } from "./BenefitSummaryPage"
 import { ChangeLedgerPage } from "./ChangeLedgerPage"
 import { ColaTrackerPage, DepositLogPage, KeyFiguresPage } from "./MyBenefitsExtrasPages"
 import { MedicareDecisionPage } from "./MedicareDecisionPage"
-import { DocumentsPage, FormsPage, NoticesPage } from "./PaperworkPages"
+import { FormsPage, NoticesPage } from "./PaperworkPages"
+import { SSDocumentsPage } from "./SSDocumentsPage"
+import { listSSDocuments, type SSDocumentRow } from "@/lib/ss-paperwork-service"
 import { ContactsPage, CorrespondencePage, LinksPage } from "./ContactsAndCommsPages"
 import { HelpCenterPage, InfoCardsPage } from "./HelpAndInfoPages"
 import { NotesPage, SocialSecurityDashboard, TasksPage } from "./DashboardAndToolsPages"
@@ -46,12 +48,44 @@ export default function SocialSecurityApp({
   const tabParam = searchParams?.get("sstab")
   const [activePageId, setActivePageId] = useState<SSPageId>(() => normalizeSSPageId(tabParam))
   const [helpTopicHint, setHelpTopicHint] = useState<string | undefined>(undefined)
+  const [ssDocuments, setSsDocuments] = useState<SSDocumentRow[]>([])
   const [ledgerPrefill, setLedgerPrefill] = useState<Partial<SSLedgerEntry> | null>(null)
   const [formTemplateHint, setFormTemplateHint] = useState<string | null>(null)
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false)
   const saveUnsavedRef = useRef<(() => Promise<void> | void) | null>(null)
   const discardUnsavedRef = useRef<(() => void) | null>(null)
   const appliedStartupRef = useRef(false)
+
+  // Map every SS page to its exact Help Center walkthrough section
+  const PAGE_TO_HELP_TOPIC: Record<SSPageId, string> = {
+    dashboard: "how-ss-works",
+    "benefit-summary": "how-ss-works",
+    "change-ledger": "why-check-changed",
+    "cola-tracker": "cola",
+    "deposit-log": "why-check-changed",
+    "key-figures": "cola",
+    "medicare-decision": "medicare-timeline",
+    forms: "medicare-and-check",
+    notices: "overpayments",
+    documents: "changes-and-card",
+    correspondence: "office-visit",
+    contacts: "office-visit",
+    links: "how-ss-works",
+    "help-center": "how-ss-works",
+    "info-cards": "medicare-timeline",
+    tasks: "how-ss-works",
+    notes: "how-ss-works",
+    settings: "how-ss-works",
+  }
+
+  // Load light document metadata once when entering Medicare tab if not yet loaded
+  useEffect(() => {
+    if (activePageId === "medicare-decision" && user?.id && ssDocuments.length === 0) {
+      listSSDocuments(user.id).then((res) => {
+        if (!res.error && res.data.length > 0) setSsDocuments(res.data)
+      })
+    }
+  }, [activePageId, user?.id])
 
   // Sync URL ?sstab= on Back/Forward/deep link
   useEffect(() => {
@@ -163,8 +197,12 @@ export default function SocialSecurityApp({
       <SocialSecurityShell
         activePageId={activePageId}
         onSelectPage={navigateToPage}
-        onOpenHelp={(topic) => {
-          setHelpTopicHint(topic)
+        onOpenHelp={(pageOrTopic) => {
+          const mapped =
+            pageOrTopic && pageOrTopic in PAGE_TO_HELP_TOPIC
+              ? PAGE_TO_HELP_TOPIC[pageOrTopic as SSPageId]
+              : pageOrTopic || "how-ss-works"
+          setHelpTopicHint(mapped)
           navigateToPage("help-center")
         }}
         onExitToSlh={handleExitToSlh}
@@ -206,6 +244,7 @@ export default function SocialSecurityApp({
           <ColaTrackerPage
             ssRecords={ssRecords}
             addItem={addItem}
+            updateItem={updateItem}
             deleteItem={deleteItem}
             onCreateLedgerFromCola={(prefill) => {
               setLedgerPrefill(prefill)
@@ -216,6 +255,7 @@ export default function SocialSecurityApp({
           <DepositLogPage
             ssRecords={ssRecords}
             addItem={addItem}
+            updateItem={updateItem}
             deleteItem={deleteItem}
             onPrefillLedger={(prefill) => {
               setLedgerPrefill(prefill)
@@ -234,6 +274,8 @@ export default function SocialSecurityApp({
             decisionRecord={medicareRecord}
             profile={profileData}
             showWifeCoverage={settings.features.showWifeCoverage}
+            ssDocuments={ssDocuments}
+            allRecords={records}
             addItem={addItem}
             updateItem={updateItem}
             onNavigatePage={navigateToPage}
@@ -267,10 +309,11 @@ export default function SocialSecurityApp({
             }}
           />
         ) : activePageId === "documents" ? (
-          <DocumentsPage
+          <SSDocumentsPage
             ssRecords={ssRecords}
+            allRecords={records}
             addItem={addItem}
-            deleteItem={deleteItem}
+            onDocumentsLoaded={setSsDocuments}
           />
         ) : activePageId === "correspondence" ? (
           <CorrespondencePage
@@ -283,12 +326,14 @@ export default function SocialSecurityApp({
           <ContactsPage
             ssRecords={ssRecords}
             addItem={addItem}
+            updateItem={updateItem}
             deleteItem={deleteItem}
           />
         ) : activePageId === "links" ? (
           <LinksPage
             ssRecords={ssRecords}
             addItem={addItem}
+            updateItem={updateItem}
             deleteItem={deleteItem}
             onOpenVault={openVault}
           />
@@ -326,6 +371,7 @@ export default function SocialSecurityApp({
           <NotesPage
             ssRecords={ssRecords}
             addItem={addItem}
+            updateItem={updateItem}
             deleteItem={deleteItem}
             onDirtyChange={handleDirtyChange}
           />

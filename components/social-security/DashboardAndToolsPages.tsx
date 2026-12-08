@@ -10,12 +10,18 @@ import {
   FileText,
   HelpCircle,
   MessageSquare,
+  Pencil,
   Plus,
   Printer,
+  Search,
   ShieldAlert,
   Trash2,
 } from "lucide-react"
+import { toast } from "sonner"
 import { CollapseAllToggle } from "@/components/health-ui/collapse-all-toggle"
+import { SmartSelect } from "@/components/health-ui/smart-select"
+import { useDevicePref } from "@/lib/ss-ui-prefs"
+import { maskSensitiveValue } from "./SSSensitiveField"
 import {
   computeAppealDeadline,
   daysUntilDate,
@@ -43,13 +49,10 @@ export function SocialSecurityDashboard({
   onOpenHelpTopic: (topicId: string) => void
 }) {
   const [showChecker, setShowChecker] = useState(false)
-  const [openCards, setOpenCards] = useState<Record<string, boolean>>(() => {
-    const out: Record<string, boolean> = {}
-    settings.dashboard.sections.forEach((s) => {
-      out[s.id] = s.defaultState !== "collapsed"
-    })
-    return out
-  })
+  const [openCards, setOpenCards] = useDevicePref<Record<string, boolean>>(
+    "slh_ss_dashboard_cards_v1",
+    Object.fromEntries(settings.dashboard.sections.map((s) => [s.id, s.defaultState !== "collapsed"]))
+  )
 
   const ledgers = useMemo(
     () =>
@@ -136,10 +139,10 @@ export function SocialSecurityDashboard({
       <div>Generated: ${new Date().toLocaleDateString()} • Sensitive numbers (SSN/Medicare #/bank) intentionally excluded.</div>
       <div><strong>Name:</strong> ${profile?.fullName || "—"} | <strong>Local SSA Office:</strong> ${profile?.ssaOffice || "—"} | <strong>Status:</strong> ${profile?.claimingStatus || "—"}</div>
       <h2>Medicare Decision Status</h2>
-      <div>Status: ${medicare?.status || "Not recorded"} | Confirmation Ref: ${medicare?.ssaConfirmationRef || "—"} | Tracking: ${medicare?.trackingNumber || "—"}</div>
+      <div>Status: ${medicare?.status || "Not recorded"} | Confirmation Ref: ${maskSensitiveValue(medicare?.ssaConfirmationRef)} | Tracking: ${maskSensitiveValue(medicare?.trackingNumber)}</div>
       <h2>Forms in Progress (${activeForms.length})</h2>
       <table><tr><th>Form</th><th>Status</th><th>Submitted</th><th>Ref/Tracking</th></tr>
-      ${activeForms.map((f) => `<tr><td>${f.formNumber}</td><td>${f.status}</td><td>${f.submittedDate || "—"}</td><td>${f.trackingOrFaxRef || "—"}</td></tr>`).join("") || "<tr><td colspan='4'>None</td></tr>"}
+      ${activeForms.map((f) => `<tr><td>${f.formNumber}</td><td>${f.status}</td><td>${f.submittedDate || "—"}</td><td>${maskSensitiveValue(f.trackingOrFaxRef)}</td></tr>`).join("") || "<tr><td colspan='4'>None</td></tr>"}
       </table>
       <h2>Recent Benefit Changes (${ledgers.slice(0, 6).length})</h2>
       <table><tr><th>Date</th><th>Type</th><th>Gross</th><th>Net</th><th>Status</th></tr>
@@ -147,7 +150,7 @@ export function SocialSecurityDashboard({
       </table>
       <h2>Open Correspondence / References (${openFollowUps.length})</h2>
       <table><tr><th>Date</th><th>Agency</th><th>Subject</th><th>Ref #</th></tr>
-      ${openFollowUps.slice(0, 6).map((c) => `<tr><td>${(c.dateTime || "").slice(0, 10)}</td><td>${c.agency}</td><td>${c.subject}</td><td>${c.referenceNumber || "—"}</td></tr>`).join("") || "<tr><td colspan='4'>None</td></tr>"}
+      ${openFollowUps.slice(0, 6).map((c) => `<tr><td>${(c.dateTime || "").slice(0, 10)}</td><td>${c.agency}</td><td>${c.subject}</td><td>${maskSensitiveValue(c.referenceNumber)}</td></tr>`).join("") || "<tr><td colspan='4'>None</td></tr>"}
       </table>
       <script>window.print()</script></body></html>`
     w.document.write(html)
@@ -330,6 +333,10 @@ export function SocialSecurityDashboard({
 }
 
 // ==================== D3: TASKS & CHECKLISTS ====================
+const TASK_PRIORITY_DEFAULTS = ["High", "Medium", "Low"]
+const TASK_STATUS_DEFAULTS = ["To do", "Waiting", "Done"]
+const PRIORITY_RANK: Record<string, number> = { High: 0, Medium: 1, Low: 2 }
+
 export function TasksPage({
   ssRecords,
   addItem,
@@ -341,45 +348,112 @@ export function TasksPage({
   updateItem: (id: string, updates: any) => Promise<any>
   deleteItem: (id: string) => Promise<any>
 }) {
-  const tasks = useMemo(
+  const rawTasks = useMemo(
     () =>
       ssRecords
         .filter((r) => r?.item_metadata?.ssKind === "task")
         .map((r) => ({ id: r.id as string, data: r.item_metadata.task as SSTaskRecord })),
     [ssRecords]
   )
+  const [search, setSearch] = useState("")
+  const [sortBy, setSortBy] = useDevicePref<"due" | "priority" | "status">("slh_ss_tasks_sort_v1", "due")
+  const [allExpanded, setAllExpanded] = useDevicePref<boolean>("slh_ss_tasks_exp_v1", true)
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [title, setTitle] = useState("")
   const [dueDate, setDueDate] = useState("")
+  const [priority, setPriority] = useState("Medium")
+  const [status, setStatus] = useState("To do")
 
-  const handleAdd = async (e: React.FormEvent) => {
+  const tasks = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    const filtered = q
+      ? rawTasks.filter(({ data }) => `${data.title} ${data.notes || ""} ${data.priority || ""} ${data.status || ""}`.toLowerCase().includes(q))
+      : rawTasks
+    return [...filtered].sort((a, b) => {
+      if (sortBy === "due") {
+        const da = a.data.dueDate || "9999-12-31"
+        const db = b.data.dueDate || "9999-12-31"
+        return da.localeCompare(db)
+      }
+      if (sortBy === "priority") {
+        return (PRIORITY_RANK[a.data.priority || "Medium"] ?? 1) - (PRIORITY_RANK[b.data.priority || "Medium"] ?? 1)
+      }
+      if (sortBy === "status") {
+        const sa = a.data.done ? "Done" : a.data.status || "To do"
+        const sb = b.data.done ? "Done" : b.data.status || "To do"
+        return sa.localeCompare(sb)
+      }
+      return 0
+    })
+  }, [rawTasks, search, sortBy])
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!title.trim()) return
-    await addItem({
+    const payload = {
       type: "social-security",
       category: "Social Security",
       title: title.trim(),
-      item_metadata: { ssKind: "task", task: { title: title.trim(), dueDate, done: false, category: "General", checklist: [], notes: "" } },
-    })
+      item_metadata: {
+        ssKind: "task",
+        task: {
+          title: title.trim(),
+          dueDate,
+          done: status === "Done",
+          priority,
+          status,
+          category: "General",
+          checklist: [],
+          notes: "",
+        },
+      },
+    }
+    if (editingId) {
+      await updateItem(editingId, payload)
+      setEditingId(null)
+      toast.success("Task updated")
+    } else {
+      await addItem(payload)
+      toast.success("Task added")
+    }
     setTitle("")
     setDueDate("")
+    setPriority("Medium")
+    setStatus("To do")
   }
 
   return (
     <div className="max-w-4xl mx-auto space-y-4 pb-10">
-      <div>
-        <h1 className="text-base sm:text-lg font-black text-white">Tasks &amp; Checklists</h1>
-        <p className="text-xs text-slate-400">In-app reminder badges only (no push notifications, email, or background jobs).</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="text-base sm:text-lg font-black text-white">Tasks &amp; Checklists</h1>
+          <p className="text-xs text-slate-400">In-app reminder badges only (no push notifications, email, or background jobs).</p>
+        </div>
+        <CollapseAllToggle allExpanded={allExpanded} onToggle={() => setAllExpanded((v) => !v)} />
       </div>
-      <form onSubmit={handleAdd} className="p-3.5 rounded-2xl bg-slate-900 border border-slate-800 flex flex-wrap gap-2 text-xs">
-        <input type="text" required placeholder="New task or checklist item..." value={title} onChange={(e) => setTitle(e.target.value)} className="flex-1 min-w-[200px] h-10 px-3 rounded-xl bg-slate-950 border border-slate-700 text-white" />
-        <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="h-10 px-3 rounded-xl bg-slate-950 border border-slate-700 text-white" />
-        <button type="submit" className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer">
-          <Plus className="h-4 w-4" /> Add Task
+      <form onSubmit={handleSave} className="p-3.5 rounded-2xl bg-slate-900 border border-slate-800 grid grid-cols-1 sm:grid-cols-5 gap-2 text-xs">
+        <input type="text" required placeholder="New task or checklist item..." value={title} onChange={(e) => setTitle(e.target.value)} className="sm:col-span-2 h-9 px-3 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+        <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="h-9 px-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+        <SmartSelect fieldKey="ss_task_priority" value={priority} onChange={setPriority} defaults={TASK_PRIORITY_DEFAULTS} compact />
+        <button type="submit" className="h-9 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold inline-flex items-center justify-center gap-1 cursor-pointer">
+          <Plus className="h-4 w-4" /> {editingId ? "Update" : "Add Task"}
         </button>
       </form>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[180px]">
+          <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search tasks..." className="w-full h-9 pl-9 pr-3 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white" />
+        </div>
+        <select aria-label="Sort tasks" value={sortBy} onChange={(e) => setSortBy(e.target.value as any)} className="h-9 px-3 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+          <option value="due">Sort: Due date</option>
+          <option value="priority">Sort: Priority</option>
+          <option value="status">Sort: Status</option>
+        </select>
+      </div>
       <div className="space-y-2">
         {tasks.map(({ id, data }) => {
           const days = daysUntilDate(data.dueDate)
+          const effStatus = data.done ? "Done" : data.status || "To do"
           return (
             <div key={id} className="p-3 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-between gap-2 text-xs">
               <label className="flex items-center gap-2.5 cursor-pointer flex-1 min-w-0">
@@ -391,21 +465,47 @@ export function TasksPage({
                       type: "social-security",
                       category: "Social Security",
                       title: data.title,
-                      item_metadata: { ssKind: "task", task: { ...data, done: e.target.checked } },
+                      item_metadata: {
+                        ssKind: "task",
+                        task: { ...data, done: e.target.checked, status: e.target.checked ? "Done" : "To do" },
+                      },
                     })
                   }
                   className="h-4 w-4 accent-emerald-500"
                 />
                 <span className={data.done ? "line-through text-slate-500" : "font-bold text-white"}>{data.title}</span>
-                {data.dueDate && (
-                  <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${!data.done && days !== null && days < 0 ? "bg-rose-500/25 text-rose-200" : "bg-slate-800 text-slate-300"}`}>
-                    {formatUsDate(data.dueDate)}
-                  </span>
+                {allExpanded && (
+                  <>
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${data.priority === "High" ? "bg-rose-500/20 text-rose-200" : data.priority === "Low" ? "bg-slate-800 text-slate-400" : "bg-amber-500/20 text-amber-200"}`}>
+                      {data.priority || "Medium"}
+                    </span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">{effStatus}</span>
+                    {data.dueDate && (
+                      <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${!data.done && days !== null && days < 0 ? "bg-rose-500/25 text-rose-200" : "bg-slate-800 text-slate-300"}`}>
+                        {formatUsDate(data.dueDate)}
+                      </span>
+                    )}
+                  </>
                 )}
               </label>
-              <button type="button" onClick={() => deleteItem(id)} className="p-1.5 text-rose-400 cursor-pointer">
-                <Trash2 className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingId(id)
+                    setTitle(data.title)
+                    setDueDate(data.dueDate || "")
+                    setPriority(data.priority || "Medium")
+                    setStatus(effStatus)
+                  }}
+                  className="p-1.5 text-slate-300 hover:text-white cursor-pointer"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+                <button type="button" onClick={() => deleteItem(id)} className="p-1.5 text-rose-400 cursor-pointer">
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
             </div>
           )
         })}
@@ -418,32 +518,57 @@ export function TasksPage({
 export function NotesPage({
   ssRecords,
   addItem,
+  updateItem,
   deleteItem,
   onDirtyChange,
 }: {
   ssRecords: any[]
   addItem: (item: any) => Promise<any>
+  updateItem?: (id: string, updates: any) => Promise<any>
   deleteItem: (id: string) => Promise<any>
   onDirtyChange?: (dirty: boolean, saveFn?: () => Promise<void>, discardFn?: () => void) => void
 }) {
-  const notes = useMemo(
+  const rawNotes = useMemo(
     () =>
       ssRecords
         .filter((r) => r?.item_metadata?.ssKind === "note")
         .map((r) => ({ id: r.id as string, data: r.item_metadata.note as SSNoteRecord })),
     [ssRecords]
   )
+  const [search, setSearch] = useState("")
+  const [sortBy, setSortBy] = useDevicePref<"newest" | "az">("slh_ss_notes_sort_v1", "newest")
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [title, setTitle] = useState("")
   const [body, setBody] = useState("")
 
+  const notes = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    const filtered = q
+      ? rawNotes.filter(({ data }) => `${data.title} ${data.body}`.toLowerCase().includes(q))
+      : rawNotes
+    return [...filtered].sort((a, b) =>
+      sortBy === "az"
+        ? (a.data.title || "").localeCompare(b.data.title || "")
+        : (b.data.updatedAt || "").localeCompare(a.data.updatedAt || "")
+    )
+  }, [rawNotes, search, sortBy])
+
   const handleSave = async () => {
     if (!title.trim() && !body.trim()) return
-    await addItem({
+    const payload = {
       type: "social-security",
       category: "Social Security",
       title: title.trim() || "Untitled Note",
       item_metadata: { ssKind: "note", note: { title: title.trim() || "Untitled Note", body, category: "General", updatedAt: new Date().toISOString() } },
-    })
+    }
+    if (editingId && updateItem) {
+      await updateItem(editingId, payload)
+      setEditingId(null)
+      toast.success("Note updated")
+    } else {
+      await addItem(payload)
+      toast.success("Note saved")
+    }
     setTitle("")
     setBody("")
   }
@@ -453,6 +578,7 @@ export function NotesPage({
     onDirtyChange?.(dirty, handleSave, () => {
       setTitle("")
       setBody("")
+      setEditingId(null)
     })
     return () => onDirtyChange?.(false)
   }, [title, body])
@@ -470,16 +596,48 @@ export function NotesPage({
       <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-2.5 text-xs">
         <input type="text" placeholder="Note title" value={title} onChange={(e) => setTitle(e.target.value)} className="w-full h-10 px-3 rounded-xl bg-slate-950 border border-slate-700 text-white" />
         <textarea rows={4} placeholder="Write your note..." value={body} onChange={(e) => setBody(e.target.value)} className="w-full p-3 rounded-xl bg-slate-950 border border-slate-700 text-white" />
-        <button type="button" onClick={handleSave} className="min-h-[40px] px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer">
-          <CheckSquare className="h-4 w-4" /> Save Note
-        </button>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={handleSave} className="min-h-[40px] px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer">
+            <CheckSquare className="h-4 w-4" /> {editingId ? "Update Note" : "Save Note"}
+          </button>
+          {editingId && (
+            <button type="button" onClick={() => { setEditingId(null); setTitle(""); setBody("") }} className="min-h-[40px] px-3 rounded-xl bg-slate-800 text-slate-300 font-semibold cursor-pointer">
+              Cancel
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[180px]">
+          <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search notes..." className="w-full h-9 pl-9 pr-3 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white" />
+        </div>
+        <select aria-label="Sort notes" value={sortBy} onChange={(e) => setSortBy(e.target.value as "newest" | "az")} className="h-9 px-3 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+          <option value="newest">Sort: Newest</option>
+          <option value="az">Sort: A–Z</option>
+        </select>
       </div>
       <div className="space-y-2">
         {notes.map(({ id, data }) => (
           <div key={id} className="p-3.5 rounded-2xl bg-slate-900 border border-slate-800 space-y-1 text-xs">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="font-bold text-white">{data.title}</span>
-              <button type="button" onClick={() => deleteItem(id)} className="p-1 text-rose-400 cursor-pointer"><Trash2 className="h-4 w-4" /></button>
+              <div className="flex items-center gap-1">
+                {updateItem && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingId(id)
+                      setTitle(data.title)
+                      setBody(data.body)
+                    }}
+                    className="p-1 text-slate-300 hover:text-white cursor-pointer"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <button type="button" onClick={() => deleteItem(id)} className="p-1 text-rose-400 cursor-pointer"><Trash2 className="h-4 w-4" /></button>
+              </div>
             </div>
             <p className="text-slate-300 whitespace-pre-wrap">{data.body}</p>
           </div>

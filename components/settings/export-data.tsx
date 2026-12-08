@@ -35,6 +35,8 @@ export default function ExportData({ records, theme }: ExportDataProps) {
     // All exportable modules ticked by default
     const [selectedIds, setSelectedIds] = useState<string[]>(allExportableIds)
     const [isExpanded, setIsExpanded] = useState(false)
+    const [includeSSPaperwork, setIncludeSSPaperwork] = useState(false)
+    const [includeSSSensitive, setIncludeSSSensitive] = useState(false)
 
     const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
 
@@ -58,7 +60,10 @@ export default function ExportData({ records, theme }: ExportDataProps) {
             toast.error("Select at least one module to export.")
             return
         }
-        const bundle = buildModulesExportBundle(selectedIds, records)
+        const bundle = buildModulesExportBundle(selectedIds, records, {
+            includeSSPaperwork,
+            includeSSSensitive,
+        })
         const dateStamp = new Date().toISOString().slice(0, 10)
         const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" })
         saveAs(blob, `SecureLifeHub_Export_${dateStamp}.json`)
@@ -114,6 +119,27 @@ export default function ExportData({ records, theme }: ExportDataProps) {
             <div className="flex items-center gap-2 text-[10px] text-emerald-400/90 px-1">
                 <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
                 <span>OAuth tokens (user_google_tokens), API keys, and secrets are never included in exports.</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 px-1 text-[11px] text-amber-300/90">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                    <input
+                        type="checkbox"
+                        checked={includeSSPaperwork}
+                        onChange={(e) => setIncludeSSPaperwork(e.target.checked)}
+                        className="rounded accent-pink-500 cursor-pointer"
+                    />
+                    <span>Include Social Security Paperwork</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                    <input
+                        type="checkbox"
+                        checked={includeSSSensitive}
+                        onChange={(e) => setIncludeSSSensitive(e.target.checked)}
+                        className="rounded accent-pink-500 cursor-pointer"
+                    />
+                    <span>Include sensitive SS reference/ID numbers</span>
+                </label>
             </div>
 
             {isExpanded && (

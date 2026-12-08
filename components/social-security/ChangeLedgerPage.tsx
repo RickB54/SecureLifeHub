@@ -10,6 +10,7 @@ import {
   HelpCircle,
   Plus,
   Printer,
+  Search,
   Trash2,
   X,
 } from "lucide-react"
@@ -26,7 +27,9 @@ import {
 } from "recharts"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import { CollapseAllToggle } from "@/components/health-ui/collapse-all-toggle"
+import { useDevicePref } from "@/lib/ss-ui-prefs"
 import {
+  formatIsoDate,
   formatUsDate,
   type SSLedgerChangeType,
   type SSLedgerEntry,
@@ -50,7 +53,7 @@ const CHANGE_TYPES: SSLedgerChangeType[] = [
 ]
 
 const EMPTY_LEDGER: SSLedgerEntry = {
-  effectiveDate: new Date().toISOString().slice(0, 10),
+  effectiveDate: formatIsoDate(new Date()),
   changeType: "COLA increase",
   grossBefore: 0,
   grossAfter: 0,
@@ -223,13 +226,15 @@ export function ChangeLedgerPage({
   }, [ssRecords])
 
   const [showFilters, setShowFilters] = useState(false)
+  const [search, setSearch] = useState("")
+  const [sortBy, setSortBy] = useDevicePref<"date_desc" | "date_asc" | "amount_desc" | "amount_asc" | "type">("slh_ss_ledger_sort_v1", "date_desc")
   const [filterType, setFilterType] = useState("all")
   const [filterYear, setFilterYear] = useState("all")
   const [filterStatus, setFilterStatus] = useState("all")
   const [needsAttentionOnly, setNeedsAttentionOnly] = useState(false)
   const [showChart, setShowChart] = useState(true)
   const [showChecker, setShowChecker] = useState(false)
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({})
+  const [expandedIds, setExpandedIds] = useDevicePref<Record<string, boolean>>("slh_ss_ledger_exp_v1", {})
 
   const [modalOpen, setModalOpen] = useState(Boolean(prefillEntry))
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -253,7 +258,8 @@ export function ChangeLedgerPage({
   }, [entries])
 
   const filtered = useMemo(() => {
-    return entries.filter(({ data }) => {
+    const q = search.trim().toLowerCase()
+    const list = entries.filter(({ data }) => {
       if (filterType !== "all" && data.changeType !== filterType) return false
       if (filterYear !== "all" && !data.effectiveDate?.startsWith(filterYear)) return false
       if (filterStatus !== "all" && data.status !== filterStatus) return false
@@ -266,9 +272,21 @@ export function ChangeLedgerPage({
           Boolean(data.actionNeededBy)
         if (!needs) return false
       }
+      if (q) {
+        const hay = `${data.changeType} ${data.reason} ${data.notes} ${data.effectiveDate} ${data.status}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
       return true
     })
-  }, [entries, filterType, filterYear, filterStatus, needsAttentionOnly])
+    return [...list].sort((a, b) => {
+      if (sortBy === "date_desc") return (b.data.effectiveDate || "").localeCompare(a.data.effectiveDate || "")
+      if (sortBy === "date_asc") return (a.data.effectiveDate || "").localeCompare(b.data.effectiveDate || "")
+      if (sortBy === "amount_desc") return (Number(b.data.netAfter) || 0) - (Number(a.data.netAfter) || 0)
+      if (sortBy === "amount_asc") return (Number(a.data.netAfter) || 0) - (Number(b.data.netAfter) || 0)
+      if (sortBy === "type") return (a.data.changeType || "").localeCompare(b.data.changeType || "")
+      return 0
+    })
+  }, [entries, filterType, filterYear, filterStatus, needsAttentionOnly, search, sortBy])
 
   const summary = useMemo(() => {
     if (entries.length === 0) return { gross: 0, net: 0, totalChange: 0, inc: 0, dec: 0 }
@@ -451,6 +469,32 @@ export function ChangeLedgerPage({
           )}
         </div>
       )}
+
+      {/* Search + Sort Bar */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[180px]">
+          <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search ledger type, reason, notes..."
+            className="w-full h-9 pl-9 pr-3 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
+          />
+        </div>
+        <select
+          aria-label="Sort Change Ledger"
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as any)}
+          className="h-9 px-3 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
+        >
+          <option value="date_desc">Date: Newest first</option>
+          <option value="date_asc">Date: Oldest first</option>
+          <option value="amount_desc">Amount: Highest first</option>
+          <option value="amount_asc">Amount: Lowest first</option>
+          <option value="type">Type (A–Z)</option>
+        </select>
+      </div>
 
       {/* Toolbar: Filters + Needs Attention + Export/Print */}
       <div className="flex flex-wrap items-center justify-between gap-2">
