@@ -317,7 +317,28 @@ export function calculatePillCountEstimate(meta?: any, now: Date = new Date()): 
         }).length
       : 0
 
-    consumedPills = Math.max(0, consumedPills - skippedCount * pillsPerDose)
+    // Extra logged Taken doses beyond scheduled daily slots in [effectiveStartTs, effectiveEndTs] also deduct pills
+    let extraTakenPills = 0
+    if (Array.isArray(meta.takenLog) && meta.takenLog.length > 0) {
+      const takenByDay = new Map<string, number>()
+      for (const entry of meta.takenLog) {
+        const ts = parseLocalDate(entry?.timestamp || entry)
+        if (!ts) continue
+        const t = ts.getTime()
+        if (t >= effectiveStartTs && t <= effectiveEndTs) {
+          const key = `${ts.getFullYear()}-${ts.getMonth() + 1}-${ts.getDate()}`
+          takenByDay.set(key, (takenByDay.get(key) || 0) + 1)
+        }
+      }
+      const scheduledPerDay = validReminders.length > 0 ? validReminders.length : Math.max(1, Math.round(dosesPerDay))
+      takenByDay.forEach((countOnDay) => {
+        if (countOnDay > scheduledPerDay) {
+          extraTakenPills += (countOnDay - scheduledPerDay) * pillsPerDose
+        }
+      })
+    }
+
+    consumedPills = Math.max(0, consumedPills + extraTakenPills - skippedCount * pillsPerDose)
   }
 
   const remaining = Math.max(0, Math.round((baseline - consumedPills) * 100) / 100)

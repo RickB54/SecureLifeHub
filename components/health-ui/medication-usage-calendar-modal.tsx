@@ -11,6 +11,7 @@ import {
   AlertCircle,
   Ban,
   Info,
+  HelpCircle,
   Pencil,
   Plus,
   Trash2,
@@ -167,6 +168,7 @@ export function MedicationUsageCalendarModal({
   const [newLogTime, setNewLogTime] = useState<string>(() => toLocalTimeInput(new Date()))
   const [editingEntryKey, setEditingEntryKey] = useState<string | null>(null)
   const [editDateTimeVal, setEditDateTimeVal] = useState<string>("")
+  const [showCalendarHelp, setShowCalendarHelp] = useState(false)
 
   // Reset to today when opening a different medication
   useEffect(() => {
@@ -546,17 +548,52 @@ export function MedicationUsageCalendarModal({
                 .join(" • ") || "Dose adherence history"}
             </p>
           </div>
-          <HealthTooltip content="Close usage calendar">
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close usage calendar"
-              className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </HealthTooltip>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <HealthTooltip content="How to log, edit, or delete medication dose times">
+              <button
+                type="button"
+                onClick={() => setShowCalendarHelp((v) => !v)}
+                aria-label="How to edit doses in usage calendar"
+                className={`px-2 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                  showCalendarHelp
+                    ? "bg-cyan-500/20 border border-cyan-500/40 text-cyan-200"
+                    : "bg-white/5 hover:bg-white/10 text-gray-300"
+                }`}
+              >
+                <HelpCircle className="h-4 w-4 text-cyan-300" />
+                <span className="hidden sm:inline">How to Edit</span>
+              </button>
+            </HealthTooltip>
+            <HealthTooltip content="Close usage calendar">
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close usage calendar"
+                className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </HealthTooltip>
+          </div>
         </div>
+
+        {/* Collapsible Quick Help Guide directly on the Calendar */}
+        {showCalendarHelp && (
+          <div className="p-3 rounded-xl bg-cyan-950/30 border border-cyan-500/30 text-xs text-cyan-100 space-y-1.5">
+            <div className="font-bold text-cyan-200 flex items-center justify-between">
+              <span>How to Log or Edit Dose Dates &amp; Times</span>
+              <button type="button" onClick={() => setShowCalendarHelp(false)} className="text-cyan-300 hover:text-white cursor-pointer">
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <ul className="list-disc pl-4 space-y-1 text-[11px] text-gray-200">
+              <li><strong>Tap any date</strong> on the calendar to inspect or edit doses for that day in the bottom panel.</li>
+              <li><strong>Log a missed or past dose:</strong> click <strong>+ Log Dose</strong> (or <strong>Log Taken</strong> on a Missed slot), pick the actual time you took it, and click <strong>Save</strong>.</li>
+              <li><strong>Edit a wrong date or time:</strong> under <em>Logged Entries</em>, click the <strong>Pencil</strong> icon to adjust the exact date &amp; time without double-counting pills.</li>
+              <li><strong>Undo a mistake:</strong> click the <strong>Trash</strong> icon to remove the entry and restore your pill count.</li>
+            </ul>
+          </div>
+        )}
 
         {/* Controls: View Toggle + Period Navigation */}
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -860,23 +897,25 @@ export function MedicationUsageCalendarModal({
                 : statusLabel(selectedSummary.status)}
             </span>
             {onAddLogEntry && (
-              <button
-                type="button"
-                onClick={() => {
-                  const defaultTimes = getExpectedDoseTimesForMed(medication?.item_metadata)
-                  const pad = (n: number) => String(n).padStart(2, "0")
-                  const fallbackTime =
-                    defaultTimes.length > 0
-                      ? `${pad(defaultTimes[0].hh)}:${pad(defaultTimes[0].mm)}`
-                      : toLocalTimeInput(new Date())
-                  setNewLogType("taken")
-                  setNewLogTime(fallbackTime)
-                  setAddingOnDay((v) => !v)
-                }}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[11px] font-bold cursor-pointer ml-auto"
-              >
-                <Plus className="h-3 w-3" /> Log Dose
-              </button>
+              <HealthTooltip content="Log a Taken or Skipped dose with its exact time on the selected date">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const defaultTimes = getExpectedDoseTimesForMed(medication?.item_metadata)
+                    const pad = (n: number) => String(n).padStart(2, "0")
+                    const fallbackTime =
+                      defaultTimes.length > 0
+                        ? `${pad(defaultTimes[0].hh)}:${pad(defaultTimes[0].mm)}`
+                        : toLocalTimeInput(new Date())
+                    setNewLogType("taken")
+                    setNewLogTime(fallbackTime)
+                    setAddingOnDay((v) => !v)
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[11px] font-bold cursor-pointer ml-auto"
+                >
+                  <Plus className="h-3 w-3" /> Log Dose
+                </button>
+              </HealthTooltip>
             )}
           </div>
 
@@ -1077,29 +1116,31 @@ export function MedicationUsageCalendarModal({
                         ) : (
                           <>
                             {onEditLogEntry && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingEntryKey(key)
-                                  setEditDateTimeVal(toLocalDateTimeInput(entry.dateObj))
-                                }}
-                                className="p-1.5 rounded-lg hover:bg-blue-500/20 text-gray-400 hover:text-blue-300 cursor-pointer"
-                                title="Edit date & time"
-                                aria-label="Edit date and time"
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
-                              </button>
+                              <HealthTooltip content="Edit the exact date & time this dose was taken (keeps pill count accurate)">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingEntryKey(key)
+                                    setEditDateTimeVal(toLocalDateTimeInput(entry.dateObj))
+                                  }}
+                                  className="p-1.5 rounded-lg hover:bg-blue-500/20 text-gray-400 hover:text-blue-300 cursor-pointer"
+                                  aria-label="Edit date and time"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                              </HealthTooltip>
                             )}
                             {onDeleteLogEntry && (
-                              <button
-                                type="button"
-                                onClick={() => onDeleteLogEntry(entry.logType, entry.index)}
-                                className="p-1.5 rounded-lg hover:bg-red-500/20 text-gray-400 hover:text-red-400 cursor-pointer"
-                                title="Delete log entry"
-                                aria-label="Delete log entry"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
+                              <HealthTooltip content="Delete this dose entry and restore pill count">
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteLogEntry(entry.logType, entry.index)}
+                                  className="p-1.5 rounded-lg hover:bg-red-500/20 text-gray-400 hover:text-red-400 cursor-pointer"
+                                  aria-label="Delete log entry"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </HealthTooltip>
                             )}
                           </>
                         )}

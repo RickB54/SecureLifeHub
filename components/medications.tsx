@@ -210,7 +210,17 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
     const [loadingDrugInfo, setLoadingDrugInfo] = useState(false)
     const [currentDate, setCurrentDate] = useState(new Date())
     const [viewMode, setViewMode] = useState<"list" | "timeline">("list")
-    const [calendarView, setCalendarView] = useState<"day" | "week" | "month">("day")
+    const [calendarView, setCalendarView] = useState<"day" | "week" | "month" | "range">("day")
+    const [rangeStartDate, setRangeStartDate] = useState<string>(() => {
+        const d = new Date()
+        d.setDate(d.getDate() - 13)
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+    })
+    const [rangeEndDate, setRangeEndDate] = useState<string>(() => {
+        const d = new Date()
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+    })
+    const [selectedTakenDayKey, setSelectedTakenDayKey] = useState<string | null>(null)
     const [showFullTimeline, setShowFullTimeline] = useState(false) // NEW: Toggle full timeline view
     const [selectedCategories, setSelectedCategories] = useState<string[]>([])
     const [categoryDropdownOpen, setCategoryDropdownOpen] = useState(false)
@@ -1769,14 +1779,96 @@ ${selectedMed ? `
         return [...takenMeds, ...skippedMeds, ...scheduledMeds].sort((a: any, b: any) => a.eventTime.getTime() - b.eventTime.getTime())
     }
 
-    // Timeline Calendar Rendering (follows active category / Pick drugs selection, preserving sections + Unscheduled/Preview row)
+    // Timeline Calendar Rendering (follows active category / Pick drugs selection, preserving sections + All Drugs Taken Calendar + Unscheduled/Preview row)
     const renderTimeline = () => {
         const calendarContent =
             calendarView === "day"
                 ? renderDayView()
                 : calendarView === "week"
                     ? renderWeekView()
-                    : renderMonthView()
+                    : calendarView === "month"
+                        ? renderMonthView()
+                        : null
+
+        // Determine active time period [periodStart, periodEnd] for the All-Drugs Taken Calendar
+        let periodStart: Date
+        let periodEnd: Date
+        if (calendarView === "day") {
+            periodStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate(), 0, 0, 0, 0)
+            periodEnd = new Date(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate(), 23, 59, 59, 999)
+        } else if (calendarView === "week") {
+            periodStart = startOfWeek(currentDate)
+            periodEnd = endOfWeek(currentDate)
+        } else if (calendarView === "month") {
+            periodStart = startOfMonth(currentDate)
+            periodEnd = endOfMonth(currentDate)
+        } else {
+            const [sy, sm, sd] = (rangeStartDate || "").split("-").map(Number)
+            const [ey, em, ed] = (rangeEndDate || "").split("-").map(Number)
+            const sDate = sy && sm && sd ? new Date(sy, sm - 1, sd, 0, 0, 0, 0) : new Date(Date.now() - 13 * 86400000)
+            const eDate = ey && em && ed ? new Date(ey, em - 1, ed, 23, 59, 59, 999) : new Date()
+            periodStart = sDate <= eDate ? sDate : eDate
+            periodEnd = eDate >= sDate ? eDate : sDate
+        }
+
+        const toKey = (d: Date) =>
+            `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+
+        // Aggregate all Taken doses across ALL currently filtered medications in [periodStart, periodEnd]
+        const scopedMedsForTaken =
+            pickedDrugs.length > 0 || activeSelectedCategories.length > 0
+                ? activeDisplayedSections.flatMap(([, items]) => items)
+                : filteredMeds
+
+        const takenEventsInPeriod: Array<{
+            med: any
+            medTitle: string
+            dosage: string
+            timestamp: Date
+            dayKey: string
+        }> = []
+        const takenByDayMap = new Map<string, typeof takenEventsInPeriod>()
+
+        for (const m of scopedMedsForTaken) {
+            if (!m || m.isPreview || m.item_metadata?.is_preview) continue
+            const log = Array.isArray(m.item_metadata?.takenLog) ? m.item_metadata.takenLog : []
+            for (const entry of log) {
+                const rawTs = entry?.timestamp || entry
+                if (!rawTs) continue
+                const d = new Date(rawTs)
+                if (isNaN(d.getTime())) continue
+                if (d.getTime() >= periodStart.getTime() && d.getTime() <= periodEnd.getTime()) {
+                    const dk = toKey(d)
+                    const item = {
+                        med: m,
+                        medTitle: String(m.title || "Medication"),
+                        dosage: String(entry?.dosage || m.item_metadata?.dosage || ""),
+                        timestamp: d,
+                        dayKey: dk,
+                    }
+                    takenEventsInPeriod.push(item)
+                    const arr = takenByDayMap.get(dk) || []
+                    arr.push(item)
+                    takenByDayMap.set(dk, arr)
+                }
+            }
+        }
+        takenEventsInPeriod.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime())
+
+        // Build calendar day cells covering [periodStart, periodEnd] (capped to 95 days for crisp display)
+        const periodDays: Date[] = []
+        const cursor = new Date(periodStart.getFullYear(), periodStart.getMonth(), periodStart.getDate())
+        const endFloor = new Date(periodEnd.getFullYear(), periodEnd.getMonth(), periodEnd.getDate())
+        let guard = 0
+        while (cursor <= endFloor && guard < 95) {
+            periodDays.push(new Date(cursor))
+            cursor.setDate(cursor.getDate() + 1)
+            guard++
+        }
+
+        const visibleTakenLog = selectedTakenDayKey
+            ? takenEventsInPeriod.filter((ev) => ev.dayKey === selectedTakenDayKey)
+            : takenEventsInPeriod
 
         // Sections in the exact same order as List view
         const timelineSections: Array<[string, any[]]> =
@@ -1831,6 +1923,109 @@ ${selectedMed ? `
                 )}
 
                 {calendarContent}
+
+                {/* All Medications Taken — Calendar & Log for the Selected Period (Day / Week / Month / Date Range) */}
+                <div className="rounded-2xl p-4 md:p-5 bg-[#1e1e1e] border border-emerald-500/25 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+                        <div>
+                            <h3 className="text-sm font-bold text-emerald-300 flex items-center gap-2">
+                                <CalendarIcon className="h-4 w-4 text-emerald-400" />
+                                <span>
+                                    All Drugs Taken Calendar ({format(periodStart, "MMM d, yyyy")}
+                                    {toKey(periodStart) !== toKey(periodEnd) ? ` – ${format(periodEnd, "MMM d, yyyy")}` : ""})
+                                </span>
+                            </h3>
+                            <p className="text-[11px] text-gray-400">
+                                {takenEventsInPeriod.length} dose{takenEventsInPeriod.length === 1 ? "" : "s"} taken across {takenByDayMap.size} day{takenByDayMap.size === 1 ? "" : "s"} • Click any day to filter or click a drug to edit its time
+                            </p>
+                        </div>
+                        {selectedTakenDayKey && (
+                            <button
+                                type="button"
+                                onClick={() => setSelectedTakenDayKey(null)}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-200 text-xs font-bold cursor-pointer"
+                            >
+                                Showing {selectedTakenDayKey} ×
+                            </button>
+                        )}
+                    </div>
+
+                    {/* Multi-day Calendar Grid of All Drugs Taken */}
+                    {periodDays.length > 1 && (
+                        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-1.5">
+                            {periodDays.map((dayObj) => {
+                                const dk = toKey(dayObj)
+                                const evs = takenByDayMap.get(dk) || []
+                                const isSel = selectedTakenDayKey === dk
+                                const uniqueNames = Array.from(new Set(evs.map((e) => e.medTitle)))
+                                return (
+                                    <button
+                                        key={`all-taken-${dk}`}
+                                        type="button"
+                                        onClick={() => setSelectedTakenDayKey(isSel ? null : dk)}
+                                        className={`p-2 rounded-xl border text-left transition-colors cursor-pointer min-h-[68px] flex flex-col justify-between ${
+                                            isSel
+                                                ? "bg-emerald-500/25 border-emerald-400 ring-1 ring-emerald-400/50"
+                                                : evs.length > 0
+                                                    ? "bg-emerald-500/10 border-emerald-500/30 hover:bg-emerald-500/20"
+                                                    : "bg-white/[0.02] border-white/10 hover:bg-white/[0.05] opacity-60"
+                                        }`}
+                                    >
+                                        <div className="flex items-center justify-between gap-1">
+                                            <span className="text-[11px] font-bold text-gray-200">{format(dayObj, "MMM d")}</span>
+                                            {evs.length > 0 && (
+                                                <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 text-[10px] font-black">
+                                                    {evs.length}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div className="text-[10px] text-emerald-200/90 truncate mt-1">
+                                            {uniqueNames.length > 0 ? uniqueNames.join(", ") : "—"}
+                                        </div>
+                                    </button>
+                                )
+                            })}
+                        </div>
+                    )}
+
+                    {/* Chronological Taken Doses List with 1-click Edit via Usage Calendar */}
+                    {visibleTakenLog.length === 0 ? (
+                        <p className="text-xs text-gray-400 py-2">
+                            No medications logged as taken in this {calendarView === "range" ? "date range" : calendarView}.
+                        </p>
+                    ) : (
+                        <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+                            {visibleTakenLog.map((ev, idx) => (
+                                <div
+                                    key={`${ev.med.id}-${ev.timestamp.getTime()}-${idx}`}
+                                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-black/30 border border-white/5 text-xs"
+                                >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-bold text-[10px] shrink-0">
+                                            Taken
+                                        </span>
+                                        <span className="font-bold text-white truncate">{ev.medTitle}</span>
+                                        {ev.dosage && <span className="text-gray-400 text-[11px] shrink-0">{ev.dosage}</span>}
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                        <span className="text-gray-300 font-mono text-[11px]">
+                                            {format(ev.timestamp, "MMM d, h:mm a")}
+                                        </span>
+                                        <HealthTooltip content="Open Usage Calendar to edit this dose time">
+                                            <button
+                                                type="button"
+                                                onClick={() => setUsageCalendarMed(ev.med)}
+                                                className="px-2 py-1 rounded-lg bg-white/5 hover:bg-emerald-500/20 border border-white/10 text-emerald-300 text-[11px] font-semibold cursor-pointer"
+                                            >
+                                                Edit
+                                            </button>
+                                        </HealthTooltip>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
 
                 {/* Unscheduled / as needed & Preview meds grouped by section in List order */}
                 {unscheduledSections.length > 0 && (
@@ -2758,12 +2953,56 @@ ${selectedMed ? `
                     </div>
                 )}
 
-                {/* Calendar Views */}
+                {/* Calendar Views + Date Range Filter */}
                 {viewMode === "timeline" && (
-                    <div className="flex gap-1 bg-[#1e1e1e] border border-white/10 rounded-lg p-0.5 w-fit mt-2">
-                        <button onClick={() => setCalendarView("day")} className={`h-7 px-3 rounded-md text-xs font-medium ${calendarView === "day" ? "bg-purple-600 text-white" : "text-gray-400 hover:text-white"}`}>Day</button>
-                        <button onClick={() => setCalendarView("week")} className={`h-7 px-3 rounded-md text-xs font-medium ${calendarView === "week" ? "bg-purple-600 text-white" : "text-gray-400 hover:text-white"}`}>Week</button>
-                        <button onClick={() => setCalendarView("month")} className={`h-7 px-3 rounded-md text-xs font-medium ${calendarView === "month" ? "bg-purple-600 text-white" : "text-gray-400 hover:text-white"}`}>Month</button>
+                    <div className="flex flex-wrap items-center gap-2 mt-2">
+                        <div className="flex gap-1 bg-[#1e1e1e] border border-white/10 rounded-lg p-0.5 w-fit">
+                            <button onClick={() => setCalendarView("day")} className={`h-7 px-3 rounded-md text-xs font-medium cursor-pointer ${calendarView === "day" ? "bg-purple-600 text-white" : "text-gray-400 hover:text-white"}`}>Day</button>
+                            <button onClick={() => setCalendarView("week")} className={`h-7 px-3 rounded-md text-xs font-medium cursor-pointer ${calendarView === "week" ? "bg-purple-600 text-white" : "text-gray-400 hover:text-white"}`}>Week</button>
+                            <button onClick={() => setCalendarView("month")} className={`h-7 px-3 rounded-md text-xs font-medium cursor-pointer ${calendarView === "month" ? "bg-purple-600 text-white" : "text-gray-400 hover:text-white"}`}>Month</button>
+                            <button onClick={() => setCalendarView("range")} className={`h-7 px-3 rounded-md text-xs font-medium cursor-pointer ${calendarView === "range" ? "bg-purple-600 text-white" : "text-gray-400 hover:text-white"}`}>Date Range</button>
+                        </div>
+
+                        {calendarView === "range" && (
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                                <input
+                                    type="date"
+                                    aria-label="Start date"
+                                    value={rangeStartDate}
+                                    onChange={(e) => setRangeStartDate(e.target.value)}
+                                    className="h-8 px-2 rounded-lg bg-[#1e1e1e] border border-white/15 text-xs text-white"
+                                />
+                                <span className="text-gray-400">to</span>
+                                <input
+                                    type="date"
+                                    aria-label="End date"
+                                    value={rangeEndDate}
+                                    onChange={(e) => setRangeEndDate(e.target.value)}
+                                    className="h-8 px-2 rounded-lg bg-[#1e1e1e] border border-white/15 text-xs text-white"
+                                />
+                                {[
+                                    { label: "7d", days: 6 },
+                                    { label: "30d", days: 29 },
+                                    { label: "90d", days: 89 },
+                                ].map((preset) => (
+                                    <button
+                                        key={preset.label}
+                                        type="button"
+                                        onClick={() => {
+                                            const end = new Date()
+                                            const start = new Date()
+                                            start.setDate(end.getDate() - preset.days)
+                                            const fmt = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+                                            setRangeStartDate(fmt(start))
+                                            setRangeEndDate(fmt(end))
+                                        }}
+                                        className="h-8 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 font-semibold cursor-pointer"
+                                    >
+                                        Last {preset.label}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
                     </div>
                 )}
             </div>
