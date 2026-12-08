@@ -63,7 +63,10 @@ import {
     getScheduledNextDose,
     formatReminderTime12h,
     isMedLowStockCalculated as isMedLowStock,
+    getMedCountMethod,
+    getUnloggedScheduledSlots,
     type CountStartOption,
+    type PillCountMethod,
 } from '@/lib/pill-count'
 
 const COMMON_OTC_KEYWORDS = [
@@ -236,6 +239,7 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         maxHeight: number
     }>({ isMobile: false, top: 0, left: 8, width: 320, maxHeight: 420 })
     const [usageCalendarMed, setUsageCalendarMed] = useState<any>(null)
+    const [showAllUnloggedByMed, setShowAllUnloggedByMed] = useState<Record<string, boolean>>({})
     const [pickedDrugs, setPickedDrugs] = useState<PickedDrugItem[]>([])
     const [showPickDrugsModal, setShowPickDrugsModal] = useState(false)
     const [interactionResult, setInteractionResult] = useState<InteractionCheckResult | null>(null)
@@ -1242,6 +1246,7 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
                     quantity: formData.trackInventory ? (parseFloat(String(formData.quantity)) || 0) : 0,
                     totalQuantity: formData.trackInventory ? (parseFloat(String(formData.totalQuantity)) || 0) : 0,
                     countStartOption: (formData.countStartOption || "now") as CountStartOption,
+                    countMethod: (formData.countMethod === "logged" ? "logged" : "schedule") as PillCountMethod,
                     countBaseline: formData.trackInventory ? (parseFloat(String(formData.quantity)) || 0) : 0,
                     countBaselineDate: formData.trackInventory
                         ? getCountBaselineDateForOption((formData.countStartOption || "now") as CountStartOption)
@@ -1329,6 +1334,7 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             quantity: formData.trackInventory ? (parseFloat(String(formData.quantity)) || 0) : 0,
             totalQuantity: formData.trackInventory ? (parseFloat(String(formData.totalQuantity)) || 0) : 0,
             countStartOption: (formData.countStartOption || "now") as CountStartOption,
+            countMethod: (formData.countMethod === "logged" ? "logged" : "schedule") as PillCountMethod,
             countBaseline: nextBaseline,
             countBaselineDate: nextBaselineDate,
             reminders: (formData.reminders || []).filter((r: any) => r && typeof r === 'string' && r.trim() !== ""),
@@ -1579,6 +1585,22 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         await updateItem(med.id, { item_metadata: updatedMeta })
         upsertSharedHealthRecord({ ...med, item_metadata: updatedMeta })
         toast.success(logType === "taken" ? "Taken dose logged" : "Skipped dose logged")
+    }
+
+    const handleIgnoreUnloggedSlot = async (med: any, slotKey: string) => {
+        if (!slotKey) return
+        const meta = med.item_metadata || {}
+        const ignoredLog = Array.isArray(meta.ignoredLog) ? [...meta.ignoredLog] : []
+        if (!ignoredLog.includes(slotKey)) {
+            ignoredLog.push(slotKey)
+        }
+        const updatedMeta: any = {
+            ...meta,
+            ignoredLog,
+        }
+        await updateItem(med.id, { item_metadata: updatedMeta })
+        upsertSharedHealthRecord({ ...med, item_metadata: updatedMeta })
+        toast.success("Scheduled dose ignored")
     }
 
     const handleResetDoseStatus = async (med: any) => {
@@ -1855,16 +1877,14 @@ ${selectedMed ? `
         }
         takenEventsInPeriod.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime())
 
-        // Build calendar day cells covering [periodStart, periodEnd] (capped to 95 days for crisp display)
-        const periodDays: Date[] = []
-        const cursor = new Date(periodStart.getFullYear(), periodStart.getMonth(), periodStart.getDate())
-        const endFloor = new Date(periodEnd.getFullYear(), periodEnd.getMonth(), periodEnd.getDate())
-        let guard = 0
-        while (cursor <= endFloor && guard < 95) {
-            periodDays.push(new Date(cursor))
-            cursor.setDate(cursor.getDate() + 1)
-            guard++
-        }
+        // Build real Sun–Sat calendar grid covering [periodStart, periodEnd] (capped to 14 weeks / 98 days)
+        const periodStartFloor = startOfDay(periodStart)
+        const periodEndFloor = startOfDay(periodEnd)
+        const gridStart = startOfWeek(periodStartFloor, { weekStartsOn: 0 })
+        const rawGridEnd = endOfWeek(periodEndFloor, { weekStartsOn: 0 })
+        const maxGridEnd = addDays(gridStart, 97)
+        const gridEnd = rawGridEnd > maxGridEnd ? maxGridEnd : rawGridEnd
+        const calendarGridDays = eachDayOfInterval({ start: gridStart, end: gridEnd })
 
         const visibleTakenLog = selectedTakenDayKey
             ? takenEventsInPeriod.filter((ev) => ev.dayKey === selectedTakenDayKey)
@@ -1950,41 +1970,140 @@ ${selectedMed ? `
                         )}
                     </div>
 
-                    {/* Multi-day Calendar Grid of All Drugs Taken */}
-                    {periodDays.length > 1 && (
-                        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-1.5">
-                            {periodDays.map((dayObj) => {
+                    {/* Real Calendar Grid of All Drugs Taken (Week columns / Month grid / Custom Range consecutive weeks) */}
+                    {calendarView === "week" && (
+                        <div className="grid grid-cols-1 sm:grid-cols-7 gap-2">
+                            {calendarGridDays.slice(0, 7).map((dayObj) => {
                                 const dk = toKey(dayObj)
                                 const evs = takenByDayMap.get(dk) || []
                                 const isSel = selectedTakenDayKey === dk
-                                const uniqueNames = Array.from(new Set(evs.map((e) => e.medTitle)))
+                                const isTodayCell = isSameDay(dayObj, new Date())
                                 return (
-                                    <button
-                                        key={`all-taken-${dk}`}
-                                        type="button"
+                                    <div
+                                        key={`all-taken-wk-${dk}`}
                                         onClick={() => setSelectedTakenDayKey(isSel ? null : dk)}
-                                        className={`p-2 rounded-xl border text-left transition-colors cursor-pointer min-h-[68px] flex flex-col justify-between ${
+                                        className={`p-2.5 rounded-xl border transition-colors cursor-pointer min-h-[120px] flex flex-col gap-1.5 ${
                                             isSel
-                                                ? "bg-emerald-500/25 border-emerald-400 ring-1 ring-emerald-400/50"
+                                                ? "bg-emerald-500/20 border-emerald-400 ring-1 ring-emerald-400/50"
                                                 : evs.length > 0
-                                                    ? "bg-emerald-500/10 border-emerald-500/30 hover:bg-emerald-500/20"
-                                                    : "bg-white/[0.02] border-white/10 hover:bg-white/[0.05] opacity-60"
+                                                    ? "bg-emerald-500/10 border-emerald-500/30 hover:bg-emerald-500/15"
+                                                    : "bg-white/[0.02] border-white/10 hover:bg-white/[0.05]"
                                         }`}
                                     >
-                                        <div className="flex items-center justify-between gap-1">
-                                            <span className="text-[11px] font-bold text-gray-200">{format(dayObj, "MMM d")}</span>
+                                        <div className="flex items-center justify-between gap-1 pb-1 border-b border-white/10">
+                                            <span className={`text-[11px] font-bold ${isTodayCell ? "text-purple-300" : "text-gray-200"}`}>
+                                                {format(dayObj, "EEE d")}
+                                            </span>
                                             {evs.length > 0 && (
                                                 <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 text-[10px] font-black">
                                                     {evs.length}
                                                 </span>
                                             )}
                                         </div>
-                                        <div className="text-[10px] text-emerald-200/90 truncate mt-1">
-                                            {uniqueNames.length > 0 ? uniqueNames.join(", ") : "—"}
+                                        <div className="flex flex-col gap-1 flex-1">
+                                            {evs.length === 0 ? (
+                                                <span className="text-[10px] text-gray-500 italic">No doses</span>
+                                            ) : (
+                                                evs.map((ev, i) => (
+                                                    <div
+                                                        key={`${ev.med.id}-${ev.timestamp.getTime()}-${i}`}
+                                                        className="px-1.5 py-1 rounded-md bg-emerald-500/20 border border-emerald-500/30 text-[10px] text-emerald-100 leading-tight"
+                                                        title={`${ev.medTitle}${ev.dosage ? ` ${ev.dosage}` : ""} — ${format(ev.timestamp, "h:mm a")}`}
+                                                    >
+                                                        <div className="font-bold truncate">{ev.medTitle}</div>
+                                                        <div className="text-[9px] text-emerald-300/90 font-mono">
+                                                            {format(ev.timestamp, "h:mm a")}
+                                                        </div>
+                                                    </div>
+                                                ))
+                                            )}
                                         </div>
-                                    </button>
+                                    </div>
                                 )
                             })}
+                        </div>
+                    )}
+
+                    {(calendarView === "month" || calendarView === "range") && (
+                        <div className="space-y-1.5 overflow-x-auto">
+                            <div className="min-w-[540px] space-y-1.5">
+                                {/* Sun–Sat Weekday Headers */}
+                                <div className="grid grid-cols-7 gap-1.5 text-center">
+                                    {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((dow) => (
+                                        <div key={dow} className="text-[10px] font-bold uppercase tracking-wider text-gray-400 py-1">
+                                            {dow}
+                                        </div>
+                                    ))}
+                                </div>
+                                {/* Real 7-column calendar weeks */}
+                                <div className="grid grid-cols-7 gap-1.5">
+                                    {calendarGridDays.map((dayObj) => {
+                                        const dk = toKey(dayObj)
+                                        const evs = takenByDayMap.get(dk) || []
+                                        const isSel = selectedTakenDayKey === dk
+                                        const isTodayCell = isSameDay(dayObj, new Date())
+                                        const inPeriod =
+                                            calendarView === "month"
+                                                ? isSameMonth(dayObj, periodStartFloor)
+                                                : dayObj >= periodStartFloor && dayObj <= periodEndFloor
+                                        const showMonthPrefix =
+                                            calendarView === "range" || dayObj.getDate() === 1
+                                        return (
+                                            <button
+                                                key={`all-taken-cal-${dk}`}
+                                                type="button"
+                                                onClick={() => inPeriod && setSelectedTakenDayKey(isSel ? null : dk)}
+                                                className={`p-1.5 rounded-xl border text-left transition-colors min-h-[78px] flex flex-col gap-1 ${
+                                                    !inPeriod
+                                                        ? "bg-white/[0.01] border-white/5 opacity-30 cursor-default"
+                                                        : isSel
+                                                            ? "bg-emerald-500/25 border-emerald-400 ring-1 ring-emerald-400/50 cursor-pointer"
+                                                            : evs.length > 0
+                                                                ? "bg-emerald-500/10 border-emerald-500/30 hover:bg-emerald-500/20 cursor-pointer"
+                                                                : "bg-white/[0.02] border-white/10 hover:bg-white/[0.05] cursor-pointer"
+                                                }`}
+                                            >
+                                                <div className="flex items-center justify-between gap-1 w-full">
+                                                    <span
+                                                        className={`text-[11px] font-bold ${
+                                                            isTodayCell
+                                                                ? "text-purple-300 underline"
+                                                                : inPeriod
+                                                                    ? "text-gray-200"
+                                                                    : "text-gray-500"
+                                                        }`}
+                                                    >
+                                                        {showMonthPrefix ? format(dayObj, "MMM d") : format(dayObj, "d")}
+                                                    </span>
+                                                    {inPeriod && evs.length > 0 && (
+                                                        <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 text-[9px] font-black leading-none">
+                                                            {evs.length}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                {inPeriod && evs.length > 0 && (
+                                                    <div className="flex flex-col gap-0.5 w-full">
+                                                        {evs.slice(0, 3).map((ev, i) => (
+                                                            <span
+                                                                key={`${ev.med.id}-${ev.timestamp.getTime()}-${i}`}
+                                                                className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/30 text-[9px] text-emerald-100 font-semibold truncate block w-full"
+                                                                title={`${ev.medTitle} — ${format(ev.timestamp, "h:mm a")}`}
+                                                            >
+                                                                {ev.medTitle} • {format(ev.timestamp, "h:mm a")}
+                                                            </span>
+                                                        ))}
+                                                        {evs.length > 3 && (
+                                                            <span className="text-[9px] text-emerald-300 font-bold pl-1">
+                                                                +{evs.length - 3} more
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </button>
+                                        )
+                                    })}
+                                </div>
+                            </div>
                         </div>
                     )}
 
@@ -3378,12 +3497,25 @@ ${selectedMed ? `
                                         </div>
                                     )}
 
-                                    {/* Line 2: Frequency + Est. left + Status chips inline */}
+                                    {/* Line 2: Frequency + Est. left + Count Method + Status chips inline */}
                                     <div className="flex items-center gap-1.5 flex-wrap text-xs text-gray-300">
                                         <span>
                                             {med.item_metadata?.frequency || "As needed"}
                                             {tracked && estimate ? ` • Est. ${estimate.remaining} left` : ""}
                                         </span>
+                                        {tracked && estimate && (
+                                            <HealthTooltip
+                                                content={
+                                                    estimate.countMethod === "logged"
+                                                        ? "Count Method: Logged doses only — pills deduct only when you log a Taken dose (best if you log every dose). Edit medication to change."
+                                                        : "Count Method: Schedule (assume taken unless skipped) — pills deduct automatically on schedule; log Skipped to restore a dose. Edit medication to change."
+                                                }
+                                            >
+                                                <span className="px-1.5 py-0.5 bg-cyan-500/15 text-cyan-300 text-[10px] rounded-md border border-cyan-500/30 inline-flex items-center font-semibold cursor-help">
+                                                    {estimate.countMethod === "logged" ? "Logged only" : "Schedule"}
+                                                </span>
+                                            </HealthTooltip>
+                                        )}
                                         {lowStock && (
                                             <span className="px-1.5 py-0.5 bg-red-500/20 text-red-400 text-[10px] rounded-md border border-red-500/30 inline-flex items-center gap-1 font-bold animate-pulse">
                                                 <AlertCircle className="h-3 w-3" /> LOW STOCK
@@ -3441,6 +3573,72 @@ ${selectedMed ? `
                                             Runs out about {estimate.runOutDateStr}
                                         </div>
                                     )}
+
+                                    {/* Not-logged scheduled doses banner (one-tap Taken / Skipped / Ignore) */}
+                                    {(() => {
+                                        const unloggedSlots = getUnloggedScheduledSlots(med.item_metadata)
+                                        if (unloggedSlots.length === 0) return null
+                                        const showAll = Boolean(showAllUnloggedByMed[med.id])
+                                        const visibleSlots = showAll ? unloggedSlots : unloggedSlots.slice(0, 3)
+                                        return (
+                                            <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-1.5">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <HealthTooltip content="Scheduled doses with no Taken or Skipped entry yet. Use one tap to mark Taken, Skipped, or Ignore.">
+                                                        <span className="text-[11px] font-bold text-amber-300 inline-flex items-center gap-1.5 cursor-help">
+                                                            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                                                            {unloggedSlots.length} {unloggedSlots.length === 1 ? "dose" : "doses"} not logged
+                                                        </span>
+                                                    </HealthTooltip>
+                                                    {unloggedSlots.length > 3 && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setShowAllUnloggedByMed((prev) => ({ ...prev, [med.id]: !prev[med.id] }))
+                                                            }
+                                                            className="text-[10px] font-semibold text-amber-200 hover:text-white underline cursor-pointer"
+                                                        >
+                                                            {showAll ? "Show fewer" : `Show all ${unloggedSlots.length}`}
+                                                        </button>
+                                                    )}
+                                                </div>
+                                                <div className="space-y-1">
+                                                    {visibleSlots.map((slot) => (
+                                                        <div
+                                                            key={slot.key}
+                                                            className="flex flex-wrap items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-black/25 border border-white/5 text-[11px]"
+                                                        >
+                                                            <span className="text-gray-200 font-medium">
+                                                                {slot.dateLabel} • {slot.timeLabel}
+                                                            </span>
+                                                            <div className="flex items-center gap-1">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleAddAdherenceLog(med, "taken", slot.dateIso)}
+                                                                    className="px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/35 text-emerald-300 font-semibold text-[10px] cursor-pointer"
+                                                                >
+                                                                    Taken
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleAddAdherenceLog(med, "skipped", slot.dateIso)}
+                                                                    className="px-2 py-0.5 rounded bg-red-500/20 hover:bg-red-500/30 border border-red-500/35 text-red-300 font-semibold text-[10px] cursor-pointer"
+                                                                >
+                                                                    Skipped
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleIgnoreUnloggedSlot(med, slot.key)}
+                                                                    className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 border border-white/10 text-gray-300 font-semibold text-[10px] cursor-pointer"
+                                                                >
+                                                                    Ignore
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )
+                                    })()}
 
                                     {/* RX instructions: one truncated line */}
                                     {med.item_metadata?.rxInstructions && (
@@ -3896,6 +4094,7 @@ ${selectedMed ? `
                         onAddLogEntry={(logType, iso) => handleAddAdherenceLog(liveUsageCalMed, logType, iso)}
                         onEditLogEntry={(logType, idx, newIso) => handleEditAdherenceLog(liveUsageCalMed, logType, idx, newIso)}
                         onDeleteLogEntry={(logType, idx) => handleDeleteAdherenceLog(liveUsageCalMed, logType, idx)}
+                        onIgnoreSlot={(slotKey) => handleIgnoreUnloggedSlot(liveUsageCalMed, slotKey)}
                     />
                 )
             })()}
@@ -4633,6 +4832,7 @@ function MedicationModal({
         quantity: String(Number(initialEstimate ? initialEstimate.remaining : (medication?.item_metadata?.quantity ?? 0)) || 0),
         totalQuantity: String(Number(medication?.item_metadata?.totalQuantity ?? 0) || 0),
         countStartOption: ((medication?.item_metadata?.countStartOption as CountStartOption) || "now") as CountStartOption,
+        countMethod: (medication ? getMedCountMethod(medication.item_metadata) : "schedule") as PillCountMethod,
         quantityChanged: false,
         countStartChanged: false,
         notes: medication?.item_metadata?.notes || "",
@@ -5191,23 +5391,46 @@ function MedicationModal({
                                         />
                                     </div>
                                 </div>
-                                <div>
-                                    <div className="flex items-center gap-1.5 mb-1.5">
-                                        <label className="text-[11px] font-bold text-gray-400 uppercase">Count Starts</label>
-                                        <FieldHelpPopover
-                                            title="Count Starts"
-                                            content="Choose 'Now' if today's upcoming dose hasn't been taken yet; 'After today's dose' or 'Tomorrow' if your Current Quantity already reflects today's doses so today isn't subtracted twice."
-                                        />
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div>
+                                        <div className="flex items-center gap-1.5 mb-1.5">
+                                            <HealthTooltip content="Schedule deducts pills automatically on schedule (unless skipped). Logged doses only deducts pills only when you explicitly log Taken — best if you log every dose.">
+                                                <label className="text-[11px] font-bold text-gray-400 uppercase cursor-help">Count Method</label>
+                                            </HealthTooltip>
+                                            <FieldHelpPopover
+                                                title="Count Method"
+                                                content="Schedule (assume taken unless skipped): deducts pills at each scheduled dose automatically; log Skipped to restore a dose. Logged doses only: deducts pills only when you log a Taken dose (best if you log every dose)."
+                                            />
+                                        </div>
+                                        <select
+                                            aria-label="Pill count method"
+                                            value={formData.countMethod}
+                                            onChange={(e) => setFormData({ ...formData, countMethod: e.target.value as PillCountMethod })}
+                                            className="w-full px-3 py-2.5 bg-[#2a2a2a] border border-gray-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
+                                        >
+                                            <option value="schedule">Schedule (assume taken unless skipped)</option>
+                                            <option value="logged">Logged doses only (best if I log every dose)</option>
+                                        </select>
                                     </div>
-                                    <select
-                                        value={formData.countStartOption}
-                                        onChange={(e) => setFormData({ ...formData, countStartOption: e.target.value as CountStartOption, countStartChanged: true })}
-                                        className="w-full px-3 py-2.5 bg-[#2a2a2a] border border-gray-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
-                                    >
-                                        <option value="now">Now (tonight&apos;s dose still to come)</option>
-                                        <option value="after_today">After today&apos;s dose (already taken)</option>
-                                        <option value="tomorrow">Tomorrow</option>
-                                    </select>
+                                    <div>
+                                        <div className="flex items-center gap-1.5 mb-1.5">
+                                            <label className="text-[11px] font-bold text-gray-400 uppercase">Count Starts</label>
+                                            <FieldHelpPopover
+                                                title="Count Starts"
+                                                content="Choose 'Now' if today's upcoming dose hasn't been taken yet; 'After today's dose' or 'Tomorrow' if your Current Quantity already reflects today's doses so today isn't subtracted twice."
+                                            />
+                                        </div>
+                                        <select
+                                            aria-label="Count starts"
+                                            value={formData.countStartOption}
+                                            onChange={(e) => setFormData({ ...formData, countStartOption: e.target.value as CountStartOption, countStartChanged: true })}
+                                            className="w-full px-3 py-2.5 bg-[#2a2a2a] border border-gray-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
+                                        >
+                                            <option value="now">Now (tonight&apos;s dose still to come)</option>
+                                            <option value="after_today">After today&apos;s dose (already taken)</option>
+                                            <option value="tomorrow">Tomorrow</option>
+                                        </select>
+                                    </div>
                                 </div>
                             </div>
                         )}

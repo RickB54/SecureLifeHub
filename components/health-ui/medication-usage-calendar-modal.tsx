@@ -39,6 +39,7 @@ import { HealthTooltip } from "./health-tooltip"
 import {
   getDayIntervalFromFrequency,
   getEffectiveReminderTimes,
+  getUnloggedScheduledSlots,
   isMedAsNeeded,
 } from "@/lib/pill-count"
 import { parseMedLocalDate } from "@/lib/medication-export"
@@ -81,6 +82,7 @@ interface MedicationUsageCalendarModalProps {
   onAddLogEntry?: (logType: "taken" | "skipped", isoTimestamp: string) => void | Promise<void>
   onEditLogEntry?: (logType: "taken" | "skipped", index: number, newIsoTimestamp: string) => void | Promise<void>
   onDeleteLogEntry?: (logType: "taken" | "skipped", index: number) => void | Promise<void>
+  onIgnoreSlot?: (slotKey: string) => void | Promise<void>
 }
 
 function toLocalDateTimeInput(d: Date): string {
@@ -159,6 +161,7 @@ export function MedicationUsageCalendarModal({
   onAddLogEntry,
   onEditLogEntry,
   onDeleteLogEntry,
+  onIgnoreSlot,
 }: MedicationUsageCalendarModalProps) {
   const [viewMode, setViewMode] = useState<UsageViewMode>("month")
   const [anchorDate, setAnchorDate] = useState<Date>(() => startOfDay(new Date()))
@@ -169,6 +172,7 @@ export function MedicationUsageCalendarModal({
   const [editingEntryKey, setEditingEntryKey] = useState<string | null>(null)
   const [editDateTimeVal, setEditDateTimeVal] = useState<string>("")
   const [showCalendarHelp, setShowCalendarHelp] = useState(false)
+  const [showAllUnlogged, setShowAllUnlogged] = useState(false)
 
   // Reset to today when opening a different medication
   useEffect(() => {
@@ -661,6 +665,75 @@ export function MedicationUsageCalendarModal({
             </HealthTooltip>
           </div>
         </div>
+
+        {/* Not-logged scheduled doses banner (one-tap Taken / Skipped / Ignore) */}
+        {(() => {
+          const unloggedSlots = getUnloggedScheduledSlots(medication?.item_metadata)
+          if (unloggedSlots.length === 0) return null
+          const visibleSlots = showAllUnlogged ? unloggedSlots : unloggedSlots.slice(0, 3)
+          return (
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <HealthTooltip content="Scheduled doses with no Taken or Skipped entry yet. Use one tap to mark Taken, Skipped, or Ignore.">
+                  <span className="text-xs font-bold text-amber-300 inline-flex items-center gap-1.5 cursor-help">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    {unloggedSlots.length} {unloggedSlots.length === 1 ? "dose" : "doses"} not logged
+                  </span>
+                </HealthTooltip>
+                {unloggedSlots.length > 3 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllUnlogged((v) => !v)}
+                    className="text-[11px] font-semibold text-amber-200 hover:text-white underline cursor-pointer"
+                  >
+                    {showAllUnlogged ? "Show fewer" : `Show all ${unloggedSlots.length}`}
+                  </button>
+                )}
+              </div>
+              <div className="space-y-1.5">
+                {visibleSlots.map((slot) => (
+                  <div
+                    key={slot.key}
+                    className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-black/25 border border-white/5 text-xs"
+                  >
+                    <span className="text-gray-200 font-medium">
+                      {slot.dateLabel} • {slot.timeLabel}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {onAddLogEntry && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onAddLogEntry("taken", slot.dateIso)}
+                            className="px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/35 text-emerald-300 font-semibold text-[11px] cursor-pointer"
+                          >
+                            Taken
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onAddLogEntry("skipped", slot.dateIso)}
+                            className="px-2 py-0.5 rounded bg-red-500/20 hover:bg-red-500/30 border border-red-500/35 text-red-300 font-semibold text-[11px] cursor-pointer"
+                          >
+                            Skipped
+                          </button>
+                        </>
+                      )}
+                      {onIgnoreSlot && (
+                        <button
+                          type="button"
+                          onClick={() => onIgnoreSlot(slot.key)}
+                          className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 border border-white/10 text-gray-300 font-semibold text-[11px] cursor-pointer"
+                        >
+                          Ignore
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )
+        })()}
 
         {/* Summary Banner */}
         <div className="px-3 py-2 rounded-xl bg-white/[0.04] border border-white/10 flex flex-wrap items-center justify-between gap-2">

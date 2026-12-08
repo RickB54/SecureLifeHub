@@ -3,6 +3,7 @@
 import { addDays, differenceInCalendarDays, format } from "date-fns"
 
 export type CountStartOption = "now" | "after_today" | "tomorrow"
+export type PillCountMethod = "schedule" | "logged"
 
 export interface PillCountEstimate {
   tracked: boolean
@@ -13,6 +14,20 @@ export interface PillCountEstimate {
   runOutDateStr: string | null
   isLowStock: boolean
   isAsNeeded: boolean
+  countMethod: PillCountMethod
+}
+
+export interface UnloggedScheduledSlot {
+  key: string
+  dateIso: string
+  dateLabel: string
+  timeLabel: string
+}
+
+export function getMedCountMethod(meta?: any): PillCountMethod {
+  if (meta?.countMethod === "logged") return "logged"
+  if (meta?.countMethod === "schedule") return "schedule"
+  return isMedAsNeeded(meta) ? "logged" : "schedule"
 }
 
 export function isMedTracked(meta?: any): boolean {
@@ -201,27 +216,13 @@ export function calculatePillCountEstimate(meta?: any, now: Date = new Date()): 
   const { dosesPerDay, isAsNeeded } = getDosesPerDayFromFrequency(meta.frequency)
 
   const baseline = parseFloat(meta.countBaseline ?? meta.quantity ?? "0") || 0
+  const hasExplicitBaselineDate = Boolean(parseLocalDate(meta.countBaselineDate))
   const baselineDate = parseLocalDate(meta.countBaselineDate) || now
-
-  // As-needed medications reduce only when user taps Take (stored in meta.quantity)
-  if (isAsNeeded) {
-    const currentQty = Math.max(0, parseFloat(meta.quantity ?? baseline ?? "0") || 0)
-    return {
-      tracked: true,
-      remaining: Math.round(currentQty * 100) / 100,
-      baseline,
-      pillsPerDose,
-      dailyRate: 0,
-      runOutDateStr: null,
-      isLowStock: currentQty <= safeThreshold,
-      isAsNeeded: true,
-    }
-  }
+  const countMethod = getMedCountMethod(meta)
+  const todayLocal = new Date(now.getFullYear(), now.getMonth(), now.getDate())
 
   const startDate = parseLocalDate(meta.startDate)
   const endDate = parseLocalDate(meta.endDate)
-  const todayLocal = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-
   const effectiveStartTs = Math.max(
     baselineDate.getTime(),
     startDate ? startDate.getTime() : 0
@@ -239,13 +240,51 @@ export function calculatePillCountEstimate(meta?: any, now: Date = new Date()): 
   const scheduleStart = parseLocalDate(meta.scheduleStartDate || meta.startDate)
 
   let dailyRate =
-    validReminders.length > 0
-      ? (validReminders.length / dayInterval) * pillsPerDose
-      : dosesPerDay * pillsPerDose
-  if (schedule.length > 0) {
+    isAsNeeded
+      ? 0
+      : validReminders.length > 0
+        ? (validReminders.length / dayInterval) * pillsPerDose
+        : dosesPerDay * pillsPerDose
+  if (!isAsNeeded && schedule.length > 0) {
     const avgSched =
       schedule.reduce((acc, s) => acc + (parseFloat(String(s.quantity)) || 0), 0) / schedule.length
     if (avgSched > 0) dailyRate = avgSched
+  }
+
+  // "Logged doses only" mode (and As-Needed meds):
+  // Pure ledger calculation from countBaseline - logged Taken doses in [effectiveStartTs, effectiveEndTs].
+  // Legacy as-needed meds without countBaselineDate fall back to stored meta.quantity.
+  if (isAsNeeded || countMethod === "logged") {
+    let remaining: number
+    if (hasExplicitBaselineDate) {
+      const takenInWindow = Array.isArray(meta.takenLog)
+        ? meta.takenLog.filter((entry: any) => {
+            const ts = parseLocalDate(entry?.timestamp || entry)
+            return ts && ts.getTime() >= effectiveStartTs && ts.getTime() <= effectiveEndTs
+          }).length
+        : 0
+      remaining = Math.max(0, Math.round((baseline - takenInWindow * pillsPerDose) * 100) / 100)
+    } else {
+      remaining = Math.max(0, Math.round((parseFloat(meta.quantity ?? baseline ?? "0") || 0) * 100) / 100)
+    }
+
+    let runOutDateStr: string | null = null
+    if (!isAsNeeded && dailyRate > 0) {
+      runOutDateStr =
+        remaining <= 0 ? "Now (0 left)" : format(addDays(todayLocal, Math.ceil(remaining / dailyRate)), "MMM d, yyyy")
+    }
+
+    return {
+      tracked: true,
+      remaining,
+      baseline,
+      pillsPerDose,
+      dailyRate,
+      runOutDateStr,
+      isLowStock: remaining <= safeThreshold,
+      isAsNeeded,
+      countMethod: "logged",
+    }
   }
 
   let consumedPills = 0
@@ -258,6 +297,8 @@ export function calculatePillCountEstimate(meta?: any, now: Date = new Date()): 
     const anchorDay = startDate
       ? new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate())
       : startDay
+
+    let scheduledSlotsInWindow = 0
 
     if (validReminders.length > 0) {
       // Exact local-time reminder-slot counting: drops at each scheduled dose time, not midnight
@@ -280,6 +321,7 @@ export function calculatePillCountEstimate(meta?: any, now: Date = new Date()): 
           const slotTs = new Date(d.getFullYear(), d.getMonth(), d.getDate(), rem.hh, rem.mm, 0, 0).getTime()
           if (slotTs >= effectiveStartTs && slotTs <= effectiveEndTs) {
             consumedPills += perSlotPills
+            scheduledSlotsInWindow++
           }
         }
       }
@@ -304,12 +346,14 @@ export function calculatePillCountEstimate(meta?: any, now: Date = new Date()): 
             consumedPills += dosesPerDay * pillsPerDose
           }
         }
+        scheduledSlotsInWindow = Math.round(consumedPills / pillsPerDose)
       } else {
         consumedPills = elapsedDays * dosesPerDay * pillsPerDose
+        scheduledSlotsInWindow = Math.round(elapsedDays * dosesPerDay)
       }
     }
 
-    // Skipped doses recorded in [effectiveStartTs, effectiveEndTs] do not reduce remaining pills
+    // Skipped doses recorded in [effectiveStartTs, effectiveEndTs] restore pills
     const skippedCount = Array.isArray(meta.skippedLog)
       ? meta.skippedLog.filter((s: any) => {
           const ts = parseLocalDate(s?.timestamp || s)
@@ -317,26 +361,15 @@ export function calculatePillCountEstimate(meta?: any, now: Date = new Date()): 
         }).length
       : 0
 
-    // Extra logged Taken doses beyond scheduled daily slots in [effectiveStartTs, effectiveEndTs] also deduct pills
-    let extraTakenPills = 0
-    if (Array.isArray(meta.takenLog) && meta.takenLog.length > 0) {
-      const takenByDay = new Map<string, number>()
-      for (const entry of meta.takenLog) {
-        const ts = parseLocalDate(entry?.timestamp || entry)
-        if (!ts) continue
-        const t = ts.getTime()
-        if (t >= effectiveStartTs && t <= effectiveEndTs) {
-          const key = `${ts.getFullYear()}-${ts.getMonth() + 1}-${ts.getDate()}`
-          takenByDay.set(key, (takenByDay.get(key) || 0) + 1)
-        }
-      }
-      const scheduledPerDay = validReminders.length > 0 ? validReminders.length : Math.max(1, Math.round(dosesPerDay))
-      takenByDay.forEach((countOnDay) => {
-        if (countOnDay > scheduledPerDay) {
-          extraTakenPills += (countOnDay - scheduledPerDay) * pillsPerDose
-        }
-      })
-    }
+    // Extra logged Taken doses beyond total scheduled slots in [effectiveStartTs, effectiveEndTs] deduct pills
+    // (window-level comparison ensures editing a dose timestamp within the window never changes the count)
+    const takenInWindow = Array.isArray(meta.takenLog)
+      ? meta.takenLog.filter((entry: any) => {
+          const ts = parseLocalDate(entry?.timestamp || entry)
+          return ts && ts.getTime() >= effectiveStartTs && ts.getTime() <= effectiveEndTs
+        }).length
+      : 0
+    const extraTakenPills = Math.max(0, takenInWindow - scheduledSlotsInWindow) * pillsPerDose
 
     consumedPills = Math.max(0, consumedPills + extraTakenPills - skippedCount * pillsPerDose)
   }
@@ -361,7 +394,95 @@ export function calculatePillCountEstimate(meta?: any, now: Date = new Date()): 
     runOutDateStr,
     isLowStock: remaining <= safeThreshold,
     isAsNeeded: false,
+    countMethod: "schedule",
   }
+}
+
+/**
+ * Returns past scheduled dose slots in the last `lookbackDays` (and >= baseline/startDate)
+ * that have no Taken, Skipped, or Ignored entry yet.
+ */
+export function getUnloggedScheduledSlots(
+  meta?: any,
+  now: Date = new Date(),
+  lookbackDays = 14
+): UnloggedScheduledSlot[] {
+  if (!meta || isMedAsNeeded(meta)) return []
+  const validReminders = getEffectiveReminderTimes(meta)
+  if (validReminders.length === 0) return []
+
+  const dayInterval = getDayIntervalFromFrequency(meta.frequency)
+  const startDate = parseLocalDate(meta.startDate)
+  const baselineDate = parseLocalDate(meta.countBaselineDate)
+  const lookbackStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - lookbackDays, 0, 0, 0, 0)
+  const floorTs = Math.max(
+    lookbackStart.getTime(),
+    baselineDate ? baselineDate.getTime() : 0,
+    startDate ? startDate.getTime() : 0
+  )
+
+  if (floorTs > now.getTime()) return []
+
+  const toDayKey = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+
+  const loggedPerDay = new Map<string, number>()
+  const addLog = (arr: any) => {
+    if (!Array.isArray(arr)) return
+    for (const e of arr) {
+      const d = parseLocalDate(e?.timestamp || e)
+      if (!d) continue
+      const k = toDayKey(d)
+      loggedPerDay.set(k, (loggedPerDay.get(k) || 0) + 1)
+    }
+  }
+  addLog(meta.takenLog)
+  addLog(meta.skippedLog)
+
+  const ignoredSet = new Set<string>(
+    Array.isArray(meta.ignoredLog)
+      ? meta.ignoredLog.map((x: any) => String(typeof x === "string" ? x : x?.key || ""))
+      : []
+  )
+
+  const startFloor = new Date(floorTs)
+  const startDay = new Date(startFloor.getFullYear(), startFloor.getMonth(), startFloor.getDate())
+  const endDay = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const anchorDay = startDate
+    ? new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate())
+    : startDay
+
+  const unlogged: UnloggedScheduledSlot[] = []
+  const totalDays = Math.max(0, differenceInCalendarDays(endDay, startDay))
+
+  for (let i = 0; i <= totalDays; i++) {
+    const d = addDays(startDay, i)
+    if (dayInterval > 1) {
+      const diff = differenceInCalendarDays(d, anchorDay)
+      if (diff < 0 || diff % dayInterval !== 0) continue
+    }
+    const dayKey = toDayKey(d)
+    let remainingLoggedForDay = loggedPerDay.get(dayKey) || 0
+
+    for (const rem of validReminders) {
+      const slotDate = new Date(d.getFullYear(), d.getMonth(), d.getDate(), rem.hh, rem.mm, 0, 0)
+      if (slotDate.getTime() < floorTs || slotDate.getTime() > now.getTime()) continue
+      const slotKey = `${dayKey}@${String(rem.hh).padStart(2, "0")}:${String(rem.mm).padStart(2, "0")}`
+      if (ignoredSet.has(slotKey)) continue
+      if (remainingLoggedForDay > 0) {
+        remainingLoggedForDay--
+        continue
+      }
+      unlogged.push({
+        key: slotKey,
+        dateIso: slotDate.toISOString(),
+        dateLabel: format(slotDate, "EEE, MMM d"),
+        timeLabel: formatReminderTime12h(rem.hh, rem.mm),
+      })
+    }
+  }
+
+  return unlogged.reverse()
 }
 
 export function isMedLowStockCalculated(meta?: any): boolean {

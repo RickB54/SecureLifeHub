@@ -538,6 +538,13 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       "history",
       "usage",
       "adherence",
+      "fix dose time",
+      "missed dose",
+      "not logged",
+      "count method",
+      "logged doses only",
+      "ignore",
+      "date range",
       "manage categories",
       "rx quick import",
       "preset",
@@ -554,8 +561,12 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
         body: "Tap + Add Med to save a medication's name, strength/dosage, form (tablet, capsule, inhaler, etc.), category, schedule, prescriber, pharmacy details, Rx number, and pill shape/color. If a medication with the same name and strength is already in your list, an 'Already in your list' banner lets you choose Open existing (to edit it instead of creating a copy) or Add anyway. You can also use Pill Library to preview pill shapes/colors and quick-add a drug.",
       },
       {
-        heading: "Track Pill Count & How the Estimate Works",
-        body: "Turn on Track pill count in Add/Edit Med when you want automatic remaining-pill and run-out estimates. Enter Pills per dose, Current Quantity, and Low-Stock Alert. Choose Count starts: Now (subtracts today's upcoming scheduled doses once their time passes), After today's dose (starts subtracting tomorrow because you already took today's), or Tomorrow. Scheduled meds drop automatically at each reminder time with zero background database traffic; As-Needed meds only drop when you tap Take.",
+        heading: "Track Pill Count & Count Method (Schedule vs Logged Doses Only)",
+        body: "Turn on Track pill count in Add/Edit Med for automatic remaining-pill and run-out estimates. Enter Pills per dose, Current Quantity, Low-Stock Alert, and choose a Count Method (also shown as a badge on each card): 'Schedule (assume taken unless skipped)' (default) deducts scheduled doses automatically and restores a dose if you log Skipped; 'Logged doses only (best if I log every dose)' deducts pills only when you explicitly log Taken. Choose Count starts (Now, After today's dose, or Tomorrow) to set your count baseline date without double-counting today.",
+      },
+      {
+        heading: "Fix a dose time or log a missed dose",
+        body: "To fix a wrong date or time on a logged dose, open the medication's Usage Calendar (green calendar icon on the card) or Info (i) detail sheet, tap the day, and click the Pencil icon next to the entry — editing a dose time never double-counts pills unless you move it across your count-baseline date. To log a missed or unlogged scheduled dose in one tap, use the amber 'N doses not logged' banner right on the medication card or inside the Usage Calendar and tap Taken, Skipped, or Ignore, or click '+ Log Dose' on any date. Deleting a dose reverses its pill-count effect exactly, and the Timeline's All Drugs Taken Calendar shows a real calendar grid (Week columns, Month grid, or consecutive weeks for any custom Date Range) with a chronological log below.",
       },
       {
         heading: "Recording a Refill or Correcting the Count",
