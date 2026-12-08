@@ -1470,6 +1470,107 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         toast.success("Dose log entry removed")
     }
 
+    const handleEditAdherenceLog = async (
+        med: any,
+        logType: "taken" | "skipped",
+        index: number,
+        newIsoTimestamp: string
+    ) => {
+        const parsed = new Date(newIsoTimestamp)
+        if (isNaN(parsed.getTime())) {
+            toast.error("Please enter a valid date and time")
+            return
+        }
+        const meta = med.item_metadata || {}
+        const takenLog = Array.isArray(meta.takenLog) ? [...meta.takenLog] : []
+        const skippedLog = Array.isArray(meta.skippedLog) ? [...meta.skippedLog] : []
+
+        if (logType === "taken") {
+            if (index < 0 || index >= takenLog.length) return
+            const cur = takenLog[index]
+            takenLog[index] =
+                cur && typeof cur === "object"
+                    ? { ...cur, timestamp: parsed.toISOString() }
+                    : { timestamp: parsed.toISOString(), dosage: meta.dosage }
+        } else {
+            if (index < 0 || index >= skippedLog.length) return
+            const cur = skippedLog[index]
+            skippedLog[index] =
+                cur && typeof cur === "object"
+                    ? { ...cur, timestamp: parsed.toISOString() }
+                    : { timestamp: parsed.toISOString(), reason: "Skipped" }
+        }
+
+        const latestTaken = takenLog.length > 0
+            ? takenLog
+                .map((e: any) => e?.timestamp || e)
+                .filter(Boolean)
+                .sort((a: string, b: string) => new Date(b).getTime() - new Date(a).getTime())[0] || null
+            : null
+
+        const updatedMeta: any = {
+            ...meta,
+            takenLog,
+            skippedLog,
+            lastTaken: latestTaken,
+        }
+        updatedMeta.nextDose = calculateNextDose({ item_metadata: updatedMeta })
+
+        await updateItem(med.id, { item_metadata: updatedMeta })
+        upsertSharedHealthRecord({ ...med, item_metadata: updatedMeta })
+        toast.success("Dose date & time updated")
+    }
+
+    const handleAddAdherenceLog = async (
+        med: any,
+        logType: "taken" | "skipped",
+        isoTimestamp: string
+    ) => {
+        const parsed = new Date(isoTimestamp)
+        if (isNaN(parsed.getTime())) {
+            toast.error("Please enter a valid date and time")
+            return
+        }
+        const iso = parsed.toISOString()
+        const meta = med.item_metadata || {}
+        const takenLog = Array.isArray(meta.takenLog) ? [...meta.takenLog] : []
+        const skippedLog = Array.isArray(meta.skippedLog) ? [...meta.skippedLog] : []
+
+        if (logType === "taken") {
+            const doseQty = getCurrentDoseQuantity(med)
+            takenLog.push({ timestamp: iso, dosage: meta.dosage, doseQty })
+        } else {
+            skippedLog.push({ timestamp: iso, reason: "Skipped" })
+        }
+
+        const latestTaken = takenLog.length > 0
+            ? takenLog
+                .map((e: any) => e?.timestamp || e)
+                .filter(Boolean)
+                .sort((a: string, b: string) => new Date(b).getTime() - new Date(a).getTime())[0] || null
+            : null
+
+        const updatedMeta: any = {
+            ...meta,
+            takenLog,
+            skippedLog,
+            lastTaken: latestTaken,
+        }
+
+        // For as-needed tracked meds, decrement pill count when logging a Taken dose
+        if (logType === "taken" && isMedTracked(meta) && isMedAsNeeded(meta)) {
+            const pillsStep = parseFloat(meta.pillsPerDose ?? getCurrentDoseQuantity(med) ?? "1") || 1
+            const currentQty = parseFloat(meta.quantity ?? "0") || 0
+            updatedMeta.quantity = Math.max(0, Math.round((currentQty - pillsStep) * 100) / 100)
+        }
+
+        updatedMeta.nextDose = calculateNextDose({ item_metadata: updatedMeta })
+
+        await updateItem(med.id, { item_metadata: updatedMeta })
+        upsertSharedHealthRecord({ ...med, item_metadata: updatedMeta })
+        toast.success(logType === "taken" ? "Taken dose logged" : "Skipped dose logged")
+    }
+
     const handleResetDoseStatus = async (med: any) => {
         const meta = med.item_metadata || {}
         const takenLog = Array.isArray(meta.takenLog) ? [...meta.takenLog] : []
@@ -3447,6 +3548,8 @@ ${selectedMed ? `
                         onLookupDrug={(name, gen) => handleDrugLookup(name, gen || detailMed.item_metadata?.genericName || "", detailMed)}
                         onOpenDoctors={() => router.push("/?page=type-health-records&tab=doctors", { scroll: false })}
                         onDeleteLogEntry={(logType, idx) => handleDeleteAdherenceLog(detailMed, logType, idx)}
+                        onEditLogEntry={(logType, idx, newIso) => handleEditAdherenceLog(detailMed, logType, idx, newIso)}
+                        onAddLogEntry={(logType, iso) => handleAddAdherenceLog(detailMed, logType, iso)}
                         onExport={() => setExportModalState({ open: true, singleMed: detailMed })}
                     />
                 )
@@ -3543,14 +3646,20 @@ ${selectedMed ? `
                 </div>
             )}
 
-            {/* Per-Medication Usage Calendar Modal (Week / Month / Year — uses already-loaded dose logs) */}
-            {usageCalendarMed && (
-                <MedicationUsageCalendarModal
-                    isOpen={Boolean(usageCalendarMed)}
-                    medication={usageCalendarMed}
-                    onClose={() => setUsageCalendarMed(null)}
-                />
-            )}
+            {/* Per-Medication Usage Calendar Modal (Week / Month / Year — live-synced with dose logs) */}
+            {usageCalendarMed && (() => {
+                const liveUsageCalMed = medRecords.find((m: any) => m.id === usageCalendarMed.id) || usageCalendarMed
+                return (
+                    <MedicationUsageCalendarModal
+                        isOpen={Boolean(liveUsageCalMed)}
+                        medication={liveUsageCalMed}
+                        onClose={() => setUsageCalendarMed(null)}
+                        onAddLogEntry={(logType, iso) => handleAddAdherenceLog(liveUsageCalMed, logType, iso)}
+                        onEditLogEntry={(logType, idx, newIso) => handleEditAdherenceLog(liveUsageCalMed, logType, idx, newIso)}
+                        onDeleteLogEntry={(logType, idx) => handleDeleteAdherenceLog(liveUsageCalMed, logType, idx)}
+                    />
+                )
+            })()}
 
             {/* Refill Modal */}
             {refillMed && (

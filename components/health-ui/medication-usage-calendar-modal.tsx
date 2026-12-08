@@ -11,6 +11,9 @@ import {
   AlertCircle,
   Ban,
   Info,
+  Pencil,
+  Plus,
+  Trash2,
 } from "lucide-react"
 import {
   addDays,
@@ -74,6 +77,20 @@ interface MedicationUsageCalendarModalProps {
   isOpen: boolean
   medication: any | null
   onClose: () => void
+  onAddLogEntry?: (logType: "taken" | "skipped", isoTimestamp: string) => void | Promise<void>
+  onEditLogEntry?: (logType: "taken" | "skipped", index: number, newIsoTimestamp: string) => void | Promise<void>
+  onDeleteLogEntry?: (logType: "taken" | "skipped", index: number) => void | Promise<void>
+}
+
+function toLocalDateTimeInput(d: Date): string {
+  if (Number.isNaN(d.getTime())) return ""
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function toLocalTimeInput(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 function toDateKey(d: Date): string {
@@ -138,10 +155,18 @@ export function MedicationUsageCalendarModal({
   isOpen,
   medication,
   onClose,
+  onAddLogEntry,
+  onEditLogEntry,
+  onDeleteLogEntry,
 }: MedicationUsageCalendarModalProps) {
   const [viewMode, setViewMode] = useState<UsageViewMode>("month")
   const [anchorDate, setAnchorDate] = useState<Date>(() => startOfDay(new Date()))
   const [selectedDate, setSelectedDate] = useState<Date>(() => startOfDay(new Date()))
+  const [addingOnDay, setAddingOnDay] = useState(false)
+  const [newLogType, setNewLogType] = useState<"taken" | "skipped">("taken")
+  const [newLogTime, setNewLogTime] = useState<string>(() => toLocalTimeInput(new Date()))
+  const [editingEntryKey, setEditingEntryKey] = useState<string | null>(null)
+  const [editDateTimeVal, setEditDateTimeVal] = useState<string>("")
 
   // Reset to today when opening a different medication
   useEffect(() => {
@@ -834,7 +859,76 @@ export function MedicationUsageCalendarModal({
                 ? `${selectedSummary.takenCount} of ${selectedSummary.scheduledCount} taken`
                 : statusLabel(selectedSummary.status)}
             </span>
+            {onAddLogEntry && (
+              <button
+                type="button"
+                onClick={() => {
+                  const defaultTimes = getExpectedDoseTimesForMed(medication?.item_metadata)
+                  const pad = (n: number) => String(n).padStart(2, "0")
+                  const fallbackTime =
+                    defaultTimes.length > 0
+                      ? `${pad(defaultTimes[0].hh)}:${pad(defaultTimes[0].mm)}`
+                      : toLocalTimeInput(new Date())
+                  setNewLogType("taken")
+                  setNewLogTime(fallbackTime)
+                  setAddingOnDay((v) => !v)
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[11px] font-bold cursor-pointer ml-auto"
+              >
+                <Plus className="h-3 w-3" /> Log Dose
+              </button>
+            )}
           </div>
+
+          {/* Inline Log Dose on Selected Calendar Day */}
+          {addingOnDay && onAddLogEntry && (
+            <div className="p-2.5 rounded-xl bg-emerald-950/25 border border-emerald-500/30 flex flex-wrap items-center gap-2 text-xs">
+              <select
+                aria-label="Dose status"
+                value={newLogType}
+                onChange={(e) => setNewLogType(e.target.value as "taken" | "skipped")}
+                className="h-8 px-2 rounded-lg bg-black/50 border border-white/15 text-xs text-white"
+              >
+                <option value="taken">Taken</option>
+                <option value="skipped">Skipped</option>
+              </select>
+              <span className="text-gray-400 text-[11px]">{format(selectedDate, "MMM d, yyyy")} at</span>
+              <input
+                type="time"
+                aria-label="Time taken"
+                value={newLogTime}
+                onChange={(e) => setNewLogTime(e.target.value)}
+                className="h-8 px-2 rounded-lg bg-black/50 border border-white/15 text-xs text-white"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const [hh, mm] = (newLogTime || "09:00").split(":").map((n) => parseInt(n, 10))
+                  const dt = new Date(
+                    selectedDate.getFullYear(),
+                    selectedDate.getMonth(),
+                    selectedDate.getDate(),
+                    Number.isNaN(hh) ? 9 : hh,
+                    Number.isNaN(mm) ? 0 : mm,
+                    0
+                  )
+                  await onAddLogEntry(newLogType, dt.toISOString())
+                  setAddingOnDay(false)
+                }}
+                className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Check className="h-3.5 w-3.5" /> Save
+              </button>
+              <button
+                type="button"
+                onClick={() => setAddingOnDay(false)}
+                className="h-8 px-2 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
           {selectedSummary.slots.length === 0 ? (
             <p className="text-xs text-gray-400">
               {asNeeded
@@ -857,29 +951,165 @@ export function MedicationUsageCalendarModal({
                       <span className="text-gray-500 truncate">• {slot.detail}</span>
                     )}
                   </div>
-                  <span
-                    className={`px-2 py-0.5 rounded text-[11px] font-semibold shrink-0 ${
-                      slot.status === "taken"
-                        ? "bg-emerald-500/20 text-emerald-300"
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                        slot.status === "taken"
+                          ? "bg-emerald-500/20 text-emerald-300"
+                          : slot.status === "skipped"
+                            ? "bg-red-500/20 text-red-300"
+                            : slot.status === "missed"
+                              ? "bg-amber-500/20 text-amber-300"
+                              : "bg-white/10 text-gray-300"
+                      }`}
+                    >
+                      {slot.status === "taken"
+                        ? `Taken${slot.loggedAt ? ` at ${slot.loggedAt}` : ""}`
                         : slot.status === "skipped"
-                          ? "bg-red-500/20 text-red-300"
+                          ? `Skipped${slot.loggedAt ? ` at ${slot.loggedAt}` : ""}`
                           : slot.status === "missed"
-                            ? "bg-amber-500/20 text-amber-300"
-                            : "bg-white/10 text-gray-300"
-                    }`}
-                  >
-                    {slot.status === "taken"
-                      ? `Taken${slot.loggedAt ? ` at ${slot.loggedAt}` : ""}`
-                      : slot.status === "skipped"
-                        ? `Skipped${slot.loggedAt ? ` at ${slot.loggedAt}` : ""}`
-                        : slot.status === "missed"
-                          ? "Missed / not logged"
-                          : "Upcoming"}
-                  </span>
+                            ? "Missed / not logged"
+                            : "Upcoming"}
+                    </span>
+                    {onAddLogEntry && (slot.status === "missed" || slot.status === "upcoming") && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewLogType("taken")
+                          const defaultTimes = getExpectedDoseTimesForMed(medication?.item_metadata)
+                          const pad = (n: number) => String(n).padStart(2, "0")
+                          const slotT = defaultTimes[idx] || defaultTimes[0]
+                          setNewLogTime(slotT ? `${pad(slotT.hh)}:${pad(slotT.mm)}` : toLocalTimeInput(new Date()))
+                          setAddingOnDay(true)
+                        }}
+                        className="px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-500/40 text-emerald-200 text-[11px] font-bold cursor-pointer"
+                      >
+                        Log Taken
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
           )}
+
+          {/* Logged Entries for Selected Day — Edit Date/Time or Delete directly in Calendar */}
+          {(() => {
+            const meta = medication?.item_metadata || {}
+            const dayKey = toDateKey(selectedDate)
+            const dayLogs: Array<{ logType: "taken" | "skipped"; index: number; timestamp: string; dateObj: Date }> = []
+            ;(Array.isArray(meta.takenLog) ? meta.takenLog : []).forEach((e: any, index: number) => {
+              const ts = e?.timestamp || e
+              if (!ts) return
+              const d = new Date(ts)
+              if (!Number.isNaN(d.getTime()) && toDateKey(d) === dayKey) {
+                dayLogs.push({ logType: "taken", index, timestamp: String(ts), dateObj: d })
+              }
+            })
+            ;(Array.isArray(meta.skippedLog) ? meta.skippedLog : []).forEach((e: any, index: number) => {
+              const ts = e?.timestamp || e
+              if (!ts) return
+              const d = new Date(ts)
+              if (!Number.isNaN(d.getTime()) && toDateKey(d) === dayKey) {
+                dayLogs.push({ logType: "skipped", index, timestamp: String(ts), dateObj: d })
+              }
+            })
+            if (dayLogs.length === 0 || (!onEditLogEntry && !onDeleteLogEntry)) return null
+            return (
+              <div className="pt-2 border-t border-white/10 space-y-1.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                  Logged Entries on {format(selectedDate, "MMM d")} ({dayLogs.length})
+                </div>
+                {dayLogs.map((entry) => {
+                  const key = `${entry.logType}-${entry.index}-${entry.timestamp}`
+                  const isEditing = editingEntryKey === key
+                  return (
+                    <div
+                      key={key}
+                      className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-black/30 border border-white/10 text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            entry.logType === "taken"
+                              ? "bg-emerald-500/20 text-emerald-300"
+                              : "bg-red-500/20 text-red-300"
+                          }`}
+                        >
+                          {entry.logType === "taken" ? "Taken" : "Skipped"}
+                        </span>
+                        {isEditing ? (
+                          <input
+                            type="datetime-local"
+                            aria-label="Edit dose date and time"
+                            value={editDateTimeVal}
+                            onChange={(e) => setEditDateTimeVal(e.target.value)}
+                            className="h-7 px-2 rounded-lg bg-black/60 border border-cyan-500/50 text-xs text-white flex-1 min-w-[175px]"
+                          />
+                        ) : (
+                          <span className="text-gray-200">{format(entry.dateObj, "MMM d, yyyy 'at' h:mm a")}</span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {isEditing ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!editDateTimeVal || !onEditLogEntry) return
+                                await onEditLogEntry(entry.logType, entry.index, new Date(editDateTimeVal).toISOString())
+                                setEditingEntryKey(null)
+                              }}
+                              className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
+                              title="Save date & time"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingEntryKey(null)}
+                              className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-gray-300 cursor-pointer"
+                              title="Cancel"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            {onEditLogEntry && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingEntryKey(key)
+                                  setEditDateTimeVal(toLocalDateTimeInput(entry.dateObj))
+                                }}
+                                className="p-1.5 rounded-lg hover:bg-blue-500/20 text-gray-400 hover:text-blue-300 cursor-pointer"
+                                title="Edit date & time"
+                                aria-label="Edit date and time"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            {onDeleteLogEntry && (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteLogEntry(entry.logType, entry.index)}
+                                className="p-1.5 rounded-lg hover:bg-red-500/20 text-gray-400 hover:text-red-400 cursor-pointer"
+                                title="Delete log entry"
+                                aria-label="Delete log entry"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )
+          })()}
         </div>
 
         {/* Footer Note */}
