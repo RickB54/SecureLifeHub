@@ -95,6 +95,26 @@ const OWNER_LEGACY_PREFIXES = [
 
 export function migrateOwnerLocalStorageOnce(userId?: string | null, email?: string | null): void {
   if (typeof window === "undefined" || !userId || !isPrimaryOwnerEmail(email)) return
+
+  // Step 0 safety snapshot: copy current u:<userId>:* keys into pre_mig:<userId>:* once (delete nothing)
+  const snapMarker = `slh_pre_mig_snap_v1:${userId}`
+  try {
+    if (localStorage.getItem(snapMarker) !== "true") {
+      const prefix = `u:${userId}:`
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i)
+        if (!k || !k.startsWith(prefix)) continue
+        const baseKey = k.slice(prefix.length)
+        const backupKey = `pre_mig:${userId}:${baseKey}`
+        if (localStorage.getItem(backupKey) === null) {
+          const val = localStorage.getItem(k)
+          if (val !== null) localStorage.setItem(backupKey, val)
+        }
+      }
+      localStorage.setItem(snapMarker, "true")
+    }
+  } catch {}
+
   const markerKey = `slh_owner_ls_migrated_v2:${userId}`
   try {
     if (localStorage.getItem(markerKey) === "true") return
@@ -102,7 +122,15 @@ export function migrateOwnerLocalStorageOnce(userId?: string | null, email?: str
     const keysToMove = new Set<string>(OWNER_LEGACY_EXACT_KEYS)
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i)
-      if (!k || k.startsWith("u:") || k.startsWith("anon:") || k.startsWith("sb-") || k.startsWith("slh_owner_ls_migrated")) {
+      if (
+        !k ||
+        k.startsWith("u:") ||
+        k.startsWith("pre_mig:") ||
+        k.startsWith("anon:") ||
+        k.startsWith("sb-") ||
+        k.startsWith("slh_owner_ls_migrated") ||
+        k.startsWith("slh_pre_mig_snap")
+      ) {
         continue
       }
       if (OWNER_LEGACY_PREFIXES.some((p) => k.startsWith(p))) {
@@ -113,13 +141,18 @@ export function migrateOwnerLocalStorageOnce(userId?: string | null, email?: str
     keysToMove.forEach((legacyKey) => {
       const raw = localStorage.getItem(legacyKey)
       if (raw === null) return
+      // Keep a permanent pre_mig:<userId>:<key> safety backup copy for admin
+      const backupKey = `pre_mig:${userId}:${legacyKey}`
+      if (localStorage.getItem(backupKey) === null) {
+        localStorage.setItem(backupKey, raw)
+      }
       const scoped = userScopedKey(userId, legacyKey)
       // Preserve existing scoped value if already migrated; otherwise copy legacy into scoped
       if (localStorage.getItem(scoped) === null) {
         localStorage.setItem(scoped, raw)
       }
-      // Only remove the un-scoped legacy key after confirming the scoped copy exists
-      if (localStorage.getItem(scoped) !== null) {
+      // Only remove the un-scoped legacy key after confirming BOTH scoped copy and backup copy are readable
+      if (localStorage.getItem(scoped) !== null && localStorage.getItem(backupKey) !== null) {
         localStorage.removeItem(legacyKey)
       }
     })

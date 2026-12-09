@@ -1,4 +1,5 @@
 import type { RecordSort } from './recordView';
+import { getActiveLocalItem, setActiveLocalItem } from '@/lib/user-storage';
 
 export type ThemePreset = 'dark' | 'light' | 'oled' | 'cyberpunk';
 export type FieldPlacement = 'afterDates' | 'afterTechnologies' | 'afterAccounts' | 'afterUrls' | 'customSection' | 'afterNotes';
@@ -19,10 +20,10 @@ export const defaultSettings: JournalSettings = {
   pdfOrientation: 'portrait', exportScope: 'summary', autoSave: true, autoSaveDelay: 500, confirmDelete: true,
 };
 export const SETTINGS_KEY = 'journal-settings';
-export function loadSettings(storage: Pick<Storage, 'getItem'> = localStorage): JournalSettings {
-  try { return { ...defaultSettings, ...JSON.parse(storage.getItem(SETTINGS_KEY) || '{}') }; } catch { return defaultSettings; }
+export function loadSettings(): JournalSettings {
+  try { return { ...defaultSettings, ...JSON.parse(getActiveLocalItem(SETTINGS_KEY) || '{}') }; } catch { return defaultSettings; }
 }
-export function saveSettings(settings: JournalSettings) { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); }
+export function saveSettings(settings: JournalSettings) { setActiveLocalItem(SETTINGS_KEY, JSON.stringify(settings)); }
 
 export function fieldsAt(fields: CustomFieldDef[], placement: FieldPlacement) {
   return fields.filter(field => (field.placement || 'customSection') === placement);

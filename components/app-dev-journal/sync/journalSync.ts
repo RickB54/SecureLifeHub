@@ -8,6 +8,52 @@
 
 import { supabase } from "@/lib/supabase"
 import { gzipCompress, gzipDecompress, getContentHash, getByteLength } from "./compression"
+import { getActiveStorageUserId, userScopedKey } from "@/lib/user-storage"
+
+const COLLECTION_KEYS = new Set<string>(["projects", "ideas", "todos", "customFields", "journal-paid-services"])
+
+function isEmptyJournalValue(val: string | null | undefined): boolean {
+  if (val === null || val === undefined) return true
+  const trimmed = val.trim()
+  if (!trimmed || trimmed === "[]" || trimmed === "{}") return true
+  try {
+    const parsed = JSON.parse(trimmed)
+    if (Array.isArray(parsed)) return parsed.length === 0
+    if (parsed && typeof parsed === "object") {
+      if ("added" in parsed && "deleted" in parsed) {
+        return Object.keys(parsed.added || {}).length === 0 && Object.keys(parsed.deleted || {}).length === 0
+      }
+      return Object.keys(parsed).length === 0
+    }
+  } catch {}
+  return false
+}
+
+function getArrayCount(val: string | null | undefined): number {
+  if (!val) return 0
+  try {
+    const parsed = JSON.parse(val)
+    return Array.isArray(parsed) ? parsed.length : 0
+  } catch {
+    return 0
+  }
+}
+
+function resolveScopedStorageKey(baseKey: string, userId?: string | null): string {
+  const uid = userId || getActiveStorageUserId()
+  return uid ? userScopedKey(uid, baseKey) : baseKey
+}
+
+function extractBaseSyncedKey(storageKey: string): string {
+  const uid = getActiveStorageUserId()
+  if (uid) {
+    const prefix = `u:${uid}:`
+    if (storageKey.startsWith(prefix)) {
+      return storageKey.slice(prefix.length)
+    }
+  }
+  return storageKey
+}
 
 export const SYNCED_KEYS = [
   "projects",
@@ -44,6 +90,7 @@ export interface KeySyncMeta {
   hash: string
   updatedAt: string
   compressedSize: number
+  recordCount?: number
   isTooLarge?: boolean
 }
 
@@ -54,17 +101,17 @@ export interface JournalSyncMeta {
 
 const META_STORAGE_KEY = "slh-journal-sync-meta"
 
-function loadSyncMeta(): JournalSyncMeta {
+function loadSyncMeta(userId?: string | null): JournalSyncMeta {
   try {
-    const raw = localStorage.getItem(META_STORAGE_KEY)
+    const raw = localStorage.getItem(resolveScopedStorageKey(META_STORAGE_KEY, userId))
     if (raw) return JSON.parse(raw)
   } catch {}
   return { lastSyncAt: "", keys: {} }
 }
 
-function saveSyncMeta(meta: JournalSyncMeta) {
+function saveSyncMeta(meta: JournalSyncMeta, userId?: string | null) {
   try {
-    localStorage.setItem(META_STORAGE_KEY, JSON.stringify(meta))
+    localStorage.setItem(resolveScopedStorageKey(META_STORAGE_KEY, userId), JSON.stringify(meta))
   } catch {}
 }
 
@@ -126,16 +173,19 @@ class JournalSyncService {
 
     localStorage.setItem = (key: string, value: string) => {
       this.originalSetItem!(key, value)
-      if (this.isSyncedKey(key)) {
-        this.schedulePush(key)
+      const baseKey = extractBaseSyncedKey(key)
+      if (this.isSyncedKey(baseKey)) {
+        // Guard: never queue an empty collection overwrite automatically
+        if (COLLECTION_KEYS.has(baseKey) && isEmptyJournalValue(value)) {
+          return
+        }
+        this.schedulePush(baseKey)
       }
     }
 
     localStorage.removeItem = (key: string) => {
       this.originalRemoveItem!(key)
-      if (this.isSyncedKey(key)) {
-        this.schedulePush(key)
-      }
+      // Never auto-push deletions of localStorage keys to cloud
     }
   }
 
@@ -245,29 +295,39 @@ class JournalSyncService {
     }
   }
 
-  // Batch upload changed keys
+  // Batch upload changed keys (with empty-overwrite protection)
   private async pushKeys(keys: string[]) {
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) {
-      // Not authenticated with Supabase
       return
     }
 
-    const meta = loadSyncMeta()
+    const meta = loadSyncMeta(user.id)
     const recordsToUpsert: { user_id: string; key: string; value: string; updated_at: string }[] = []
     const nowIso = new Date().toISOString()
 
     for (const key of keys) {
-      const localVal = localStorage.getItem(key)
+      const scopedKey = resolveScopedStorageKey(key, user.id)
+      const localVal = localStorage.getItem(scopedKey)
       if (localVal === null) continue
 
-      const hash = await getContentHash(localVal)
-      // Check if hash changed from last uploaded meta
-      if (meta.keys[key]?.hash === hash) {
-        continue // Skip un-changed key
+      // HARD GUARD: never push empty collection data over cloud data
+      if (COLLECTION_KEYS.has(key) && isEmptyJournalValue(localVal)) {
+        continue
       }
 
-      // Compress
+      const localCount = COLLECTION_KEYS.has(key) ? getArrayCount(localVal) : undefined
+      const prevCount = meta.keys[key]?.recordCount
+      // Guard: never push a drastic drop to 0 records over non-empty previously synced data
+      if (typeof prevCount === "number" && prevCount > 0 && localCount === 0) {
+        continue
+      }
+
+      const hash = await getContentHash(localVal)
+      if (meta.keys[key]?.hash === hash) {
+        continue // Skip unchanged key
+      }
+
       const compressedVal = await gzipCompress(localVal)
       const compressedSize = getByteLength(compressedVal)
 
@@ -276,6 +336,7 @@ class JournalSyncService {
           hash,
           updatedAt: nowIso,
           compressedSize,
+          recordCount: localCount,
           isTooLarge: true,
         }
         console.warn(`Key ${key} is ${compressedSize} bytes (exceeds 4MB) - kept local only.`)
@@ -293,6 +354,7 @@ class JournalSyncService {
         hash,
         updatedAt: nowIso,
         compressedSize,
+        recordCount: localCount,
         isTooLarge: false,
       }
     }
@@ -307,14 +369,14 @@ class JournalSyncService {
           this.setState("offline", "Local storage mode")
           return
         }
-      } catch (upsertErr) {
+      } catch {
         this.setState("offline", "Local storage mode")
         return
       }
     }
 
     meta.lastSyncAt = nowIso
-    saveSyncMeta(meta)
+    saveSyncMeta(meta, user.id)
   }
 
   // Metadata-first pull: select key, updated_at only
@@ -349,7 +411,7 @@ class JournalSyncService {
     }
   }
 
-  // Download and apply specific keys
+  // Download and apply specific keys (user-scoped, never overwrites non-empty local with empty remote)
   private async downloadAndApplyKeys(keys: string[], userId: string): Promise<boolean> {
     const { data, error } = await supabase
       .from("app_dev_journal_data")
@@ -359,34 +421,44 @@ class JournalSyncService {
 
     if (error || !data) return false
 
-    const meta = loadSyncMeta()
+    const meta = loadSyncMeta(userId)
     let hasAppliedChange = false
 
     for (const row of data) {
       if (!row.value) continue
       const decompressedVal = await gzipDecompress(row.value)
-      const localVal = localStorage.getItem(row.key)
+      const scopedKey = resolveScopedStorageKey(row.key, userId)
+      const localVal = localStorage.getItem(scopedKey)
+
+      // Never overwrite non-empty local data with empty cloud data
+      if (COLLECTION_KEYS.has(row.key) && isEmptyJournalValue(decompressedVal) && !isEmptyJournalValue(localVal)) {
+        continue
+      }
 
       if (localVal !== decompressedVal) {
-        // Save rolling backup before overwriting non-empty local value
-        if (localVal && localVal.trim() !== "" && localVal !== "[]") {
-          localStorage.setItem(`slh-journal-backup-${row.key}`, localVal)
+        if (!isEmptyJournalValue(localVal)) {
+          localStorage.setItem(`slh-journal-backup:${userId}:${row.key}`, localVal!)
         }
-
-        localStorage.setItem(row.key, decompressedVal)
+        const finalToWrite =
+          !isEmptyJournalValue(localVal) && !isEmptyJournalValue(decompressedVal)
+            ? this.mergeValues(row.key, localVal!, decompressedVal)
+            : decompressedVal
+        localStorage.setItem(scopedKey, finalToWrite)
         hasAppliedChange = true
       }
 
-      const hash = await getContentHash(decompressedVal)
+      const appliedVal = localStorage.getItem(scopedKey) || decompressedVal
+      const hash = await getContentHash(appliedVal)
       meta.keys[row.key] = {
         hash,
         updatedAt: row.updated_at,
         compressedSize: getByteLength(row.value),
+        recordCount: COLLECTION_KEYS.has(row.key) ? getArrayCount(appliedVal) : undefined,
       }
     }
 
     meta.lastSyncAt = new Date().toISOString()
-    saveSyncMeta(meta)
+    saveSyncMeta(meta, userId)
 
     return hasAppliedChange
   }
@@ -439,43 +511,38 @@ class JournalSyncService {
       }
     }
 
-    const meta = loadSyncMeta()
+    const meta = loadSyncMeta(user.id)
     const keysToDownload: string[] = []
     const keysToPush: string[] = []
     let needsRemount = false
 
     for (const key of SYNCED_KEYS) {
-      const localVal = localStorage.getItem(key)
-      const hasLocal = localVal !== null && localVal.trim() !== "" && localVal !== "[]"
+      const scopedKey = resolveScopedStorageKey(key, user.id)
+      const localVal = localStorage.getItem(scopedKey)
+      const hasLocal = !isEmptyJournalValue(localVal)
       const remoteUpdatedAt = remoteMap.get(key)
       const hasRemote = Boolean(remoteUpdatedAt)
       const localMeta = meta.keys[key]
 
       if (!hasRemote && hasLocal) {
-        // remote missing → push local
         keysToPush.push(key)
       } else if (hasRemote && !hasLocal) {
-        // local empty → apply remote
         keysToDownload.push(key)
       } else if (hasRemote && hasLocal) {
         const localHash = await getContentHash(localVal!)
         const localChanged = !localMeta || localMeta.hash !== localHash
         const remoteChanged = !localMeta || new Date(remoteUpdatedAt!) > new Date(localMeta.updatedAt || 0)
 
-        if (remoteChanged && !localChanged) {
-          // only remote changed → apply remote
+        if (remoteChanged) {
+          // Download & safely compare/merge without discarding either side
           keysToDownload.push(key)
-        } else if (localChanged && !remoteChanged) {
-          // only local changed → push local
+        } else if (localChanged) {
           keysToPush.push(key)
-        } else if (remoteChanged && localChanged) {
-          // both changed → download remote to merge
-          keysToDownload.push(key)
         }
       }
     }
 
-    // Download needed keys
+    // Download needed keys & safely reconcile
     if (keysToDownload.length > 0) {
       const { data: remoteValues, error: downloadErr } = await supabase
         .from("app_dev_journal_data")
@@ -487,28 +554,42 @@ class JournalSyncService {
         for (const row of remoteValues) {
           if (!row.value) continue
           const decompressedRemote = await gzipDecompress(row.value)
-          const localVal = localStorage.getItem(row.key)
+          const scopedKey = resolveScopedStorageKey(row.key, user.id)
+          const localVal = localStorage.getItem(scopedKey)
+          const localEmpty = isEmptyJournalValue(localVal)
+          const remoteEmpty = isEmptyJournalValue(decompressedRemote)
 
-          if (localVal === null || localVal.trim() === "" || localVal === "[]") {
-            // Local empty -> apply remote
-            localStorage.setItem(row.key, decompressedRemote)
+          if (localEmpty && !remoteEmpty) {
+            // Local empty, cloud has data -> restore from cloud
+            localStorage.setItem(scopedKey, decompressedRemote)
             needsRemount = true
-          } else if (localVal !== decompressedRemote) {
-            // Both changed -> merge
-            const merged = this.mergeValues(row.key, localVal, decompressedRemote)
-            // Backup before overwriting
-            localStorage.setItem(`slh-journal-backup-${row.key}`, localVal)
-            localStorage.setItem(row.key, merged)
+          } else if (!localEmpty && remoteEmpty) {
+            // Local has data, cloud was empty -> restore cloud from local!
+            keysToPush.push(row.key)
+          } else if (!localEmpty && !remoteEmpty && localVal !== decompressedRemote) {
+            // Both have data & differ -> merge (or keep larger), backup the other side
+            const localCount = getArrayCount(localVal)
+            const remoteCount = getArrayCount(decompressedRemote)
+            const merged = this.mergeValues(row.key, localVal!, decompressedRemote)
+            const mergedCount = getArrayCount(merged)
+            const chosen =
+              COLLECTION_KEYS.has(row.key) && mergedCount < Math.max(localCount, remoteCount)
+                ? localCount >= remoteCount
+                  ? localVal!
+                  : decompressedRemote
+                : merged
+            localStorage.setItem(`slh-journal-backup:${user.id}:${row.key}`, localVal!)
+            localStorage.setItem(scopedKey, chosen)
             needsRemount = true
-            // Push merged result back
             keysToPush.push(row.key)
           }
 
-          const finalVal = localStorage.getItem(row.key) || ""
+          const finalVal = localStorage.getItem(scopedKey) || ""
           meta.keys[row.key] = {
             hash: await getContentHash(finalVal),
             updatedAt: row.updated_at,
             compressedSize: getByteLength(row.value),
+            recordCount: COLLECTION_KEYS.has(row.key) ? getArrayCount(finalVal) : undefined,
           }
         }
       }
@@ -516,11 +597,11 @@ class JournalSyncService {
 
     // Push local/merged keys
     if (keysToPush.length > 0) {
-      await this.pushKeys(keysToPush)
+      await this.pushKeys(Array.from(new Set(keysToPush)))
     }
 
     meta.lastSyncAt = new Date().toISOString()
-    saveSyncMeta(meta)
+    saveSyncMeta(meta, user.id)
 
     // Notify to remount Journal if remote changes applied
     if (needsRemount && typeof window !== "undefined") {
@@ -590,7 +671,7 @@ class JournalSyncService {
     const keySizes: Record<string, { uncompressed: number; compressed: number; isTooLarge: boolean }> = {}
 
     for (const key of SYNCED_KEYS) {
-      const val = typeof window !== "undefined" ? localStorage.getItem(key) || "" : ""
+      const val = typeof window !== "undefined" ? localStorage.getItem(resolveScopedStorageKey(key)) || "" : ""
       const uncompressed = getByteLength(val)
       const compressedVal = await gzipCompress(val)
       const compressed = getByteLength(compressedVal)

@@ -27,13 +27,17 @@ import { isPrimaryOwnerEmail, userScopedKey } from '@/lib/user-storage';
 function App() {
   const { user } = useAuth();
   const isOwner = isPrimaryOwnerEmail(user?.email);
-  const k = (base: string) => (isOwner ? base : userScopedKey(user?.id, base));
+  // Every user (including admin) reads/writes their own u:<userId>:* scoped keys
+  const k = (base: string) => userScopedKey(user?.id, base);
 
   const [projects, setProjects] = useState<Project[]>(() => {
-    if (isOwner) return restoreStartingData(localStorage);
     try {
       const saved = localStorage.getItem(userScopedKey(user?.id, 'projects'));
-      return saved ? JSON.parse(saved) : [];
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return sanitizeSpelling(parsed);
+      }
+      return [];
     } catch { return []; }
   });
   const [settings, setSettingsState] = useState<JournalSettings>(() => loadSettings());

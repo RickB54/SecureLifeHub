@@ -206,15 +206,21 @@ export function CorrespondencePage({
       title: form.subject || `${form.agency} (${form.method})`,
       item_metadata: { ssKind: "correspondence", correspondence: form },
     }
-    if (editingId) {
-      await updateItem(editingId, payload)
-      toast.success("Correspondence updated")
-    } else {
-      await addItem(payload)
-      toast.success("Correspondence logged")
+    try {
+      if (editingId) {
+        const res = await updateItem(editingId, payload)
+        if (res === false) throw new Error("Update did not complete.")
+        toast.success("Correspondence updated")
+      } else {
+        const res = await addItem(payload)
+        if (!res) throw new Error("Could not save correspondence to your account.")
+        toast.success("Correspondence logged")
+      }
+      setEditingId(null)
+      setModalOpen(false)
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save correspondence. Your form values were kept.")
     }
-    setEditingId(null)
-    setModalOpen(false)
   }
 
   return (
@@ -551,22 +557,31 @@ export function ContactsPage({
       <form
         onSubmit={async (e) => {
           e.preventDefault()
-          if (!newC.name) return
+          if (!newC.name.trim()) {
+            toast.error("Please enter a contact name.")
+            return
+          }
           const payload = {
             type: "social-security",
             category: "Social Security",
-            title: `Contact: ${newC.name}`,
-            item_metadata: { ssKind: "contact", contact: { ...newC, verifiedOn: formatIsoDate(new Date()) } },
+            title: `Contact: ${newC.name.trim()}`,
+            item_metadata: { ssKind: "contact", contact: { ...newC, name: newC.name.trim(), verifiedOn: formatIsoDate(new Date()) } },
           }
-          if (editingId && updateItem) {
-            await updateItem(editingId, payload)
-            setEditingId(null)
-            toast.success("Contact updated")
-          } else {
-            await addItem(payload)
-            toast.success("Contact added")
+          try {
+            if (editingId && updateItem) {
+              const res = await updateItem(editingId, payload)
+              if (res === false) throw new Error("Update did not complete.")
+              setEditingId(null)
+              toast.success("Contact updated")
+            } else {
+              const res = await addItem(payload)
+              if (!res) throw new Error("Could not save contact to your account.")
+              toast.success("Contact added")
+            }
+            setNewC({ name: "", organization: "", lastContacted: "", category: "Custom", phone: "", fax: "", address: "", hours: "", website: "", notes: "" })
+          } catch (err: any) {
+            toast.error(err?.message || "Failed to save contact. Your form values were kept.")
           }
-          setNewC({ name: "", organization: "", lastContacted: "", category: "Custom", phone: "", fax: "", address: "", hours: "", website: "", notes: "" })
         }}
         className="p-4 rounded-2xl bg-slate-900 border border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs"
       >
@@ -690,31 +705,40 @@ export function LinksPage({
       <form
         onSubmit={async (e) => {
           e.preventDefault()
-          if (!newLink.title || !newLink.url) return
+          if (!newLink.title.trim() || !newLink.url.trim()) {
+            toast.error("Please enter both a title and a URL.")
+            return
+          }
           const payload = {
             type: "social-security",
             category: "Social Security",
-            title: `Link: ${newLink.title}`,
+            title: `Link: ${newLink.title.trim()}`,
             item_metadata: {
               ssKind: "link",
               link: {
-                title: newLink.title,
-                url: newLink.url,
+                title: newLink.title.trim(),
+                url: newLink.url.trim(),
                 category: "Custom",
                 notes: newLink.notes,
                 verifiedOn: formatIsoDate(new Date()),
               },
             },
           }
-          if (editingId && updateItem) {
-            await updateItem(editingId, payload)
-            setEditingId(null)
-            toast.success("Link updated")
-          } else {
-            await addItem(payload)
-            toast.success("Link added")
+          try {
+            if (editingId && updateItem) {
+              const res = await updateItem(editingId, payload)
+              if (res === false) throw new Error("Update did not complete.")
+              setEditingId(null)
+              toast.success("Link updated")
+            } else {
+              const res = await addItem(payload)
+              if (!res) throw new Error("Could not save link to your account.")
+              toast.success("Link added")
+            }
+            setNewLink({ title: "", url: "", notes: "" })
+          } catch (err: any) {
+            toast.error(err?.message || "Failed to save link. Your form values were kept.")
           }
-          setNewLink({ title: "", url: "", notes: "" })
         }}
         className="p-4 rounded-2xl bg-slate-900 border border-slate-800 grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs"
       >

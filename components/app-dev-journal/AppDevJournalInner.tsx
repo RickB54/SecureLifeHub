@@ -20,6 +20,7 @@ import { GoogleOAuthProvider } from "@react-oauth/google"
 import App from "./journal/App"
 import AgAccountTrackerModal from "./AgAccountTrackerModal"
 import { journalSync } from "./sync/journalSync"
+import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
 
 // Import scoped journal CSS (compiled Tailwind v4, scoped under .journal-root)
 import "./journal-scoped.css"
@@ -42,17 +43,16 @@ export default function AppDevJournalInner({ initialOpenTracker = false }: { ini
     }
   }, [initialOpenTracker])
 
-  // Current theme synchronized with journal-settings in localStorage
+  // Current theme synchronized with user-scoped journal-settings
   const [theme, setTheme] = useState<string>(() => {
     try {
-      const raw = localStorage.getItem("journal-settings")
+      const raw = getActiveLocalItem("journal-settings")
       if (raw) {
         const parsed = JSON.parse(raw)
-        // Auto-recover if user was switched into light mode by the removed in-tracker picker
-        if (!localStorage.getItem("slh_theme_restored_dark_v1") && parsed.theme === "light") {
+        if (!getActiveLocalItem("slh_theme_restored_dark_v1") && parsed.theme === "light") {
           parsed.theme = "dark"
-          localStorage.setItem("journal-settings", JSON.stringify(parsed))
-          localStorage.setItem("slh_theme_restored_dark_v1", "true")
+          setActiveLocalItem("journal-settings", JSON.stringify(parsed))
+          setActiveLocalItem("slh_theme_restored_dark_v1", "true")
           return "dark"
         }
         if (parsed.theme) return parsed.theme
@@ -64,10 +64,10 @@ export default function AppDevJournalInner({ initialOpenTracker = false }: { ini
   const handleThemeChange = useCallback((newTheme: string) => {
     setTheme(newTheme)
     try {
-      const raw = localStorage.getItem("journal-settings")
+      const raw = getActiveLocalItem("journal-settings")
       const current = raw ? JSON.parse(raw) : {}
       current.theme = newTheme
-      localStorage.setItem("journal-settings", JSON.stringify(current))
+      setActiveLocalItem("journal-settings", JSON.stringify(current))
     } catch {}
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("slh_journal_theme_changed", { detail: { theme: newTheme } }))
@@ -93,7 +93,7 @@ export default function AppDevJournalInner({ initialOpenTracker = false }: { ini
     }
     const checkStoredTheme = () => {
       try {
-        const raw = localStorage.getItem("journal-settings")
+        const raw = getActiveLocalItem("journal-settings")
         if (raw) {
           const parsed = JSON.parse(raw)
           if (parsed.theme && parsed.theme !== theme) {

@@ -628,7 +628,7 @@ function collectReadOnlyContext(): {
 
   if (typeof window !== "undefined") {
     try {
-      const rawProjects = localStorage.getItem("projects")
+      const rawProjects = getActiveLocalItem("projects")
       if (rawProjects) {
         const parsed = JSON.parse(rawProjects)
         if (Array.isArray(parsed)) {
@@ -643,7 +643,7 @@ function collectReadOnlyContext(): {
     } catch {}
 
     try {
-      const rawShared = localStorage.getItem("journal-shared-options")
+      const rawShared = getActiveLocalItem("journal-shared-options")
       if (rawShared) {
         const parsed = JSON.parse(rawShared)
         const added = parsed?.added || {}
@@ -659,7 +659,7 @@ function collectReadOnlyContext(): {
     } catch {}
 
     try {
-      const rawAgents = localStorage.getItem("slh-ag-tracker-agents")
+      const rawAgents = getActiveLocalItem("slh-ag-tracker-agents")
       if (rawAgents) {
         const parsed = JSON.parse(rawAgents)
         if (Array.isArray(parsed)) {
@@ -672,7 +672,7 @@ function collectReadOnlyContext(): {
     } catch {}
 
     try {
-      const rawTracker = localStorage.getItem("slh-ag-account-tracker-v1")
+      const rawTracker = getActiveLocalItem("slh-ag-account-tracker-v1")
       if (rawTracker) {
         const parsed = JSON.parse(rawTracker)
         if (Array.isArray(parsed?.options?.customGoogleAccounts)) {

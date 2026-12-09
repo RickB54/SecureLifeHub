@@ -54,6 +54,7 @@ import {
   upsertSharedHealthRecord,
   removeSharedHealthRecord,
 } from "@/lib/health-store"
+import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
 
 const normalizeUrl = (url?: string) => {
   if (!url) return ""
@@ -108,7 +109,7 @@ export default function Doctors({
   // Hydrate remembered sections & expanded facilities state after mount
   useEffect(() => {
     try {
-      const rawSec = localStorage.getItem("slh_doctors_sections_v1")
+      const rawSec = getActiveLocalItem("slh_doctors_sections_v1")
       if (rawSec) {
         const parsed = JSON.parse(rawSec)
         setDocSections({
@@ -117,7 +118,7 @@ export default function Doctors({
           facilities: Boolean(parsed.facilities),
         })
       }
-      const raw = localStorage.getItem("slh_facilities_expanded_v1")
+      const raw = getActiveLocalItem("slh_facilities_expanded_v1")
       if (raw) {
         const parsed = JSON.parse(raw)
         if (parsed && typeof parsed === "object") setExpandedFacilities(parsed)
@@ -137,7 +138,7 @@ export default function Doctors({
     setDocSections((prev) => {
       const next = updater(prev)
       try {
-        localStorage.setItem("slh_doctors_sections_v1", JSON.stringify(next))
+        setActiveLocalItem("slh_doctors_sections_v1", JSON.stringify(next))
       } catch {
         // ignore
       }
@@ -149,7 +150,7 @@ export default function Doctors({
     setExpandedFacilities((prev) => {
       const next = updater(prev)
       try {
-        localStorage.setItem("slh_facilities_expanded_v1", JSON.stringify(next))
+        setActiveLocalItem("slh_facilities_expanded_v1", JSON.stringify(next))
       } catch {
         // ignore
       }

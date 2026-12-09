@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation"
 import SyncStatusIndicator from "./sync/SyncStatusIndicator"
 import { ExternalAppShell, type ExternalAppPageItem } from "@/components/shared/ExternalAppShell"
 import { readExternalAppEntry, writeDashboardAppSummary } from "@/lib/external-app-settings"
+import { getActiveLocalItem } from "@/lib/user-storage"
 
 // Dynamic import with ssr:false — the journal uses localStorage, window, Web Speech API
 const AppDevJournalInner = dynamic(
@@ -63,31 +64,30 @@ export default function AppDevJournalShell({
     }
   }, [initialOpenTracker])
 
-  // Cache lightweight per-device summary for Dashboard quick-view tiles (zero Supabase queries)
+  // Cache lightweight per-device summary for Dashboard quick-view tiles (user-scoped, zero Supabase queries)
   useEffect(() => {
     if (typeof window === "undefined") return
     try {
-      const raw = localStorage.getItem("app-dev-journal-storage") || localStorage.getItem("app_dev_journal_projects")
+      const raw = getActiveLocalItem("projects")
       if (raw) {
         const parsed = JSON.parse(raw)
-        const apps = Array.isArray(parsed) ? parsed : parsed?.state?.apps || parsed?.apps || []
-        if (Array.isArray(apps)) {
-          const slhCount = apps.filter((a: any) => a?.isSlhApp || a?.isSLHApp).length
-          writeDashboardAppSummary("app-dev-journal", {
-            count: apps.length,
-            badge: `${apps.length} APPS`,
-            lines: [
-              `${apps.length} project(s) tracked`,
-              `${slhCount} SLH-flagged app(s)`,
-              "Tap to view recent requests & paid services",
-            ],
-          })
-        }
+        const apps = Array.isArray(parsed) ? parsed : []
+        const slhCount = apps.filter((a: any) => a?.isSlhApp || a?.isSLHApp).length
+        writeDashboardAppSummary("app-dev-journal", {
+          count: apps.length,
+          badge: `${apps.length} APPS`,
+          lines: [
+            `${apps.length} project(s) tracked`,
+            `${slhCount} SLH-flagged app(s)`,
+            "Tap to view recent requests & paid services",
+          ],
+        })
       }
-      const agRaw = localStorage.getItem("ag_tracker_accounts") || localStorage.getItem("slh_ag_tracker_v1")
+      const agRaw = getActiveLocalItem("slh-ag-account-tracker-v1")
       if (agRaw) {
         const agParsed = JSON.parse(agRaw)
-        const count = Array.isArray(agParsed) ? agParsed.length : Array.isArray(agParsed?.accounts) ? agParsed.accounts.length : 0
+        const activeTracker = Array.isArray(agParsed?.trackers) ? agParsed.trackers[0] : null
+        const count = Array.isArray(activeTracker?.rows) ? activeTracker.rows.length : 0
         writeDashboardAppSummary("ag-tracker", {
           count,
           badge: `${count} ACCTS`,

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
+import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
 import {
   Activity,
   Calendar as CalendarIcon,
@@ -373,10 +374,10 @@ export function HealthHubNav({
     const activeItem = activeCat.items.find((i) => i.tab === activeTab)
     if (!activeItem) return
     try {
-      const raw = localStorage.getItem("slh_health_last_page_by_cat_v1")
+      const raw = getActiveLocalItem("slh_health_last_page_by_cat_v1")
       const map = raw ? JSON.parse(raw) : {}
       map[activeCat.id] = activeItem.id
-      localStorage.setItem("slh_health_last_page_by_cat_v1", JSON.stringify(map))
+      setActiveLocalItem("slh_health_last_page_by_cat_v1", JSON.stringify(map))
     } catch {}
   }, [activeTab, effectiveCategories])
 
@@ -385,7 +386,7 @@ export function HealthHubNav({
     const behavior = settings?.appearance?.categoryTapBehavior || "last_used"
     let lastMap: Record<string, string> | null = null
     try {
-      const raw = localStorage.getItem("slh_health_last_page_by_cat_v1")
+      const raw = getActiveLocalItem("slh_health_last_page_by_cat_v1")
       if (raw) lastMap = JSON.parse(raw)
     } catch {}
     const targetId = resolveCategoryTargetPage(

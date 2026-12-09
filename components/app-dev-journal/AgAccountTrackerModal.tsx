@@ -38,6 +38,7 @@ import AgAccountTrackerReports from "./AgAccountTrackerReports"
 import AgAccountTrackerHelpModal from "./AgAccountTrackerHelpModal"
 import PaidServicesModal from "./PaidServicesModal"
 import TrackerErrorBoundary from "./TrackerErrorBoundary"
+import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
 
 // Neutral default row labels for brand-new accounts (existing user data is preserved in user-scoped storage)
 export const DEFAULT_ROW_LABELS = [
@@ -244,7 +245,7 @@ export function readyChip(isoStr: string): { label: string; cls: string } {
 function loadCustomAgents(): string[] {
   if (typeof window === "undefined") return []
   try {
-    const raw = localStorage.getItem(AGENTS_STORAGE_KEY)
+    const raw = getActiveLocalItem(AGENTS_STORAGE_KEY)
     if (raw) return JSON.parse(raw)
   } catch {}
   return []
@@ -253,7 +254,7 @@ function loadCustomAgents(): string[] {
 function saveCustomAgents(agents: string[]) {
   if (typeof window === "undefined") return
   try {
-    localStorage.setItem(AGENTS_STORAGE_KEY, JSON.stringify(agents))
+    setActiveLocalItem(AGENTS_STORAGE_KEY, JSON.stringify(agents))
   } catch {}
 }
 
@@ -405,7 +406,7 @@ function convertOutToDoneInObject(obj: any): any {
 function checkAndMigrateOutStatus(storageData: AgTrackerStorageData): AgTrackerStorageData {
   if (typeof window === "undefined") return storageData
   try {
-    const alreadyMigrated = localStorage.getItem(OUT_MIGRATED_KEY)
+    const alreadyMigrated = getActiveLocalItem(OUT_MIGRATED_KEY)
     if (alreadyMigrated === "true") return storageData
 
     // 1. Migrate current trackers
@@ -426,12 +427,12 @@ function checkAndMigrateOutStatus(storageData: AgTrackerStorageData): AgTrackerS
 
     // 2. Migrate History snapshots
     try {
-      const historyRaw = localStorage.getItem(HISTORY_STORAGE_KEY)
+      const historyRaw = getActiveLocalItem(HISTORY_STORAGE_KEY)
       if (historyRaw) {
         const historyArr = JSON.parse(historyRaw)
         if (Array.isArray(historyArr)) {
           const updatedHistory = historyArr.map((item: any) => convertOutToDoneInObject(item))
-          localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(updatedHistory))
+          setActiveLocalItem(HISTORY_STORAGE_KEY, JSON.stringify(updatedHistory))
         }
       }
     } catch (e) {
@@ -440,22 +441,22 @@ function checkAndMigrateOutStatus(storageData: AgTrackerStorageData): AgTrackerS
 
     // 3. Migrate Carryover data
     try {
-      const carryoverRaw = localStorage.getItem(CARRYOVER_STORAGE_KEY)
+      const carryoverRaw = getActiveLocalItem(CARRYOVER_STORAGE_KEY)
       if (carryoverRaw) {
         const carryoverObj = JSON.parse(carryoverRaw)
         if (carryoverObj && typeof carryoverObj === "object") {
           const updatedCarryover = convertOutToDoneInObject(carryoverObj)
-          localStorage.setItem(CARRYOVER_STORAGE_KEY, JSON.stringify(updatedCarryover))
+          setActiveLocalItem(CARRYOVER_STORAGE_KEY, JSON.stringify(updatedCarryover))
         }
       }
     } catch (e) {
       console.warn("Failed to migrate carryover data from Out to Done:", e)
     }
 
-    localStorage.setItem(OUT_MIGRATED_KEY, "true")
+    setActiveLocalItem(OUT_MIGRATED_KEY, "true")
     if (hasAnyChanges) {
       const nextData = { ...storageData, trackers: updatedTrackers }
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextData))
+      setActiveLocalItem(STORAGE_KEY, JSON.stringify(nextData))
       return nextData
     }
   } catch (err) {
@@ -468,7 +469,7 @@ function checkAndMigrateOutStatus(storageData: AgTrackerStorageData): AgTrackerS
 function checkAndMigrateLineNotes(storageData: AgTrackerStorageData): AgTrackerStorageData {
   if (typeof window === "undefined") return storageData
   try {
-    const alreadyMigrated = localStorage.getItem(NOTES_MIGRATED_KEY)
+    const alreadyMigrated = getActiveLocalItem(NOTES_MIGRATED_KEY)
     if (alreadyMigrated === "true") return storageData
 
     let hasAnyChanges = false
@@ -495,10 +496,10 @@ function checkAndMigrateLineNotes(storageData: AgTrackerStorageData): AgTrackerS
       return tracker
     })
 
-    localStorage.setItem(NOTES_MIGRATED_KEY, "true")
+    setActiveLocalItem(NOTES_MIGRATED_KEY, "true")
     if (hasAnyChanges) {
       const nextData = { ...storageData, trackers: updatedTrackers }
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextData))
+      setActiveLocalItem(STORAGE_KEY, JSON.stringify(nextData))
       return nextData
     }
   } catch (err) {
@@ -510,7 +511,7 @@ function checkAndMigrateLineNotes(storageData: AgTrackerStorageData): AgTrackerS
 function getInitialData(): AgTrackerStorageData {
   if (typeof window !== "undefined") {
     try {
-      const stored = localStorage.getItem(STORAGE_KEY)
+      const stored = getActiveLocalItem(STORAGE_KEY)
       if (stored) {
         const parsed = JSON.parse(stored)
         const migrated = migrateStorageData(parsed)
@@ -518,7 +519,7 @@ function getInitialData(): AgTrackerStorageData {
         const res = checkAndMigrateOutStatus(notesMigrated)
 
         // Check if an active tab was remembered
-        const rememberedTabId = localStorage.getItem(ACTIVE_TAB_KEY)
+        const rememberedTabId = getActiveLocalItem(ACTIVE_TAB_KEY)
         if (rememberedTabId && Array.isArray(res.trackers)) {
           const foundIdx = res.trackers.findIndex((t: any) => t.id === rememberedTabId)
           if (foundIdx >= 0) {
@@ -563,7 +564,7 @@ interface FullScreenNotesState {
 function loadExpandedRows(): Record<string, boolean> {
   if (typeof window !== "undefined") {
     try {
-      const raw = localStorage.getItem(EXPANDED_ROWS_KEY)
+      const raw = getActiveLocalItem(EXPANDED_ROWS_KEY)
       if (raw) return JSON.parse(raw)
     } catch {}
   }
@@ -591,7 +592,7 @@ function getTabFullTitle(tracker: AccountTracker): string {
 function saveExpandedRows(map: Record<string, boolean>) {
   if (typeof window !== "undefined") {
     try {
-      localStorage.setItem(EXPANDED_ROWS_KEY, JSON.stringify(map))
+      setActiveLocalItem(EXPANDED_ROWS_KEY, JSON.stringify(map))
     } catch {}
   }
 }
@@ -1420,7 +1421,7 @@ export function CurrentAppModal({ isOpen, onClose, theme = "dark" }: CurrentAppM
     if (!isOpen) return
     let projs: any[] = []
     try {
-      const raw = typeof window !== "undefined" ? localStorage.getItem("projects") : null
+      const raw = typeof window !== "undefined" ? getActiveLocalItem("projects") : null
       if (raw) {
         const parsed = JSON.parse(raw)
         if (Array.isArray(parsed)) projs = parsed
@@ -1429,7 +1430,7 @@ export function CurrentAppModal({ isOpen, onClose, theme = "dark" }: CurrentAppM
     setProjects(projs)
 
     if (projs.length > 0) {
-      const lastId = typeof window !== "undefined" ? localStorage.getItem("journal-last-record") : null
+      const lastId = typeof window !== "undefined" ? getActiveLocalItem("journal-last-record") : null
       let target = lastId ? projs.find((p) => p.id === lastId) : null
       if (!target) {
         // Sort by newest Last Request Date (currentRequestDate)
@@ -2601,7 +2602,7 @@ function AgAccountTrackerModalInner({
   const [theme, setTheme] = useState<string>(() => {
     if (propTheme) return propTheme
     try {
-      const raw = localStorage.getItem("journal-settings")
+      const raw = getActiveLocalItem("journal-settings")
       if (raw) return JSON.parse(raw).theme || "dark"
     } catch {}
     return "dark"
@@ -2635,20 +2636,20 @@ function AgAccountTrackerModalInner({
 
   const [notesExpanded, setNotesExpanded] = useState<boolean>(() => {
     if (typeof window !== "undefined") {
-      return localStorage.getItem(NOTES_EXPANDED_KEY) === "true"
+      return getActiveLocalItem(NOTES_EXPANDED_KEY) === "true"
     }
     return false
   })
 
   const [dayFilter, setDayFilter] = useState<string>(() => {
     if (typeof window !== "undefined") {
-      return localStorage.getItem(DAY_FILTER_KEY) || "all"
+      return getActiveLocalItem(DAY_FILTER_KEY) || "all"
     }
     return "all"
   })
 
   const [sortMode, setSortMode] = useState<string>(() => {
-    if (typeof window !== "undefined") return localStorage.getItem(SORT_MODE_KEY) || "manual"
+    if (typeof window !== "undefined") return getActiveLocalItem(SORT_MODE_KEY) || "manual"
     return "manual"
   })
 
@@ -2691,7 +2692,7 @@ function AgAccountTrackerModalInner({
   const historyList = useMemo(() => {
     if (!historyOpen || typeof window === "undefined") return []
     try {
-      const raw = localStorage.getItem(HISTORY_STORAGE_KEY)
+      const raw = getActiveLocalItem(HISTORY_STORAGE_KEY)
       return raw ? JSON.parse(raw) : []
     } catch {
       return []
@@ -2702,7 +2703,7 @@ function AgAccountTrackerModalInner({
   const journalAppNames = useMemo(() => {
     if (typeof window === "undefined") return []
     try {
-      const raw = localStorage.getItem("projects")
+      const raw = getActiveLocalItem("projects")
       if (!raw) return []
       const list = JSON.parse(raw)
       if (!Array.isArray(list)) return []
@@ -2735,21 +2736,21 @@ function AgAccountTrackerModalInner({
   // Save day filter
   useEffect(() => {
     if (typeof window !== "undefined") {
-      localStorage.setItem(DAY_FILTER_KEY, dayFilter)
+      setActiveLocalItem(DAY_FILTER_KEY, dayFilter)
     }
   }, [dayFilter])
 
   // Save sort mode
   useEffect(() => {
     if (typeof window !== "undefined") {
-      localStorage.setItem(SORT_MODE_KEY, sortMode)
+      setActiveLocalItem(SORT_MODE_KEY, sortMode)
     }
   }, [sortMode])
 
   // Save notes expanded state
   useEffect(() => {
     if (typeof window !== "undefined") {
-      localStorage.setItem(NOTES_EXPANDED_KEY, notesExpanded ? "true" : "false")
+      setActiveLocalItem(NOTES_EXPANDED_KEY, notesExpanded ? "true" : "false")
     }
   }, [notesExpanded])
 
@@ -2759,7 +2760,7 @@ function AgAccountTrackerModalInner({
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
     saveTimeoutRef.current = setTimeout(() => {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(newData))
+        setActiveLocalItem(STORAGE_KEY, JSON.stringify(newData))
         setSaveStatus("saved")
       } catch (err) {
         console.error("Failed to auto-save tracker data:", err)
@@ -2782,7 +2783,7 @@ function AgAccountTrackerModalInner({
     if (saveTimeoutRef.current) {
       clearTimeout(saveTimeoutRef.current)
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(data))
+        setActiveLocalItem(STORAGE_KEY, JSON.stringify(data))
       } catch {}
     }
     onClose()
@@ -2819,7 +2820,7 @@ function AgAccountTrackerModalInner({
   // Save active tab to localStorage
   useEffect(() => {
     if (currentTracker?.id && typeof window !== "undefined") {
-      localStorage.setItem(ACTIVE_TAB_KEY, currentTracker.id)
+      setActiveLocalItem(ACTIVE_TAB_KEY, currentTracker.id)
     }
   }, [currentTracker?.id])
 
@@ -3622,12 +3623,12 @@ function AgAccountTrackerModalInner({
     } catch (err) { console.warn("Archive download warning:", err) }
 
     try {
-      const existingHistoryRaw = localStorage.getItem(HISTORY_STORAGE_KEY)
+      const existingHistoryRaw = getActiveLocalItem(HISTORY_STORAGE_KEY)
       let hl = existingHistoryRaw ? JSON.parse(existingHistoryRaw) : []
       if (!Array.isArray(hl)) hl = []
       const newSnapshot = { id: "snapshot-" + Date.now(), date: now.toISOString(), archiveFilename, data: JSON.parse(JSON.stringify(data)) }
       hl.unshift(newSnapshot); hl = hl.slice(0, 10)
-      localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(hl))
+      setActiveLocalItem(HISTORY_STORAGE_KEY, JSON.stringify(hl))
     } catch (err) { console.error("Failed to save tracker history snapshot:", err) }
 
     // Carryover per account+agent key
@@ -3650,7 +3651,7 @@ function AgAccountTrackerModalInner({
           }
         }
       }
-      localStorage.setItem(CARRYOVER_STORAGE_KEY, JSON.stringify(carryOverMap))
+      setActiveLocalItem(CARRYOVER_STORAGE_KEY, JSON.stringify(carryOverMap))
     } catch (err) { console.error("Failed to save carryover data:", err) }
 
     const clearedTrackers: AccountTracker[] = data.trackers.map((tr) => ({
@@ -3659,20 +3660,20 @@ function AgAccountTrackerModalInner({
       trackerNotes: "",
     }))
     const newData: AgTrackerStorageData = { ...data, trackers: clearedTrackers }
-    setData(newData); localStorage.setItem(STORAGE_KEY, JSON.stringify(newData)); setSaveStatus("saved")
+    setData(newData); setActiveLocalItem(STORAGE_KEY, JSON.stringify(newData)); setSaveStatus("saved")
     alert("New cycle started! Lines cleared and accounts carried over.")
   }
 
   const handleRestoreSnapshot = (snapshotData: AgTrackerStorageData) => {
     if (!window.confirm("Restore this cycle? Current tracker data will be replaced.")) return
-    setData(snapshotData); localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshotData))
+    setData(snapshotData); setActiveLocalItem(STORAGE_KEY, JSON.stringify(snapshotData))
     setSaveStatus("saved"); setHistoryOpen(false); alert("Cycle restored successfully.")
   }
 
   const handleExportJson = () => {
     try {
-      const historyData = JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY) || "[]")
-      const carryOverData = JSON.parse(localStorage.getItem(CARRYOVER_STORAGE_KEY) || "{}")
+      const historyData = JSON.parse(getActiveLocalItem(HISTORY_STORAGE_KEY) || "[]")
+      const carryOverData = JSON.parse(getActiveLocalItem(CARRYOVER_STORAGE_KEY) || "{}")
       const exportPayload = { ...data, history: historyData, carryover: carryOverData }
       const jsonStr = JSON.stringify(exportPayload, null, 2)
       const blob = new Blob([jsonStr], { type: "application/json" })
@@ -3697,13 +3698,13 @@ function AgAccountTrackerModalInner({
         const migrated = migrateStorageData(parsed)
         if (Array.isArray(parsed.history)) {
           const migratedHistory = convertOutToDoneInObject(parsed.history)
-          localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(migratedHistory))
+          setActiveLocalItem(HISTORY_STORAGE_KEY, JSON.stringify(migratedHistory))
         }
         if (parsed.carryover && typeof parsed.carryover === "object") {
           const migratedCarryover = convertOutToDoneInObject(parsed.carryover)
-          localStorage.setItem(CARRYOVER_STORAGE_KEY, JSON.stringify(migratedCarryover))
+          setActiveLocalItem(CARRYOVER_STORAGE_KEY, JSON.stringify(migratedCarryover))
         }
-        setData(migrated); localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated))
+        setData(migrated); setActiveLocalItem(STORAGE_KEY, JSON.stringify(migrated))
         setSaveStatus("saved"); alert("AG Account Tracker data imported successfully!")
       } catch (err) { alert("Failed to import file: " + String(err)) }
       finally { if (fileInputRef.current) fileInputRef.current.value = "" }

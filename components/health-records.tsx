@@ -11,6 +11,7 @@ import Medications, { PillLibraryModal } from "./medications"
 import HealthAI from "./health-ai"
 import GoogleCalendarIntegration from "./google-calendar-integration"
 import { MOCKED_HEALTH } from "../lib/mock-data"
+import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
 import MockDataBanner from "./ui/mock-data-banner"
 import { supabase } from "@/lib/supabase"
 import { useAuth } from "./auth-provider"
@@ -420,7 +421,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     const appliedStartupRef = useRef(false)
     useEffect(() => {
         try {
-            localStorage.setItem(HEALTH_HUB_LAST_PAGE_LS_KEY, activeTab)
+            setActiveLocalItem(HEALTH_HUB_LAST_PAGE_LS_KEY, activeTab)
         } catch {}
     }, [activeTab])
     useEffect(() => {
@@ -438,7 +439,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
             appliedStartupRef.current ||
             (typeof window !== "undefined" && sessionStorage.getItem("slh_health_startup_applied_v1") === "true")
         const lastUsed =
-            typeof window !== "undefined" ? localStorage.getItem(HEALTH_HUB_LAST_PAGE_LS_KEY) : null
+            typeof window !== "undefined" ? getActiveLocalItem(HEALTH_HUB_LAST_PAGE_LS_KEY) : null
         const target = resolveFirstLoadDefault(
             searchParams,
             hubSettings.startup.landingPage,
@@ -467,20 +468,20 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
         setApptSections((prev) => {
             const nextPast = typeof updater === "function" ? updater(prev.past) : updater
             const next = { ...prev, past: nextPast }
-            try { localStorage.setItem("slh_appt_sections_v1", JSON.stringify(next)) } catch {}
+            try { setActiveLocalItem("slh_appt_sections_v1", JSON.stringify(next)) } catch {}
             return next
         })
     }
     const updateApptSections = (updater: (prev: { summary: boolean; appointments: boolean; past: boolean }) => { summary: boolean; appointments: boolean; past: boolean }) => {
         setApptSections((prev) => {
             const next = updater(prev)
-            try { localStorage.setItem("slh_appt_sections_v1", JSON.stringify(next)) } catch {}
+            try { setActiveLocalItem("slh_appt_sections_v1", JSON.stringify(next)) } catch {}
             return next
         })
     }
     useEffect(() => {
         try {
-            const raw = localStorage.getItem("slh_appt_sections_v1")
+            const raw = getActiveLocalItem("slh_appt_sections_v1")
             if (raw) {
                 const parsed = JSON.parse(raw)
                 setApptSections({
@@ -619,7 +620,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
 
     useEffect(() => {
         if (typeof window !== 'undefined') {
-            const dismissed = localStorage.getItem('health_mock_dismissed') === 'true'
+            const dismissed = getActiveLocalItem('health_mock_dismissed') === 'true'
             const localMock = mockSettings?.['type-health-records'] || false
             const realRecordsCount = records.filter(r => 
                 r.type === 'health-record' || r.category === 'Health Records' || r.category === 'Vitals' || r.type === 'medication' || r.category === 'Medications'
@@ -650,8 +651,8 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
             localStorage.setItem("hub_mock_settings", JSON.stringify(mocks))
             
             // Legacy fallbacks
-            localStorage.setItem('health_mock_dismissed', 'true')
-            localStorage.setItem('health_mock_enabled', 'false')
+            setActiveLocalItem('health_mock_dismissed', 'true')
+            setActiveLocalItem('health_mock_enabled', 'false')
             
             // Notify other components
             window.dispatchEvent(new Event('storage'))

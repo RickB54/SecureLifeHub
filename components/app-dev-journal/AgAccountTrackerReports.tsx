@@ -3,6 +3,7 @@
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react"
 import { createPortal } from "react-dom"
+import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
 import {
   X,
   Printer,
@@ -38,7 +39,7 @@ interface ReportPrefs {
 function loadReportPrefs(): ReportPrefs {
   if (typeof window !== "undefined") {
     try {
-      const raw = localStorage.getItem(PREFS_STORAGE_KEY)
+      const raw = getActiveLocalItem(PREFS_STORAGE_KEY)
       if (raw) return JSON.parse(raw)
     } catch {}
   }
@@ -48,7 +49,7 @@ function loadReportPrefs(): ReportPrefs {
 function saveReportPrefs(prefs: ReportPrefs) {
   if (typeof window !== "undefined") {
     try {
-      localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs))
+      setActiveLocalItem(PREFS_STORAGE_KEY, JSON.stringify(prefs))
     } catch {}
   }
 }
@@ -56,7 +57,7 @@ function saveReportPrefs(prefs: ReportPrefs) {
 function loadCarryOverData(): Record<string, any> {
   if (typeof window !== "undefined") {
     try {
-      const raw = localStorage.getItem(CARRYOVER_STORAGE_KEY)
+      const raw = getActiveLocalItem(CARRYOVER_STORAGE_KEY)
       if (raw) return JSON.parse(raw)
     } catch {}
   }
@@ -146,7 +147,7 @@ function AgAccountTrackerReportsInner({
   const [theme, setTheme] = useState<string>(() => {
     if (propTheme) return propTheme
     try {
-      const raw = localStorage.getItem("journal-settings")
+      const raw = getActiveLocalItem("journal-settings")
       if (raw) return JSON.parse(raw).theme || "dark"
     } catch {}
     return "dark"

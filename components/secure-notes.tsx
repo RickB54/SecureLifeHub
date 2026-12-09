@@ -91,8 +91,9 @@ export default function SecureNotes({
         const noteItems = records
             .filter((r: any) => {
                 if (r.type !== 'note' && r.type !== 'secure-note') return false
-                if (r.category === 'Subscriptions') return false
+                if (r.category === 'Subscriptions' || r.category === 'Social Security') return false
                 if (r.item_metadata?.paid_service_id || r.item_metadata?.billing_cycle) return false
+                if (r.item_metadata?.ssKind) return false
                 return true
             })
             .map((r: any) => ({

@@ -1124,7 +1124,7 @@ export default function Subscriptions({
                     type="text"
                     value={formData.account}
                     onChange={(e) => setFormData((p) => ({ ...p, account: e.target.value }))}
-                    placeholder="e.g. Personal"
+                    placeholder="e.g. RB54"
                     className="w-full h-9 px-3 rounded-xl bg-[#131926] border border-slate-700 text-white"
                   />
                 </div>

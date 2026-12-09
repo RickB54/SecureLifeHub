@@ -20,6 +20,7 @@ import { FormsPage, NoticesPage } from "./PaperworkPages"
 import { SSDocumentsPage } from "./SSDocumentsPage"
 import { listSSDocuments, type SSDocumentRow } from "@/lib/ss-paperwork-service"
 import { ContactsPage, CorrespondencePage, LinksPage } from "./ContactsAndCommsPages"
+import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
 import { HelpCenterPage, InfoCardsPage } from "./HelpAndInfoPages"
 import { NotesPage, SocialSecurityDashboard, TasksPage } from "./DashboardAndToolsPages"
 
@@ -102,7 +103,7 @@ export default function SocialSecurityApp({
     const pref = settings.startup.landingPage
     if (pref === "last") {
       try {
-        const last = localStorage.getItem(SS_LAST_PAGE_LS_KEY)
+        const last = getActiveLocalItem(SS_LAST_PAGE_LS_KEY)
         if (last) setActivePageId(normalizeSSPageId(last))
       } catch {}
     } else if (pref && pref !== "dashboard") {
@@ -110,10 +111,10 @@ export default function SocialSecurityApp({
     }
   }, [settings.startup.landingPage, tabParam])
 
-  // Persist last-used page
+  // Persist last-used page per user
   useEffect(() => {
     try {
-      localStorage.setItem(SS_LAST_PAGE_LS_KEY, activePageId)
+      setActiveLocalItem(SS_LAST_PAGE_LS_KEY, activePageId)
     } catch {}
   }, [activePageId])
 
@@ -141,9 +142,16 @@ export default function SocialSecurityApp({
     router.push(targetUrl)
   }
 
-  // Filter all Social Security records from already-loaded SLH vault (zero extra Supabase queries)
+  // Filter all Social Security records from already-loaded SLH vault (zero extra Supabase queries).
+  // Matches both type === "social-security" AND rows coerced to type === "note" by useVault (category/ssKind).
   const ssRecords = useMemo(
-    () => (records || []).filter((r) => r?.type === "social-security"),
+    () =>
+      (records || []).filter(
+        (r) =>
+          r?.type === "social-security" ||
+          r?.category === "Social Security" ||
+          Boolean(r?.item_metadata?.ssKind)
+      ),
     [records]
   )
 
