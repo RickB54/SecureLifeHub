@@ -170,13 +170,11 @@ export default function Passwords({
       
       setIsForcedMock(localMock)
       
-      // RULE: If there are ANY real records, NEVER show mock data.
-      // This is a high-priority safeguard for data integrity.
+      // RULE: New users always start with a completely blank Password Vault.
+      // Only show mock data if explicitly toggled ON in Settings AND there are 0 real records.
       if (realRecordsCount > 0) {
         setShowMockData(false)
-      } else if (localMock) {
-        setShowMockData(true)
-      } else if (realRecordsCount === 0 && !dismissed) {
+      } else if (localMock && !dismissed) {
         setShowMockData(true)
       } else {
         setShowMockData(false)

@@ -46,22 +46,29 @@ export function useVault() {
     const [loading, setLoading] = useState(true)
 
     const fetchData = useCallback(async () => {
-        if (!user) return
+        if (!user) {
+            setItems([])
+            setFolders([])
+            setLoading(false)
+            return
+        }
 
         setLoading(true)
         try {
-            // Fetch Folders
+            // Fetch Folders (explicitly scoped to current user.id)
             const { data: folderData, error: folderError } = await supabase
                 .from("folders")
-                .select("*")
+                .select("id, user_id, name, parent_id, created_at, updated_at")
+                .eq("user_id", user.id)
                 .order("name")
 
             if (folderError) throw folderError
 
-            // Tier 1 Projection Query: Fetch only metadata/index columns on session load
+            // Tier 1 Projection Query: Fetch only metadata/index columns on session load, scoped to user.id
             const { data: itemData, error: itemError } = await supabase
                 .from("vault_items")
                 .select("id, user_id, type, title, username, website, category, folder_id, is_favorite, is_archived, created_at, updated_at")
+                .eq("user_id", user.id)
                 .order("created_at", { ascending: false })
 
             if (itemError) throw itemError
@@ -119,14 +126,21 @@ export function useVault() {
         }
     }, [user])
 
-    // On-demand detail loader for Tier 2 lazy-loading
+    // Clear in-memory vault state immediately when user changes or signs out
+    useEffect(() => {
+        setItems([])
+        setFolders([])
+    }, [user?.id])
+
+    // On-demand detail loader for Tier 2 lazy-loading (explicitly scoped to user.id)
     const fetchItemDetails = useCallback(async (id: string) => {
         if (!user || !id) return null
         try {
             const { data, error } = await supabase
                 .from("vault_items")
-                .select("*")
+                .select("id, user_id, type, title, username, password, website, category, notes, folder_id, is_favorite, is_archived, item_metadata, created_at, updated_at")
                 .eq("id", id)
+                .eq("user_id", user.id)
                 .single()
 
             if (error) throw error

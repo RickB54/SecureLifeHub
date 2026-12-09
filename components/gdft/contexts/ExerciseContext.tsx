@@ -3,6 +3,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { Exercise, generateId, parseCSVData as csvToExercises, exercisesToCSV, slideboardExercises, cardioExercises, weightExercises, noEquipmentExercises } from "@/components/gdft/lib/data";
 import { api } from "@/components/gdft/lib/api";
 import { useAuth } from "@/components/auth-provider";
+import { isPrimaryOwnerEmail } from "@/lib/user-storage";
 import { toast } from "sonner";
 
 // Local storage key removed
@@ -39,28 +40,45 @@ export const ExerciseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const favoriteExercises = exercises.filter(e => e.isFavorite).map(e => e.id);
   const [loading, setLoading] = useState(false);
   const lastFetchTimeRef = useRef<number>(0);
+  const loadedForUserIdRef = useRef<string | null>(null);
   const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
-  // Load exercises from Supabase with session caching
+  // Reset in-memory exercise cache whenever signed-in user changes or signs out
+  useEffect(() => {
+    if (loadedForUserIdRef.current !== (user?.id ?? null)) {
+      loadedForUserIdRef.current = user?.id ?? null;
+      lastFetchTimeRef.current = 0;
+      setExercises([]);
+    }
+  }, [user?.id]);
+
+  // Load exercises from Supabase with session caching (per-user)
   const refreshExercises = useCallback(async (force = false) => {
     try {
-      // If we already have exercises in memory and cache is still fresh, skip re-fetching
-      if (!force && exercises.length > 0 && (Date.now() - lastFetchTimeRef.current) < CACHE_TTL_MS) {
+      // If we already have exercises in memory for THIS user and cache is still fresh, skip re-fetching
+      if (
+        !force &&
+        loadedForUserIdRef.current === (user?.id ?? null) &&
+        exercises.length > 0 &&
+        (Date.now() - lastFetchTimeRef.current) < CACHE_TTL_MS
+      ) {
         console.log("[ExerciseContext] Using session-cached exercises (egress protected)");
         return;
       }
 
       setLoading(true);
       if (!user) {
-         console.log("[ExerciseContext] No authenticated user, loading local defaults");
-         const localDefaults = [...slideboardExercises, ...cardioExercises, ...weightExercises, ...noEquipmentExercises];
+         console.log("[ExerciseContext] No authenticated user, loading clean built-in defaults");
+         const localDefaults = [...slideboardExercises, ...cardioExercises, ...weightExercises, ...noEquipmentExercises]
+           .filter(ex => !ex.name.startsWith("CF"));
          setExercises(localDefaults);
          return;
       }
       
       console.log("[ExerciseContext] Loading user exercises from Supabase...");
-      const data = await api.exercises.list();
+      const data = await api.exercises.list(user.id);
       lastFetchTimeRef.current = Date.now();
+      loadedForUserIdRef.current = user.id;
       
       // Auto-deduplicate and filter out known broken duplicates
       const unique: Exercise[] = [];
@@ -77,7 +95,7 @@ export const ExerciseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         "lunges"
       ]);
       
-      const isOwner = user?.email === 'rberube54@gmail.com';
+      const isOwner = isPrimaryOwnerEmail(user?.email);
       const toPurgeIds: string[] = [];
       
       for (const ex of data) {
@@ -171,7 +189,7 @@ export const ExerciseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         toast.info("Setting up your account...");
         let count = 0;
         
-        const isOwner = user?.email === 'rberube54@gmail.com';
+        const isOwner = isPrimaryOwnerEmail(user?.email);
         
         // Combine all and unique by name before bulk insert
         let allDefaults = [...slideboardExercises, ...cardioExercises, ...weightExercises, ...noEquipmentExercises];
@@ -370,7 +388,7 @@ export const ExerciseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const existing = await api.exercises.list();
         const existingNames = new Set(existing.map((e: Exercise) => e.name.toLowerCase().trim()));
 
-        const isOwner = user?.email === 'rberube54@gmail.com';
+        const isOwner = isPrimaryOwnerEmail(user?.email);
         let allDefaults = [...slideboardExercises, ...cardioExercises, ...weightExercises, ...noEquipmentExercises];
         if (!isOwner) {
             allDefaults = allDefaults.filter(ex => !ex.name.startsWith("CF"));

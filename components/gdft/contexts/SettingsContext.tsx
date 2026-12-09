@@ -1,4 +1,6 @@
 import React, { createContext, useState, useContext, ReactNode, useEffect } from 'react';
+import { useAuth } from '@/components/auth-provider';
+import { getUserLocalItem, setUserLocalItem } from '@/lib/user-storage';
 
 export type UnitSystem = 'imperial' | 'metric';
 
@@ -38,141 +40,103 @@ interface SettingsContextType {
 const SettingsContext = createContext<SettingsContextType | undefined>(undefined);
 
 export const SettingsProvider = ({ children }: { children: ReactNode }) => {
-  const [unitSystem, setUnitSystemState] = useState<UnitSystem>(() => {
-    if (typeof window !== 'undefined') {
-      const savedUnitSystem = localStorage.getItem('gdft_unitSystem') as UnitSystem | null;
-      if (savedUnitSystem) return savedUnitSystem;
-    }
-    return 'imperial'; // Default to imperial
-  });
+  const { user } = useAuth();
+  const uid = user?.id ?? null;
 
-  const [timerSound, setTimerSoundState] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('gdft_timerSound');
-      return saved !== 'false'; // Default to true
-    }
-    return true;
+  const [unitSystem, setUnitSystemState] = useState<UnitSystem>('imperial');
+  const [timerSound, setTimerSoundState] = useState<boolean>(true);
+  const [timerVibration, setTimerVibrationState] = useState<boolean>(true);
+  const [notificationSound, setNotificationSoundState] = useState<boolean>(true);
+  const [notificationVibration, setNotificationVibrationState] = useState<boolean>(true);
+  const [defaultRestTime, setDefaultRestTimeState] = useState<number>(60);
+  const [testingModeEnabled, setTestingModeEnabledState] = useState<boolean>(false);
+  const [testOverrides, setTestOverridesState] = useState<TestOverrides>({
+    caloriesBurned: null,
+    duration: null,
+    steps: null
   });
+  const [voiceLoggingEnabled, setVoiceLoggingEnabledState] = useState<boolean>(false);
+  const [showScrollToTopButton, setShowScrollToTopButtonState] = useState<boolean>(true);
+  const [stickyExerciseSummary, setStickyExerciseSummaryState] = useState<boolean>(true);
 
-  const [timerVibration, setTimerVibrationState] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('gdft_timerVibration');
-      return saved !== 'false'; // Default to true
+  // Load user-scoped GDFT settings whenever signed-in user changes
+  useEffect(() => {
+    if (!uid) {
+      setUnitSystemState('imperial');
+      setTimerSoundState(true);
+      setTimerVibrationState(true);
+      setNotificationSoundState(true);
+      setNotificationVibrationState(true);
+      setDefaultRestTimeState(60);
+      setTestingModeEnabledState(false);
+      setTestOverridesState({ caloriesBurned: null, duration: null, steps: null });
+      setVoiceLoggingEnabledState(false);
+      setShowScrollToTopButtonState(true);
+      setStickyExerciseSummaryState(true);
+      return;
     }
-    return true;
-  });
-
-  const [notificationSound, setNotificationSoundState] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('gdft_notificationSound');
-      return saved !== 'false'; // Default to true
+    setUnitSystemState((getUserLocalItem(uid, 'gdft_unitSystem') as UnitSystem) || 'imperial');
+    setTimerSoundState(getUserLocalItem(uid, 'gdft_timerSound') !== 'false');
+    setTimerVibrationState(getUserLocalItem(uid, 'gdft_timerVibration') !== 'false');
+    setNotificationSoundState(getUserLocalItem(uid, 'gdft_notificationSound') !== 'false');
+    setNotificationVibrationState(getUserLocalItem(uid, 'gdft_notificationVibration') !== 'false');
+    const rest = getUserLocalItem(uid, 'gdft_defaultRestTime');
+    setDefaultRestTimeState(rest ? parseInt(rest, 10) : 60);
+    setTestingModeEnabledState(getUserLocalItem(uid, 'gdft_testingModeEnabled') === 'true');
+    const ov = getUserLocalItem(uid, 'gdft_testOverrides');
+    try {
+      setTestOverridesState(ov ? JSON.parse(ov) : { caloriesBurned: null, duration: null, steps: null });
+    } catch {
+      setTestOverridesState({ caloriesBurned: null, duration: null, steps: null });
     }
-    return true;
-  });
-
-  const [notificationVibration, setNotificationVibrationState] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('gdft_notificationVibration');
-      return saved !== 'false'; // Default to true
-    }
-    return true;
-  });
-
-  const [defaultRestTime, setDefaultRestTimeState] = useState<number>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('gdft_defaultRestTime');
-      return saved ? parseInt(saved, 10) : 60;
-    }
-    return 60;
-  });
-
-  const [testingModeEnabled, setTestingModeEnabledState] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      const savedTestingMode = localStorage.getItem('gdft_testingModeEnabled');
-      return savedTestingMode === 'true';
-    }
-    return false;
-  });
-
-  const [testOverrides, setTestOverridesState] = useState<TestOverrides>(() => {
-    if (typeof window !== 'undefined') {
-      const savedOverrides = localStorage.getItem('gdft_testOverrides');
-      if (savedOverrides) return JSON.parse(savedOverrides);
-    }
-    return {
-      caloriesBurned: null,
-      duration: null,
-      steps: null
-    };
-  });
-  
-  const [voiceLoggingEnabled, setVoiceLoggingEnabledState] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('gdft_voiceLoggingEnabled');
-      return saved === 'true'; // Default to false
-    }
-    return false;
-  });
-
-  const [showScrollToTopButton, setShowScrollToTopButtonState] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('gdft_showScrollToTopButton');
-      return saved !== 'false'; // Default to true
-    }
-    return true;
-  });
-
-  const [stickyExerciseSummary, setStickyExerciseSummaryState] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('gdft_stickyExerciseSummary');
-      return saved !== 'false'; // Default to true
-    }
-    return true;
-  });
+    setVoiceLoggingEnabledState(getUserLocalItem(uid, 'gdft_voiceLoggingEnabled') === 'true');
+    setShowScrollToTopButtonState(getUserLocalItem(uid, 'gdft_showScrollToTopButton') !== 'false');
+    setStickyExerciseSummaryState(getUserLocalItem(uid, 'gdft_stickyExerciseSummary') !== 'false');
+  }, [uid]);
 
   useEffect(() => {
-    localStorage.setItem('gdft_unitSystem', unitSystem);
-  }, [unitSystem]);
+    if (uid) setUserLocalItem(uid, 'gdft_unitSystem', unitSystem);
+  }, [uid, unitSystem]);
 
   useEffect(() => {
-    localStorage.setItem('gdft_timerSound', timerSound.toString());
-  }, [timerSound]);
+    if (uid) setUserLocalItem(uid, 'gdft_timerSound', timerSound.toString());
+  }, [uid, timerSound]);
 
   useEffect(() => {
-    localStorage.setItem('gdft_timerVibration', timerVibration.toString());
-  }, [timerVibration]);
+    if (uid) setUserLocalItem(uid, 'gdft_timerVibration', timerVibration.toString());
+  }, [uid, timerVibration]);
 
   useEffect(() => {
-    localStorage.setItem('gdft_notificationSound', notificationSound.toString());
-  }, [notificationSound]);
+    if (uid) setUserLocalItem(uid, 'gdft_notificationSound', notificationSound.toString());
+  }, [uid, notificationSound]);
 
   useEffect(() => {
-    localStorage.setItem('gdft_notificationVibration', notificationVibration.toString());
-  }, [notificationVibration]);
+    if (uid) setUserLocalItem(uid, 'gdft_notificationVibration', notificationVibration.toString());
+  }, [uid, notificationVibration]);
 
   useEffect(() => {
-    localStorage.setItem('gdft_defaultRestTime', defaultRestTime.toString());
-  }, [defaultRestTime]);
+    if (uid) setUserLocalItem(uid, 'gdft_defaultRestTime', defaultRestTime.toString());
+  }, [uid, defaultRestTime]);
 
   useEffect(() => {
-    localStorage.setItem('gdft_testingModeEnabled', testingModeEnabled.toString());
-  }, [testingModeEnabled]);
+    if (uid) setUserLocalItem(uid, 'gdft_testingModeEnabled', testingModeEnabled.toString());
+  }, [uid, testingModeEnabled]);
 
   useEffect(() => {
-    localStorage.setItem('gdft_testOverrides', JSON.stringify(testOverrides));
-  }, [testOverrides]);
+    if (uid) setUserLocalItem(uid, 'gdft_testOverrides', JSON.stringify(testOverrides));
+  }, [uid, testOverrides]);
 
   useEffect(() => {
-    localStorage.setItem('gdft_voiceLoggingEnabled', voiceLoggingEnabled.toString());
-  }, [voiceLoggingEnabled]);
+    if (uid) setUserLocalItem(uid, 'gdft_voiceLoggingEnabled', voiceLoggingEnabled.toString());
+  }, [uid, voiceLoggingEnabled]);
 
   useEffect(() => {
-    localStorage.setItem('gdft_showScrollToTopButton', showScrollToTopButton.toString());
-  }, [showScrollToTopButton]);
+    if (uid) setUserLocalItem(uid, 'gdft_showScrollToTopButton', showScrollToTopButton.toString());
+  }, [uid, showScrollToTopButton]);
 
   useEffect(() => {
-    localStorage.setItem('gdft_stickyExerciseSummary', stickyExerciseSummary.toString());
-  }, [stickyExerciseSummary]);
+    if (uid) setUserLocalItem(uid, 'gdft_stickyExerciseSummary', stickyExerciseSummary.toString());
+  }, [uid, stickyExerciseSummary]);
 
   const setUnitSystem = (system: UnitSystem) => {
     setUnitSystemState(system);

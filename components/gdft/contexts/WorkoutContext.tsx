@@ -139,22 +139,45 @@ export const WorkoutProvider: React.FC<WorkoutProviderProps> = ({ children }) =>
   const [customPlans, setCustomPlans] = useState<CustomPlan[]>([]);
   const [loading, setLoading] = useState(false);
   const lastLoadedTimeRef = useRef<number>(0);
+  const loadedForUserIdRef = useRef<string | null>(null);
   const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
-  // Load Data with session-level caching
+  // Clear all in-memory GDFT workout/plan/metrics state whenever signed-in user changes or signs out
+  useEffect(() => {
+    if (loadedForUserIdRef.current !== (user?.id ?? null)) {
+      loadedForUserIdRef.current = user?.id ?? null;
+      lastLoadedTimeRef.current = 0;
+      setCurrentWorkout(null);
+      setWorkouts([]);
+      setSavedWorkoutTemplates([]);
+      setCustomPlans([]);
+      setBodyMeasurements([]);
+      setHealthMetrics([]);
+      setScheduledWorkouts([]);
+      setAchievedPrs([]);
+    }
+  }, [user?.id]);
+
+  // Load Data with session-level caching (per-user)
   const loadData = useCallback(async (force = false) => {
     if (!user) {
         console.log("[WorkoutContext] No authenticated user, skipping loadData");
         return;
     }
 
-    if (!force && workouts.length > 0 && (Date.now() - lastLoadedTimeRef.current) < CACHE_TTL_MS) {
+    if (
+      !force &&
+      loadedForUserIdRef.current === user.id &&
+      workouts.length > 0 &&
+      (Date.now() - lastLoadedTimeRef.current) < CACHE_TTL_MS
+    ) {
         console.log("[WorkoutContext] Using session-cached workout data (egress protected)");
         return;
     }
 
     try {
         setLoading(true);
+        loadedForUserIdRef.current = user.id;
         console.log("[WorkoutContext] Loading workout data from Supabase...");
         const [wData, tData, pData, mData, hData, sData, profData] = await Promise.all([
             api.workouts.list(user.id).catch(e => { console.warn("Error loading workouts:", e?.message || e); return []; }),

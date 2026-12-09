@@ -38,6 +38,9 @@ next-env.d.ts
 *-keeper.json
 *keeper.json
 
+# Backup snapshots (NEVER commit local backups)
+backup/
+
 # Lab Results synthetic test fixtures & private reports (NEVER commit real reports/PDFs/images)
 tmp-lab-fixtures/
 .lab-test-fixtures/

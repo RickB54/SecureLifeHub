@@ -57,6 +57,7 @@ import PinAuthScreen from "./security/pin-auth-screen"
 import { VaultItem } from "@/hooks/use-vault"
 import BackupRecovery from "./settings/backup-recovery"
 import ExportData from "./settings/export-data"
+import { AdminAppAccessControl } from "./settings/admin-app-access-control"
 import TwoFactorAuthModal from "@/components/modals/two-factor-auth-modal"
 import { DashboardSettingsPanel } from "@/components/dashboard/DashboardSettingsPanel"
 import { ModuleIcon } from "@/components/module-icon"
@@ -113,6 +114,7 @@ type MainSettingsSectionId =
   | "automation"
   | "appearance"
   | "moduleAccess"
+  | "adminAppAccess"
   | "dataManagement"
   | "dangerZone"
 
@@ -313,6 +315,7 @@ export default function Settings({
     automation: false,
     appearance: false,
     moduleAccess: false,
+    adminAppAccess: false,
     dataManagement: false,
     dangerZone: false,
   })
@@ -333,6 +336,7 @@ export default function Settings({
             automation: Boolean(parsed.automation ?? prev.automation),
             appearance: Boolean(parsed.appearance ?? prev.appearance),
             moduleAccess: Boolean(parsed.moduleAccess ?? prev.moduleAccess),
+            adminAppAccess: Boolean(parsed.adminAppAccess ?? prev.adminAppAccess),
             dataManagement: Boolean(parsed.dataManagement ?? prev.dataManagement),
             dangerZone: Boolean(parsed.dangerZone ?? prev.dangerZone),
           }))
@@ -360,6 +364,7 @@ export default function Settings({
       automation: expand,
       appearance: expand,
       moduleAccess: expand,
+      adminAppAccess: expand,
       dataManagement: expand,
       dangerZone: expand,
     }
@@ -388,7 +393,7 @@ export default function Settings({
     showNotification(`Session duration set to ${days === 0 ? 'Never expire' : days + ' days'}`)
   }
 
-  const { user } = useAuth()
+  const { user, isAdmin } = useAuth()
 
   const handleToggleBiometric = async () => {
     if (!biometricEnabled) {
@@ -1394,6 +1399,21 @@ export default function Settings({
             </div>
           </div>
         </SettingsCard>
+        {/* Admin-Only: App Access Control */}
+        {isAdmin && (
+          <SettingsCard
+            title="App Access Control (Admin)"
+            icon={Shield}
+            color="amber"
+            theme={theme}
+            onOpenHelp={onOpenHelp}
+            helpId="settings-module-access"
+            isOpen={openMainSections.adminAppAccess}
+            onToggle={() => toggleMainSection("adminAppAccess")}
+          >
+            <AdminAppAccessControl isOpen={openMainSections.adminAppAccess} />
+          </SettingsCard>
+        )}
         {/* Advanced & Danger Zone */}
         <SettingsCard
           title="Danger Zone"

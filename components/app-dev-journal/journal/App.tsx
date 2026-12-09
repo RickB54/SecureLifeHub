@@ -21,13 +21,25 @@ import AppIdeas from './components/AppIdeas';
 import { reportFields } from './reportData';
 import Help from './components/Help';
 import { journalHelpSections } from './helpSections';
+import { useAuth } from '@/components/auth-provider';
+import { isPrimaryOwnerEmail, userScopedKey } from '@/lib/user-storage';
 
 function App() {
-  const [projects, setProjects] = useState<Project[]>(() => restoreStartingData(localStorage));
+  const { user } = useAuth();
+  const isOwner = isPrimaryOwnerEmail(user?.email);
+  const k = (base: string) => (isOwner ? base : userScopedKey(user?.id, base));
+
+  const [projects, setProjects] = useState<Project[]>(() => {
+    if (isOwner) return restoreStartingData(localStorage);
+    try {
+      const saved = localStorage.getItem(userScopedKey(user?.id, 'projects'));
+      return saved ? JSON.parse(saved) : [];
+    } catch { return []; }
+  });
   const [settings, setSettingsState] = useState<JournalSettings>(() => loadSettings());
   const setSettings = (next: JournalSettings) => { setSettingsState(next); saveSettings(next); };
-  const [registry, setRegistry] = useState<OptionRegistry>(() => sanitizeSpelling(JSON.parse(localStorage.getItem('journal-shared-options') || '{"added":{},"deleted":{}}')));
-  useEffect(() => { localStorage.setItem('journal-shared-options', JSON.stringify(registry)); }, [registry]);
+  const [registry, setRegistry] = useState<OptionRegistry>(() => sanitizeSpelling(JSON.parse(localStorage.getItem(k('journal-shared-options')) || '{"added":{},"deleted":{}}')));
+  useEffect(() => { localStorage.setItem(k('journal-shared-options'), JSON.stringify(registry)); }, [registry, user?.id, isOwner]);
   const sharedOptions = useMemo(() => ({
     options: (section: string, defaults: string[]) => {
       const field = sectionFields[section] || section;
@@ -46,19 +58,19 @@ function App() {
   }), [projects, registry]);
 
   const [ideas, setIdeas] = useState<AppIdea[]>(() => {
-    const saved = localStorage.getItem('ideas');
+    const saved = localStorage.getItem(k('ideas'));
     return saved ? JSON.parse(saved) : [];
   });
   
   const [todos, setTodos] = useState<TodoItem[]>(() => {
-    const saved = localStorage.getItem('todos');
+    const saved = localStorage.getItem(k('todos'));
     return saved ? JSON.parse(saved) : [];
   });
   
   const [searchTerm, setSearchTerm] = useState('');
   const [currentView, setCurrentView] = useState(() => settings.defaultTab);
   const [expandedCards, setExpandedCards] = useState<Set<string>>(() => {
-    const last = settings.rememberLastRecord ? localStorage.getItem('journal-last-record') : null;
+    const last = settings.rememberLastRecord ? localStorage.getItem(k('journal-last-record')) : null;
     return new Set(last && projects.some(p => p.id === last) ? [last] : []);
   });
   const [showHelp, setShowHelp] = useState(false);
@@ -79,9 +91,9 @@ function App() {
   const dirty = React.useRef(false);
   const flushSave = React.useCallback(() => {
     if (!dirty.current) return;
-    localStorage.setItem('projects', JSON.stringify(latestProjects.current));
+    localStorage.setItem(k('projects'), JSON.stringify(latestProjects.current));
     dirty.current = false;
-  }, []);
+  }, [user?.id, isOwner]);
   useEffect(() => {
     latestProjects.current = projects;
     dirty.current = true;
@@ -95,19 +107,19 @@ function App() {
     return () => { window.removeEventListener('pagehide', flushSave); window.removeEventListener('journal-before-data-operation', flushSave); };
   }, [flushSave]);
   useEffect(() => {
-    if (focusedId) localStorage.setItem('journal-last-record', focusedId);
-  }, [focusedId]);
+    if (focusedId) localStorage.setItem(k('journal-last-record'), focusedId);
+  }, [focusedId, user?.id, isOwner]);
   useEffect(() => {
     document.documentElement.classList.toggle('journal-theme-light', settings.theme === 'light');
   }, [settings.theme]);
 
   useEffect(() => {
-    localStorage.setItem('ideas', JSON.stringify(ideas));
-  }, [ideas]);
+    localStorage.setItem(k('ideas'), JSON.stringify(ideas));
+  }, [ideas, user?.id, isOwner]);
 
   useEffect(() => {
-    localStorage.setItem('todos', JSON.stringify(todos));
-  }, [todos]);
+    localStorage.setItem(k('todos'), JSON.stringify(todos));
+  }, [todos, user?.id, isOwner]);
 
   const headerRef = React.useRef<HTMLDivElement>(null);
   const [headerRevealed, setHeaderRevealed] = useState(false);

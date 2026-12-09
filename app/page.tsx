@@ -128,7 +128,7 @@ function HomeContent() {
   }
 
   // Auth from Context
-  const { user, loading: authLoading, signOut, isLocked, setIsLocked } = useAuth()
+  const { user, loading: authLoading, signOut, isLocked, setIsLocked, isAdmin, accessSnapshot, getAppAccess } = useAuth()
 
   // Fullscreen listener
   useEffect(() => {
@@ -562,6 +562,59 @@ function HomeContent() {
 
   // Render active page based on state
   const renderActivePage = () => {
+    // Enforce server-backed App Access Control for non-admin users (admin always has full control)
+    const controlledAppKey =
+      activePage === "passwords" || activePage === "type-logins" || activePage === "all-items"
+        ? "passwords"
+        : activePage === "type-gdft" || activePage === "gdft"
+        ? "type-gdft"
+        : isHealthHubPage(activePage)
+        ? "type-health-records"
+        : activePage === "type-social-security" || activePage === "social-security-app"
+        ? "type-social-security"
+        : activePage === "calendar"
+        ? "calendar"
+        : activePage === "type-app-dev-journal"
+        ? "type-app-dev-journal"
+        : activePage === "type-ag-tracker"
+        ? "type-ag-tracker"
+        : activePage === "type-subscriptions" || activePage === "subscriptions"
+        ? "type-subscriptions"
+        : activePage === "financial-cards" || activePage === "type-financial-cards"
+        ? "type-financial-cards"
+        : activePage === "type-budget" || activePage === "budget"
+        ? "type-budget"
+        : activePage === "type-goals" || activePage === "goals"
+        ? "type-goals"
+        : activePage === "type-tasks" || activePage === "tasks"
+        ? "type-tasks"
+        : activePage === "sticky-notes"
+        ? "sticky-notes"
+        : activePage === "secure-database" || activePage === "type-secure-database"
+        ? "type-secure-database"
+        : null
+
+    if (!isAdmin && accessSnapshot && controlledAppKey) {
+      const level = getAppAccess(controlledAppKey)
+      if (level === "none") {
+        return (
+          <div className="max-w-lg mx-auto my-12 p-6 rounded-2xl bg-[#1a1a1a] border border-white/10 text-center space-y-3">
+            <h2 className="text-lg font-black text-white">App Access Not Granted</h2>
+            <p className="text-xs text-gray-400">
+              Your account does not currently have access to this app. Ask the SLH administrator to grant View or Full Control in Settings → App Access Control.
+            </p>
+            <button
+              type="button"
+              onClick={() => handleNavigate("dashboard")}
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
+            >
+              Back to Dashboard
+            </button>
+          </div>
+        )
+      }
+    }
+
     // Check lock status (all Health Hub pages also respect the Health Records PIN lock)
     const effectiveLockKey =
       securitySettings[activePage]?.isLocked

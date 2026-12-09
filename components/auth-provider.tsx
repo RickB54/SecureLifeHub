@@ -1,9 +1,17 @@
 "use client"
 
-import { createContext, useContext, useEffect, useState } from "react"
+import { createContext, useContext, useEffect, useState, useCallback } from "react"
 import { User, Session } from "@supabase/supabase-js"
 import { supabase } from "@/lib/supabase"
 import { useRouter } from "next/navigation"
+import {
+    loadUserAccessControl,
+    resetAccessControlCache,
+    resolveAppAccess,
+    type AppAccessLevel,
+    type UserAccessSnapshot,
+} from "@/lib/app-access-control"
+import { migrateOwnerLocalStorageOnce } from "@/lib/user-storage"
 
 interface AuthContextType {
     user: User | null
@@ -11,6 +19,9 @@ interface AuthContextType {
     loading: boolean
     isLocked: boolean
     timeLeft: number | null
+    isAdmin: boolean
+    accessSnapshot: UserAccessSnapshot | null
+    getAppAccess: (appId: string) => AppAccessLevel
     setIsLocked: (locked: boolean) => void
     signOut: () => Promise<void>
 }
@@ -21,6 +32,9 @@ const AuthContext = createContext<AuthContextType>({
     loading: true,
     isLocked: false,
     timeLeft: null,
+    isAdmin: false,
+    accessSnapshot: null,
+    getAppAccess: () => "none",
     setIsLocked: () => { },
     signOut: async () => { },
 })
@@ -35,7 +49,31 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     const [loading, setLoading] = useState(true)
     const [isLocked, setIsLocked] = useState(false)
     const [timeLeft, setTimeLeft] = useState<number | null>(null)
+    const [accessSnapshot, setAccessSnapshot] = useState<UserAccessSnapshot | null>(null)
     const router = useRouter()
+
+    // Load user role & app permissions ONCE per sign-in (cached; zero polling)
+    // Also non-destructively copies owner's legacy un-scoped localStorage keys to user-scoped keys once
+    useEffect(() => {
+        if (!user?.id) {
+            resetAccessControlCache()
+            setAccessSnapshot(null)
+            return
+        }
+        migrateOwnerLocalStorageOnce(user.id, user.email)
+        let active = true
+        loadUserAccessControl(user.id, user.email).then((snap) => {
+            if (active) setAccessSnapshot(snap)
+        })
+        return () => {
+            active = false
+        }
+    }, [user?.id, user?.email])
+
+    const getAppAccess = useCallback(
+        (appId: string): AppAccessLevel => resolveAppAccess(accessSnapshot, appId),
+        [accessSnapshot]
+    )
 
     // Handle initial lock state and persistence
     useEffect(() => {
@@ -252,8 +290,27 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
         }
     }, [])
 
+    const clearTransientSessionState = () => {
+        resetAccessControlCache()
+        setAccessSnapshot(null)
+        if (typeof window !== "undefined") {
+            // Do NOT clear localStorage user data (keeps owner's AG Tracker & local-only data intact).
+            // Only clear transient session unlock flags & notify in-memory caches to reset.
+            try {
+                for (let i = sessionStorage.length - 1; i >= 0; i--) {
+                    const k = sessionStorage.key(i)
+                    if (k && (k.startsWith("slh_unlocked_") || k.startsWith("slh_"))) {
+                        sessionStorage.removeItem(k)
+                    }
+                }
+            } catch {}
+            window.dispatchEvent(new CustomEvent("slh-user-changed"))
+        }
+    }
+
     const signOut = async () => {
         setLockedWithPersistence(false)
+        clearTransientSessionState()
         await supabase.auth.signOut()
         setUser(null)
         setSession(null)
@@ -266,6 +323,9 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
         loading,
         isLocked,
         timeLeft,
+        isAdmin: Boolean(accessSnapshot?.isAdmin),
+        accessSnapshot,
+        getAppAccess,
         setIsLocked: setLockedWithPersistence,
         signOut,
     }
