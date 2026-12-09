@@ -12,6 +12,7 @@ import {
     type UserAccessSnapshot,
 } from "@/lib/app-access-control"
 import { migrateOwnerLocalStorageOnce } from "@/lib/user-storage"
+import { ForcePasswordChangeScreen } from "@/components/security/force-password-change-screen"
 
 interface AuthContextType {
     user: User | null
@@ -20,8 +21,10 @@ interface AuthContextType {
     isLocked: boolean
     timeLeft: number | null
     isAdmin: boolean
+    mustChangePassword: boolean
     accessSnapshot: UserAccessSnapshot | null
     getAppAccess: (appId: string) => AppAccessLevel
+    refreshAccessControl: () => Promise<void>
     setIsLocked: (locked: boolean) => void
     signOut: () => Promise<void>
 }
@@ -33,8 +36,10 @@ const AuthContext = createContext<AuthContextType>({
     isLocked: false,
     timeLeft: null,
     isAdmin: false,
+    mustChangePassword: false,
     accessSnapshot: null,
     getAppAccess: () => "none",
+    refreshAccessControl: async () => { },
     setIsLocked: () => { },
     signOut: async () => { },
 })
@@ -52,6 +57,8 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     const [accessSnapshot, setAccessSnapshot] = useState<UserAccessSnapshot | null>(null)
     const router = useRouter()
 
+    const mustChangePassword = Boolean(user?.app_metadata?.must_change_password)
+
     // Load user role & app permissions ONCE per sign-in (cached; zero polling)
     // Also non-destructively copies owner's legacy un-scoped localStorage keys to user-scoped keys once
     useEffect(() => {
@@ -62,13 +69,28 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
         }
         migrateOwnerLocalStorageOnce(user.id, user.email)
         let active = true
-        loadUserAccessControl(user.id, user.email).then((snap) => {
+        loadUserAccessControl(user.id, user.email, mustChangePassword).then((snap) => {
             if (active) setAccessSnapshot(snap)
         })
         return () => {
             active = false
         }
-    }, [user?.id, user?.email])
+    }, [user?.id, user?.email, mustChangePassword])
+
+    const refreshAccessControl = useCallback(async () => {
+        const { data } = await supabase.auth.getSession()
+        const nextUser = data?.session?.user ?? null
+        setSession(data?.session ?? null)
+        setUser(nextUser)
+        if (!nextUser?.id) {
+            resetAccessControlCache()
+            setAccessSnapshot(null)
+            return
+        }
+        const nextMustChange = Boolean(nextUser.app_metadata?.must_change_password)
+        const snap = await loadUserAccessControl(nextUser.id, nextUser.email, nextMustChange, true)
+        setAccessSnapshot(snap)
+    }, [])
 
     const getAppAccess = useCallback(
         (appId: string): AppAccessLevel => resolveAppAccess(accessSnapshot, appId),
@@ -324,11 +346,25 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
         isLocked,
         timeLeft,
         isAdmin: Boolean(accessSnapshot?.isAdmin),
+        mustChangePassword,
         accessSnapshot,
         getAppAccess,
+        refreshAccessControl,
         setIsLocked: setLockedWithPersistence,
         signOut,
     }
 
-    return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+    return (
+        <AuthContext.Provider value={value}>
+            {!loading && user && mustChangePassword ? (
+                <ForcePasswordChangeScreen
+                    email={user.email}
+                    onComplete={refreshAccessControl}
+                    onSignOut={signOut}
+                />
+            ) : (
+                children
+            )}
+        </AuthContext.Provider>
+    )
 }

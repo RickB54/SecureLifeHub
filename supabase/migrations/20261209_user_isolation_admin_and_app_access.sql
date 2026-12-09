@@ -168,9 +168,10 @@ CREATE POLICY "Only admin can delete roles"
 ON public.user_roles FOR DELETE TO authenticated
 USING (public.is_slh_admin());
 
--- Server-side Admin User List RPC (reads only id, email, role — never touches passwords or missing columns)
+-- Server-side Admin User List RPC (reads only id, email, role, must_change_password, disabled)
+DROP FUNCTION IF EXISTS public.get_admin_user_list(integer);
 CREATE OR REPLACE FUNCTION public.get_admin_user_list(p_limit integer DEFAULT 50)
-RETURNS TABLE (id uuid, email text, role text)
+RETURNS TABLE (id uuid, email text, role text, must_change_password boolean, disabled boolean)
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
@@ -184,7 +185,9 @@ BEGIN
     SELECT
         u.id,
         COALESCE(u.email, '')::text AS email,
-        COALESCE(r.role, 'user')::text AS role
+        COALESCE(r.role, 'user')::text AS role,
+        COALESCE((u.raw_app_meta_data->>'must_change_password')::boolean, false) AS must_change_password,
+        (u.banned_until IS NOT NULL AND u.banned_until > now()) AS disabled
     FROM auth.users u
     LEFT JOIN public.user_roles r ON r.user_id = u.id
     ORDER BY u.email ASC
@@ -217,13 +220,28 @@ RETURNS text
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, auth
 AS $$
     SELECT CASE
+        -- Forced password change blocks ALL apps on the server until cleared
+        WHEN EXISTS (
+            SELECT 1 FROM auth.users
+            WHERE id = p_uid AND COALESCE((raw_app_meta_data->>'must_change_password')::boolean, false) = true
+        ) THEN 'none'
         WHEN public.is_slh_admin(p_uid) THEN 'full'
         ELSE COALESCE(
             (SELECT access_level FROM public.user_app_permissions WHERE user_id = p_uid AND app_id = p_app_id),
-            'none'
+            CASE
+                WHEN p_app_id = ANY (ARRAY[
+                    'passwords', 'financial-cards', 'type-subscriptions', 'type-vehicles',
+                    'type-business', 'type-clients', 'type-digital-life', 'type-diary',
+                    'type-goals', 'type-habits', 'type-tasks', 'type-travel',
+                    'type-secure-notes', 'type-budget', 'type-bills', 'type-assets',
+                    'security-audit', 'type-health-records', 'calendar', 'secure-database',
+                    'type-gdft', 'type-sticky-notes'
+                ]) THEN 'full'
+                ELSE 'none'
+            END
         )
     END;
 $$;

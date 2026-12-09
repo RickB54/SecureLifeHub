@@ -5,6 +5,8 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { useSmartBack } from "@/hooks/use-smart-back"
 import Login from "@/components/login"
 import PinAuthScreen from "@/components/security/pin-auth-screen"
+import { ForcePasswordChangeScreen } from "@/components/security/force-password-change-screen"
+import { getControlledAppIdForPage } from "@/lib/app-access-control"
 import { ensurePinReset1234 } from "@/lib/pin-security"
 import { useAuth } from "@/components/auth-provider"
 import { useVault } from "@/hooks/use-vault"
@@ -128,7 +130,7 @@ function HomeContent() {
   }
 
   // Auth from Context
-  const { user, loading: authLoading, signOut, isLocked, setIsLocked, isAdmin, accessSnapshot, getAppAccess } = useAuth()
+  const { user, loading: authLoading, signOut, isLocked, setIsLocked, isAdmin, mustChangePassword, accessSnapshot, getAppAccess, refreshAccessControl } = useAuth()
 
   // Fullscreen listener
   useEffect(() => {
@@ -521,6 +523,18 @@ function HomeContent() {
     )
   }
 
+  // Forced password change gate for admin-created / password-reset accounts:
+  // Blocks all apps, menus, and settings until the temporary password is replaced.
+  if (mustChangePassword) {
+    return (
+      <ForcePasswordChangeScreen
+        email={user.email}
+        onComplete={refreshAccessControl}
+        onSignOut={signOut}
+      />
+    )
+  }
+
   // Inject handlers into components
   // We will need to update Dashboard and Passwords to accept `addItem` etc instead of `setRecords`
   // But for this step, we'll pass them as extra props and rely on `records` being the source of truth.
@@ -562,37 +576,9 @@ function HomeContent() {
 
   // Render active page based on state
   const renderActivePage = () => {
-    // Enforce server-backed App Access Control for non-admin users (admin always has full control)
-    const controlledAppKey =
-      activePage === "passwords" || activePage === "type-logins" || activePage === "all-items"
-        ? "passwords"
-        : activePage === "type-gdft" || activePage === "gdft"
-        ? "type-gdft"
-        : isHealthHubPage(activePage)
-        ? "type-health-records"
-        : activePage === "type-social-security" || activePage === "social-security-app"
-        ? "type-social-security"
-        : activePage === "calendar"
-        ? "calendar"
-        : activePage === "type-app-dev-journal"
-        ? "type-app-dev-journal"
-        : activePage === "type-ag-tracker"
-        ? "type-ag-tracker"
-        : activePage === "type-subscriptions" || activePage === "subscriptions"
-        ? "type-subscriptions"
-        : activePage === "financial-cards" || activePage === "type-financial-cards"
-        ? "type-financial-cards"
-        : activePage === "type-budget" || activePage === "budget"
-        ? "type-budget"
-        : activePage === "type-goals" || activePage === "goals"
-        ? "type-goals"
-        : activePage === "type-tasks" || activePage === "tasks"
-        ? "type-tasks"
-        : activePage === "sticky-notes"
-        ? "sticky-notes"
-        : activePage === "secure-database" || activePage === "type-secure-database"
-        ? "type-secure-database"
-        : null
+    // Enforce server-backed App Access Control for all 26 Dashboard apps (and sub-app aliases).
+    // Admin always has full control; non-admins get 22 default-allowed apps unless explicitly overridden.
+    const controlledAppKey = getControlledAppIdForPage(activePage)
 
     if (!isAdmin && accessSnapshot && controlledAppKey) {
       const level = getAppAccess(controlledAppKey)

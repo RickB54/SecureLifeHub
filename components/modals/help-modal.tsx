@@ -944,20 +944,22 @@ const HELP_PAGES: HelpPage[] = [
                 </p>
                 <div className="space-y-3 text-xs text-gray-300">
                     <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/25 space-y-1.5">
-                        <div className="font-bold text-amber-300">Default &amp; Three Access Levels</div>
-                        <div>• <strong>Default for new users:</strong> Every new user starts with <strong>No access</strong> to SLH apps until the admin explicitly grants permission.</div>
-                        <div>• <strong>No access:</strong> The user cannot open the app and sees an Access Not Granted notice.</div>
-                        <div>• <strong>View only:</strong> The user can open and view their own data in the app.</div>
-                        <div>• <strong>Full control:</strong> The user has full create/edit/delete access to their own data in the app.</div>
+                        <div className="font-bold text-amber-300">Default Access &amp; Three Levels</div>
+                        <div>• <strong>22 core apps allowed by default (Full control of own data):</strong> Vault, Financial Cards, Subscriptions, Vehicles, Business, Clients, Social, Diary, Goals, Habit Stack, Task Architect, Travel, Secure Notes, Budget Manager, Smart Bills, Asset Ledger, Security Audit, Health, Calendar, Database, Gym Day Fit Tracker, and Sticky Notes.</div>
+                        <div>• <strong>Restricted by default (No access):</strong> Media, Social Security &amp; Medicare, App Dev Journal, AG Account Tracker, and any new app added in the future.</div>
+                        <div>• <strong>Explicit overrides always win:</strong> Any setting you change per user (No access, View only, or Full control) overrides the default in either direction.</div>
+                        <div>• <strong>Blank slate &amp; isolation:</strong> Defaults only open each app for that user&apos;s own private data — every user starts with a blank slate and can never see another user&apos;s records.</div>
                     </div>
                     <div className="p-4 rounded-2xl bg-blue-500/10 border border-blue-500/25 space-y-1.5">
-                        <div className="font-bold text-blue-300">How to Grant &amp; Revoke</div>
-                        <div>Select any user on the left, then click <strong>No access</strong>, <strong>View only</strong>, or <strong>Full control</strong> for each app (or use <strong>Grant all</strong> / <strong>Revoke all</strong>). Changes save immediately to <code>user_app_permissions</code>.</div>
+                        <div className="font-bold text-blue-300">User Accounts &amp; Forced Password Change</div>
+                        <div>• <strong>Add User:</strong> Create an account with an email and a temporary password (8+ chars, or click Generate). No email is sent; copy the one-time password and share it privately.</div>
+                        <div>• <strong>Forced password change:</strong> Admin-created and password-reset users are flagged in server-only <code>app_metadata</code>. On sign-in, they see a full-screen <em>Create your new password</em> gate and have <strong>No access</strong> to any app until they set a new password.</div>
+                        <div>• <strong>Reset, Disable, or Delete:</strong> Reset sets a new temporary password and re-flags forced change. Disable blocks sign-in without deleting data. Delete permanently removes the user and all of their SLH data after typed email confirmation.</div>
                     </div>
                     <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 space-y-1.5">
                         <div className="font-bold text-emerald-300">Privacy &amp; Admin Role Protection</div>
                         <div>• <strong>Password Vault stays private:</strong> Even as admin, other users&apos; Password Vault contents are strictly private under database RLS — admin manages app access and users, never other users&apos; passwords.</div>
-                        <div>• <strong>Protected Admin role:</strong> Only the admin can grant or revoke permissions, and a database trigger prevents anyone from removing or downgrading the primary admin role.</div>
+                        <div>• <strong>Protected Admin role:</strong> Only the admin can add/manage users or change permissions, and admin accounts cannot be deleted, disabled, or downgraded.</div>
                     </div>
                 </div>
             </div>

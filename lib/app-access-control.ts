@@ -2,36 +2,149 @@
 
 import { supabase } from "@/lib/supabase"
 import { isPrimaryOwnerEmail } from "@/lib/user-storage"
+import {
+  DASHBOARD_TILE_LABELS,
+  EXTERNAL_TILE_IDS,
+  NATIVE_TILE_IDS,
+  type DashboardTileId,
+} from "@/lib/dashboard-settings"
 
 export type AppAccessLevel = "none" | "view" | "full"
 
 export interface ControlledAppDef {
-  id: string
+  id: DashboardTileId
   label: string
-  category: string
+  group: "Native Apps" | "External Apps"
+  defaultLevel: AppAccessLevel
 }
 
+/**
+ * Single source of truth for default access when a user has no explicit row in user_app_permissions.
+ * - 22 apps allowed by default (Full control of the user's own private data).
+ * - 4 apps denied by default: Media, Social Security & Medicare, App Dev Journal, AG Account Tracker
+ *   (and any future app not listed below also defaults to "none").
+ */
+export const DEFAULT_ALLOWED_APP_IDS = new Set<string>([
+  // Native (17 of 18; Media is excluded)
+  "passwords",
+  "financial-cards",
+  "type-subscriptions",
+  "type-vehicles",
+  "type-business",
+  "type-clients",
+  "type-digital-life",
+  "type-diary",
+  "type-goals",
+  "type-habits",
+  "type-tasks",
+  "type-travel",
+  "type-secure-notes",
+  "type-budget",
+  "type-bills",
+  "type-assets",
+  "security-audit",
+  // External (5 of 8; Social Security, App Dev Journal, AG Account Tracker are excluded)
+  "type-health-records",
+  "calendar",
+  "secure-database",
+  "type-gdft",
+  "type-sticky-notes",
+])
+
+export function getDefaultAppAccess(appId: string): AppAccessLevel {
+  return DEFAULT_ALLOWED_APP_IDS.has(normalizeControlledAppId(appId)) ? "full" : "none"
+}
+
+/**
+ * Built directly from the Dashboard tile registry (18 Native + 8 External = 26 apps).
+ * Any future app added to NATIVE_TILE_IDS or EXTERNAL_TILE_IDS appears here automatically
+ * and defaults to "none" until explicitly added to DEFAULT_ALLOWED_APP_IDS or granted per user.
+ */
 export const SLH_CONTROLLED_APPS: ControlledAppDef[] = [
-  { id: "passwords", label: "Password Vault", category: "Vault & Security" },
-  { id: "type-gdft", label: "Gym Day Fit Tracker (GDFT)", category: "Health & Fitness" },
-  { id: "type-health-records", label: "Health Hub", category: "Health & Fitness" },
-  { id: "type-social-security", label: "Social Security & Medicare", category: "Finance & Benefits" },
-  { id: "calendar", label: "Central Calendar", category: "Productivity" },
-  { id: "type-app-dev-journal", label: "App Development Journal", category: "Developer Tools" },
-  { id: "type-ag-tracker", label: "AG Account Tracker", category: "Developer Tools" },
-  { id: "type-subscriptions", label: "Subscriptions & Paid Services", category: "Finance & Benefits" },
-  { id: "type-financial-cards", label: "Financial Cards", category: "Finance & Benefits" },
-  { id: "type-budget", label: "Budget", category: "Finance & Benefits" },
-  { id: "type-goals", label: "Goals & Timeline", category: "Productivity" },
-  { id: "type-tasks", label: "Tasks", category: "Productivity" },
-  { id: "sticky-notes", label: "Sticky Notes", category: "Productivity" },
-  { id: "type-secure-database", label: "Secure Databases", category: "Vault & Security" },
+  ...NATIVE_TILE_IDS.map((id) => ({
+    id,
+    label: DASHBOARD_TILE_LABELS[id] || id,
+    group: "Native Apps" as const,
+    defaultLevel: (DEFAULT_ALLOWED_APP_IDS.has(id) ? "full" : "none") as AppAccessLevel,
+  })),
+  ...EXTERNAL_TILE_IDS.map((id) => ({
+    id,
+    label: id === "type-social-security" ? "Social Security & Medicare" : DASHBOARD_TILE_LABELS[id] || id,
+    group: "External Apps" as const,
+    defaultLevel: (DEFAULT_ALLOWED_APP_IDS.has(id) ? "full" : "none") as AppAccessLevel,
+  })),
 ]
+
+const CONTROLLED_ID_SET = new Set<string>(SLH_CONTROLLED_APPS.map((a) => a.id))
+
+/**
+ * Maps any page/route alias to its canonical Dashboard app ID.
+ * Returns null for non-controlled system routes (dashboard, settings, help, etc.).
+ */
+export function normalizeControlledAppId(pageId: string): string {
+  const map: Record<string, string> = {
+    "type-logins": "passwords",
+    "all-items": "passwords",
+    "type-financial-cards": "financial-cards",
+    "type-payment-cards": "financial-cards",
+    subscriptions: "type-subscriptions",
+    vehicles: "type-vehicles",
+    "type-vehicle-docs": "type-vehicles",
+    "type-maintenance": "type-vehicles",
+    business: "type-business",
+    clients: "type-clients",
+    "digital-life": "type-digital-life",
+    "type-social": "type-digital-life",
+    "type-social-audit": "type-digital-life",
+    diary: "type-diary",
+    goals: "type-goals",
+    habits: "type-habits",
+    tasks: "type-tasks",
+    media: "type-media",
+    travel: "type-travel",
+    "secure-notes": "type-secure-notes",
+    budget: "type-budget",
+    bills: "type-bills",
+    assets: "type-assets",
+    "social-security-app": "type-social-security",
+    "type-secure-database": "secure-database",
+    gdft: "type-gdft",
+    "sticky-notes": "type-sticky-notes",
+    // Health Hub sub-pages inherit Health ("type-health-records")
+    "type-health-issues": "type-health-records",
+    "type-condition-explorer": "type-health-records",
+    "type-lab-results": "type-health-records",
+    "type-health-ai": "type-health-records",
+    "type-medications": "type-health-records",
+    "type-vitals": "type-health-records",
+    "type-health-diary": "type-health-records",
+    "type-health-portals": "type-health-records",
+    "type-doctors": "type-health-records",
+    "type-medical": "type-health-records",
+    "type-health-insurance": "type-health-records",
+    "type-energy-mood": "type-health-records",
+    "type-medical-snapshot": "type-health-records",
+    "doctor-visit-hub": "type-health-records",
+    "type-doctor-visit-hub": "type-health-records",
+    "type-visit-hub-notes": "type-health-records",
+    "type-visit-hub-letters": "type-health-records",
+    "type-visit-hub-referrals": "type-health-records",
+    "type-visit-hub-questions": "type-health-records",
+    "type-visit-hub-summary": "type-health-records",
+  }
+  return map[pageId] || pageId
+}
+
+export function getControlledAppIdForPage(pageId: string): string | null {
+  const norm = normalizeControlledAppId(pageId)
+  return CONTROLLED_ID_SET.has(norm) ? norm : null
+}
 
 export interface UserAccessSnapshot {
   userId: string
   role: "admin" | "user"
   isAdmin: boolean
+  mustChangePassword: boolean
   permissions: Record<string, AppAccessLevel>
   tablesReady: boolean
 }
@@ -39,14 +152,17 @@ export interface UserAccessSnapshot {
 export interface AdminUserSummary {
   id: string
   email: string
-  username?: string | null
   role: "admin" | "user"
+  mustChangePassword: boolean
+  disabled: boolean
+  createdAt?: string
 }
 
 export interface AdminAccessOverview {
   users: AdminUserSummary[]
   permissionsByUser: Record<string, Record<string, AppAccessLevel>>
   tablesReady: boolean
+  adminApiAvailable: boolean
   error: string | null
 }
 
@@ -60,15 +176,20 @@ export function resetAccessControlCache(): void {
 }
 
 /**
- * Fetches the signed-in user's role and app permissions ONCE per sign-in and caches them.
- * Selects only the needed columns (minimal egress).
+ * Fetches the signed-in user's role and explicit app permission overrides ONCE per sign-in.
  */
 export async function loadUserAccessControl(
   userId: string,
   email?: string | null,
+  mustChangePassword = false,
   force = false
 ): Promise<UserAccessSnapshot> {
-  if (!force && cachedUserSnapshot && cachedUserSnapshot.userId === userId) {
+  if (
+    !force &&
+    cachedUserSnapshot &&
+    cachedUserSnapshot.userId === userId &&
+    cachedUserSnapshot.mustChangePassword === mustChangePassword
+  ) {
     return cachedUserSnapshot
   }
 
@@ -86,7 +207,6 @@ export async function loadUserAccessControl(
       const msg = roleRes.error.message || ""
       if (msg.includes("user_roles") && (msg.includes("does not exist") || msg.includes("schema cache"))) {
         tablesReady = false
-        // Safe pre-migration fallback only for primary owner so existing account never breaks
         if (isPrimaryOwnerEmail(email)) role = "admin"
       }
     } else if (roleRes.data?.role === "admin") {
@@ -96,7 +216,7 @@ export async function loadUserAccessControl(
     if (!permRes.error && Array.isArray(permRes.data)) {
       for (const row of permRes.data as Array<{ app_id: string; access_level: string }>) {
         if (row.access_level === "view" || row.access_level === "full" || row.access_level === "none") {
-          permissions[row.app_id] = row.access_level
+          permissions[normalizeControlledAppId(row.app_id)] = row.access_level
         }
       }
     } else if (permRes.error) {
@@ -114,6 +234,7 @@ export async function loadUserAccessControl(
     userId,
     role,
     isAdmin: role === "admin",
+    mustChangePassword,
     permissions,
     tablesReady,
   }
@@ -122,31 +243,37 @@ export async function loadUserAccessControl(
 }
 
 /**
- * Returns the effective access level for a given app ID.
- * - Admin always has "full".
- * - Non-admin defaults to "none" unless explicitly granted in user_app_permissions.
+ * Resolves effective access for any app ID:
+ * 1. If mustChangePassword is true -> ALWAYS "none" until password is changed.
+ * 2. If Admin -> ALWAYS "full".
+ * 3. If an explicit override row exists in user_app_permissions -> use it.
+ * 4. Otherwise -> use the single-place default map (22 default-allowed apps = "full"; 4+ others = "none").
  */
 export function resolveAppAccess(
   snapshot: UserAccessSnapshot | null,
   appId: string
 ): AppAccessLevel {
   if (!snapshot) return "none"
+  if (snapshot.mustChangePassword) return "none"
   if (snapshot.isAdmin) return "full"
-  // Normalize aliases (e.g. type-logins -> passwords, social-security-app -> type-social-security)
-  const normalizedId =
-    appId === "type-logins" || appId === "all-items"
-      ? "passwords"
-      : appId === "social-security-app"
-      ? "type-social-security"
-      : appId === "gdft"
-      ? "type-gdft"
-      : appId
-  return snapshot.permissions[normalizedId] || "none"
+  const norm = normalizeControlledAppId(appId)
+  if (norm in snapshot.permissions) {
+    return snapshot.permissions[norm]
+  }
+  return getDefaultAppAccess(norm)
+}
+
+async function getAccessToken(): Promise<string> {
+  const { data } = await supabase.auth.getSession()
+  const token = data?.session?.access_token
+  if (!token) throw new Error("You must be signed in.")
+  return token
 }
 
 /**
  * Admin-only loader: fetched ONLY when Settings -> App Access Control is opened.
- * Uses small limit & narrow column projections, cached for the session.
+ * Tries the admin-verified server API route first (which also returns mustChangePassword & disabled status),
+ * and falls back cleanly to the get_admin_user_list RPC if SUPABASE_SERVICE_ROLE_KEY is not yet configured.
  */
 export async function loadAdminUsersAndPermissions(
   force = false,
@@ -156,78 +283,96 @@ export async function loadAdminUsersAndPermissions(
     return cachedAdminOverview
   }
 
+  // 1. Try server-verified Admin API route (provides full status incl. mustChangePassword & disabled)
   try {
-    // Primary path: SECURITY DEFINER RPC returning only (id, email, role) — zero schema mismatch risk
-    let users: AdminUserSummary[] = []
-    let usedFallback = false
+    const token = await getAccessToken()
+    const res = await fetch("/api/admin/users", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    if (res.ok) {
+      const json = await res.json()
+      const permsByUser: Record<string, Record<string, AppAccessLevel>> = {}
+      for (const [uid, map] of Object.entries((json.permissionsByUser || {}) as Record<string, Record<string, string>>)) {
+        permsByUser[uid] = {}
+        for (const [appId, lvl] of Object.entries(map)) {
+          if (lvl === "none" || lvl === "view" || lvl === "full") {
+            permsByUser[uid][normalizeControlledAppId(appId)] = lvl
+          }
+        }
+      }
+      cachedAdminOverview = {
+        users: json.users || [],
+        permissionsByUser: permsByUser,
+        tablesReady: true,
+        adminApiAvailable: true,
+        error: null,
+      }
+      return cachedAdminOverview
+    }
+  } catch {
+    // Fall through to RPC fallback
+  }
 
+  // 2. Fallback to RPC + user_app_permissions (when SUPABASE_SERVICE_ROLE_KEY is not yet set)
+  try {
     const rpcRes = await supabase.rpc("get_admin_user_list", { p_limit: limit })
+    let users: AdminUserSummary[] = []
     if (!rpcRes.error && Array.isArray(rpcRes.data)) {
-      users = (rpcRes.data as Array<{ id: string; email?: string | null; role?: string | null }>).map((u) => ({
+      users = (rpcRes.data as any[]).map((u) => ({
         id: u.id,
         email: u.email || "(no email)",
         role: u.role === "admin" ? "admin" : "user",
+        mustChangePassword: Boolean(u.must_change_password),
+        disabled: Boolean(u.disabled),
       }))
     } else {
-      usedFallback = true
-      // Safe fallback using only guaranteed columns (profiles.id, profiles.email) + user_roles
       const [profRes, roleRes] = await Promise.all([
         supabase.from("profiles").select("id, email").order("email", { ascending: true }).limit(limit),
         supabase.from("user_roles").select("user_id, role").limit(limit),
       ])
-
       if (profRes.error || roleRes.error) {
-        const rawMsg = profRes.error?.message || roleRes.error?.message || rpcRes.error?.message || ""
-        const missing =
-          rawMsg.includes("does not exist") ||
-          rawMsg.includes("schema cache") ||
-          rawMsg.includes("Could not find the function")
         return {
           users: [],
           permissionsByUser: {},
-          tablesReady: !missing,
-          error: missing
-            ? "Database setup required: run the App Access Control SQL migration in Supabase SQL Editor, then click Refresh."
-            : "Could not load the user list right now. Please try Refresh.",
+          tablesReady: false,
+          adminApiAvailable: false,
+          error: "Database setup required: run the App Access Control SQL migration in Supabase SQL Editor, then click Refresh.",
         }
       }
-
       const roleMap = new Map<string, "admin" | "user">()
       for (const r of (roleRes.data || []) as Array<{ user_id: string; role: string }>) {
         roleMap.set(r.user_id, r.role === "admin" ? "admin" : "user")
       }
-
       users = ((profRes.data || []) as Array<{ id: string; email?: string | null }>).map((p) => ({
         id: p.id,
         email: p.email || "(no email)",
         role: roleMap.get(p.id) || "user",
+        mustChangePassword: false,
+        disabled: false,
       }))
     }
 
     const permRes = await supabase
       .from("user_app_permissions")
       .select("user_id, app_id, access_level")
-      .limit(limit * 20)
+      .limit(limit * 30)
 
     if (permRes.error) {
-      const rawMsg = permRes.error.message || ""
-      const missing = rawMsg.includes("does not exist") || rawMsg.includes("schema cache")
       return {
         users,
         permissionsByUser: {},
-        tablesReady: !missing,
-        error: missing
-          ? "Database setup required: run the App Access Control SQL migration in Supabase SQL Editor, then click Refresh."
-          : "Could not load app permissions right now. Please try Refresh.",
+        tablesReady: false,
+        adminApiAvailable: false,
+        error: "Database setup required: run the App Access Control SQL migration in Supabase SQL Editor, then click Refresh.",
       }
     }
 
-    void usedFallback
     const permissionsByUser: Record<string, Record<string, AppAccessLevel>> = {}
     for (const row of (permRes.data || []) as Array<{ user_id: string; app_id: string; access_level: string }>) {
       if (!permissionsByUser[row.user_id]) permissionsByUser[row.user_id] = {}
       if (row.access_level === "none" || row.access_level === "view" || row.access_level === "full") {
-        permissionsByUser[row.user_id][row.app_id] = row.access_level
+        permissionsByUser[row.user_id][normalizeControlledAppId(row.app_id)] = row.access_level
       }
     }
 
@@ -235,6 +380,7 @@ export async function loadAdminUsersAndPermissions(
       users,
       permissionsByUser,
       tablesReady: true,
+      adminApiAvailable: false,
       error: null,
     }
     return cachedAdminOverview
@@ -243,7 +389,8 @@ export async function loadAdminUsersAndPermissions(
       users: [],
       permissionsByUser: {},
       tablesReady: false,
-      error: "Database setup required or network unavailable. Run the SQL migration in Supabase SQL Editor, then click Refresh.",
+      adminApiAvailable: false,
+      error: "Could not load App Access Control. Run the SQL migration in Supabase SQL Editor, then click Refresh.",
     }
   }
 }
@@ -254,10 +401,11 @@ export async function setUserAppPermission(
   accessLevel: AppAccessLevel,
   grantedByUserId: string
 ): Promise<void> {
+  const normId = normalizeControlledAppId(appId)
   const { error } = await supabase.from("user_app_permissions").upsert(
     {
       user_id: targetUserId,
-      app_id: appId,
+      app_id: normId,
       access_level: accessLevel,
       granted_by: grantedByUserId,
       updated_at: new Date().toISOString(),
@@ -268,11 +416,63 @@ export async function setUserAppPermission(
     throw new Error(error.message || "Could not update app permission.")
   }
 
-  // Update session cache immediately without re-querying
   if (cachedAdminOverview) {
     if (!cachedAdminOverview.permissionsByUser[targetUserId]) {
       cachedAdminOverview.permissionsByUser[targetUserId] = {}
     }
-    cachedAdminOverview.permissionsByUser[targetUserId][appId] = accessLevel
+    cachedAdminOverview.permissionsByUser[targetUserId][normId] = accessLevel
   }
+}
+
+export async function adminCreateUser(email: string, password: string): Promise<AdminUserSummary> {
+  const token = await getAccessToken()
+  const res = await fetch("/api/admin/users", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ email, password }),
+  })
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(json?.error || "Could not create user.")
+  cachedAdminOverview = null
+  return json.user as AdminUserSummary
+}
+
+export async function adminResetUserPassword(userId: string, password: string): Promise<void> {
+  const token = await getAccessToken()
+  const res = await fetch("/api/admin/users/reset-password", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ userId, password }),
+  })
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(json?.error || "Could not reset password.")
+  cachedAdminOverview = null
+}
+
+export async function adminToggleUserDisabled(userId: string, disable: boolean): Promise<void> {
+  const token = await getAccessToken()
+  const res = await fetch("/api/admin/users/toggle-disable", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ userId, disable }),
+  })
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(json?.error || "Could not update account status.")
+  cachedAdminOverview = null
+}
+
+export async function adminDeleteUser(
+  userId: string,
+  confirmEmail: string
+): Promise<{ deletedEmail: string; deletedCounts: Record<string, number> }> {
+  const token = await getAccessToken()
+  const res = await fetch("/api/admin/users/delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ userId, confirmEmail }),
+  })
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(json?.error || "Could not delete user.")
+  cachedAdminOverview = null
+  return { deletedEmail: json.deletedEmail, deletedCounts: json.deletedCounts || {} }
 }
