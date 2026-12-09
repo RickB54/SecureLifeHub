@@ -132,6 +132,8 @@ export default function CentralCalendarPage({
   const [viewMode, setViewMode] = useState<CalendarViewMode>("month")
   const [cursorDate, setCursorDate] = useState<Date>(() => new Date())
   const [selectedDayKey, setSelectedDayKey] = useState<string>(() => toLocalDateKey(new Date()))
+  const [yearListScope, setYearListScope] = useState<"day" | "all">("all")
+  const yearDetailRef = useRef<HTMLDivElement | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
   const [mobileUpcomingOpen, setMobileUpcomingOpen] = useState(true)
 
@@ -1049,11 +1051,22 @@ export default function CentralCalendarPage({
     () => getMonthGridDays(cursorDate.getFullYear(), cursorDate.getMonth(), settings.weekStartsOn),
     [cursorDate, settings.weekStartsOn]
   )
+  // Week view always displays Sunday on top through Saturday on the bottom
   const weekDays = useMemo(
-    () => getWeekDays(cursorDate, settings.weekStartsOn),
-    [cursorDate, settings.weekStartsOn]
+    () => getWeekDays(cursorDate, 0),
+    [cursorDate]
   )
   const selectedDayEvents = eventsByDate.get(selectedDayKey) || []
+  const yearAllEvents = useMemo(() => {
+    const yrPrefix = `${cursorDate.getFullYear()}-`
+    return filteredEvents
+      .filter((ev) => (ev.dateKey || "").startsWith(yrPrefix))
+      .sort(
+        (a, b) =>
+          (a.dateKey || "").localeCompare(b.dateKey || "") ||
+          (a.startRaw || "").localeCompare(b.startRaw || "")
+      )
+  }, [filteredEvents, cursorDate])
 
   const isInHealthContext =
     activeSection === "health" || backLabel === "Health Hub" || backLabel === "Doctor Visit Hub"
@@ -1763,9 +1776,9 @@ export default function CentralCalendarPage({
                 </div>
               )}
 
-              {/* WEEK VIEW (7 columns on desktop, stacked agenda rows on phones, no hour grid) */}
+              {/* WEEK VIEW (Stacked Sun on top through Sat on bottom for rich event details) */}
               {viewMode === "week" && (
-                <div className="grid grid-cols-1 md:grid-cols-7 gap-2.5">
+                <div className="space-y-2.5">
                   {weekDays.map((day) => {
                     const key = toLocalDateKey(day)
                     const isToday = key === todayKey
@@ -1773,18 +1786,26 @@ export default function CentralCalendarPage({
                     return (
                       <div
                         key={key}
-                        className={`rounded-2xl bg-[#1a1a1a] border p-3 space-y-2 ${
-                          isToday ? "border-blue-500/60" : "border-white/10"
+                        className={`rounded-2xl bg-[#1a1a1a] border p-3.5 space-y-2.5 ${
+                          isToday ? "border-blue-500/60 ring-1 ring-blue-500/20" : "border-white/10"
                         }`}
                       >
-                        <div className="flex items-center justify-between border-b border-white/10 pb-2">
-                          <div>
-                            <div className="text-[10px] font-black uppercase text-gray-400">
+                        <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+                          <div className="flex items-center gap-2.5">
+                            <span className={`text-xs font-black uppercase tracking-wider px-2 py-0.5 rounded-md ${isToday ? "bg-blue-600 text-white" : "bg-white/5 text-gray-300"}`}>
                               {day.toLocaleDateString(undefined, { weekday: "short" })}
-                            </div>
-                            <div className={`text-sm font-black ${isToday ? "text-blue-400" : "text-white"}`}>
-                              {day.getDate()}
-                            </div>
+                            </span>
+                            <span className={`text-sm font-black ${isToday ? "text-blue-400" : "text-white"}`}>
+                              {day.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
+                            </span>
+                            {isToday && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30">
+                                Today
+                              </span>
+                            )}
+                            <span className="text-[11px] font-semibold text-gray-400">
+                              ({dayEvs.length} {dayEvs.length === 1 ? "event" : "events"})
+                            </span>
                           </div>
                           <button
                             type="button"
@@ -1792,34 +1813,66 @@ export default function CentralCalendarPage({
                               setAddModalDate(key)
                               setAddModalOpen(true)
                             }}
-                            className="p-1 rounded-lg hover:bg-white/10 text-gray-500 hover:text-white cursor-pointer"
-                            title="Add event"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 hover:text-white text-[11px] font-semibold cursor-pointer"
+                            title="Add event on this day"
                           >
-                            <Plus className="h-3.5 w-3.5" />
+                            <Plus className="h-3.5 w-3.5" /> Add
                           </button>
                         </div>
 
                         {dayEvs.length === 0 ? (
-                          <p className="text-[11px] text-gray-600 italic">No events</p>
+                          <p className="text-xs text-gray-500 italic">No events scheduled</p>
                         ) : (
-                          <div className="space-y-1.5">
-                            {dayEvs.map((ev) => (
-                              <button
-                                key={ev.uid}
-                                type="button"
-                                onClick={() => handleSelectCalendarEvent(ev)}
-                                className="w-full text-left p-2 rounded-xl bg-black/40 hover:bg-white/[0.06] border border-white/10 space-y-0.5 cursor-pointer"
-                                style={{ borderLeft: `3px solid ${ev.calendarColor}` }}
-                              >
-                                <div className="text-[10px] text-gray-400 font-semibold">
-                                  {formatShortTime(ev.startRaw, ev.allDay)}
-                                </div>
-                                <div className="text-xs font-bold text-white leading-tight flex items-center gap-1">
-                                  {ev.isAppointment && <Stethoscope className="h-3 w-3 text-emerald-400 shrink-0" />}
-                                  <span className="truncate">{ev.title}</span>
-                                </div>
-                              </button>
-                            ))}
+                          <div className="space-y-2">
+                            {dayEvs.map((ev) => {
+                              const range = formatFriendlyEventRange(ev.startRaw, ev.endRaw, ev.allDay)
+                              const timePart = ev.allDay
+                                ? "All day"
+                                : range.label.includes(" - ")
+                                  ? range.label.split(" - ").slice(1).join(" - ")
+                                  : formatShortTime(ev.startRaw, false)
+                              return (
+                                <button
+                                  key={ev.uid}
+                                  type="button"
+                                  onClick={() => handleSelectCalendarEvent(ev)}
+                                  className="w-full text-left p-3 rounded-xl bg-black/40 hover:bg-white/[0.06] border border-white/10 space-y-1 transition-colors cursor-pointer"
+                                  style={{ borderLeft: `4px solid ${ev.calendarColor}` }}
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      {ev.isAppointment ? (
+                                        <Stethoscope className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                                      ) : (
+                                        <span
+                                          className="h-2.5 w-2.5 rounded-full shrink-0"
+                                          style={{ backgroundColor: ev.calendarColor }}
+                                        />
+                                      )}
+                                      <span className="text-sm font-bold text-white">{ev.title}</span>
+                                      {ev.isAppointment && (
+                                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold shrink-0">
+                                          Health Appointment
+                                        </span>
+                                      )}
+                                      {ev.hasConflict && (
+                                        <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 text-[10px] font-black uppercase shrink-0">
+                                          Conflict
+                                        </span>
+                                      )}
+                                    </div>
+                                    <span className="text-xs font-semibold text-blue-300 shrink-0">{timePart}</span>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-gray-400 pl-4">
+                                    <span>{ev.calendarName}</span>
+                                    {ev.location && <span>• {ev.location}</span>}
+                                  </div>
+                                  {ev.description && (
+                                    <p className="text-xs text-gray-300/90 pl-4 line-clamp-2">{ev.description}</p>
+                                  )}
+                                </button>
+                              )
+                            })}
                           </div>
                         )}
                       </div>
@@ -1828,44 +1881,216 @@ export default function CentralCalendarPage({
                 </div>
               )}
 
-              {/* YEAR VIEW (12 mini-month grids with intensity dots; tapping a month opens Month view) */}
+              {/* YEAR VIEW (12 mini-month grids; clicking a day stays in Year view and shows details below) */}
               {viewMode === "year" && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-                  {Array.from({ length: 12 }, (_, mIdx) => {
-                    const y = cursorDate.getFullYear()
-                    const mDays = getMonthGridDays(y, mIdx, settings.weekStartsOn)
-                    const mLabel = new Date(y, mIdx, 1).toLocaleDateString(undefined, { month: "long" })
-                    return (
-                      <div
-                        key={mIdx}
-                        onClick={() => {
-                          setCursorDate(new Date(y, mIdx, 1))
-                          handleSetViewMode("month")
-                        }}
-                        className="rounded-2xl bg-[#1a1a1a] border border-white/10 hover:border-blue-500/40 p-3 cursor-pointer transition-colors"
-                      >
-                        <div className="text-xs font-black uppercase tracking-wider text-white mb-2">
-                          {mLabel}
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                    {Array.from({ length: 12 }, (_, mIdx) => {
+                      const y = cursorDate.getFullYear()
+                      const mDays = getMonthGridDays(y, mIdx, settings.weekStartsOn)
+                      const mLabel = new Date(y, mIdx, 1).toLocaleDateString(undefined, { month: "long" })
+                      return (
+                        <div
+                          key={mIdx}
+                          className="rounded-2xl bg-[#1a1a1a] border border-white/10 p-3 transition-colors"
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-2">
+                            <span className="text-xs font-black uppercase tracking-wider text-white">
+                              {mLabel}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCursorDate(new Date(y, mIdx, 1))
+                                handleSetViewMode("month")
+                              }}
+                              className="text-[10px] font-semibold text-gray-500 hover:text-blue-400 cursor-pointer"
+                              title={`Open ${mLabel} in Month view`}
+                            >
+                              Month →
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-7 gap-0.5 text-center">
+                            {mDays.map((d) => {
+                              const k = toLocalDateKey(d)
+                              const inM = d.getMonth() === mIdx
+                              const count = (eventsByDate.get(k) || []).length
+                              const isSelected = inM && yearListScope === "day" && k === selectedDayKey
+                              const dotOpacity = count >= 3 ? "bg-blue-400" : count === 2 ? "bg-blue-500/80" : "bg-blue-500/50"
+                              return (
+                                <button
+                                  key={k}
+                                  type="button"
+                                  disabled={!inM}
+                                  onClick={() => {
+                                    if (!inM) return
+                                    setSelectedDayKey(k)
+                                    setYearListScope("day")
+                                    setTimeout(() => {
+                                      yearDetailRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+                                    }, 50)
+                                  }}
+                                  className={`py-1 rounded-md flex flex-col items-center transition-colors ${
+                                    !inM
+                                      ? "opacity-20 cursor-default"
+                                      : isSelected
+                                        ? "bg-blue-600 text-white ring-1 ring-blue-300 cursor-pointer"
+                                        : count > 0
+                                          ? "hover:bg-blue-500/20 cursor-pointer"
+                                          : "hover:bg-white/5 cursor-pointer"
+                                  }`}
+                                >
+                                  <span
+                                    className={`text-[10px] leading-none ${
+                                      isSelected
+                                        ? "text-white font-black"
+                                        : k === todayKey
+                                          ? "text-blue-400 font-black"
+                                          : count > 0
+                                            ? "text-white font-bold"
+                                            : "text-gray-400"
+                                    }`}
+                                  >
+                                    {d.getDate()}
+                                  </span>
+                                  <span
+                                    className={`h-1 w-1 rounded-full mt-0.5 ${
+                                      count > 0 ? (isSelected ? "bg-white" : dotOpacity) : "bg-transparent"
+                                    }`}
+                                  />
+                                </button>
+                              )
+                            })}
+                          </div>
                         </div>
-                        <div className="grid grid-cols-7 gap-0.5 text-center">
-                          {mDays.map((d) => {
-                            const k = toLocalDateKey(d)
-                            const inM = d.getMonth() === mIdx
-                            const count = (eventsByDate.get(k) || []).length
-                            const dotOpacity = count >= 3 ? "bg-blue-400" : count === 2 ? "bg-blue-500/80" : "bg-blue-500/45"
+                      )
+                    })}
+                  </div>
+
+                  {/* Year Bottom Panel: Selected Day Details OR All Appointments/Events for the Year */}
+                  <div
+                    ref={yearDetailRef}
+                    className="rounded-2xl bg-[#1a1a1a] border border-white/10 p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+                      <div>
+                        <h3 className="text-sm font-bold text-white">
+                          {yearListScope === "day"
+                            ? formatFriendlyDayHeading(selectedDayKey)
+                            : `All ${cursorDate.getFullYear()} Appointments & Events`}
+                          <span className="text-xs font-semibold text-gray-400 ml-2">
+                            ({(yearListScope === "day" ? selectedDayEvents : yearAllEvents).length}{" "}
+                            {(yearListScope === "day" ? selectedDayEvents : yearAllEvents).length === 1 ? "item" : "items"})
+                          </span>
+                        </h3>
+                        <p className="text-[11px] text-gray-400">
+                          Click any day above to inspect its appointments without leaving Year view.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="inline-flex rounded-lg bg-black/40 border border-white/10 p-0.5 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => setYearListScope("day")}
+                            className={`px-2.5 py-1 rounded-md font-bold cursor-pointer ${
+                              yearListScope === "day" ? "bg-blue-600 text-white" : "text-gray-400 hover:text-white"
+                            }`}
+                          >
+                            Selected Day ({selectedDayEvents.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setYearListScope("all")}
+                            className={`px-2.5 py-1 rounded-md font-bold cursor-pointer ${
+                              yearListScope === "all" ? "bg-blue-600 text-white" : "text-gray-400 hover:text-white"
+                            }`}
+                          >
+                            All {cursorDate.getFullYear()} ({yearAllEvents.length})
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddModalDate(selectedDayKey)
+                            setAddModalOpen(true)
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 text-[11px] font-bold cursor-pointer"
+                        >
+                          <Plus className="h-3 w-3" /> Add on {formatFriendlyDayHeading(selectedDayKey).split(",")[0]}
+                        </button>
+                      </div>
+                    </div>
+
+                    {(() => {
+                      const list = yearListScope === "day" ? selectedDayEvents : yearAllEvents
+                      if (list.length === 0) {
+                        return (
+                          <p className="text-xs text-gray-500">
+                            {yearListScope === "day"
+                              ? "No appointments or events on this day."
+                              : `No appointments or events found in ${cursorDate.getFullYear()}.`}
+                          </p>
+                        )
+                      }
+                      return (
+                        <div className="space-y-1.5 max-h-[420px] overflow-y-auto pr-1">
+                          {list.map((ev) => {
+                            const range = formatFriendlyEventRange(ev.startRaw, ev.endRaw, ev.allDay)
+                            const timePart = ev.allDay
+                              ? "All day"
+                              : range.label.includes(" - ")
+                                ? range.label.split(" - ").slice(1).join(" - ")
+                                : formatShortTime(ev.startRaw, false)
                             return (
-                              <div key={k} className={`py-0.5 flex flex-col items-center ${inM ? "" : "opacity-20"}`}>
-                                <span className={`text-[9px] ${k === todayKey ? "text-blue-400 font-black" : "text-gray-400"}`}>
-                                  {d.getDate()}
-                                </span>
-                                <span className={`h-1 w-1 rounded-full mt-0.5 ${count > 0 ? dotOpacity : "bg-transparent"}`} />
-                              </div>
+                              <button
+                                key={ev.uid}
+                                type="button"
+                                onClick={() => handleSelectCalendarEvent(ev)}
+                                className="w-full text-left p-2.5 rounded-xl bg-black/40 hover:bg-white/[0.06] border border-white/10 flex flex-wrap items-center justify-between gap-2 cursor-pointer"
+                                style={{ borderLeft: `3px solid ${ev.calendarColor}` }}
+                              >
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    {ev.isAppointment ? (
+                                      <Stethoscope className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                                    ) : (
+                                      <span
+                                        className="h-2.5 w-2.5 rounded-full shrink-0"
+                                        style={{ backgroundColor: ev.calendarColor }}
+                                      />
+                                    )}
+                                    <span className="text-xs font-bold text-white">{ev.title}</span>
+                                    {ev.isAppointment && (
+                                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[9px] font-bold shrink-0">
+                                        In Health Appointments
+                                      </span>
+                                    )}
+                                    {ev.hasConflict && (
+                                      <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 text-[9px] font-black uppercase">
+                                        Conflict
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[11px] text-gray-400 pl-4 flex flex-wrap items-center gap-2">
+                                    <span>{ev.calendarName}</span>
+                                    {ev.location && <span>• {ev.location}</span>}
+                                  </div>
+                                </div>
+                                <div className="text-right shrink-0">
+                                  {yearListScope === "all" && (
+                                    <div className="text-[11px] font-bold text-blue-300">
+                                      {formatFriendlyDayHeading(ev.dateKey)}
+                                    </div>
+                                  )}
+                                  <div className="text-[11px] text-gray-400">{timePart}</div>
+                                </div>
+                              </button>
                             )
                           })}
                         </div>
-                      </div>
-                    )
-                  })}
+                      )
+                    })()}
+                  </div>
                 </div>
               )}
             </div>
