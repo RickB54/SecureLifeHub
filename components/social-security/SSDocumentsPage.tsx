@@ -177,13 +177,17 @@ export function SSDocumentsPage({
     setDocs(res.data)
     setLoadError(res.error)
     setMissingTable(Boolean(res.missingTable))
-    onDocumentsLoaded?.(res.data)
     setLoading(false)
   }
 
   useEffect(() => {
     refreshDocs()
   }, [user?.id])
+
+  // Sync loaded/updated documents to parent after render (never inside setDocs updater)
+  useEffect(() => {
+    onDocumentsLoaded?.(docs)
+  }, [docs, onDocumentsLoaded])
 
   // Clean up object URLs for scanned pages when unmounted or cleared
   const clearScannedPages = () => {
@@ -393,11 +397,7 @@ export function SSDocumentsPage({
           })
         }
 
-        setDocs((prev) => {
-          const next = prev.map((d) => (d.id === updated.id ? updated : d))
-          onDocumentsLoaded?.(next)
-          return next
-        })
+        setDocs((prev) => prev.map((d) => (d.id === updated.id ? updated : d)))
         toast.success(noteMsg ? `Document updated — ${noteMsg}` : "Document updated")
         clearScannedPages()
         setDialogOpen(false)
@@ -515,11 +515,7 @@ export function SSDocumentsPage({
         })
       }
 
-      setDocs((prev) => {
-        const next = [...createdRows, ...prev]
-        onDocumentsLoaded?.(next)
-        return next
-      })
+      setDocs((prev) => [...createdRows, ...prev])
       toast.success(
         notesSummary.length > 0
           ? `Uploaded ${createdRows.length} document(s) — ${notesSummary[0]}`
@@ -542,11 +538,7 @@ export function SSDocumentsPage({
     if (!window.confirm(`Delete "${doc.title}" and its stored file permanently?`)) return
     try {
       await deleteSSDocument(user.id, doc)
-      setDocs((prev) => {
-        const next = prev.filter((d) => d.id !== doc.id)
-        onDocumentsLoaded?.(next)
-        return next
-      })
+      setDocs((prev) => prev.filter((d) => d.id !== doc.id))
       setSelectedIds((prev) => prev.filter((id) => id !== doc.id))
       if (viewerDoc?.id === doc.id) setViewerDoc(null)
       toast.success("Document deleted")
@@ -566,11 +558,7 @@ export function SSDocumentsPage({
         deleted++
       } catch {}
     }
-    setDocs((prev) => {
-      const next = prev.filter((d) => !selectedIds.includes(d.id))
-      onDocumentsLoaded?.(next)
-      return next
-    })
+    setDocs((prev) => prev.filter((d) => !selectedIds.includes(d.id)))
     setSelectedIds([])
     toast.success(`Deleted ${deleted} document(s)`)
   }
@@ -584,11 +572,7 @@ export function SSDocumentsPage({
         updatedList.push(u)
       }
       const map = new Map(updatedList.map((u) => [u.id, u]))
-      setDocs((prev) => {
-        const next = prev.map((d) => map.get(d.id) || d)
-        onDocumentsLoaded?.(next)
-        return next
-      })
+      setDocs((prev) => prev.map((d) => map.get(d.id) || d))
       setSelectedIds([])
       toast.success(`Updated status to "${bulkStatus}" for ${updatedList.length} document(s)`)
     } catch (err: any) {
