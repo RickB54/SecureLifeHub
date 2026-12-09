@@ -11,10 +11,12 @@ import {
 
 export type AppAccessLevel = "none" | "view" | "full"
 
+export type ControlledAppId = DashboardTileId | "google-calendar-connection"
+
 export interface ControlledAppDef {
-  id: DashboardTileId
+  id: ControlledAppId
   label: string
-  group: "Native Apps" | "External Apps"
+  group: "Native Apps" | "External Apps" | "Integrations"
   defaultLevel: AppAccessLevel
 }
 
@@ -73,6 +75,12 @@ export const SLH_CONTROLLED_APPS: ControlledAppDef[] = [
     group: "External Apps" as const,
     defaultLevel: (DEFAULT_ALLOWED_APP_IDS.has(id) ? "full" : "none") as AppAccessLevel,
   })),
+  {
+    id: "google-calendar-connection",
+    label: "Google Calendar connection",
+    group: "Integrations",
+    defaultLevel: "none",
+  },
 ]
 
 const CONTROLLED_ID_SET = new Set<string>(SLH_CONTROLLED_APPS.map((a) => a.id))
@@ -421,6 +429,23 @@ export async function setUserAppPermission(
       cachedAdminOverview.permissionsByUser[targetUserId] = {}
     }
     cachedAdminOverview.permissionsByUser[targetUserId][normId] = accessLevel
+  }
+
+  // When admin revokes Google Calendar connection, immediately delete that user's stored Google token
+  if (normId === "google-calendar-connection" && accessLevel === "none") {
+    try {
+      const token = await getAccessToken()
+      await fetch("/api/admin/users/revoke-google-calendar", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ userId: targetUserId }),
+      })
+    } catch {
+      // Non-fatal if service role key is not yet configured; server routes still block access via RLS/permission check
+    }
   }
 }
 

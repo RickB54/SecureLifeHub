@@ -164,10 +164,10 @@ export function BetaTesterDialog({ open, onOpenChange }: BetaTesterDialogProps) 
                   <div className="text-[10px] text-gray-500 font-medium uppercase leading-relaxed pt-0.5">
                     Alternatively, message us directly: <br/>
                     <a 
-                      href={`mailto:RicksAppServices@gmail.com?subject=${encodeURIComponent("Beta Tester Program Inquiry")}`}
+                      href={`mailto:support@example.com?subject=${encodeURIComponent("Beta Tester Program Inquiry")}`}
                       className="text-white font-black text-sm block mt-1 hover:text-gym-blue transition-colors cursor-pointer"
                     >
-                      RicksAppServices@gmail.com
+                      support@example.com
                     </a>
                   </div>
                 </div>
@@ -220,14 +220,14 @@ export function BetaTesterDialog({ open, onOpenChange }: BetaTesterDialogProps) 
                   </div>
                   <div className="flex items-center gap-3 p-3 rounded-xl bg-black/40 border border-white/5">
                     <div className="h-8 w-8 rounded-lg bg-white/5 flex items-center justify-center text-white font-black text-xs">3</div>
-                    <p className="text-[10px] font-bold text-gray-300 uppercase truncate">Send to RicksAppServices@gmail.com</p>
+                    <p className="text-[10px] font-bold text-gray-300 uppercase truncate">Send to support@example.com</p>
                   </div>
                 </div>
               </div>
 
               <div className="flex justify-center">
                 <a 
-                  href="mailto:RicksAppServices@gmail.com"
+                  href="mailto:support@example.com"
                   className="text-[10px] font-black uppercase text-gym-blue hover:text-white transition-colors underline underline-offset-4"
                 >
                   Try opening mail app anyway

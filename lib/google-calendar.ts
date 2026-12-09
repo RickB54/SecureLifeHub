@@ -166,10 +166,62 @@ export async function refreshGoogleToken(refreshToken: string) {
   }
 }
 
+/**
+ * Server-side enforcement of the "Google Calendar connection" permission.
+ * - Admin always allowed.
+ * - Non-admin defaults to "none" unless explicitly granted "view" or "full" in user_app_permissions.
+ * - Blocked while must_change_password is true.
+ * - If denied, any stale token row for this user is deleted immediately.
+ */
+export async function assertGoogleCalendarPermission(
+  supabase: SupabaseClient,
+  userId: string
+): Promise<boolean> {
+  // 1. Check via server RPC (checks admin role, must_change_password, and explicit permission)
+  const rpc = await supabase.rpc("get_user_app_access", { p_app_id: "google-calendar-connection" })
+  let allowed = false
+  if (!rpc.error && typeof rpc.data === "string") {
+    allowed = rpc.data === "view" || rpc.data === "full"
+  } else {
+    // Fallback direct check under caller's RLS
+    const [roleRes, permRes] = await Promise.all([
+      supabase.from("user_roles").select("role").eq("user_id", userId).maybeSingle(),
+      supabase
+        .from("user_app_permissions")
+        .select("access_level")
+        .eq("user_id", userId)
+        .eq("app_id", "google-calendar-connection")
+        .maybeSingle(),
+    ])
+    if (roleRes.data?.role === "admin") {
+      allowed = true
+    } else if (permRes.data?.access_level === "view" || permRes.data?.access_level === "full") {
+      allowed = true
+    }
+  }
+
+  if (!allowed) {
+    // Ensure any previously stored token for this user is removed immediately
+    try {
+      await supabase.from("user_google_tokens").delete().eq("user_id", userId)
+      invalidateUserCache(userId)
+    } catch {}
+    const err = new Error(
+      "Google Calendar connection is not enabled for your account. Ask your administrator to grant it in Settings → App Access Control."
+    ) as any
+    err.code = "FORBIDDEN"
+    err.status = 403
+    throw err
+  }
+  return true
+}
+
 export async function getValidAccessToken(supabase: SupabaseClient, userId: string): Promise<string> {
+  await assertGoogleCalendarPermission(supabase, userId)
+
   const { data: tokenRow, error } = await supabase
     .from("user_google_tokens")
-    .select("*")
+    .select("access_token, refresh_token, expires_at")
     .eq("user_id", userId)
     .single()
 

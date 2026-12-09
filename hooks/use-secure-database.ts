@@ -5,27 +5,53 @@ import type { Database, DbRecord as Record } from "@/types/secure-database"
 import { defaultTemplates } from "@/components/secure-database/templates"
 import { supabase } from "@/lib/supabase"
 import { useAuth } from "@/components/auth-provider"
+import { getActiveLocalItem, setActiveLocalItem, removeActiveLocalItem } from "@/lib/user-storage"
 import { toast } from "sonner"
 
-// Session-level staleness cache (10-minute TTL)
+// Session-level staleness cache (10-minute TTL), strictly keyed by userId
 const CACHE_TTL_MS = 10 * 60 * 1000
+let cachedUserId: string | null = null
 let cachedDatabases: Database[] | null = null
 let cachedReports: { [dbTitle: string]: any[] } | null = null
 let lastDatabaseFetchTime = 0
 
+export function resetSecureDatabaseCache() {
+  cachedUserId = null
+  cachedDatabases = null
+  cachedReports = null
+  lastDatabaseFetchTime = 0
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("slh-user-changed", () => {
+    resetSecureDatabaseCache()
+  })
+}
+
 export function useSecureDatabase() {
   const { user } = useAuth()
-  const [databases, setDatabases] = useState<Database[]>(() => cachedDatabases || [])
-  const [initialized, setInitialized] = useState(() => !!cachedDatabases)
-  const [loading, setLoading] = useState(() => !cachedDatabases)
-  const [savedReports, setSavedReports] = useState<{ [dbTitle: string]: any[] }>(() => cachedReports || {})
+  const hasMatchingCache = Boolean(user?.id && cachedUserId === user.id && cachedDatabases)
+  const [databases, setDatabases] = useState<Database[]>(() => (hasMatchingCache && cachedDatabases ? cachedDatabases : []))
+  const [initialized, setInitialized] = useState(() => hasMatchingCache)
+  const [loading, setLoading] = useState(() => !hasMatchingCache)
+  const [savedReports, setSavedReports] = useState<{ [dbTitle: string]: any[] }>(() => (hasMatchingCache && cachedReports ? cachedReports : {}))
 
   const fetchData = useCallback(async (force: boolean = false) => {
-    if (!user) return
+    if (!user) {
+      resetSecureDatabaseCache()
+      setDatabases([])
+      setSavedReports({})
+      setLoading(false)
+      setInitialized(true)
+      return
+    }
 
-    // Session cache check: if within 10-minute TTL, use cached data and avoid 3 Supabase queries
-    if (!force && cachedDatabases && (Date.now() - lastDatabaseFetchTime) < CACHE_TTL_MS) {
-      console.log("⚡ [Databases Hub] Using cached session databases (TTL: 10m)")
+    if (cachedUserId && cachedUserId !== user.id) {
+      resetSecureDatabaseCache()
+    }
+
+    // Session cache check: if within 10-minute TTL for the SAME user, use cached data
+    if (!force && cachedDatabases && cachedUserId === user.id && (Date.now() - lastDatabaseFetchTime) < CACHE_TTL_MS) {
       setDatabases(cachedDatabases)
       if (cachedReports) setSavedReports(cachedReports)
       setLoading(false)
@@ -52,22 +78,18 @@ export function useSecureDatabase() {
       }
 
       let finalDbs: Database[] = []
-      // 2. Migration or Initialization if Supabase is empty
+      // 2. Per-user migration if Supabase is empty; new users start with zero databases (templates are optional)
       if (!dbData || dbData.length === 0) {
-          const stored = typeof window !== 'undefined' ? localStorage.getItem("slh_custom_databases") : null
+          const stored = typeof window !== 'undefined' ? getActiveLocalItem("slh_custom_databases") : null
           let localDbs: Database[] = []
           if (stored) {
               try { localDbs = JSON.parse(stored) } catch(e) { console.error("Parse error:", e)}
           }
 
           if (localDbs.length > 0) {
-              console.log(`Migrating ${localDbs.length} architectures from legacy storage to Cloud...`)
-              toast.info(`Architecting Cloud Migration for ${localDbs.length} collections...`)
-              
               const migratedDatabases: Database[] = []
               
               for (const [idx, db] of localDbs.entries()) {
-                  // Ensure App Dev Journal is top-indexed
                   let orderIndex = idx + 1
                   if (db.title?.toLowerCase().includes("journal")) orderIndex = 0
 
@@ -85,7 +107,6 @@ export function useSecureDatabase() {
                       .select().single()
 
                   if (!dbErr && newDb) {
-                      // Migrate records for this db
                       if (db.records && db.records.length > 0) {
                           const recordPayloads = db.records.map(r => ({
                               user_id: user.id,
@@ -105,24 +126,11 @@ export function useSecureDatabase() {
               
               finalDbs = migratedDatabases.sort((a,b) => (a.orderIndex || 0) - (b.orderIndex || 0))
               setDatabases(finalDbs)
-              toast.success("Professional Cloud Migration Complete")
-              // Clear localStorage to prevent duplicate migrations
-              localStorage.removeItem("slh_custom_databases")
+              removeActiveLocalItem("slh_custom_databases")
           } else {
-              // Initialize with defaults if absolutely nothing exists
-              const initialDbs = defaultTemplates.map((db, idx) => ({
-                  ...db,
-                  user_id: user.id,
-                  order_index: idx
-              }))
-              const { data: insertedData, error: insertError } = await supabase.from("secure_databases").insert(initialDbs).select()
-              if (!insertError && insertedData) {
-                  finalDbs = insertedData as Database[]
-                  setDatabases(finalDbs)
-              } else {
-                  finalDbs = defaultTemplates
-                  setDatabases(defaultTemplates)
-              }
+              // New users start with no databases; templates remain available via "Add from template"
+              finalDbs = []
+              setDatabases([])
           }
       } else {
           // 3. Load from Supabase (standard path)
@@ -163,7 +171,8 @@ export function useSecureDatabase() {
           setSavedReports(groupedReports)
       }
 
-      // Cache session state
+      // Cache session state keyed by userId
+      cachedUserId = user.id
       cachedDatabases = finalDbs
       cachedReports = groupedReports
       lastDatabaseFetchTime = Date.now()
@@ -180,11 +189,11 @@ export function useSecureDatabase() {
       toast.error(`Engine Synchronization Fault: ${errorMsg}`)
       
       // Safety: Load local as last resort if Supabase fails entirely (missing tables/keys)
-      const stored = typeof window !== 'undefined' ? localStorage.getItem("slh_custom_databases") : null
+      const stored = typeof window !== 'undefined' ? getActiveLocalItem("slh_custom_databases") : null
       if (stored) {
           try { setDatabases(JSON.parse(stored)) } catch(e) {}
       } else {
-          setDatabases(defaultTemplates)
+          setDatabases([])
       }
     } finally {
       setLoading(false)

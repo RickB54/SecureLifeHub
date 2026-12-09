@@ -42,25 +42,7 @@ export const defaultTemplates: Database[] = [
       { name: "Notes", type: "textarea" },
       { name: "Documents", type: "gallery" },
     ],
-    records: [
-      {
-        id: "pm-1",
-        values: {
-          "Project Name": "Alpha Matrix Deployment",
-          "Description": "Initializing the global secure architecture for SecureLifeHub nodes.",
-          "Status": "In Progress",
-          "Priority": "Critical",
-          "Start Date": "2026-03-01",
-          "Due Date": "2026-04-15",
-          "Budget": 50000,
-          "Team Members": ["Project Manager", "Developer"],
-          "Tags": ["Strategic"]
-        },
-        isFavorite: true,
-        created: "2026-03-01T10:00:00Z",
-        lastUpdated: "2026-03-17T14:30:00Z"
-      }
-    ],
+    records: [],
   },
   {
     title: "Customer Relationship Management (CRM)",

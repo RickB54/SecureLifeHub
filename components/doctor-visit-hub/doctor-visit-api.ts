@@ -1,5 +1,6 @@
 import { supabase } from "@/lib/supabase"
 import { prepareHealthAttachment } from "@/lib/image-downsize"
+import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
 import {
   HealthProfile,
   HealthPrepItem,
@@ -24,7 +25,7 @@ const SELECTED_SECTIONS_KEY = "slh-visit-hub-selected-sections"
 export function getCachedItem<T>(key: string, defaultValue: T): T {
   if (typeof window === "undefined") return defaultValue
   try {
-    const raw = localStorage.getItem(CACHE_KEY_PREFIX + key)
+    const raw = getActiveLocalItem(CACHE_KEY_PREFIX + key)
     if (raw) return JSON.parse(raw)
   } catch (err) {
     console.warn(`Error reading cache for ${key}:`, err)
@@ -35,8 +36,8 @@ export function getCachedItem<T>(key: string, defaultValue: T): T {
 export function setCachedItem<T>(key: string, value: T): void {
   if (typeof window === "undefined") return
   try {
-    localStorage.setItem(CACHE_KEY_PREFIX + key, JSON.stringify(value))
-    localStorage.setItem(CACHE_KEY_PREFIX + "last-updated", new Date().toISOString())
+    setActiveLocalItem(CACHE_KEY_PREFIX + key, JSON.stringify(value))
+    setActiveLocalItem(CACHE_KEY_PREFIX + "last-updated", new Date().toISOString())
   } catch (err) {
     console.warn(`Error saving cache for ${key}:`, err)
   }
@@ -44,13 +45,13 @@ export function setCachedItem<T>(key: string, value: T): void {
 
 export function getLastCacheUpdated(): string | null {
   if (typeof window === "undefined") return null
-  return localStorage.getItem(CACHE_KEY_PREFIX + "last-updated")
+  return getActiveLocalItem(CACHE_KEY_PREFIX + "last-updated")
 }
 
 export function getSelectedSectionsFromStorage(): string[] {
   if (typeof window === "undefined") return ["nextAppt"]
   try {
-    const raw = localStorage.getItem(SELECTED_SECTIONS_KEY)
+    const raw = getActiveLocalItem(SELECTED_SECTIONS_KEY)
     if (raw) {
       const parsed = JSON.parse(raw)
       if (Array.isArray(parsed) && parsed.length > 0) return parsed
@@ -62,7 +63,7 @@ export function getSelectedSectionsFromStorage(): string[] {
 export function saveSelectedSectionsToStorage(sections: string[]): void {
   if (typeof window === "undefined") return
   try {
-    localStorage.setItem(SELECTED_SECTIONS_KEY, JSON.stringify(sections))
+    setActiveLocalItem(SELECTED_SECTIONS_KEY, JSON.stringify(sections))
   } catch {}
 }
 

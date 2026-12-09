@@ -106,14 +106,10 @@ export const defaultCloudServices = [
 ];
 
 export const defaultAccounts = [
-  'RB',
-  'RB54',
-  '15D',
-  'PDS',
-  'RAS',
-  'PAD',
-  'RJB',
-  'RetroRick'
+  'Personal',
+  'Work',
+  'Account 1',
+  'Account 2'
 ];
 
 export const defaultUserNames = [...defaultAccounts];

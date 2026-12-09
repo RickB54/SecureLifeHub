@@ -1,9 +1,15 @@
 import { NextResponse } from "next/server"
 import { getAuthenticatedSupabase } from "@/lib/supabase-server"
+import { assertGoogleCalendarPermission } from "@/lib/google-calendar"
 
 export async function GET(req: Request) {
   try {
     const { supabase, userId } = await getAuthenticatedSupabase(req)
+    try {
+      await assertGoogleCalendarPermission(supabase, userId)
+    } catch {
+      return NextResponse.json({ connected: false, expired: false, allowed: false }, { status: 403 })
+    }
 
     const { data, error } = await supabase
       .from("user_google_tokens")

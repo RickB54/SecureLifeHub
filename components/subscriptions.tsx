@@ -22,10 +22,12 @@ import { CalendarShortcut } from "./calendar-shortcut"
 import { MOCKED_SUBSCRIPTIONS } from "../lib/mock-data"
 import MockDataBanner from "./ui/mock-data-banner"
 import {
-  PAID_SERVICES_STORAGE_KEY,
   PAID_SERVICES_EVENT,
+  loadPaidServices,
+  savePaidServices,
   type PaidServiceItem,
 } from "./app-dev-journal/PaidServicesModal"
+import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
 
 interface SubscriptionsProps {
   records: any[]
@@ -130,17 +132,11 @@ export default function Subscriptions({
   const [paidServicesLocal, setPaidServicesLocal] = useState<PaidServiceItem[]>([])
   const syncedPaidIdsRef = useRef<Set<string>>(new Set())
 
-  // Read shared Paid Accounts & Services (from AG Tracker & App Dev Journal) and listen for changes
+  // Read user-scoped Paid Accounts & Services (from AG Tracker & App Dev Journal) and listen for changes
   useEffect(() => {
     const loadPaid = () => {
       try {
-        const raw = localStorage.getItem(PAID_SERVICES_STORAGE_KEY)
-        if (!raw) {
-          setPaidServicesLocal([])
-          return
-        }
-        const parsed = JSON.parse(raw)
-        if (Array.isArray(parsed)) setPaidServicesLocal(parsed)
+        setPaidServicesLocal(loadPaidServices())
       } catch {
         setPaidServicesLocal([])
       }
@@ -226,7 +222,7 @@ export default function Subscriptions({
 
   useEffect(() => {
     if (typeof window !== "undefined") {
-      const dismissed = localStorage.getItem("subs_mock_dismissed") === "true"
+      const dismissed = getActiveLocalItem("subs_mock_dismissed") === "true"
       const localMock = mockSettings?.["type-subscriptions"] || false
       const realRecordsCount =
         records.filter((r) => r.category === "Subscriptions" || r.type === "subscription").length +
@@ -293,7 +289,7 @@ export default function Subscriptions({
       const mocks = saved ? JSON.parse(saved) : {}
       mocks["type-subscriptions"] = false
       localStorage.setItem("hub_mock_settings", JSON.stringify(mocks))
-      localStorage.setItem("subs_mock_dismissed", "true")
+      setActiveLocalItem("subs_mock_dismissed", "true")
       localStorage.setItem("subs_mock_enabled", "false")
       window.dispatchEvent(new Event("storage"))
     }
@@ -494,19 +490,13 @@ export default function Subscriptions({
     if (!deleteItem) return
     if (!window.confirm(`Delete "${sub.title || sub.name}" from Subscriptions?`)) return
     await deleteItem(sub.id)
-    // Also remove from journal-paid-services if it was synced from there so it won't re-import
+    // Also remove from user-scoped journal-paid-services if it was synced from there so it won't re-import
     const paidId = sub.item_metadata?.paid_service_id
     if (paidId && typeof window !== "undefined") {
       try {
-        const raw = localStorage.getItem(PAID_SERVICES_STORAGE_KEY)
-        if (raw) {
-          const parsed = JSON.parse(raw)
-          if (Array.isArray(parsed)) {
-            const next = parsed.filter((p: any) => p?.id !== paidId)
-            localStorage.setItem(PAID_SERVICES_STORAGE_KEY, JSON.stringify(next))
-            window.dispatchEvent(new Event(PAID_SERVICES_EVENT))
-          }
-        }
+        const current = loadPaidServices()
+        const next = current.filter((p) => p?.id !== paidId)
+        savePaidServices(next)
       } catch {}
     }
     toast.success("Subscription deleted")
@@ -1134,7 +1124,7 @@ export default function Subscriptions({
                     type="text"
                     value={formData.account}
                     onChange={(e) => setFormData((p) => ({ ...p, account: e.target.value }))}
-                    placeholder="e.g. RB54"
+                    placeholder="e.g. Personal"
                     className="w-full h-9 px-3 rounded-xl bg-[#131926] border border-slate-700 text-white"
                   />
                 </div>

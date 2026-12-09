@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server"
 import { getAuthenticatedSupabase } from "@/lib/supabase-server"
-import { exchangeCodeForTokens, getRedirectUri, invalidateUserCache } from "@/lib/google-calendar"
+import { assertGoogleCalendarPermission, exchangeCodeForTokens, getRedirectUri, invalidateUserCache } from "@/lib/google-calendar"
 
 export async function POST(req: Request) {
   try {
     const { supabase, userId } = await getAuthenticatedSupabase(req)
+    await assertGoogleCalendarPermission(supabase, userId)
     const body = await req.json()
     const { code } = body
 
@@ -49,7 +50,7 @@ export async function POST(req: Request) {
     console.error("Connect error:", error)
     return NextResponse.json(
       { error: error.message || "Failed to complete Google Calendar connection" },
-      { status: 500 }
+      { status: error?.status || 500 }
     )
   }
 }

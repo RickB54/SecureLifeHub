@@ -103,40 +103,21 @@ const Settings = () => {
   const [isDangerZoneExpanded, setIsDangerZoneExpanded] = useState(false);
   const [isSoftwareIntelExpanded, setIsSoftwareIntelExpanded] = useState(false);
 
-  // Load and sync beta roster
+  // Load and sync beta roster (per-user scoped; no personal seed data in client bundle)
   const loadBetaRoster = (e?: any) => {
     const raw = localStorage.getItem('gymday_beta_roster');
     let roster = [];
     if (raw) {
       roster = JSON.parse(raw);
-      // Data upgrade: ensure records have timestamps and archive status
       roster = roster.map((t: any) => {
         const upgraded = { ...t };
         if (!upgraded.timestamp) upgraded.timestamp = Date.now();
         if (upgraded.isArchived === undefined) upgraded.isArchived = false;
-        
-        if (t.email === "RicksAppServices@gmail.com" && (!t.suggestions || t.suggestions.includes('No specific feedback'))) {
-          upgraded.suggestions = "Vision: Create the world's most intuitive and powerful fitness tracker. Initial goal: Implement full CrossFit template support and AI-driven periodization.";
-          upgraded.status = "Founding Architect";
-        }
         return upgraded;
       });
-      localStorage.setItem('gymday_beta_roster', JSON.stringify(roster));
       setBetaRoster(roster);
     } else {
-      // Create seed
-      const initial = [{
-        name: "Rick B.",
-        email: "RicksAppServices@gmail.com",
-        suggestions: "Vision: Create the world's most intuitive and powerful fitness tracker. Initial goal: Implement full CrossFit template support and AI-driven periodization.",
-        date: "03/03/2026",
-        timestamp: Date.now(),
-        status: "Founding Architect",
-        id: "STAFF-001",
-        isArchived: false
-      }];
-      localStorage.setItem('gymday_beta_roster', JSON.stringify(initial));
-      setBetaRoster(initial);
+      setBetaRoster([]);
     }
 
     if (e && e.detail && e.detail.expandedId) {

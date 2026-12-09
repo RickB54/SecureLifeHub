@@ -3,6 +3,14 @@
 import { supabase } from "@/lib/supabase"
 import { loadSharedHealthRecords } from "@/lib/health-store"
 import {
+  getActiveLocalItem,
+  setActiveLocalItem,
+  getActiveSessionItem,
+  setActiveSessionItem,
+  removeActiveSessionItem,
+  getActiveStorageUserId,
+} from "@/lib/user-storage"
+import {
   extractCorrespondenceEntries,
   isCorrespondenceRecord,
   isEntryOpenFollowUp,
@@ -78,14 +86,14 @@ export const DEFAULT_CALENDAR_SETTINGS: CalendarAppSettings = {
 export function loadSectionCalendarMapping(): SectionCalendarMapping {
   if (typeof window === "undefined") return {}
   try {
-    const fullRaw = localStorage.getItem(FULL_SETTINGS_KEY)
+    const fullRaw = getActiveLocalItem(FULL_SETTINGS_KEY)
     if (fullRaw) {
       const parsed = JSON.parse(fullRaw)
       if (parsed?.sectionMapping && typeof parsed.sectionMapping === "object") {
         return parsed.sectionMapping
       }
     }
-    const raw = localStorage.getItem(SECTION_MAPPING_KEY)
+    const raw = getActiveLocalItem(SECTION_MAPPING_KEY)
     if (!raw) return {}
     const parsed = JSON.parse(raw)
     return parsed && typeof parsed === "object" ? parsed : {}
@@ -97,7 +105,7 @@ export function loadSectionCalendarMapping(): SectionCalendarMapping {
 export function saveSectionCalendarMapping(mapping: SectionCalendarMapping): void {
   if (typeof window === "undefined") return
   try {
-    localStorage.setItem(SECTION_MAPPING_KEY, JSON.stringify(mapping))
+    setActiveLocalItem(SECTION_MAPPING_KEY, JSON.stringify(mapping))
   } catch {
     // ignore
   }
@@ -106,7 +114,7 @@ export function saveSectionCalendarMapping(mapping: SectionCalendarMapping): voi
 export function loadLocalCalendarSettings(): CalendarAppSettings {
   if (typeof window === "undefined") return { ...DEFAULT_CALENDAR_SETTINGS }
   try {
-    const raw = localStorage.getItem(FULL_SETTINGS_KEY)
+    const raw = getActiveLocalItem(FULL_SETTINGS_KEY)
     if (raw) {
       const parsed = JSON.parse(raw)
       return {
@@ -127,8 +135,8 @@ export function loadLocalCalendarSettings(): CalendarAppSettings {
 export function saveLocalCalendarSettings(settings: CalendarAppSettings): void {
   if (typeof window === "undefined") return
   try {
-    localStorage.setItem(FULL_SETTINGS_KEY, JSON.stringify(settings))
-    localStorage.setItem(SECTION_MAPPING_KEY, JSON.stringify(settings.sectionMapping || {}))
+    setActiveLocalItem(FULL_SETTINGS_KEY, JSON.stringify(settings))
+    setActiveLocalItem(SECTION_MAPPING_KEY, JSON.stringify(settings.sectionMapping || {}))
   } catch {
     // ignore
   }
@@ -255,6 +263,7 @@ export function resolveCalendarsForSection(
 // ==============================================================================
 
 export interface SharedCalendarCache {
+  userId?: string
   events: GoogleCalendarEventItem[]
   calendars: GoogleCalendarItem[]
   cachedAt: number
@@ -263,16 +272,27 @@ export interface SharedCalendarCache {
 
 let memoryCalendarCache: SharedCalendarCache | null = null
 
-export function getSharedCalendarCache(): SharedCalendarCache | null {
-  if (memoryCalendarCache && Date.now() - memoryCalendarCache.cachedAt < CACHE_TTL_MS) {
+export function getSharedCalendarCache(userId?: string | null): SharedCalendarCache | null {
+  const effectiveUid = userId || getActiveStorageUserId()
+  if (!effectiveUid) return null
+  if (
+    memoryCalendarCache &&
+    memoryCalendarCache.userId === effectiveUid &&
+    Date.now() - memoryCalendarCache.cachedAt < CACHE_TTL_MS
+  ) {
     return memoryCalendarCache
   }
   if (typeof window === "undefined") return null
   try {
-    const raw = sessionStorage.getItem(SHARED_CACHE_KEY)
+    const raw = getActiveSessionItem(SHARED_CACHE_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw)
-    if (parsed && Array.isArray(parsed.events) && Date.now() - (parsed.cachedAt || 0) < CACHE_TTL_MS) {
+    if (
+      parsed &&
+      parsed.userId === effectiveUid &&
+      Array.isArray(parsed.events) &&
+      Date.now() - (parsed.cachedAt || 0) < CACHE_TTL_MS
+    ) {
       memoryCalendarCache = parsed
       return parsed
     }
@@ -283,10 +303,13 @@ export function getSharedCalendarCache(): SharedCalendarCache | null {
 }
 
 export function setSharedCalendarCache(cache: SharedCalendarCache): void {
-  memoryCalendarCache = cache
+  const effectiveUid = cache.userId || getActiveStorageUserId()
+  if (!effectiveUid) return
+  const tagged: SharedCalendarCache = { ...cache, userId: effectiveUid }
+  memoryCalendarCache = tagged
   if (typeof window === "undefined") return
   try {
-    sessionStorage.setItem(SHARED_CACHE_KEY, JSON.stringify(cache))
+    setActiveSessionItem(SHARED_CACHE_KEY, JSON.stringify(tagged))
   } catch {
     // ignore
   }
@@ -294,12 +317,21 @@ export function setSharedCalendarCache(cache: SharedCalendarCache): void {
 
 export function clearSharedCalendarCache(): void {
   memoryCalendarCache = null
+  cachedRemoteSettings = null
+  cachedSlhAppointments = null
   if (typeof window === "undefined") return
   try {
+    removeActiveSessionItem(SHARED_CACHE_KEY)
     sessionStorage.removeItem(SHARED_CACHE_KEY)
   } catch {
     // ignore
   }
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("slh-user-changed", () => {
+    clearSharedCalendarCache()
+  })
 }
 
 // ==============================================================================

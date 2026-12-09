@@ -21,6 +21,7 @@ import { toast } from "sonner"
 import { BottomNav } from "./bottom-nav"
 import { TemplateSelector } from "./template-selector"
 import { SheetTitle } from "@/components/ui/sheet"
+import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
 
 interface SecureDatabaseProps {
   onOpenHelp?: (targetId?: string) => void
@@ -78,10 +79,10 @@ export default function SecureDatabase({ onOpenHelp }: SecureDatabaseProps) {
     toast.info(`Initializing Architect with ${template.title} profile. Modify fields below.`)
   }
 
-  // Persistence: Save and restore UI state to survive mobile browser reloads
+  // Persistence: Save and restore UI state per-user
   useEffect(() => {
     if (!initialized) {
-        const stored = localStorage.getItem("slh_ui_state")
+        const stored = getActiveLocalItem("slh_ui_state")
         if (stored) {
             try {
                 const state = JSON.parse(stored)
@@ -91,7 +92,6 @@ export default function SecureDatabase({ onOpenHelp }: SecureDatabaseProps) {
                     toast.info("Secure Node Resumed: Restoring active session", { duration: 2000 })
                 }
                 if (state.selectedRecordId) setSelectedRecordId(state.selectedRecordId)
-                // We'll restore editingRecord after databases are loaded
             } catch(e) {}
         }
     }
@@ -99,7 +99,7 @@ export default function SecureDatabase({ onOpenHelp }: SecureDatabaseProps) {
 
   useEffect(() => {
     if (initialized) {
-      localStorage.setItem("slh_ui_state", JSON.stringify({
+      setActiveLocalItem("slh_ui_state", JSON.stringify({
         currentDb,
         showAddRecord,
         selectedRecordId,
@@ -111,23 +111,21 @@ export default function SecureDatabase({ onOpenHelp }: SecureDatabaseProps) {
   // Restore editingRecord once databases are loaded
   useEffect(() => {
       if (initialized && !editingRecord) {
-          const stored = localStorage.getItem("slh_ui_state")
+          const stored = getActiveLocalItem("slh_ui_state")
           if (stored) {
-              const state = JSON.parse(stored)
-              if (state.editingRecordId && currentDatabase) {
-                  const rec = currentDatabase.records.find(r => r.id === state.editingRecordId)
-                  if (rec) setEditingRecord(rec)
-              }
+              try {
+                  const state = JSON.parse(stored)
+                  if (state.editingRecordId && currentDatabase) {
+                      const rec = currentDatabase.records.find(r => r.id === state.editingRecordId)
+                      if (rec) setEditingRecord(rec)
+                  }
+              } catch {}
           }
       }
   }, [initialized, currentDatabase, editingRecord])
 
-  // Auto-sync missing blueprints on mount
-  useEffect(() => {
-    if (initialized) {
-        synchronizeBlueprints()
-    }
-  }, [initialized, synchronizeBlueprints])
+  // Templates are offered optionally via "Add from template" — never auto-re-inserted on mount
+  void synchronizeBlueprints
 
   const handleAddRecord = async () => {
     if (!currentDatabase || !currentDatabase.id) return

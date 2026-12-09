@@ -39,16 +39,11 @@ import AgAccountTrackerHelpModal from "./AgAccountTrackerHelpModal"
 import PaidServicesModal from "./PaidServicesModal"
 import TrackerErrorBoundary from "./TrackerErrorBoundary"
 
-// Default row labels from the printable PDF
+// Neutral default row labels for brand-new accounts (existing user data is preserved in user-scoped storage)
 export const DEFAULT_ROW_LABELS = [
-  "RetroRick",
-  "RB54",
-  "RB",
-  "15D",
-  "RAS",
-  "PAD",
-  "RJB",
-  "PDS",
+  "Account 1",
+  "Account 2",
+  "Account 3",
 ]
 
 const STORAGE_KEY = "slh-ag-account-tracker-v1"

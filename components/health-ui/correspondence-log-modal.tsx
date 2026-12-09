@@ -1396,7 +1396,7 @@ export function CorrespondenceLogModal({
                     required
                     value={form.subject}
                     onChange={(e) => setForm({ ...form, subject: e.target.value })}
-                    placeholder="e.g. Requested bloodwork panel with Dr. Kirk's office"
+                    placeholder="e.g. Requested bloodwork panel with Dr. Morgan's office"
                     className="w-full h-9 pl-2.5 pr-10 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
                   />
                   <div className="absolute right-1.5 top-1/2 -translate-y-1/2">
@@ -1415,7 +1415,7 @@ export function CorrespondenceLogModal({
                     type="text"
                     value={form.personName}
                     onChange={(e) => setForm({ ...form, personName: e.target.value })}
-                    placeholder="e.g. Sarah, Dr. Kirk..."
+                    placeholder="e.g. Front desk, Dr. Morgan..."
                     className="w-full h-9 px-2.5 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white"
                   />
                 </div>

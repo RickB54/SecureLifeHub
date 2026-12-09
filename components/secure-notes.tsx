@@ -28,6 +28,8 @@ import {
     Download
 } from "lucide-react"
 
+import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
+
 interface SecureNote {
     id: string
     title: string
@@ -53,8 +55,8 @@ export default function SecureNotes({
     const [isRecording, setIsRecording] = useState(false)
     const [sections, setSections] = useState<string[]>(() => {
         if (typeof window !== 'undefined') {
-            const saved = localStorage.getItem('notes_sections')
-            return saved ? JSON.parse(saved) : ["General", "Ideas", "Personal", "Work"]
+            const saved = getActiveLocalItem('notes_sections')
+            try { return saved ? JSON.parse(saved) : ["General", "Ideas", "Personal", "Work"] } catch { return ["General", "Ideas", "Personal", "Work"] }
         }
         return ["General", "Ideas", "Personal", "Work"]
     })
@@ -84,10 +86,15 @@ export default function SecureNotes({
         return () => window.removeEventListener('resize', checkMobile)
     }, [])
 
-    // Sync with vault items
+    // Sync with vault items (exclude subscription items that were coerced to type 'note')
     useEffect(() => {
         const noteItems = records
-            .filter((r: any) => r.type === 'note' || r.type === 'secure-note')
+            .filter((r: any) => {
+                if (r.type !== 'note' && r.type !== 'secure-note') return false
+                if (r.category === 'Subscriptions') return false
+                if (r.item_metadata?.paid_service_id || r.item_metadata?.billing_cycle) return false
+                return true
+            })
             .map((r: any) => ({
                 id: r.id,
                 title: r.title || "Untitled Note",

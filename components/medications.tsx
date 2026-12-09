@@ -5088,7 +5088,7 @@ function MedicationModal({
                             </div>
                             <FieldSuggestionInput
                                 name="medication-name"
-                                placeholder="e.g., Zolpidem"
+                                placeholder="e.g., Vitamin D3"
                                 value={formData.name}
                                 onChange={(val) => setFormData({ ...formData, name: val })}
                                 suggestions={suggestions?.medicationNames || []}
@@ -5209,7 +5209,7 @@ function MedicationModal({
                         <div>
                             <label className="text-sm font-bold text-gray-400 uppercase mb-2 block">Generic Name</label>
                             <input
-                                placeholder="e.g., Zolpidem tartrate"
+                                placeholder="e.g., Cholecalciferol"
                                 value={formData.genericName}
                                 onChange={(e) => setFormData({ ...formData, genericName: e.target.value })}
                                 className="w-full px-4 py-3 bg-[#2a2a2a] border border-gray-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm"

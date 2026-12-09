@@ -109,6 +109,10 @@ export function AdminAppAccessControl({ isOpen }: { isOpen: boolean }) {
     () => SLH_CONTROLLED_APPS.filter((a) => a.group === "External Apps"),
     []
   )
+  const integrationApps = useMemo(
+    () => SLH_CONTROLLED_APPS.filter((a) => a.group === "Integrations"),
+    []
+  )
 
   const fetchOverview = async (force = false, selectId?: string) => {
     if (!isAdmin) return
@@ -863,6 +867,15 @@ export function AdminAppAccessControl({ isOpen }: { isOpen: boolean }) {
                     </div>
                     {externalApps.map(renderAppRow)}
                   </div>
+
+                  {integrationApps.length > 0 && (
+                    <div className="space-y-1.5 pt-2 border-t border-white/10">
+                      <div className="text-[10px] font-black uppercase tracking-wider text-amber-300 px-1">
+                        Integrations ({integrationApps.length})
+                      </div>
+                      {integrationApps.map(renderAppRow)}
+                    </div>
+                  )}
                 </div>
               </>
             )}

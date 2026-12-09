@@ -1,6 +1,7 @@
 "use client"
 
 import { supabase } from "@/lib/supabase"
+import { getActiveStorageUserId } from "@/lib/user-storage"
 import type { DoctorOption, FacilityOption } from "@/components/health-ui/health-field-helpers"
 
 const HEALTH_VAULT_COLUMNS =
@@ -16,6 +17,23 @@ let cachedUserId: string | null = null
 let inFlightFetch: Promise<any[]> | null = null
 const listeners = new Set<Listener>()
 
+export function resetHealthStoreCache() {
+  cachedHealthRecords = null
+  cachedUserId = null
+  inFlightFetch = null
+  listeners.forEach((fn) => {
+    try {
+      fn([])
+    } catch {}
+  })
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("slh-user-changed", () => {
+    resetHealthStoreCache()
+  })
+}
+
 function notifyListeners() {
   if (!cachedHealthRecords) return
   const snapshot = cachedHealthRecords
@@ -30,7 +48,8 @@ function notifyListeners() {
 
 export function subscribeHealthStore(listener: Listener): () => void {
   listeners.add(listener)
-  if (cachedHealthRecords) {
+  const activeUid = getActiveStorageUserId()
+  if (cachedHealthRecords && activeUid && cachedUserId === activeUid) {
     listener(cachedHealthRecords)
   }
   return () => {
@@ -38,16 +57,28 @@ export function subscribeHealthStore(listener: Listener): () => void {
   }
 }
 
-export function getCachedHealthRecords(): any[] | null {
+export function getCachedHealthRecords(userId?: string | null): any[] | null {
+  const effectiveUid = userId || getActiveStorageUserId()
+  if (!effectiveUid || cachedUserId !== effectiveUid) return null
   return cachedHealthRecords
 }
 
 /**
  * Single shared, deduplicated fetch for all Health Hub tabs.
- * Never refetches on tab switch; returns cached array immediately once loaded.
+ * Strictly keyed by userId; never returns another user's cached records.
  */
 export async function loadSharedHealthRecords(userId?: string | null, force = false): Promise<any[]> {
-  if (!force && cachedHealthRecords && (!userId || cachedUserId === userId)) {
+  const effectiveUid = userId || getActiveStorageUserId()
+  if (!effectiveUid) {
+    resetHealthStoreCache()
+    return []
+  }
+
+  if (cachedUserId && cachedUserId !== effectiveUid) {
+    resetHealthStoreCache()
+  }
+
+  if (!force && cachedHealthRecords && cachedUserId === effectiveUid) {
     return cachedHealthRecords
   }
 
@@ -57,29 +88,25 @@ export async function loadSharedHealthRecords(userId?: string | null, force = fa
 
   inFlightFetch = (async () => {
     try {
-      let query = supabase
+      const { data, error } = await supabase
         .from("vault_items")
         .select(HEALTH_VAULT_COLUMNS)
+        .eq("user_id", effectiveUid)
         .or(HEALTH_VAULT_FILTER)
         .order("created_at", { ascending: false })
 
-      if (userId) {
-        query = query.eq("user_id", userId)
-      }
-
-      const { data, error } = await query
       if (error) {
         console.warn("[health-store] fetch error:", error.message)
-        return cachedHealthRecords || []
+        return cachedUserId === effectiveUid ? cachedHealthRecords || [] : []
       }
 
       cachedHealthRecords = data || []
-      cachedUserId = userId || null
+      cachedUserId = effectiveUid
       notifyListeners()
       return cachedHealthRecords
     } catch (err) {
       console.warn("[health-store] unexpected fetch error:", err)
-      return cachedHealthRecords || []
+      return cachedUserId === effectiveUid ? cachedHealthRecords || [] : []
     } finally {
       inFlightFetch = null
     }

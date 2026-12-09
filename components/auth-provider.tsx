@@ -1,6 +1,6 @@
 "use client"
 
-import { createContext, useContext, useEffect, useState, useCallback } from "react"
+import { createContext, useContext, useEffect, useState, useCallback, useRef } from "react"
 import { User, Session } from "@supabase/supabase-js"
 import { supabase } from "@/lib/supabase"
 import { useRouter } from "next/navigation"
@@ -11,7 +11,11 @@ import {
     type AppAccessLevel,
     type UserAccessSnapshot,
 } from "@/lib/app-access-control"
-import { migrateOwnerLocalStorageOnce } from "@/lib/user-storage"
+import { migrateOwnerLocalStorageOnce, setActiveStorageUserId } from "@/lib/user-storage"
+import { resetHealthStoreCache } from "@/lib/health-store"
+import { resetPlanningStoreCache } from "@/lib/goals-store"
+import { clearSharedCalendarCache } from "@/lib/calendar-section-config"
+import { resetVitalsProfileCache } from "@/lib/vitalsProfile"
 import { ForcePasswordChangeScreen } from "@/components/security/force-password-change-screen"
 
 interface AuthContextType {
@@ -58,15 +62,37 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     const router = useRouter()
 
     const mustChangePassword = Boolean(user?.app_metadata?.must_change_password)
+    const prevUserIdRef = useRef<string | null>(null)
 
     // Load user role & app permissions ONCE per sign-in (cached; zero polling)
-    // Also non-destructively copies owner's legacy un-scoped localStorage keys to user-scoped keys once
+    // Also runs one-time admin-only legacy localStorage move for PRIMARY_OWNER_EMAIL.
+    // Full page reload if the active user switches to a different user ID.
     useEffect(() => {
         if (!user?.id) {
+            setActiveStorageUserId(null)
             resetAccessControlCache()
+            resetHealthStoreCache()
+            resetPlanningStoreCache()
+            clearSharedCalendarCache()
+            resetVitalsProfileCache()
             setAccessSnapshot(null)
             return
         }
+        if (prevUserIdRef.current && prevUserIdRef.current !== user.id) {
+            // Different user signed in on the same browser tab: wipe every in-memory cache & hard reload
+            setActiveStorageUserId(user.id)
+            resetAccessControlCache()
+            resetHealthStoreCache()
+            resetPlanningStoreCache()
+            clearSharedCalendarCache()
+            resetVitalsProfileCache()
+            try { sessionStorage.clear() } catch {}
+            window.dispatchEvent(new CustomEvent("slh-user-changed"))
+            window.location.href = "/"
+            return
+        }
+        prevUserIdRef.current = user.id
+        setActiveStorageUserId(user.id)
         migrateOwnerLocalStorageOnce(user.id, user.email)
         let active = true
         loadUserAccessControl(user.id, user.email, mustChangePassword).then((snap) => {
@@ -313,18 +339,17 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     }, [])
 
     const clearTransientSessionState = () => {
+        setActiveStorageUserId(null)
         resetAccessControlCache()
+        resetHealthStoreCache()
+        resetPlanningStoreCache()
+        clearSharedCalendarCache()
+        resetVitalsProfileCache()
         setAccessSnapshot(null)
         if (typeof window !== "undefined") {
-            // Do NOT clear localStorage user data (keeps owner's AG Tracker & local-only data intact).
-            // Only clear transient session unlock flags & notify in-memory caches to reset.
+            // Clear all sessionStorage caches (never touches user-scoped localStorage data)
             try {
-                for (let i = sessionStorage.length - 1; i >= 0; i--) {
-                    const k = sessionStorage.key(i)
-                    if (k && (k.startsWith("slh_unlocked_") || k.startsWith("slh_"))) {
-                        sessionStorage.removeItem(k)
-                    }
-                }
+                sessionStorage.clear()
             } catch {}
             window.dispatchEvent(new CustomEvent("slh-user-changed"))
         }
@@ -332,11 +357,17 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
 
     const signOut = async () => {
         setLockedWithPersistence(false)
+        prevUserIdRef.current = null
         clearTransientSessionState()
         await supabase.auth.signOut()
         setUser(null)
         setSession(null)
-        router.refresh()
+        if (typeof window !== "undefined") {
+            // Full page reload guarantees zero module-level caches survive sign-out
+            window.location.href = "/"
+        } else {
+            router.refresh()
+        }
     }
 
     const value = {

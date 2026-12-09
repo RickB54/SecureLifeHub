@@ -25,6 +25,7 @@ import {
 } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { supabase } from "@/lib/supabase"
+import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
 import { toast } from "sonner"
 import type { GoogleCalendarEventItem, GoogleCalendarItem } from "@/lib/google-calendar"
 import {
@@ -118,9 +119,10 @@ export default function CentralCalendarPage({
 }: CentralCalendarPageProps) {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const { user, session } = useAuth()
+  const { user, session, isAdmin, getAppAccess } = useAuth()
   const userId = user?.id
   const accessToken = session?.access_token
+  const canUseGoogleCalendar = isAdmin || getAppAccess("google-calendar-connection") !== "none"
 
   const rawSection = searchParams.get("section")
   const fromParam = searchParams.get("from")
@@ -157,20 +159,31 @@ export default function CentralCalendarPage({
   // Lightweight SLH appointments + doctors + facilities (reuses shared Health Hub cache, zero extra queries)
   const [extraSlhRecords, setExtraSlhRecords] = useState<any[]>([])
 
-  // Hydrate cached calendar & health data strictly after mount so SSR and client initial HTML always match
+  // Hydrate cached calendar & health data strictly after mount and scoped to userId
   useEffect(() => {
     setMounted(true)
-    const cached = getSharedCalendarCache()
+    if (!userId) {
+      setCalendars([])
+      setGoogleEvents([])
+      setExtraSlhRecords([])
+      return
+    }
+    const cached = getSharedCalendarCache(userId)
     if (cached) {
       if (Array.isArray(cached.calendars) && cached.calendars.length > 0) setCalendars(cached.calendars)
       if (Array.isArray(cached.events) && cached.events.length > 0) setGoogleEvents(cached.events)
       if (cached.cachedAt) setLastUpdatedAt(cached.cachedAt)
+    } else {
+      setCalendars([])
+      setGoogleEvents([])
     }
-    const cachedHealth = getCachedHealthRecords()
+    const cachedHealth = getCachedHealthRecords(userId)
     if (Array.isArray(cachedHealth) && cachedHealth.length > 0) {
       setExtraSlhRecords(cachedHealth)
+    } else {
+      setExtraSlhRecords([])
     }
-  }, [])
+  }, [userId])
 
   // Modals
   const [activeEvent, setActiveEvent] = useState<UnifiedCalendarEvent | null>(null)
@@ -193,15 +206,15 @@ export default function CentralCalendarPage({
 
   useEffect(() => {
     try {
-      const savedOpen = localStorage.getItem("slh_cal_filters_panel_open_v1")
+      const savedOpen = getActiveLocalItem("slh_cal_filters_panel_open_v1")
       if (savedOpen === "true") setCalFiltersOpen(true)
     } catch {}
-  }, [])
+  }, [userId])
 
   const toggleCalFiltersOpen = (next?: boolean) => {
     setCalFiltersOpen((prev) => {
       const val = typeof next === "boolean" ? next : !prev
-      try { localStorage.setItem("slh_cal_filters_panel_open_v1", String(val)) } catch {}
+      try { setActiveLocalItem("slh_cal_filters_panel_open_v1", String(val)) } catch {}
       return val
     })
   }
@@ -464,8 +477,15 @@ export default function CentralCalendarPage({
     [accessToken]
   )
 
-  // Initial Google status + calendars load (once)
+  // Initial Google status + calendars load (once; skipped completely unless admin granted Google Calendar connection)
   useEffect(() => {
+    if (!canUseGoogleCalendar) {
+      setIsConnected(false)
+      setIsExpired(false)
+      setCalendars([])
+      setGoogleEvents([])
+      return
+    }
     if (!accessToken || !settingsLoaded) return
     let mounted = true
     ;(async () => {
@@ -505,7 +525,7 @@ export default function CentralCalendarPage({
     return () => {
       mounted = false
     }
-  }, [accessToken, settingsLoaded])
+  }, [accessToken, settingsLoaded, canUseGoogleCalendar])
 
   // Re-resolve calendars when section or section mapping changes
   useEffect(() => {
@@ -963,14 +983,20 @@ export default function CentralCalendarPage({
     <div className="space-y-3">
       {!isConnected && slhItems.length === 0 ? (
         <div className="py-6 text-center space-y-2 border border-dashed border-white/10 rounded-xl">
-          <p className="text-xs text-gray-400">Connect Google Calendar to view upcoming events.</p>
-          <button
-            type="button"
-            onClick={handleConnect}
-            className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
-          >
-            Connect Google
-          </button>
+          <p className="text-xs text-gray-400">
+            {canUseGoogleCalendar
+              ? "Connect Google Calendar to view upcoming events."
+              : "No upcoming SLH events yet. Click + Add Event to create one."}
+          </p>
+          {canUseGoogleCalendar && (
+            <button
+              type="button"
+              onClick={handleConnect}
+              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
+            >
+              Connect Google
+            </button>
+          )}
         </div>
       ) : isLoadingEvents ? (
         <div className="space-y-2">
@@ -1148,7 +1174,7 @@ export default function CentralCalendarPage({
                   <span className="hidden md:inline">Refresh</span>
                 </button>
               </HealthTooltip>
-            ) : (
+            ) : canUseGoogleCalendar ? (
               <button
                 type="button"
                 onClick={handleConnect}
@@ -1157,7 +1183,7 @@ export default function CentralCalendarPage({
                 <Shield className="h-3.5 w-3.5" />
                 <span>{isExpired ? "Reconnect" : "Connect Google"}</span>
               </button>
-            )}
+            ) : null}
 
             <HealthTooltip content="Open Calendar settings and section mapping">
               <button

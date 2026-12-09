@@ -231,7 +231,7 @@ const SettingsHelpPopup: React.FC<SettingsHelpPopupProps> = ({ isOpen, onClose, 
                 </div>
                 <div className="flex gap-4">
                   <div className="h-8 w-8 shrink-0 rounded-lg bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center font-black text-emerald-400 text-xs">4</div>
-                  <p className="text-xs text-gray-300 leading-relaxed"><strong className="text-white">Dispatch to Rick:</strong> Send the email to <strong>RicksAppServices@gmail.com</strong>. You'll receive a notification once received!</p>
+                  <p className="text-xs text-gray-300 leading-relaxed"><strong className="text-white">Send Feedback:</strong> Send your feedback email to your support administrator. You'll receive a notification once received!</p>
                 </div>
               </div>
             </div>

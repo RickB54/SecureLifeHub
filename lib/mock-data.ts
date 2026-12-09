@@ -3,41 +3,41 @@ import { format, subDays, addDays } from "date-fns"
 export const MOCKED_PASSWORDS = [
     {
         id: "mock-p1",
-        title: "Netflix Home Account",
+        title: "Sample Streaming Account",
         category: "Logins",
         vault_category: "Social",
         is_favorite: true,
         item_metadata: {
-            username: "rick.grimes@example.com",
+            username: "alex.morgan@example.com",
             password: "••••••••••••",
-            url: "https://netflix.com",
-            notes: "Shared with the family."
+            url: "https://example.com",
+            notes: "Sample family streaming login (demo data)."
         }
     },
     {
         id: "mock-p2",
-        title: "Chase Sapphire Preferred",
+        title: "Sample Rewards Card",
         category: "Payment Cards",
         vault_category: "Financial",
         is_favorite: true,
         item_metadata: {
-            cardholder_name: "Richard Grimes",
-            card_number: "•••• •••• •••• 4421",
-            expiry_date: "05/28",
+            cardholder_name: "Alex Morgan",
+            card_number: "•••• •••• •••• 0100",
+            expiry_date: "08/29",
             cvv: "•••",
-            issuer: "Chase Bank"
+            issuer: "Example Credit Union"
         }
     },
     {
         id: "mock-p3",
-        title: "Main Residence",
+        title: "Sample Home Address",
         category: "Addresses",
         vault_category: "Personal",
         item_metadata: {
-            address_line_1: "123 Alexandria Way",
-            city: "Alexandria",
-            state: "VA",
-            zip_code: "22314",
+            address_line_1: "742 Maple Street",
+            city: "Springfield",
+            state: "IL",
+            zip_code: "62704",
             country: "USA"
         }
     }
@@ -46,26 +46,26 @@ export const MOCKED_PASSWORDS = [
 export const MOCKED_HEALTH = [
     {
         id: "mock-h1",
-        title: "Annual Physical Exam",
+        title: "Annual Wellness Exam",
         category: "Health Records",
         health_category: "General",
         item_metadata: {
-            provider: "Dr. Abraham Ford",
-            date: format(new Date(), "yyyy-MM-dd"),
-            results: "All vitals within normal range. BP slightly elevated but stable.",
-            follow_up: "Check again in 6 months."
+            provider: "Dr. Alex Morgan",
+            date: format(subDays(new Date(), 14), "yyyy-MM-dd"),
+            results: "Routine checkup within normal range (sample demo record).",
+            follow_up: "Routine follow-up in 12 months."
         }
     },
     {
         id: "mock-h2",
-        title: "Daily Multi-Vitamin",
+        title: "Daily Vitamin D3",
         category: "Medications",
         health_category: "Daily",
         item_metadata: {
-            dosage: "1 Tablet",
+            dosage: "1000 IU",
             frequency: "Daily - Morning",
-            purpose: "General health maintenance",
-            started: "2024-01-01"
+            purpose: "General wellness supplement (demo)",
+            started: format(subDays(new Date(), 90), "yyyy-MM-dd")
         }
     },
     {
@@ -74,10 +74,10 @@ export const MOCKED_HEALTH = [
         category: "Vitals",
         health_category: "Daily",
         item_metadata: {
-            value: "118/78",
+            value: "118/76",
             unit: "mmHg",
             date: format(subDays(new Date(), 3), "yyyy-MM-dd"),
-            notes: "Morning rest reading."
+            notes: "Morning rest reading (demo)."
         }
     },
     {
@@ -86,10 +86,10 @@ export const MOCKED_HEALTH = [
         category: "Vitals",
         health_category: "Daily",
         item_metadata: {
-            value: "116/75",
+            value: "116/74",
             unit: "mmHg",
             date: format(subDays(new Date(), 2), "yyyy-MM-dd"),
-            notes: "Stable."
+            notes: "Stable (demo)."
         }
     },
     {
@@ -98,10 +98,10 @@ export const MOCKED_HEALTH = [
         category: "Vitals",
         health_category: "Daily",
         item_metadata: {
-            value: "121/81",
+            value: "120/78",
             unit: "mmHg",
             date: format(subDays(new Date(), 1), "yyyy-MM-dd"),
-            notes: "Slightly elevated after coffee."
+            notes: "Evening reading (demo)."
         }
     },
     {
@@ -110,10 +110,10 @@ export const MOCKED_HEALTH = [
         category: "Vitals",
         health_category: "Daily",
         item_metadata: {
-            value: "119/79",
+            value: "117/75",
             unit: "mmHg",
             date: format(new Date(), "yyyy-MM-dd"),
-            notes: "Normal."
+            notes: "Normal (demo)."
         }
     },
     {
@@ -121,7 +121,7 @@ export const MOCKED_HEALTH = [
         title: "Weight",
         category: "Vitals",
         item_metadata: {
-            value: "178.5",
+            value: "172.4",
             unit: "lbs",
             date: format(subDays(new Date(), 5), "yyyy-MM-dd")
         }
@@ -131,7 +131,7 @@ export const MOCKED_HEALTH = [
         title: "Weight",
         category: "Vitals",
         item_metadata: {
-            value: "177.2",
+            value: "171.8",
             unit: "lbs",
             date: format(subDays(new Date(), 2), "yyyy-MM-dd")
         }
@@ -141,7 +141,7 @@ export const MOCKED_HEALTH = [
         title: "Weight",
         category: "Vitals",
         item_metadata: {
-            value: "176.8",
+            value: "171.5",
             unit: "lbs",
             date: format(new Date(), "yyyy-MM-dd")
         }
@@ -166,23 +166,24 @@ export const MOCKED_HEALTH = [
             mood: "😊",
             energy: 8,
             capacity: "High",
-            notes: "Feeling great after a good sleep.",
+            notes: "Feeling rested after a good night of sleep (demo).",
             is_diary: true
         }
     },
     {
         id: "mock-h5",
         type: "health-record",
-        title: "General Practitioner Visit",
+        title: "Routine Checkup Visit",
         category: "Health Records",
         item_metadata: {
             is_health_record: true,
             type: "Appointment",
-            date: format(addDays(new Date(), 2), "yyyy-MM-dd'T'10:00:00"),
-            doctor: "Dr. Hershel Greene",
-            location: "Alexandria Medical Center",
+            date: format(addDays(new Date(), 5), "yyyy-MM-dd'T'10:00:00"),
+            doctor: "Dr. Jordan Ellis",
+            location: "Oakview Community Clinic",
+            phone: "555-0142",
             specialty: "Family Medicine",
-            notes: "Routine semi-annual checkup."
+            notes: "Sample upcoming checkup (demo data)."
         }
     }
 ]
@@ -190,32 +191,32 @@ export const MOCKED_HEALTH = [
 export const MOCKED_SUBSCRIPTIONS = [
     {
         id: "mock-s1",
-        title: "Spotify Premium",
+        title: "Sample Music Stream",
         type: "subscription",
         category: "Subscriptions",
         item_metadata: {
             cost: "10.99",
             billing_cycle: "Monthly",
-            renewal_date: format(new Date(Date.now() + 15 * 24 * 60 * 60 * 1000), "yyyy-MM-dd"),
+            renewal_date: format(addDays(new Date(), 15), "yyyy-MM-dd"),
             sub_category: "Music",
-            status: "active",
+            status: "Active",
             auto_renew: true,
             color: "#1DB954"
         }
     },
     {
         id: "mock-s2",
-        title: "Adobe Creative Cloud",
+        title: "Sample Cloud Suite",
         type: "subscription",
         category: "Subscriptions",
         item_metadata: {
-            cost: "54.99",
+            cost: "19.99",
             billing_cycle: "Monthly",
-            renewal_date: format(new Date(Date.now() + 5 * 24 * 60 * 60 * 1000), "yyyy-MM-dd"),
+            renewal_date: format(addDays(new Date(), 7), "yyyy-MM-dd"),
             sub_category: "Software",
-            status: "active",
+            status: "Active",
             auto_renew: true,
-            color: "#FF0000"
+            color: "#3B82F6"
         }
     }
 ]
@@ -223,24 +224,24 @@ export const MOCKED_SUBSCRIPTIONS = [
 export const MOCKED_GOALS = [
     {
         id: "mock-g1",
-        title: "Complete Marathon Training",
+        title: "Complete 10K Running Plan",
         category: "Goals",
         item_metadata: {
             is_goal: true,
-            target_date: "2024-12-31",
+            target_date: format(addDays(new Date(), 60), "yyyy-MM-dd"),
             progress: 45,
             priority: "high",
-            notes: "Ran 15 miles this weekend.",
+            notes: "Building steady weekly mileage (demo).",
             checkpoints: [
-                { id: "cp1", title: "5K Baseline", completed: true },
-                { id: "cp2", title: "10K Milestone", completed: true },
-                { id: "cp3", title: "Half Marathon", completed: false }
+                { id: "cp1", title: "3K Baseline", completed: true },
+                { id: "cp2", title: "5K Milestone", completed: true },
+                { id: "cp3", title: "10K Finish", completed: false }
             ]
         }
     },
     {
         id: "mock-g2",
-        title: "Morning Meditation Stack",
+        title: "Morning Mindfulness Habit",
         category: "Goals",
         item_metadata: {
             is_goal: true,
@@ -248,8 +249,7 @@ export const MOCKED_GOALS = [
             best_streak: 30,
             frequency: "daily",
             progress: 85,
-            priority: "medium",
-            is_habit: true
+            notes: "10 minutes of focused breathing each morning (demo)."
         }
     }
 ]
@@ -257,35 +257,50 @@ export const MOCKED_GOALS = [
 export const MOCKED_TASKS = [
     {
         id: "mock-t1",
-        type: "architect-task",
-        title: "Refactor API Infrastructure",
+        title: "Review Monthly Budget",
         category: "Tasks",
         item_metadata: {
-            priority: "urgent",
-            completed: false,
-            description: "Update the core routing matrix for better throughput.",
-            category: "Core Ops",
-            dueDate: format(new Date(), "yyyy-MM-dd")
+            status: "todo",
+            priority: "high",
+            due_date: format(addDays(new Date(), 1), "yyyy-MM-dd"),
+            tags: ["Finance", "Planning"]
         }
     },
     {
         id: "mock-t2",
-        type: "architect-task",
-        title: "Audit Security Protocols",
+        title: "Schedule Annual Car Inspection",
         category: "Tasks",
         item_metadata: {
-            priority: "high",
-            completed: true,
-            description: "Review all RSA keys and rotation intervals.",
-            category: "Security",
-            dueDate: format(addDays(new Date(), 2), "yyyy-MM-dd")
+            status: "in-progress",
+            priority: "medium",
+            due_date: format(addDays(new Date(), 3), "yyyy-MM-dd"),
+            tags: ["Errands", "Auto"]
+        }
+    },
+    {
+        id: "mock-t3",
+        title: "Back Up Family Photos",
+        category: "Tasks",
+        item_metadata: {
+            status: "completed",
+            priority: "low",
+            due_date: format(subDays(new Date(), 1), "yyyy-MM-dd"),
+            tags: ["Digital", "Backup"]
         }
     }
 ]
 
 export const MOCKED_BUDGET = [
-    { id: 'm1', category: 'Budget', title: 'Groceries', item_metadata: { budget_type: 'personal', entry_type: 'expense', amount: 150.00, category: 'Food', date: format(new Date(), 'yyyy-MM-dd') } },
-    { id: 'm2', category: 'Budget', title: 'Rent', item_metadata: { budget_type: 'personal', entry_type: 'expense', amount: 1200.00, category: 'Housing', date: format(new Date(), 'yyyy-MM-dd') } },
-    { id: 'm3', category: 'Budget', title: 'Electric Bill', item_metadata: { budget_type: 'personal', entry_type: 'expense', amount: 95.50, category: 'Utilities', date: format(new Date(), 'yyyy-MM-dd') } },
-    { id: 'm11', category: 'Budget', title: 'Salary', item_metadata: { budget_type: 'personal', entry_type: 'income', amount: 2500.00, category: 'Salary', date: format(new Date(), 'yyyy-MM-dd') } },
+    {
+        id: "mock-b1",
+        title: "Monthly Groceries",
+        category: "Budget",
+        item_metadata: { amount: 600, spent: 420, type: "expense" }
+    },
+    {
+        id: "mock-b2",
+        title: "Utilities & Internet",
+        category: "Budget",
+        item_metadata: { amount: 250, spent: 215, type: "expense" }
+    }
 ]

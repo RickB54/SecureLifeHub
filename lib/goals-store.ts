@@ -1,6 +1,7 @@
 "use client"
 
 import { supabase } from "@/lib/supabase"
+import { getActiveStorageUserId } from "@/lib/user-storage"
 
 const GOALS_VAULT_COLUMNS =
   "id, user_id, type, title, category, notes, item_metadata, created_at, updated_at"
@@ -16,6 +17,24 @@ let inFlightPlanningFetch: Promise<any[]> | null = null
 const detailCache = new Map<string, any>()
 const listeners = new Set<Listener>()
 
+export function resetPlanningStoreCache() {
+  cachedPlanningRecords = null
+  cachedPlanningUserId = null
+  inFlightPlanningFetch = null
+  detailCache.clear()
+  listeners.forEach((fn) => {
+    try {
+      fn([])
+    } catch {}
+  })
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("slh-user-changed", () => {
+    resetPlanningStoreCache()
+  })
+}
+
 function notifyListeners() {
   if (!cachedPlanningRecords) return
   const snapshot = cachedPlanningRecords
@@ -30,7 +49,8 @@ function notifyListeners() {
 
 export function subscribePlanningStore(listener: Listener): () => void {
   listeners.add(listener)
-  if (cachedPlanningRecords) {
+  const activeUid = getActiveStorageUserId()
+  if (cachedPlanningRecords && activeUid && cachedPlanningUserId === activeUid) {
     listener(cachedPlanningRecords)
   }
   return () => {
@@ -38,17 +58,26 @@ export function subscribePlanningStore(listener: Listener): () => void {
   }
 }
 
-export function getCachedPlanningRecords(): any[] | null {
+export function getCachedPlanningRecords(userId?: string | null): any[] | null {
+  const effectiveUid = userId || getActiveStorageUserId()
+  if (!effectiveUid || cachedPlanningUserId !== effectiveUid) return null
   return cachedPlanningRecords
 }
 
 /**
  * Single shared, deduplicated fetch for Goals & Timeline, Habit Stack Builder,
- * and Task Architect. Loads item_metadata so steps, progress, habits and tasks
- * survive refresh without full-vault egress.
+ * and Task Architect. Strictly keyed by userId.
  */
 export async function loadSharedPlanningRecords(userId?: string | null, force = false): Promise<any[]> {
-  if (!force && cachedPlanningRecords && (!userId || cachedPlanningUserId === userId)) {
+  const effectiveUid = userId || getActiveStorageUserId()
+  if (!effectiveUid) {
+    resetPlanningStoreCache()
+    return []
+  }
+  if (cachedPlanningUserId && cachedPlanningUserId !== effectiveUid) {
+    resetPlanningStoreCache()
+  }
+  if (!force && cachedPlanningRecords && cachedPlanningUserId === effectiveUid) {
     return cachedPlanningRecords
   }
   if (inFlightPlanningFetch && !force) {
@@ -57,20 +86,16 @@ export async function loadSharedPlanningRecords(userId?: string | null, force = 
 
   inFlightPlanningFetch = (async () => {
     try {
-      let query = supabase
+      const { data, error } = await supabase
         .from("vault_items")
         .select(GOALS_VAULT_COLUMNS)
+        .eq("user_id", effectiveUid)
         .or(GOALS_VAULT_FILTER)
         .order("created_at", { ascending: false })
 
-      if (userId) {
-        query = query.eq("user_id", userId)
-      }
-
-      const { data, error } = await query
       if (error) {
         console.warn("[goals-store] fetch error:", error.message)
-        return cachedPlanningRecords || []
+        return cachedPlanningUserId === effectiveUid ? cachedPlanningRecords || [] : []
       }
 
       const rows = (data || []).map((r: any) => ({
@@ -85,12 +110,12 @@ export async function loadSharedPlanningRecords(userId?: string | null, force = 
       }
 
       cachedPlanningRecords = rows
-      cachedPlanningUserId = userId || null
+      cachedPlanningUserId = effectiveUid
       notifyListeners()
       return rows
     } catch (err) {
       console.warn("[goals-store] unexpected error:", err)
-      return cachedPlanningRecords || []
+      return cachedPlanningUserId === effectiveUid ? cachedPlanningRecords || [] : []
     } finally {
       inFlightPlanningFetch = null
     }

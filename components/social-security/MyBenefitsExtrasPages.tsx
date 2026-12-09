@@ -350,7 +350,7 @@ export function ColaTrackerPage({
                 step="0.01"
                 value={oldGross}
                 onChange={(e) => setOldGross(e.target.value)}
-                placeholder="e.g. 1345.00"
+                placeholder="e.g. 1800.00"
                 className="w-full h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white"
               />
             </div>
@@ -383,7 +383,7 @@ export function ColaTrackerPage({
                 step="0.01"
                 value={noticeAmount}
                 onChange={(e) => setNoticeAmount(e.target.value)}
-                placeholder="e.g. 1554.90"
+                placeholder="e.g. 1850.00"
                 className="w-full h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white"
               />
             </div>

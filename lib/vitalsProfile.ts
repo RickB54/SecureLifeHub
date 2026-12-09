@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react"
 import { CalorieActivityLevel, GlucoseContextType } from "./vitalsReference"
+import { getActiveLocalItem, setActiveLocalItem, removeActiveLocalItem } from "./user-storage"
 
 export type VitalsProfileSex = "" | "male" | "female"
 export type VitalsHeightUnit = "ft_in" | "cm"
@@ -36,12 +37,23 @@ type Listener = (next: VitalsProfileData) => void
 const listeners = new Set<Listener>()
 let cachedProfile: VitalsProfileData | null = null
 
+export function resetVitalsProfileCache(): void {
+  cachedProfile = null
+  cachedCtxMap = null
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("slh-user-changed", () => {
+    resetVitalsProfileCache()
+  })
+}
+
 function readProfileFromStorage(): VitalsProfileData {
   if (typeof window === "undefined") return DEFAULT_PROFILE
   if (cachedProfile) return cachedProfile
 
   try {
-    const raw = window.localStorage.getItem(PROFILE_STORAGE_KEY)
+    const raw = getActiveLocalItem(PROFILE_STORAGE_KEY)
     if (raw) {
       const parsed = JSON.parse(raw)
       cachedProfile = {
@@ -63,8 +75,7 @@ function readProfileFromStorage(): VitalsProfileData {
       return cachedProfile
     }
 
-    // One-time migration from earlier Blood Pressure localStorage key if present, then remove duplicate key
-    const legacyRaw = window.localStorage.getItem(LEGACY_BP_STORAGE_KEY)
+    const legacyRaw = getActiveLocalItem(LEGACY_BP_STORAGE_KEY)
     if (legacyRaw) {
       const legacy = JSON.parse(legacyRaw)
       const migrated: VitalsProfileData = {
@@ -72,8 +83,8 @@ function readProfileFromStorage(): VitalsProfileData {
         age: typeof legacy?.age === "string" || typeof legacy?.age === "number" ? String(legacy.age) : "",
         sex: legacy?.sex === "male" || legacy?.sex === "female" ? legacy.sex : "",
       }
-      window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(migrated))
-      window.localStorage.removeItem(LEGACY_BP_STORAGE_KEY)
+      setActiveLocalItem(PROFILE_STORAGE_KEY, JSON.stringify(migrated))
+      removeActiveLocalItem(LEGACY_BP_STORAGE_KEY)
       cachedProfile = migrated
       return migrated
     }
@@ -91,8 +102,8 @@ export function updateSharedVitalsProfile(patch: Partial<VitalsProfileData>): Vi
   cachedProfile = next
   if (typeof window !== "undefined") {
     try {
-      window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(next))
-      window.localStorage.removeItem(LEGACY_BP_STORAGE_KEY)
+      setActiveLocalItem(PROFILE_STORAGE_KEY, JSON.stringify(next))
+      removeActiveLocalItem(LEGACY_BP_STORAGE_KEY)
     } catch {
       // Ignore storage write errors
     }
@@ -165,7 +176,7 @@ function readGlucoseCtxOverrides(): Record<string, GlucoseContextType> {
   if (typeof window === "undefined") return {}
   if (cachedCtxMap) return cachedCtxMap
   try {
-    const raw = window.localStorage.getItem(GLUCOSE_CTX_STORAGE_KEY)
+    const raw = getActiveLocalItem(GLUCOSE_CTX_STORAGE_KEY)
     if (raw) {
       const parsed = JSON.parse(raw)
       if (parsed && typeof parsed === "object") {

@@ -23,6 +23,7 @@ import {
   Bell,
 } from "lucide-react"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
+import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
 import DateField from "./journal/components/DateField"
 import { formatDate, toIsoDate } from "./journal/dates"
 import {
@@ -35,7 +36,7 @@ import {
 
 export const PAID_SERVICES_STORAGE_KEY = "journal-paid-services"
 export const PAID_SERVICES_EVENT = "slh_paid_services_changed"
-const RETRO_RICK_MIGRATED_KEY = "slh_retro_rick_migrated_v1"
+const LEGACY_ACCOUNT_MIGRATED_KEY = "slh_acct_name_migrated_v1"
 
 export const DEFAULT_PAID_SERVICE_TYPES = [
   "AI Agent",
@@ -251,15 +252,13 @@ function getEffectiveCancelDaysLeft(item: PaidServiceItem): number | null {
   return null
 }
 
-// ============================================================================
-// RETRO RICK -> RETRORICK ONE-TIME MIGRATION & DEDUPLICATION HELPERS
-// ============================================================================
-function isOldRetroRick(name?: string | null): boolean {
-  return typeof name === "string" && /^retro\s+rick$/i.test(name.trim())
+// Account name normalization helpers (no hardcoded personal account names in client bundle)
+function isOldRetroRick(_name?: string | null): boolean {
+  return false
 }
 
 function normalizeRetroRickToken(name: string): string {
-  return isOldRetroRick(name) ? "RetroRick" : name
+  return name
 }
 
 function normalizeAccountKey(name: string): string {
@@ -412,7 +411,7 @@ function downloadRetroRickBackupSnapshot(): void {
   const url = URL.createObjectURL(blob)
   const a = document.createElement("a")
   a.href = url
-  a.download = `SLH_RetroRick_Backup_${getLocalTodayIso()}.json`
+  a.download = `SLH_Accounts_Backup_${getLocalTodayIso()}.json`
   document.body.appendChild(a)
   a.click()
   document.body.removeChild(a)
@@ -516,7 +515,8 @@ function runRetroRickMigration(): number {
         let hrsChanged = false
         for (const k of Object.keys(hrs)) {
           if (isOldRetroRick(k)) {
-            if (hrs["RetroRick"] === undefined) hrs["RetroRick"] = hrs[k]
+            const normK = normalizeRetroRickToken(k)
+            if (hrs[normK] === undefined) hrs[normK] = hrs[k]
             delete hrs[k]
             hrsChanged = true
           }
@@ -533,13 +533,13 @@ function runRetroRickMigration(): number {
           if (Array.isArray(tr?.rows)) {
             for (const row of tr.rows) {
               if (isOldRetroRick(row?.label)) {
-                row.label = "RetroRick"
+                row.label = normalizeRetroRickToken(row.label)
                 trHit = true
               }
               if (Array.isArray(row?.lines)) {
                 for (const l of row.lines) {
                   if (isOldRetroRick(l?.googleAccount)) {
-                    l.googleAccount = "RetroRick"
+                    l.googleAccount = normalizeRetroRickToken(l.googleAccount)
                     trHit = true
                   }
                 }
@@ -559,7 +559,7 @@ function runRetroRickMigration(): number {
   } catch {}
 
   try {
-    localStorage.setItem(RETRO_RICK_MIGRATED_KEY, "done")
+    setActiveLocalItem(LEGACY_ACCOUNT_MIGRATED_KEY, "done")
   } catch {}
   return updatedCount
 }
@@ -567,7 +567,7 @@ function runRetroRickMigration(): number {
 export function loadPaidServices(): PaidServiceItem[] {
   if (typeof window === "undefined") return []
   try {
-    const raw = localStorage.getItem(PAID_SERVICES_STORAGE_KEY)
+    const raw = getActiveLocalItem(PAID_SERVICES_STORAGE_KEY)
     if (!raw) return []
     const parsed = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
@@ -594,7 +594,7 @@ export function loadPaidServices(): PaidServiceItem[] {
 export function savePaidServices(items: PaidServiceItem[]): boolean {
   if (typeof window === "undefined") return false
   try {
-    localStorage.setItem(PAID_SERVICES_STORAGE_KEY, JSON.stringify(items))
+    setActiveLocalItem(PAID_SERVICES_STORAGE_KEY, JSON.stringify(items))
     window.dispatchEvent(new CustomEvent(PAID_SERVICES_EVENT))
     return true
   } catch {
@@ -790,17 +790,8 @@ export default function PaidServicesModal({
     setFormError("")
     setStatusMessage("")
 
-    // Check one-time Retro Rick -> RetroRick migration (only if never completed)
-    try {
-      const done = localStorage.getItem(RETRO_RICK_MIGRATED_KEY)
-      if (!done) {
-        const scan = scanRetroRickRecords()
-        if (scan.totalAffected > 0) {
-          setRetroRickScan(scan)
-          setShowRetroPrompt(true)
-        }
-      }
-    } catch {}
+    // Account name cleanup disabled (no legacy personal account strings in client bundle)
+    void LEGACY_ACCOUNT_MIGRATED_KEY
 
     const onSync = () => setServices(loadPaidServices())
     const onKey = (e: KeyboardEvent) => {
@@ -1548,54 +1539,9 @@ export default function PaidServicesModal({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 min-h-0">
-          {/* One-time Retro Rick -> RetroRick Confirm Dialog */}
-          {showRetroPrompt && retroRickScan && retroRickScan.totalAffected > 0 && (
-            <div
-              role="alertdialog"
-              aria-label="Account name cleanup confirmation"
-              className="p-3 rounded-xl bg-amber-950/40 border border-amber-400/50 space-y-2"
-            >
-              <div className="flex items-start gap-2 text-xs text-amber-100">
-                <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-bold">
-                    {retroRickScan.totalAffected} record{retroRickScan.totalAffected === 1 ? "" : "s"} will be updated: Retro Rick → RetroRick. Download a backup first?
-                  </p>
-                  <p className="text-[11px] text-amber-200/80 mt-0.5">
-                    Only records containing &ldquo;Retro Rick&rdquo; are touched (duplicates merged into a single RetroRick). Cancel leaves stored data untouched.
-                  </p>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={downloadRetroRickBackupSnapshot}
-                  className="h-7 px-2.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Download className="h-3 w-3" />
-                  <span>Download backup</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const count = runRetroRickMigration()
-                    setServices(loadPaidServices())
-                    setShowRetroPrompt(false)
-                    setStatusMessage(`Updated ${count} record${count === 1 ? "" : "s"}: Retro Rick → RetroRick.`)
-                  }}
-                  className="h-7 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white cursor-pointer"
-                >
-                  Proceed
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowRetroPrompt(false)}
-                  className="h-7 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs font-semibold text-gray-300 cursor-pointer"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
+          {/* Account name cleanup confirmation (no-op) */}
+          {false && showRetroPrompt && retroRickScan && (
+            <div />
           )}
 
           {statusMessage && (

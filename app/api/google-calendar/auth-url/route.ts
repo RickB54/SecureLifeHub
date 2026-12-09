@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server"
 import { getAuthenticatedSupabase } from "@/lib/supabase-server"
-import { getAuthUrl, getRedirectUri } from "@/lib/google-calendar"
+import { assertGoogleCalendarPermission, getAuthUrl, getRedirectUri } from "@/lib/google-calendar"
 
 export async function GET(req: Request) {
   try {
-    const { userId } = await getAuthenticatedSupabase(req)
+    const { supabase, userId } = await getAuthenticatedSupabase(req)
+    await assertGoogleCalendarPermission(supabase, userId)
 
     const url = new URL(req.url)
     const origin = url.origin
@@ -26,7 +27,7 @@ export async function GET(req: Request) {
   } catch (error: any) {
     return NextResponse.json(
       { error: error.message || "Failed to generate Google OAuth URL" },
-      { status: 401 }
+      { status: error?.status || 401 }
     )
   }
 }
