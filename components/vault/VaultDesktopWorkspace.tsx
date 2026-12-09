@@ -234,7 +234,7 @@ function DraggableRecordCard({
   const isFav = Boolean(record.is_favorite || record.isFavorite)
 
   if (compact) {
-    // Compact single-line density (~44px tall)
+    // Compact density: full wrapping title with flexible height (no ellipsis/clipping)
     return (
       <div
         ref={setNodeRef}
@@ -248,70 +248,80 @@ function DraggableRecordCard({
             onSelect()
           }
         }}
-        className={`group relative h-11 px-2.5 rounded-xl border transition-colors cursor-pointer select-none flex items-center justify-between gap-2 ${
+        className={`group relative min-h-11 px-2.5 py-2 rounded-xl border transition-colors cursor-pointer select-none flex flex-col gap-1.5 overflow-hidden ${
           isSelected
             ? "bg-cyan-500/15 border-cyan-400/50"
             : `bg-slate-900/90 hover:bg-slate-900 ${token.border}`
         }`}
       >
-        <div className="flex items-center gap-2 min-w-0 flex-1">
+        <div className="flex items-start gap-2 min-w-0">
           <span
             {...attributes}
             {...listeners}
             onClick={(e) => e.stopPropagation()}
             title="Drag onto a folder to move"
-            className="opacity-0 group-hover:opacity-60 hover:!opacity-100 text-slate-400 cursor-grab active:cursor-grabbing -ml-1 shrink-0"
+            className="opacity-0 group-hover:opacity-60 hover:!opacity-100 text-slate-400 cursor-grab active:cursor-grabbing -ml-1 mt-0.5 shrink-0"
           >
             <GripVertical className="h-3 w-3" />
           </span>
-          <RecordAvatar
-            title={record.title}
-            website={record.website}
-            category={record.category}
-            colorMode={colorMode}
-            showFavicons={showFavicons}
-            size="sm"
-          />
-          <span className="text-xs font-bold text-white truncate">{record.title || "Untitled"}</span>
-          {(record.username || domain) && (
-            <span className="text-[11px] text-slate-400 truncate hidden xl:inline">
-              · {record.username || domain}
-            </span>
-          )}
+          <div className="text-xs font-bold text-white leading-snug break-words [overflow-wrap:anywhere] min-w-0 flex-1">
+            {record.title || "Untitled"}
+          </div>
         </div>
 
-        <div
-          className="flex items-center gap-1 shrink-0"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="flex items-center gap-0.5 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100 transition-opacity">
+        <div className="flex items-center justify-between gap-2 pl-4 min-w-0 flex-wrap">
+          <div className="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
+            <RecordAvatar
+              title={record.title}
+              website={record.website}
+              category={record.category}
+              colorMode={colorMode}
+              showFavicons={showFavicons}
+              size="sm"
+            />
+            {(record.username || domain) && (
+              <span className="text-[11px] text-slate-400 break-words [overflow-wrap:anywhere]">
+                {record.username || domain}
+              </span>
+            )}
+            <span className={`px-1.5 py-0.5 rounded border text-[9px] font-bold shrink-0 ${token.border} ${token.bg} ${token.text}`}>
+              {record.category || "Logins"}
+            </span>
+          </div>
+
+          <div
+            className="flex items-center gap-1 shrink-0"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-0.5 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100 transition-opacity">
+              <button
+                type="button"
+                onClick={onCopyPassword}
+                title="Copy password (on demand; clears in 30s)"
+                aria-label="Copy password"
+                className="h-7 w-7 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 inline-flex items-center justify-center cursor-pointer"
+              >
+                <Key className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={onEdit}
+                title="Edit"
+                aria-label="Edit"
+                className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
+              >
+                <Edit className="h-3 w-3" />
+              </button>
+            </div>
             <button
               type="button"
-              onClick={onCopyPassword}
-              title="Copy password (on demand; clears in 30s)"
-              aria-label="Copy password"
-              className="h-7 w-7 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 inline-flex items-center justify-center cursor-pointer"
+              onClick={onToggleFavorite}
+              aria-label={isFav ? "Unfavorite" : "Favorite"}
+              className="h-7 w-7 rounded-lg hover:bg-white/10 inline-flex items-center justify-center shrink-0 cursor-pointer"
             >
-              <Key className="h-3 w-3" />
-            </button>
-            <button
-              type="button"
-              onClick={onEdit}
-              title="Edit"
-              aria-label="Edit"
-              className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
-            >
-              <Edit className="h-3 w-3" />
+              <Star className={`h-3.5 w-3.5 ${isFav ? "text-amber-400 fill-amber-400" : "text-slate-600 group-hover:text-slate-400"}`} />
             </button>
           </div>
-          <button
-            type="button"
-            onClick={onToggleFavorite}
-            aria-label={isFav ? "Unfavorite" : "Favorite"}
-            className="h-7 w-7 rounded-lg hover:bg-white/10 inline-flex items-center justify-center shrink-0 cursor-pointer"
-          >
-            <Star className={`h-3.5 w-3.5 ${isFav ? "text-amber-400 fill-amber-400" : "text-slate-600 group-hover:text-slate-400"}`} />
-          </button>
         </div>
       </div>
     )
@@ -330,23 +340,31 @@ function DraggableRecordCard({
           onSelect()
         }
       }}
-      className={`group relative rounded-2xl border p-3.5 transition-colors cursor-pointer select-none ${
+      className={`group relative rounded-2xl border p-3.5 transition-colors cursor-pointer select-none flex flex-col justify-between gap-2.5 overflow-hidden ${
         isSelected
           ? "bg-cyan-500/15 border-cyan-400/50"
           : `bg-slate-900/90 hover:bg-slate-900 ${token.border}`
       } ${isDragging ? "opacity-85" : ""}`}
     >
+      {/* Full wrapping title on top (no ellipsis, no line-clamp, grows card height as needed) */}
+      <div className="flex items-start gap-1.5 min-w-0">
+        <span
+          {...attributes}
+          {...listeners}
+          onClick={(e) => e.stopPropagation()}
+          title="Drag onto a folder to move"
+          className="opacity-0 group-hover:opacity-60 hover:!opacity-100 text-slate-400 cursor-grab active:cursor-grabbing -ml-1 mt-0.5 shrink-0"
+        >
+          <GripVertical className="h-3.5 w-3.5" />
+        </span>
+        <div className="text-sm font-bold text-white leading-snug break-words [overflow-wrap:anywhere] min-w-0 flex-1">
+          {record.title || "Untitled"}
+        </div>
+      </div>
+
+      {/* Metadata below title: icon, website, username, star */}
       <div className="flex items-start justify-between gap-2 min-w-0">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          <span
-            {...attributes}
-            {...listeners}
-            onClick={(e) => e.stopPropagation()}
-            title="Drag onto a folder to move"
-            className="opacity-0 group-hover:opacity-60 hover:!opacity-100 text-slate-400 cursor-grab active:cursor-grabbing -ml-1 shrink-0"
-          >
-            <GripVertical className="h-3.5 w-3.5" />
-          </span>
+        <div className="flex items-start gap-2.5 min-w-0 flex-1">
           <RecordAvatar
             title={record.title}
             website={record.website}
@@ -355,10 +373,13 @@ function DraggableRecordCard({
             showFavicons={showFavicons}
           />
           <div className="min-w-0 flex-1">
-            <div className="text-sm font-bold text-white truncate leading-tight">{record.title || "Untitled"}</div>
-            {domain && <div className="text-[11px] text-slate-400 truncate">{domain}</div>}
+            {domain && (
+              <div className="text-[11px] text-slate-400 break-words [overflow-wrap:anywhere]">{domain}</div>
+            )}
             {record.username && (
-              <div className="text-[11px] text-slate-300 truncate mt-0.5">{record.username}</div>
+              <div className="text-[11px] text-slate-300 break-words [overflow-wrap:anywhere] mt-0.5">
+                {record.username}
+              </div>
             )}
           </div>
         </div>
@@ -377,8 +398,8 @@ function DraggableRecordCard({
       </div>
 
       {/* Bottom row: category chip + hover quick actions */}
-      <div className="mt-2.5 flex items-center justify-between gap-2">
-        <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold truncate max-w-[120px] ${token.border} ${token.bg} ${token.text}`}>
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${token.border} ${token.bg} ${token.text}`}>
           {record.category || "Logins"}
         </span>
 
@@ -2075,8 +2096,8 @@ export function VaultDesktopWorkspace({
         {selectedRecord && (
           <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex justify-end lg:static lg:inset-auto lg:z-auto lg:bg-transparent lg:backdrop-blur-none lg:block lg:shrink-0">
             <aside className="w-full max-w-md lg:max-w-none lg:w-[380px] h-full lg:h-full lg:rounded-2xl bg-slate-900/95 border-l lg:border border-white/15 flex flex-col overflow-hidden">
-            <div className="p-3.5 border-b border-white/10 flex items-center justify-between gap-2 bg-slate-950/80">
-              <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-3.5 border-b border-white/10 flex items-start justify-between gap-2 bg-slate-950/80">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
                 <RecordAvatar
                   title={selectedRecord.title}
                   website={selectedRecord.website}
@@ -2084,9 +2105,11 @@ export function VaultDesktopWorkspace({
                   colorMode={colorMode}
                   showFavicons={showFavicons}
                 />
-                <div className="min-w-0">
-                  <h3 className="text-sm font-black text-white truncate">{selectedRecord.title}</h3>
-                  <p className="text-[11px] text-slate-400 truncate">{selectedRecord.category || "Logins"}</p>
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-sm font-black text-white leading-snug break-words [overflow-wrap:anywhere]">
+                    {selectedRecord.title || "Untitled"}
+                  </h3>
+                  <p className="text-[11px] text-slate-400 mt-0.5 break-words">{selectedRecord.category || "Logins"}</p>
                 </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">

@@ -1,236 +1,569 @@
 "use client"
 
-import { useState, useMemo } from "react"
-import { FileJson, FileSpreadsheet, FileText, Download, ChevronDown, ChevronUp, ShieldCheck } from "lucide-react"
+import { useState, useMemo, useRef } from "react"
+import {
+  Download,
+  Upload,
+  ChevronDown,
+  ChevronUp,
+  ShieldCheck,
+  AlertTriangle,
+  Lock,
+  Eye,
+  EyeOff,
+  Loader2,
+  X,
+  CheckCircle2,
+} from "lucide-react"
 import { saveAs } from "file-saver"
 import { toast } from "sonner"
+import { useAuth } from "@/components/auth-provider"
+import { SLH_CONTROLLED_APPS } from "@/lib/app-access-control"
 import {
-    ALL_REGISTRY_MODULES,
-    MODULE_REGISTRY_GROUPS,
-    buildModulesExportBundle,
-} from "@/lib/module-registry"
-import { handleExport, getRecordsForItem } from "@/lib/export-utils"
+  buildPerAppBackup,
+  encryptBackupJson,
+  decryptBackupJson,
+  restoreSelectedApps,
+  type SlhMultiAppBackupV2,
+  type EncryptedBackupEnvelope,
+} from "@/lib/app-backup-engine"
+import { getRecordsForItem } from "@/lib/export-utils"
+import { getUserLocalItem } from "@/lib/user-storage"
 import { ModuleIcon } from "@/components/module-icon"
 
 interface ExportDataProps {
-    records: any[]
-    theme: string
+  records: any[]
+  theme: string
+  bulkAddItems?: (items: any[]) => Promise<any>
+  deleteItem?: (id: string) => Promise<any>
 }
 
-export default function ExportData({ records, theme }: ExportDataProps) {
-    const exportableGroups = useMemo(
-        () =>
-            MODULE_REGISTRY_GROUPS.map((g) => ({
-                ...g,
-                items: g.items.filter((i) => i.exportable),
-            })).filter((g) => g.items.length > 0),
-        []
-    )
+export default function ExportData({ records, theme, bulkAddItems, deleteItem }: ExportDataProps) {
+  const { user, isAdmin, getAppAccess } = useAuth()
+  const userId = user?.id
 
-    const allExportableIds = useMemo(
-        () => ALL_REGISTRY_MODULES.filter((m) => m.exportable).map((m) => m.id),
-        []
-    )
+  // Show only the Dashboard apps this signed-in user has access to (hide No access apps & OAuth integration toggle)
+  const accessibleApps = useMemo(() => {
+    return SLH_CONTROLLED_APPS.filter((app) => {
+      if (app.group === "Integrations") return false
+      if (isAdmin) return true
+      return getAppAccess(app.id) !== "none"
+    })
+  }, [isAdmin, getAppAccess])
 
-    // All exportable modules ticked by default
-    const [selectedIds, setSelectedIds] = useState<string[]>(allExportableIds)
-    const [isExpanded, setIsExpanded] = useState(false)
-    const [includeSSPaperwork, setIncludeSSPaperwork] = useState(false)
-    const [includeSSSensitive, setIncludeSSSensitive] = useState(false)
+  const nativeApps = useMemo(() => accessibleApps.filter((a) => a.group === "Native Apps"), [accessibleApps])
+  const externalApps = useMemo(() => accessibleApps.filter((a) => a.group === "External Apps"), [accessibleApps])
+  const allAccessibleIds = useMemo<string[]>(() => accessibleApps.map((a) => a.id), [accessibleApps])
 
-    const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [initializedSelection, setInitializedSelection] = useState(false)
+  const [isExpanded, setIsExpanded] = useState(true)
+  const [busyExport, setBusyExport] = useState(false)
 
-    const toggleModule = (id: string) => {
-        setSelectedIds((prev) =>
-            prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-        )
+  // Options
+  const [includeImages, setIncludeImages] = useState(false)
+  const [includeSSPaperwork, setIncludeSSPaperwork] = useState(false)
+  const [includeSSSensitive, setIncludeSSSensitive] = useState(false)
+  const [encryptFile, setEncryptFile] = useState(false)
+  const [encryptPassword, setEncryptPassword] = useState("")
+  const [showEncryptPass, setShowEncryptPass] = useState(false)
+
+  // Selective Per-App Restore state
+  const restoreInputRef = useRef<HTMLInputElement>(null)
+  const [pendingEncrypted, setPendingEncrypted] = useState<EncryptedBackupEnvelope | null>(null)
+  const [decryptPassword, setDecryptPassword] = useState("")
+  const [parsedBackup, setParsedBackup] = useState<SlhMultiAppBackupV2 | null>(null)
+  const [restoreAppIds, setRestoreAppIds] = useState<string[]>([])
+  const [restoreMode, setRestoreMode] = useState<"merge" | "replace">("merge")
+  const [busyRestore, setBusyRestore] = useState(false)
+
+  // Default all accessible apps checked once on first load
+  if (!initializedSelection && allAccessibleIds.length > 0) {
+    setInitializedSelection(true)
+    setSelectedIds(allAccessibleIds)
+  }
+
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
+
+  const toggleApp = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  }
+
+  const getQuickSubtitle = (appId: string): string => {
+    if (!userId) return ""
+    if (appId === "type-app-dev-journal") {
+      try {
+        const p = JSON.parse(getUserLocalItem(userId, "projects") || "[]")
+        const t = JSON.parse(getUserLocalItem(userId, "todos") || "[]")
+        return `${Array.isArray(p) ? p.length : 0} projects, ${Array.isArray(t) ? t.length : 0} todos (local)`
+      } catch {
+        return "Local + cloud journal"
+      }
+    }
+    if (appId === "type-ag-tracker") {
+      try {
+        const d = JSON.parse(getUserLocalItem(userId, "slh-ag-account-tracker-v1") || "null")
+        const rows = Array.isArray(d?.trackers?.[0]?.rows) ? d.trackers[0].rows.length : 0
+        return `${rows} accounts (local)`
+      } catch {
+        return "Local tracker data"
+      }
+    }
+    if (appId === "secure-database") return "Supabase tables (loaded on demand)"
+    if (appId === "type-gdft") return "Supabase exercises, gyms & workouts (on demand)"
+    if (appId === "calendar") return "Calendar settings (OAuth tokens excluded)"
+    if (appId === "type-social-security") {
+      const cnt = records.filter(
+        (r) => r?.type === "social-security" || r?.category === "Social Security" || Boolean(r?.item_metadata?.ssKind)
+      ).length
+      return `${cnt} records (+ optional paperwork)`
+    }
+    const cnt = getRecordsForItem(appId, records).length
+    return `${cnt} record${cnt === 1 ? "" : "s"}`
+  }
+
+  const handleDownloadSelected = async () => {
+    if (!userId) {
+      toast.error("Sign in to back up your data.")
+      return
+    }
+    if (selectedIds.length === 0) {
+      toast.error("Select at least one app to back up.")
+      return
+    }
+    if (encryptFile && encryptPassword.length < 6) {
+      toast.error("Enter an encryption password of at least 6 characters.")
+      return
     }
 
-    const toggleGroup = (groupIds: string[]) => {
-        const allChecked = groupIds.every((id) => selectedSet.has(id))
-        if (allChecked) {
-            setSelectedIds((prev) => prev.filter((id) => !groupIds.includes(id)))
-        } else {
-            setSelectedIds((prev) => Array.from(new Set([...prev, ...groupIds])))
+    setBusyExport(true)
+    try {
+      const bundle = await buildPerAppBackup({
+        userId,
+        selectedAppIds: selectedIds,
+        vaultRecords: records,
+        includeImages,
+        includeSSPaperwork,
+        includeSSSensitive,
+      })
+
+      const plainJson = JSON.stringify(bundle, null, 2)
+      const finalPayload = encryptFile
+        ? JSON.stringify(await encryptBackupJson(plainJson, encryptPassword), null, 2)
+        : plainJson
+
+      const dateStamp = new Date().toISOString().slice(0, 10)
+      const suffix = encryptFile ? "_Encrypted" : ""
+      const blob = new Blob([finalPayload], { type: "application/json" })
+      saveAs(blob, `SecureLifeHub_AppsBackup${suffix}_${dateStamp}.json`)
+
+      const summaryParts = Object.values(bundle.apps)
+        .slice(0, 3)
+        .map((a) => `${a.label}: ${a.summary}`)
+      toast.success(
+        `Backed up ${bundle.appCount} app${bundle.appCount === 1 ? "" : "s"}${encryptFile ? " (encrypted)" : ""}. ${summaryParts.join(" • ")}`
+      )
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to generate backup.")
+    } finally {
+      setBusyExport(false)
+    }
+  }
+
+  const handlePickRestoreFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ""
+    if (!file) return
+
+    const reader = new FileReader()
+    reader.onload = (ev) => {
+      try {
+        const json = JSON.parse(String(ev.target?.result || ""))
+        if (json?.slh_encrypted_backup === true) {
+          setPendingEncrypted(json as EncryptedBackupEnvelope)
+          setDecryptPassword("")
+          setParsedBackup(null)
+          return
         }
-    }
-
-    const handleExportSelectedBundle = () => {
-        if (selectedIds.length === 0) {
-            toast.error("Select at least one module to export.")
-            return
+        if (json?.format === "slh-multi-app-backup-v2" && json?.apps) {
+          openParsedBackup(json as SlhMultiAppBackupV2)
+          return
         }
-        const bundle = buildModulesExportBundle(selectedIds, records, {
-            includeSSPaperwork,
-            includeSSSensitive,
-        })
-        const dateStamp = new Date().toISOString().slice(0, 10)
-        const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" })
-        saveAs(blob, `SecureLifeHub_Export_${dateStamp}.json`)
-        toast.success(`Exported ${selectedIds.length} module(s) (OAuth tokens & secrets excluded).`)
+        toast.error("This file is not a SecureLifeHub multi-app backup. Use 'Restore Data' above for legacy vault snapshots.")
+      } catch {
+        toast.error("Invalid JSON backup file.")
+      }
     }
+    reader.readAsText(file)
+  }
 
+  const openParsedBackup = (backup: SlhMultiAppBackupV2) => {
+    const allowedSet = new Set(allAccessibleIds)
+    const availableIds = Object.keys(backup.apps).filter((id) => allowedSet.has(id))
+    setParsedBackup(backup)
+    setRestoreAppIds(availableIds)
+    setRestoreMode("merge")
+    setPendingEncrypted(null)
+    setDecryptPassword("")
+  }
+
+  const handleDecryptRestoreFile = async () => {
+    if (!pendingEncrypted || !decryptPassword) return
+    try {
+      const decrypted = await decryptBackupJson(pendingEncrypted, decryptPassword)
+      if (decrypted?.format !== "slh-multi-app-backup-v2" || !decrypted?.apps) {
+        throw new Error("Decrypted file is not a valid multi-app backup.")
+      }
+      openParsedBackup(decrypted as SlhMultiAppBackupV2)
+      toast.success("Backup decrypted. Review the apps below before restoring.")
+    } catch (err: any) {
+      toast.error(err?.message || "Could not decrypt backup file.")
+    }
+  }
+
+  const handleConfirmRestore = async () => {
+    if (!userId || !parsedBackup || restoreAppIds.length === 0) return
+    const modeLabel =
+      restoreMode === "replace"
+        ? "REPLACE your current data for the selected apps"
+        : "MERGE into your current data for the selected apps"
+    const ok = window.confirm(
+      `Restore ${restoreAppIds.length} selected app(s)?\n\nMode: ${modeLabel}.\nA safety copy of your current local data will be saved first.\n\nProceed?`
+    )
+    if (!ok) return
+
+    setBusyRestore(true)
+    try {
+      const res = await restoreSelectedApps({
+        userId,
+        backup: parsedBackup,
+        selectedAppIds: restoreAppIds,
+        mode: restoreMode,
+        bulkAddItems,
+        deleteItem,
+        currentVaultRecords: records,
+      })
+      toast.success(`Restored ${res.restoredApps.length} app(s) (${res.totalItems} items). Reloading...`)
+      setParsedBackup(null)
+      setRestoreAppIds([])
+      setTimeout(() => window.location.reload(), 1200)
+    } catch (err: any) {
+      toast.error(err?.message || "Restore failed.")
+    } finally {
+      setBusyRestore(false)
+    }
+  }
+
+  const renderAppRow = (app: (typeof accessibleApps)[number]) => {
+    const checked = selectedSet.has(app.id)
     return (
-        <div className={`space-y-4 ${theme === "light" ? "text-gray-800" : "text-gray-100"}`}>
-            <div
-                className={`flex items-center gap-3 cursor-pointer p-3 rounded-2xl transition-all ${
-                    theme === "light" ? "hover:bg-gray-100 bg-orange-50" : "hover:bg-white/5 bg-white/5"
-                }`}
-                onClick={() => setIsExpanded(!isExpanded)}
-            >
-                <div
-                    className={`p-3 rounded-2xl ${
-                        theme === "light" ? "bg-orange-500 text-white shadow-lg shadow-orange-200" : "bg-orange-500/20 text-orange-400"
-                    }`}
-                >
-                    <Download className="h-5 w-5" />
-                </div>
-                <div className="flex-1 min-w-0">
-                    <h2 className="text-base font-black uppercase tracking-tighter">Export Vault Modules</h2>
-                    <p className={`text-[11px] font-medium leading-tight ${theme === "light" ? "text-gray-500" : "text-gray-400"}`}>
-                        {selectedIds.length} of {allExportableIds.length} modules selected &bull; Excludes OAuth tokens &amp; API keys.
-                    </p>
-                </div>
-                <div className={`p-2 rounded-full ${theme === "light" ? "bg-gray-200" : "bg-white/10"}`}>
-                    {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-                <button
-                    type="button"
-                    onClick={handleExportSelectedBundle}
-                    className="flex-1 py-3 px-4 rounded-xl bg-pink-600 hover:bg-pink-500 text-white text-xs font-black uppercase tracking-wider inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
-                >
-                    <Download className="h-4 w-4" />
-                    Export Selected ({selectedIds.length})
-                </button>
-                <button
-                    type="button"
-                    onClick={() =>
-                        setSelectedIds(selectedIds.length === allExportableIds.length ? [] : allExportableIds)
-                    }
-                    className="py-3 px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold uppercase tracking-wider text-gray-300 cursor-pointer"
-                >
-                    {selectedIds.length === allExportableIds.length ? "Clear all" : "Select all"}
-                </button>
-            </div>
-
-            <div className="flex items-center gap-2 text-[10px] text-emerald-400/90 px-1">
-                <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                <span>OAuth tokens (user_google_tokens), API keys, and secrets are never included in exports.</span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 px-1 text-[11px] text-amber-300/90">
-                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-                    <input
-                        type="checkbox"
-                        checked={includeSSPaperwork}
-                        onChange={(e) => setIncludeSSPaperwork(e.target.checked)}
-                        className="rounded accent-pink-500 cursor-pointer"
-                    />
-                    <span>Include Social Security Paperwork</span>
-                </label>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-                    <input
-                        type="checkbox"
-                        checked={includeSSSensitive}
-                        onChange={(e) => setIncludeSSSensitive(e.target.checked)}
-                        className="rounded accent-pink-500 cursor-pointer"
-                    />
-                    <span>Include sensitive SS reference/ID numbers</span>
-                </label>
-            </div>
-
-            {isExpanded && (
-                <div className="space-y-4 pt-2 animate-in fade-in slide-in-from-top-2 duration-200 max-h-[460px] overflow-y-auto pr-1 custom-scrollbar">
-                    {exportableGroups.map((group) => {
-                        const groupIds = group.items.map((i) => i.id)
-                        const allGroupChecked = groupIds.every((id) => selectedSet.has(id))
-                        return (
-                            <div
-                                key={group.id}
-                                className={`rounded-2xl border p-3 space-y-2.5 ${
-                                    theme === "light" ? "bg-gray-50 border-gray-200" : "bg-black/30 border-white/10"
-                                }`}
-                            >
-                                <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
-                                    <span className="text-[11px] font-black uppercase tracking-widest text-gray-300">
-                                        {group.title}
-                                    </span>
-                                    <label className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-blue-400 cursor-pointer select-none">
-                                        <input
-                                            type="checkbox"
-                                            checked={allGroupChecked}
-                                            onChange={() => toggleGroup(groupIds)}
-                                            className="rounded accent-pink-500 cursor-pointer"
-                                        />
-                                        <span>Select all</span>
-                                    </label>
-                                </div>
-
-                                <div className="space-y-1.5">
-                                    {group.items.map((item) => {
-                                        const checked = selectedSet.has(item.id)
-                                        const itemCount = getRecordsForItem(item.id, records).length
-                                        return (
-                                            <div
-                                                key={item.id}
-                                                className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border transition-colors ${
-                                                    theme === "light"
-                                                        ? "bg-white border-gray-200"
-                                                        : "bg-white/[0.03] border-white/5 hover:border-white/10"
-                                                }`}
-                                            >
-                                                <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer select-none">
-                                                    <input
-                                                        type="checkbox"
-                                                        checked={checked}
-                                                        onChange={() => toggleModule(item.id)}
-                                                        className="rounded accent-pink-500 cursor-pointer shrink-0"
-                                                    />
-                                                    <ModuleIcon id={item.id} size={18} dimmed={!checked} />
-                                                    <div className="min-w-0">
-                                                        <div className="text-xs font-bold truncate">{item.label}</div>
-                                                        <div className="text-[10px] text-gray-500">{itemCount} vault records</div>
-                                                    </div>
-                                                </label>
-
-                                                <div className="flex items-center gap-1 shrink-0">
-                                                    <button
-                                                        type="button"
-                                                        onClick={(e) => handleExport(e, item, records, "json")}
-                                                        className="p-1.5 rounded-lg text-gray-500 hover:bg-blue-500/10 hover:text-blue-400 transition-all cursor-pointer"
-                                                        title={`Export ${item.label} JSON`}
-                                                    >
-                                                        <FileJson className="h-3.5 w-3.5" />
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={(e) => handleExport(e, item, records, "csv")}
-                                                        className="p-1.5 rounded-lg text-gray-500 hover:bg-green-500/10 hover:text-green-400 transition-all cursor-pointer"
-                                                        title={`Export ${item.label} CSV`}
-                                                    >
-                                                        <FileSpreadsheet className="h-3.5 w-3.5" />
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={(e) => handleExport(e, item, records, "pdf")}
-                                                        className="p-1.5 rounded-lg text-gray-500 hover:bg-red-500/10 hover:text-red-400 transition-all cursor-pointer"
-                                                        title={`Export ${item.label} PDF`}
-                                                    >
-                                                        <FileText className="h-3.5 w-3.5" />
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        )
-                                    })}
-                                </div>
-                            </div>
-                        )
-                    })}
-                </div>
-            )}
+      <label
+        key={app.id}
+        className={`flex items-center gap-2.5 px-2.5 py-2 rounded-xl border transition-colors cursor-pointer select-none ${
+          theme === "light"
+            ? "bg-white border-gray-200 hover:border-blue-300"
+            : "bg-white/[0.03] border-white/5 hover:border-white/15"
+        }`}
+      >
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={() => toggleApp(app.id)}
+          className="rounded accent-pink-500 cursor-pointer shrink-0"
+        />
+        <ModuleIcon id={app.id} size={18} dimmed={!checked} />
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-bold break-words">{app.label}</div>
+          <div className="text-[10px] text-gray-400">{getQuickSubtitle(app.id)}</div>
         </div>
+      </label>
     )
+  }
+
+  return (
+    <div className={`space-y-4 ${theme === "light" ? "text-gray-800" : "text-gray-100"}`}>
+      {/* Header */}
+      <div
+        className={`flex items-center gap-3 cursor-pointer p-3 rounded-2xl transition-all ${
+          theme === "light" ? "hover:bg-gray-100 bg-orange-50" : "hover:bg-white/5 bg-white/5"
+        }`}
+        onClick={() => setIsExpanded(!isExpanded)}
+      >
+        <div
+          className={`p-3 rounded-2xl ${
+            theme === "light" ? "bg-orange-500 text-white shadow-lg shadow-orange-200" : "bg-orange-500/20 text-orange-400"
+          }`}
+        >
+          <Download className="h-5 w-5" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <h2 className="text-base font-black uppercase tracking-tighter">Individual-App Backup &amp; Restore</h2>
+          <p className={`text-[11px] font-medium leading-tight ${theme === "light" ? "text-gray-500" : "text-gray-400"}`}>
+            {selectedIds.length} of {allAccessibleIds.length} accessible apps selected &bull; Supabase + local data &bull; OAuth tokens excluded.
+          </p>
+        </div>
+        <div className={`p-2 rounded-full ${theme === "light" ? "bg-gray-200" : "bg-white/10"}`}>
+          {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+        </div>
+      </div>
+
+      {/* Sensitive Data Warning */}
+      <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-200 flex items-start gap-2">
+        <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+        <span>
+          <strong>Sensitive data warning:</strong> Backup files contain your personal records. Store them safely or enable password encryption below. OAuth tokens and API keys are never included.
+        </span>
+      </div>
+
+      {/* Action Buttons */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <button
+          type="button"
+          disabled={busyExport || selectedIds.length === 0}
+          onClick={handleDownloadSelected}
+          className="flex-1 min-w-[180px] py-3 px-4 rounded-xl bg-pink-600 hover:bg-pink-500 disabled:opacity-50 text-white text-xs font-black uppercase tracking-wider inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
+        >
+          {busyExport ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+          {busyExport ? "Building backup..." : `Download Selected (${selectedIds.length})`}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => restoreInputRef.current?.click()}
+          className="py-3 px-3.5 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/35 border border-indigo-500/40 text-indigo-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <Upload className="h-3.5 w-3.5" /> Restore Selected Apps
+        </button>
+        <input ref={restoreInputRef} type="file" accept=".json" className="hidden" onChange={handlePickRestoreFile} />
+
+        <button
+          type="button"
+          onClick={() => setSelectedIds(allAccessibleIds)}
+          className="py-3 px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold uppercase tracking-wider text-gray-300 cursor-pointer"
+        >
+          Select all
+        </button>
+        <button
+          type="button"
+          onClick={() => setSelectedIds([])}
+          className="py-3 px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold uppercase tracking-wider text-gray-300 cursor-pointer"
+        >
+          Clear
+        </button>
+      </div>
+
+      {/* Encryption & Optional Include Toggles */}
+      <div className="p-3 rounded-xl bg-black/25 border border-white/10 space-y-2.5 text-[11px]">
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-bold text-emerald-300">
+            <input
+              type="checkbox"
+              checked={encryptFile}
+              onChange={(e) => setEncryptFile(e.target.checked)}
+              className="rounded accent-emerald-500 cursor-pointer"
+            />
+            <Lock className="h-3.5 w-3.5" />
+            <span>Password-protect (encrypt) backup file</span>
+          </label>
+
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-amber-300">
+            <input
+              type="checkbox"
+              checked={includeImages}
+              onChange={(e) => setIncludeImages(e.target.checked)}
+              className="rounded accent-amber-500 cursor-pointer"
+            />
+            <span>Include images/attachments (larger file size)</span>
+          </label>
+        </div>
+
+        {encryptFile && (
+          <div className="flex items-center gap-2 max-w-sm">
+            <div className="relative flex-1">
+              <input
+                type={showEncryptPass ? "text" : "password"}
+                value={encryptPassword}
+                onChange={(e) => setEncryptPassword(e.target.value)}
+                placeholder="Backup encryption password (min 6 chars)"
+                className="w-full px-3 py-1.5 pr-8 rounded-lg bg-black/50 border border-emerald-500/40 text-white text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => setShowEncryptPass((v) => !v)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white cursor-pointer"
+              >
+                {showEncryptPass ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-3 pt-1 border-t border-white/5 text-gray-300">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={includeSSPaperwork}
+              onChange={(e) => setIncludeSSPaperwork(e.target.checked)}
+              className="rounded accent-pink-500 cursor-pointer"
+            />
+            <span>Include Social Security Paperwork metadata</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={includeSSSensitive}
+              onChange={(e) => setIncludeSSSensitive(e.target.checked)}
+              className="rounded accent-pink-500 cursor-pointer"
+            />
+            <span>Include sensitive SS reference/ID numbers</span>
+          </label>
+        </div>
+      </div>
+
+      {/* Encrypted Backup Unlock Prompt */}
+      {pendingEncrypted && (
+        <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/35 space-y-2.5 text-xs">
+          <div className="flex items-center justify-between">
+            <div className="font-bold text-emerald-300 flex items-center gap-1.5">
+              <Lock className="h-4 w-4" /> Encrypted Backup File — Enter Password
+            </div>
+            <button type="button" onClick={() => setPendingEncrypted(null)} className="text-gray-400 hover:text-white cursor-pointer">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="password"
+              value={decryptPassword}
+              onChange={(e) => setDecryptPassword(e.target.value)}
+              placeholder="Enter backup password"
+              className="flex-1 px-3 py-1.5 rounded-lg bg-black/50 border border-white/15 text-white"
+            />
+            <button
+              type="button"
+              onClick={handleDecryptRestoreFile}
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+            >
+              Unlock
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Selective Per-App Restore Preview & Confirmation Panel */}
+      {parsedBackup && (
+        <div className="p-4 rounded-2xl bg-indigo-500/10 border border-indigo-500/40 space-y-3 text-xs">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="font-black text-indigo-200 flex items-center gap-1.5">
+                <CheckCircle2 className="h-4 w-4 text-indigo-400" /> Backup File Loaded — Choose Apps to Restore
+              </div>
+              <div className="text-[11px] text-gray-300 mt-0.5">
+                Exported: {new Date(parsedBackup.exportedAt).toLocaleString()} &bull; {Object.keys(parsedBackup.apps).length} app(s) in file
+              </div>
+            </div>
+            <button type="button" onClick={() => setParsedBackup(null)} className="text-gray-400 hover:text-white cursor-pointer">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+            {Object.values(parsedBackup.apps)
+              .filter((a) => allAccessibleIds.includes(a.appId))
+              .map((a) => {
+                const checked = restoreAppIds.includes(a.appId)
+                return (
+                  <label
+                    key={a.appId}
+                    className="flex items-center justify-between gap-2 p-2 rounded-xl bg-black/30 border border-white/10 cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setRestoreAppIds((prev) =>
+                            prev.includes(a.appId) ? prev.filter((x) => x !== a.appId) : [...prev, a.appId]
+                          )
+                        }
+                        className="rounded accent-indigo-500 cursor-pointer"
+                      />
+                      <span className="font-bold text-white">{a.label}</span>
+                    </div>
+                    <span className="text-[11px] text-indigo-200">{a.summary}</span>
+                  </label>
+                )
+              })}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
+            <div className="flex items-center gap-3 text-[11px]">
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="radio"
+                  name="slh-restore-mode"
+                  checked={restoreMode === "merge"}
+                  onChange={() => setRestoreMode("merge")}
+                  className="accent-indigo-500"
+                />
+                <span><strong>Merge</strong> (keep existing + add backup)</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer text-amber-200">
+                <input
+                  type="radio"
+                  name="slh-restore-mode"
+                  checked={restoreMode === "replace"}
+                  onChange={() => setRestoreMode("replace")}
+                  className="accent-amber-500"
+                />
+                <span><strong>Replace</strong> (selected apps only)</span>
+              </label>
+            </div>
+
+            <button
+              type="button"
+              disabled={busyRestore || restoreAppIds.length === 0}
+              onClick={handleConfirmRestore}
+              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-black uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              {busyRestore ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+              {busyRestore ? "Restoring..." : `Restore ${restoreAppIds.length} App(s)`}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Checklist of All Accessible Apps (Grouped Native & External) */}
+      {isExpanded && (
+        <div className="space-y-4 pt-1 max-h-[460px] overflow-y-auto pr-1 custom-scrollbar">
+          {nativeApps.length > 0 && (
+            <div className="rounded-2xl border border-white/10 bg-black/25 p-3 space-y-2">
+              <div className="text-[10px] font-black uppercase tracking-widest text-blue-300 border-b border-white/10 pb-1.5">
+                Native Apps ({nativeApps.length})
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {nativeApps.map(renderAppRow)}
+              </div>
+            </div>
+          )}
+
+          {externalApps.length > 0 && (
+            <div className="rounded-2xl border border-white/10 bg-black/25 p-3 space-y-2">
+              <div className="text-[10px] font-black uppercase tracking-widest text-emerald-300 border-b border-white/10 pb-1.5">
+                External Apps ({externalApps.length})
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {externalApps.map(renderAppRow)}
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center gap-2 text-[10px] text-emerald-400/90 px-1">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+            <span>Per-user isolated: backs up and restores only your own signed-in account&apos;s data.</span>
+          </div>
+        </div>
+      )}
+    </div>
+  )
 }

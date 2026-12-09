@@ -1412,7 +1412,12 @@ export default function Settings({
                   <Upload className="h-4 w-4 text-pink-400" />
                   <h4 className="text-[10px] font-black uppercase tracking-widest text-pink-400">Export Vault</h4>
                 </div>
-                <ExportData records={records} theme={theme || "dark"} />
+                <ExportData
+                  records={records}
+                  theme={theme || "dark"}
+                  bulkAddItems={bulkAddItems}
+                  deleteItem={deleteItem}
+                />
               </div>
               
               <div className="pt-6 border-t border-white/5 mt-auto flex flex-col gap-3">
