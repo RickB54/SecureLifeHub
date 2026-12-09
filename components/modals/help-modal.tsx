@@ -852,6 +852,118 @@ const HELP_PAGES: HelpPage[] = [
         )
     },
     {
+        id: "settings-dashboard-layout",
+        title: "Dashboard Layout & Privacy",
+        icon: LayoutGrid,
+        content: (
+            <div className="space-y-4">
+                <p className="text-gray-300 leading-relaxed">
+                    Customize how your Secure Life Hub Dashboard is organized, which apps appear in your Favorites bar, how tiles display on desktop and phone, and which sensitive tiles stay masked until revealed.
+                </p>
+                <div className="p-4 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-xs text-gray-300 space-y-1.5">
+                    <div>• <strong>Per-user sync:</strong> Your Dashboard layout, favorites, and privacy defaults are saved under your own account and never shared with other users.</div>
+                    <div>• <strong>Expand / Collapse all:</strong> Use the top toggle to open or collapse all Settings sections at once; your state is remembered per device.</div>
+                </div>
+            </div>
+        )
+    },
+    {
+        id: "settings-dashboard-favorites",
+        title: "Dashboard Favorites",
+        icon: Pin,
+        content: (
+            <div className="space-y-4">
+                <p className="text-gray-300 leading-relaxed">
+                    Pin your most-used apps to the top Favorites bar on the Dashboard for one-tap access.
+                </p>
+                <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-xs text-gray-300 space-y-1.5">
+                    <div>• <strong>Drag or tap arrows:</strong> Reorder Favorites using the drag handle or Up/Down buttons.</div>
+                    <div>• <strong>Add or remove:</strong> Use the search box below the Favorites list to add any Native or External app, or tap × to unpin one.</div>
+                    <div>• <strong>Icon-only vs Full pills:</strong> Choose Auto, Always Icons, or Always Full Pills to match your screen size.</div>
+                </div>
+            </div>
+        )
+    },
+    {
+        id: "settings-dashboard-display",
+        title: "Display & Behavior",
+        icon: Palette,
+        content: (
+            <div className="space-y-4">
+                <p className="text-gray-300 leading-relaxed">
+                    Control how Dashboard cards and sections look and behave on your screen.
+                </p>
+                <div className="p-4 rounded-2xl bg-purple-500/10 border border-purple-500/20 text-xs text-gray-300 space-y-1.5">
+                    <div>• <strong>Compact mode:</strong> Tighter spacing so more tiles fit without scrolling.</div>
+                    <div>• <strong>Section defaults:</strong> Choose whether Native Apps, External Apps, and Quick Views start expanded or collapsed.</div>
+                    <div>• <strong>Tooltips:</strong> Turn hover tooltips on or off across the hub.</div>
+                </div>
+            </div>
+        )
+    },
+    {
+        id: "settings-dashboard-privacy",
+        title: "Dashboard Privacy",
+        icon: Shield,
+        content: (
+            <div className="space-y-4">
+                <p className="text-gray-300 leading-relaxed">
+                    Protect sensitive numbers and summaries on your Dashboard when someone is standing nearby.
+                </p>
+                <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-gray-300 space-y-1.5">
+                    <div>• <strong>Mask sensitive tiles by default:</strong> Hides counts and previews for sensitive apps (like Passwords, Financial Cards, Health, and Social Security) until you tap Reveal.</div>
+                    <div>• <strong>Private per account:</strong> Your privacy toggles apply only to your own signed-in account.</div>
+                </div>
+            </div>
+        )
+    },
+    {
+        id: "settings-dashboard-apps",
+        title: "Apps Order & Visibility",
+        icon: LayoutDashboard,
+        content: (
+            <div className="space-y-4">
+                <p className="text-gray-300 leading-relaxed">
+                    Reorder or hide tiles within Native Apps and External Apps on your Dashboard.
+                </p>
+                <div className="p-4 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 text-xs text-gray-300 space-y-1.5">
+                    <div>• <strong>Hide without deleting:</strong> Tapping the eye icon hides a tile from your Dashboard without deleting any data inside that app.</div>
+                    <div>• <strong>Reorder:</strong> Use the Up/Down arrows to put your daily apps at the top.</div>
+                </div>
+            </div>
+        )
+    },
+    {
+        id: "settings-app-access-control",
+        title: "App Access Control (Admin)",
+        icon: Shield,
+        content: (
+            <div className="space-y-4">
+                <p className="text-gray-300 leading-relaxed">
+                    Admin-only control panel for managing which SLH apps each registered user is allowed to access. Enforced both in the UI and by Supabase Row Level Security (RLS).
+                </p>
+                <div className="space-y-3 text-xs text-gray-300">
+                    <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/25 space-y-1.5">
+                        <div className="font-bold text-amber-300">Default &amp; Three Access Levels</div>
+                        <div>• <strong>Default for new users:</strong> Every new user starts with <strong>No access</strong> to SLH apps until the admin explicitly grants permission.</div>
+                        <div>• <strong>No access:</strong> The user cannot open the app and sees an Access Not Granted notice.</div>
+                        <div>• <strong>View only:</strong> The user can open and view their own data in the app.</div>
+                        <div>• <strong>Full control:</strong> The user has full create/edit/delete access to their own data in the app.</div>
+                    </div>
+                    <div className="p-4 rounded-2xl bg-blue-500/10 border border-blue-500/25 space-y-1.5">
+                        <div className="font-bold text-blue-300">How to Grant &amp; Revoke</div>
+                        <div>Select any user on the left, then click <strong>No access</strong>, <strong>View only</strong>, or <strong>Full control</strong> for each app (or use <strong>Grant all</strong> / <strong>Revoke all</strong>). Changes save immediately to <code>user_app_permissions</code>.</div>
+                    </div>
+                    <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 space-y-1.5">
+                        <div className="font-bold text-emerald-300">Privacy &amp; Admin Role Protection</div>
+                        <div>• <strong>Password Vault stays private:</strong> Even as admin, other users&apos; Password Vault contents are strictly private under database RLS — admin manages app access and users, never other users&apos; passwords.</div>
+                        <div>• <strong>Protected Admin role:</strong> Only the admin can grant or revoke permissions, and a database trigger prevents anyone from removing or downgrading the primary admin role.</div>
+                    </div>
+                </div>
+            </div>
+        )
+    },
+    {
         id: "settings-account",
         title: "Account & Identity",
         icon: User,

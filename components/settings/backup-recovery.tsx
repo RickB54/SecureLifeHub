@@ -162,7 +162,12 @@ export default function BackupRecovery({ records, addItem, deleteItem, bulkAddIt
                     // User asked for "Restore", usually implies state recovery.
                     // IMPORTANT: Supabase 'insert' creates new IDs by default unless strictly forced.
                     // We will strip IDs to prevent PK conflicts if keys exist, relying on Supabase to generate new ones.
-                    const { id, created_at, updated_at, ...rest } = item
+                    // Strip ID and user_id so restored items are ALWAYS created fresh under the signed-in user's ID
+                    const { id, user_id, created_at, updated_at, ...rest } = item
+                    void id
+                    void user_id
+                    void created_at
+                    void updated_at
                     return rest
                 })
 

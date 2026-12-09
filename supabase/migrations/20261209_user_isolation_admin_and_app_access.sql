@@ -168,6 +168,33 @@ CREATE POLICY "Only admin can delete roles"
 ON public.user_roles FOR DELETE TO authenticated
 USING (public.is_slh_admin());
 
+-- Server-side Admin User List RPC (reads only id, email, role — never touches passwords or missing columns)
+CREATE OR REPLACE FUNCTION public.get_admin_user_list(p_limit integer DEFAULT 50)
+RETURNS TABLE (id uuid, email text, role text)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+BEGIN
+    IF NOT public.is_slh_admin(auth.uid()) THEN
+        RAISE EXCEPTION 'Admin access required';
+    END IF;
+    RETURN QUERY
+    SELECT
+        u.id,
+        COALESCE(u.email, '')::text AS email,
+        COALESCE(r.role, 'user')::text AS role
+    FROM auth.users u
+    LEFT JOIN public.user_roles r ON r.user_id = u.id
+    ORDER BY u.email ASC
+    LIMIT GREATEST(1, LEAST(COALESCE(p_limit, 50), 200));
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_admin_user_list(integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_admin_user_list(integer) TO authenticated;
+
 -- ------------------------------------------------------------------------------
 -- 4. APP ACCESS CONTROL TABLE (public.user_app_permissions)
 -- Default for any non-admin user is 'none' until explicitly granted by admin.

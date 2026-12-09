@@ -157,38 +157,72 @@ export async function loadAdminUsersAndPermissions(
   }
 
   try {
-    const [profRes, roleRes, permRes] = await Promise.all([
-      supabase.from("profiles").select("id, email, username").order("email", { ascending: true }).limit(limit),
-      supabase.from("user_roles").select("user_id, role").limit(limit),
-      supabase.from("user_app_permissions").select("user_id, app_id, access_level").limit(limit * 20),
-    ])
+    // Primary path: SECURITY DEFINER RPC returning only (id, email, role) — zero schema mismatch risk
+    let users: AdminUserSummary[] = []
+    let usedFallback = false
 
-    if (profRes.error || roleRes.error || permRes.error) {
-      const msg =
-        profRes.error?.message || roleRes.error?.message || permRes.error?.message || "Could not load access control data."
-      const missing = msg.includes("does not exist") || msg.includes("schema cache")
+    const rpcRes = await supabase.rpc("get_admin_user_list", { p_limit: limit })
+    if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+      users = (rpcRes.data as Array<{ id: string; email?: string | null; role?: string | null }>).map((u) => ({
+        id: u.id,
+        email: u.email || "(no email)",
+        role: u.role === "admin" ? "admin" : "user",
+      }))
+    } else {
+      usedFallback = true
+      // Safe fallback using only guaranteed columns (profiles.id, profiles.email) + user_roles
+      const [profRes, roleRes] = await Promise.all([
+        supabase.from("profiles").select("id, email").order("email", { ascending: true }).limit(limit),
+        supabase.from("user_roles").select("user_id, role").limit(limit),
+      ])
+
+      if (profRes.error || roleRes.error) {
+        const rawMsg = profRes.error?.message || roleRes.error?.message || rpcRes.error?.message || ""
+        const missing =
+          rawMsg.includes("does not exist") ||
+          rawMsg.includes("schema cache") ||
+          rawMsg.includes("Could not find the function")
+        return {
+          users: [],
+          permissionsByUser: {},
+          tablesReady: !missing,
+          error: missing
+            ? "Database setup required: run the App Access Control SQL migration in Supabase SQL Editor, then click Refresh."
+            : "Could not load the user list right now. Please try Refresh.",
+        }
+      }
+
+      const roleMap = new Map<string, "admin" | "user">()
+      for (const r of (roleRes.data || []) as Array<{ user_id: string; role: string }>) {
+        roleMap.set(r.user_id, r.role === "admin" ? "admin" : "user")
+      }
+
+      users = ((profRes.data || []) as Array<{ id: string; email?: string | null }>).map((p) => ({
+        id: p.id,
+        email: p.email || "(no email)",
+        role: roleMap.get(p.id) || "user",
+      }))
+    }
+
+    const permRes = await supabase
+      .from("user_app_permissions")
+      .select("user_id, app_id, access_level")
+      .limit(limit * 20)
+
+    if (permRes.error) {
+      const rawMsg = permRes.error.message || ""
+      const missing = rawMsg.includes("does not exist") || rawMsg.includes("schema cache")
       return {
-        users: [],
+        users,
         permissionsByUser: {},
         tablesReady: !missing,
-        error: msg,
+        error: missing
+          ? "Database setup required: run the App Access Control SQL migration in Supabase SQL Editor, then click Refresh."
+          : "Could not load app permissions right now. Please try Refresh.",
       }
     }
 
-    const roleMap = new Map<string, "admin" | "user">()
-    for (const r of (roleRes.data || []) as Array<{ user_id: string; role: string }>) {
-      roleMap.set(r.user_id, r.role === "admin" ? "admin" : "user")
-    }
-
-    const users: AdminUserSummary[] = ((profRes.data || []) as Array<{ id: string; email?: string | null; username?: string | null }>).map(
-      (p) => ({
-        id: p.id,
-        email: p.email || "(no email)",
-        username: p.username || null,
-        role: roleMap.get(p.id) || "user",
-      })
-    )
-
+    void usedFallback
     const permissionsByUser: Record<string, Record<string, AppAccessLevel>> = {}
     for (const row of (permRes.data || []) as Array<{ user_id: string; app_id: string; access_level: string }>) {
       if (!permissionsByUser[row.user_id]) permissionsByUser[row.user_id] = {}
@@ -204,12 +238,12 @@ export async function loadAdminUsersAndPermissions(
       error: null,
     }
     return cachedAdminOverview
-  } catch (err: any) {
+  } catch {
     return {
       users: [],
       permissionsByUser: {},
       tablesReady: false,
-      error: err?.message || "Failed to load App Access Control.",
+      error: "Database setup required or network unavailable. Run the SQL migration in Supabase SQL Editor, then click Refresh.",
     }
   }
 }

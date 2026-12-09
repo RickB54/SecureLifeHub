@@ -27,6 +27,7 @@ import {
   Eye,
   EyeOff,
   GripVertical,
+  HelpCircle,
   Plus,
   RotateCcw,
   Search,
@@ -141,9 +142,18 @@ interface DashboardSettingsPanelProps {
   onGlobalToggleAll?: (expand: boolean) => void
   /** Hide the panel's own Collapse/Expand button when the host page provides a unified one */
   hideToggleAllButton?: boolean
+  /** Deep-link any section's ? icon directly to its Help topic */
+  onOpenHelp?: (targetId?: string) => void
 }
 
 type SettingsSectionId = "favorites" | "display" | "privacy" | "apps"
+
+const SECTION_HELP_IDS: Record<SettingsSectionId, string> = {
+  favorites: "settings-dashboard-favorites",
+  display: "settings-dashboard-display",
+  privacy: "settings-dashboard-privacy",
+  apps: "settings-dashboard-apps",
+}
 
 export function DashboardSettingsPanel({
   userId,
@@ -151,6 +161,7 @@ export function DashboardSettingsPanel({
   externalCollapseSignal = null,
   onGlobalToggleAll,
   hideToggleAllButton = false,
+  onOpenHelp,
 }: DashboardSettingsPanelProps) {
   const { settings, updateSettings } = useDashboardSettings(userId)
   const hiddenSet = new Set(settings.hiddenTiles)
@@ -366,13 +377,13 @@ export function DashboardSettingsPanel({
   ) => {
     const isOpen = openSections[id]
     return (
-      <button
-        type="button"
-        onClick={() => updateOpenSections((p) => ({ ...p, [id]: !p[id] }))}
-        aria-expanded={isOpen}
-        className="w-full px-3 py-2.5 bg-slate-950/90 hover:bg-slate-950 flex items-center justify-between gap-2 text-left cursor-pointer"
-      >
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="w-full px-3 py-2.5 bg-slate-950/90 hover:bg-slate-950 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => updateOpenSections((p) => ({ ...p, [id]: !p[id] }))}
+          aria-expanded={isOpen}
+          className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+        >
           {isOpen ? (
             <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />
           ) : (
@@ -384,8 +395,23 @@ export function DashboardSettingsPanel({
               {badge}
             </span>
           )}
-        </div>
-      </button>
+        </button>
+        {onOpenHelp && (
+          <HealthTooltip content={`Help: ${title}`}>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onOpenHelp(SECTION_HELP_IDS[id])
+              }}
+              aria-label={`Help for ${title}`}
+              className="p-1 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white shrink-0 cursor-pointer"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+            </button>
+          </HealthTooltip>
+        )}
+      </div>
     )
   }
 

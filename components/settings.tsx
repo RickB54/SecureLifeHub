@@ -58,6 +58,8 @@ import { VaultItem } from "@/hooks/use-vault"
 import BackupRecovery from "./settings/backup-recovery"
 import ExportData from "./settings/export-data"
 import { AdminAppAccessControl } from "./settings/admin-app-access-control"
+import { supabase } from "@/lib/supabase"
+import { getUserLocalItem, setUserLocalItem, removeUserLocalItem } from "@/lib/user-storage"
 import TwoFactorAuthModal from "@/components/modals/two-factor-auth-modal"
 import { DashboardSettingsPanel } from "@/components/dashboard/DashboardSettingsPanel"
 import { ModuleIcon } from "@/components/module-icon"
@@ -376,24 +378,24 @@ export default function Settings({
   }
 
 
-  // Load Biometric State + Session Duration
+  const { user, isAdmin } = useAuth()
+
+  // Load Biometric State + Session Duration (per-user scoped)
   useEffect(() => {
-    setBiometricEnabled(localStorage.getItem('biometric_enabled') === 'true')
-    const saved = parseInt(localStorage.getItem('session_duration_days') || '90')
+    const uid = user?.id ?? null
+    setBiometricEnabled(getUserLocalItem(uid, 'biometric_enabled') === 'true')
+    const saved = parseInt(getUserLocalItem(uid, 'session_duration_days') || '90')
     setSessionDurationDays(isNaN(saved) ? 90 : saved)
-  }, [])
+  }, [user?.id])
 
   const handleSaveSessionDuration = (days: number) => {
     setSessionDurationDays(days)
-    localStorage.setItem('session_duration_days', days.toString())
-    // Also stamp the last full-login time if not already set, so the timer starts now
-    if (!localStorage.getItem('full_login_timestamp')) {
-      localStorage.setItem('full_login_timestamp', Date.now().toString())
+    setUserLocalItem(user?.id, 'session_duration_days', days.toString())
+    if (!getUserLocalItem(user?.id, 'full_login_timestamp')) {
+      setUserLocalItem(user?.id, 'full_login_timestamp', Date.now().toString())
     }
     showNotification(`Session duration set to ${days === 0 ? 'Never expire' : days + ' days'}`)
   }
-
-  const { user, isAdmin } = useAuth()
 
   const handleToggleBiometric = async () => {
     if (!biometricEnabled) {
@@ -482,8 +484,8 @@ export default function Settings({
     }
   }
 
-  // Handle saving master password
-  const handleSaveMasterPassword = () => {
+  // Handle saving master password (updates the signed-in user's own Supabase Auth password)
+  const handleSaveMasterPassword = async () => {
     if (masterPassword !== confirmMasterPassword) {
       showNotification("Passwords do not match", "error")
       return
@@ -494,8 +496,12 @@ export default function Settings({
       return
     }
 
-    // In a real app, this would be hashed and stored securely
-    showNotification("Master password updated successfully")
+    const { error } = await supabase.auth.updateUser({ password: masterPassword })
+    if (error) {
+      showNotification(error.message || "Could not update password", "error")
+      return
+    }
+    showNotification("Account password updated successfully")
     setMasterPassword("")
     setConfirmMasterPassword("")
   }
@@ -711,17 +717,31 @@ export default function Settings({
 
       {/* Dashboard Layout & Privacy Settings */}
       <div className="p-4 sm:p-6 rounded-3xl bg-slate-900/80 border border-white/10 space-y-3">
-        <div className="flex items-center gap-2">
-          <Grid className="h-5 w-5 text-blue-400" />
-          <div>
-            <h2 className="text-base font-black text-white">Dashboard Layout &amp; Privacy</h2>
-            <p className="text-xs text-gray-400">Show/hide tiles, reorder within Native or External Apps, compact mode, and privacy defaults</p>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Grid className="h-5 w-5 text-blue-400 shrink-0" />
+            <div>
+              <h2 className="text-base font-black text-white">Dashboard Layout &amp; Privacy</h2>
+              <p className="text-xs text-gray-400">Show/hide tiles, reorder within Native or External Apps, compact mode, and privacy defaults</p>
+            </div>
           </div>
+          {onOpenHelp && (
+            <button
+              type="button"
+              onClick={() => onOpenHelp("settings-dashboard-layout")}
+              title="Explain Dashboard Layout & Privacy"
+              aria-label="Help for Dashboard Layout & Privacy"
+              className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white transition-colors shrink-0 cursor-pointer"
+            >
+              <HelpCircle className="h-4 w-4" />
+            </button>
+          )}
         </div>
         <DashboardSettingsPanel
           userId={user?.id}
           externalCollapseSignal={globalCollapseSignal}
           onGlobalToggleAll={handleGlobalToggleAll}
+          onOpenHelp={onOpenHelp}
         />
       </div>
 
@@ -927,7 +947,7 @@ export default function Settings({
 
             <div className="flex items-center justify-between p-4 rounded-xl bg-black/20 border border-white/5">
               <div className="flex items-center gap-3">
-                <div className={`p-2 rounded-lg ${typeof window !== 'undefined' && localStorage.getItem('remember_master_pass') === 'true' ? 'bg-amber-500/20 text-amber-400' : 'bg-gray-500/10 text-gray-500'}`}>
+                <div className={`p-2 rounded-lg ${getUserLocalItem(user?.id, 'remember_master_pass') === 'true' ? 'bg-amber-500/20 text-amber-400' : 'bg-gray-500/10 text-gray-500'}`}>
                   <Save className="h-5 w-5" />
                 </div>
                 <div>
@@ -937,29 +957,29 @@ export default function Settings({
                       <HelpCircle className="h-4 w-4" />
                     </button>
                   </div>
-                  <div className="text-[10px] opacity-70 text-amber-400 font-bold uppercase tracking-wider">For External Testing Only 🖥️📱</div>
+                  <div className="text-[10px] opacity-70 text-amber-400 font-bold uppercase tracking-wider">For External Testing Only (Per-User)</div>
                 </div>
               </div>
               <button
                 onClick={() => {
-                  const isEnabled = localStorage.getItem('remember_master_pass') === 'true';
+                  const isEnabled = getUserLocalItem(user?.id, 'remember_master_pass') === 'true';
                   if (!isEnabled) {
                     const pass = prompt("Enter Master Password to save:");
                     if (pass) {
-                      localStorage.setItem('saved_master_pass', btoa(pass));
-                      localStorage.setItem('remember_master_pass', 'true');
+                      setUserLocalItem(user?.id, 'saved_master_pass', btoa(pass));
+                      setUserLocalItem(user?.id, 'remember_master_pass', 'true');
                       toast.success("Master password saved on this device (for testing)");
                     }
                   } else {
-                    localStorage.removeItem('saved_master_pass');
-                    localStorage.setItem('remember_master_pass', 'false');
+                    removeUserLocalItem(user?.id, 'saved_master_pass');
+                    setUserLocalItem(user?.id, 'remember_master_pass', 'false');
                     toast.info("Master password removed from local storage");
                   }
                   window.dispatchEvent(new Event('storage'));
                 }}
-                className={`relative h-8 w-14 rounded-full transition-colors ${typeof window !== 'undefined' && localStorage.getItem('remember_master_pass') === 'true' ? 'bg-amber-500' : 'bg-gray-700'}`}
+                className={`relative h-8 w-14 rounded-full transition-colors ${getUserLocalItem(user?.id, 'remember_master_pass') === 'true' ? 'bg-amber-500' : 'bg-gray-700'}`}
               >
-                <div className={`absolute top-1 left-1 h-6 w-6 rounded-full bg-white transition-transform ${typeof window !== 'undefined' && localStorage.getItem('remember_master_pass') === 'true' ? 'translate-x-6' : ''}`} />
+                <div className={`absolute top-1 left-1 h-6 w-6 rounded-full bg-white transition-transform ${getUserLocalItem(user?.id, 'remember_master_pass') === 'true' ? 'translate-x-6' : ''}`} />
               </button>
             </div>
           </div>
@@ -1240,6 +1260,17 @@ export default function Settings({
                 <div>
                   <div className="flex items-center gap-2">
                     <div className="font-bold">Recent History Management</div>
+                    {onOpenHelp && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenHelp("settings-recents")}
+                        title="Explain Recent History Management"
+                        aria-label="Help for Recent History Management"
+                        className="p-1 rounded-lg bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white cursor-pointer"
+                      >
+                        <HelpCircle className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                   <div className="text-[10px] text-gray-500 uppercase tracking-widest font-bold mt-1">Manage individual items in your activity feed</div>
                 </div>
@@ -1324,9 +1355,9 @@ export default function Settings({
           </div>
         </SettingsCard>
 
-        {/* Access Control */}
+        {/* Personal Module PIN Locks & Demo Data */}
         <SettingsCard
-          title="Module Access"
+          title="Module PIN Locks & Demo Data"
           icon={Lock}
           color="emerald"
           theme={theme}
@@ -1336,7 +1367,9 @@ export default function Settings({
           onToggle={() => toggleMainSection("moduleAccess")}
         >
           <div className="flex items-center gap-2 mb-3">
-            <p className="text-xs text-slate-400">Control PIN restriction and mock data demonstration for each module.</p>
+            <p className="text-xs text-slate-400">
+              Your personal 4-digit PIN locks and demo-data toggles for apps you have access to. (Admin App Access Control determines which apps a user can open.)
+            </p>
           </div>
           <ModuleAccessSettings
             theme={theme || "dark"}
@@ -1407,7 +1440,7 @@ export default function Settings({
             color="amber"
             theme={theme}
             onOpenHelp={onOpenHelp}
-            helpId="settings-module-access"
+            helpId="settings-app-access-control"
             isOpen={openMainSections.adminAppAccess}
             onToggle={() => toggleMainSection("adminAppAccess")}
           >
