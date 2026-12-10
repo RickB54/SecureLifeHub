@@ -2,6 +2,18 @@
 
 import { CalendarShortcut } from "./calendar-shortcut"
 import { PaidSubscriptionButton } from "./paid-subscription-button"
+import { useAuth } from "./auth-provider"
+import { BudgetBankImportModal } from "./budget-bank-import"
+import {
+  isBankImportEnabled,
+  loadSSRules,
+  normalizeDescStem,
+  saveSSRules,
+  txFingerprint,
+  type BankSSRule,
+} from "@/lib/bank-import-engine"
+import type { SSDepositEntry } from "@/lib/social-security-types"
+import { ExternalLink, Landmark, ShieldCheck, Upload } from "lucide-react"
 
 import { useState, useEffect, useMemo } from "react"
 import { 
@@ -55,6 +67,7 @@ import autoTable from 'jspdf-autotable'
 interface Props {
     records: any[]
     addItem: (item: any) => Promise<any>
+    bulkAddItems?: (items: any[]) => Promise<any>
     deleteItem: (id: string) => Promise<any>
     theme: string
     onOpenHelp?: (targetId?: string) => void
@@ -99,7 +112,70 @@ const MOCK_BUDGET_ITEMS = [
 type BudgetType = 'personal' | 'business'
 type ViewMode = 'overview' | 'transactions' | 'categories' | 'planning'
 
-export default function BudgetManager({ records, addItem, deleteItem, theme, onOpenHelp }: Props) {
+export default function BudgetManager({ records, addItem, bulkAddItems, deleteItem, theme, onOpenHelp }: Props) {
+    const { user, isAdmin, getAppAccess } = useAuth()
+    const canUseBankImport = isAdmin || getAppAccess("bank-import") !== "none"
+    const canUseSocialSecurity = isAdmin || getAppAccess("type-social-security") !== "none"
+    const [bankImportOn, setBankImportOn] = useState(false)
+    const [showBankImportModal, setShowBankImportModal] = useState(false)
+
+    useEffect(() => {
+        const refreshToggle = () => setBankImportOn(isBankImportEnabled(user?.id))
+        refreshToggle()
+        window.addEventListener("slh_bank_import_toggle_changed", refreshToggle)
+        return () => window.removeEventListener("slh_bank_import_toggle_changed", refreshToggle)
+    }, [user?.id])
+
+    const bankImportActive = Boolean(user?.id && canUseBankImport && bankImportOn)
+
+    const handleMarkAsSSPayment = async (item: any) => {
+        if (!user?.id || !canUseSocialSecurity) return
+        const m = item.item_metadata || {}
+        const date = String(m.date || format(new Date(), "yyyy-MM-dd"))
+        const amt = Math.abs(parseFloat(m.amount || 0))
+        const desc = String(item.title || "Social Security Deposit")
+        const linkId = String(m.bank_tx_id || txFingerprint(date, amt, desc))
+
+        const alreadyLinked = records.some(
+            (r) => r?.item_metadata?.ssKind === "deposit" && r?.item_metadata?.deposit?.bankTxId === linkId
+        )
+        if (alreadyLinked) {
+            toast.info("This transaction is already in your Social Security Deposit Log.")
+            return
+        }
+
+        const stem = normalizeDescStem(desc) || desc
+        const rules = loadSSRules(user.id)
+        let rule = rules.find((r) => r.pattern.toLowerCase() === stem.toLowerCase())
+        if (!rule) {
+            rule = {
+                id: `ssrule-${Date.now()}`,
+                pattern: stem,
+                autoAdd: false,
+                paused: false,
+                createdAt: new Date().toISOString(),
+            }
+            saveSSRules(user.id, [rule, ...rules])
+        }
+
+        const dep: SSDepositEntry = {
+            date,
+            amount: amt,
+            paymentType: "Monthly benefit",
+            note: desc,
+            whereItWent: [],
+            bankTxId: linkId,
+            bankAccountLabel: m.bank_account || "Bank",
+            bankRuleId: rule.id,
+        }
+        await addItem({
+            type: "social-security",
+            category: "Social Security",
+            title: `Deposit ${date} ($${amt.toFixed(2)})`,
+            item_metadata: { ssKind: "deposit", deposit: dep },
+        })
+        toast.success(`Sent $${amt.toFixed(2)} to Social Security Deposit Log & saved rule "${rule.pattern}".`)
+    }
     const [budgetType, setBudgetType] = useState<BudgetType>('personal')
     const [viewMode, setViewMode] = useState<ViewMode>('overview')
     const [showAddModal, setShowAddModal] = useState(false)
@@ -416,7 +492,28 @@ export default function BudgetManager({ records, addItem, deleteItem, theme, onO
                                 </div>
                              )}
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                            <a
+                                href="https://www.dcu.org"
+                                target="_blank"
+                                rel="noreferrer"
+                                title="Opens DCU Online Banking in a new tab (stores no login information)"
+                                className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold border transition-colors ${theme === 'light' ? 'bg-white border-gray-200 text-blue-700 hover:bg-blue-50' : 'bg-[#151515] border-white/10 text-blue-300 hover:border-blue-500/40'}`}
+                            >
+                                <Landmark className="h-3.5 w-3.5" />
+                                <span>DCU Online Banking</span>
+                                <ExternalLink className="h-3 w-3 opacity-70" />
+                            </a>
+                            {bankImportActive && (
+                                <button
+                                    type="button"
+                                    onClick={() => setShowBankImportModal(true)}
+                                    className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer transition-colors"
+                                >
+                                    <Upload className="h-3.5 w-3.5" />
+                                    <span>Import transactions</span>
+                                </button>
+                            )}
                             <button onClick={handleExportPDF} className={`p-2 rounded-lg border ${theme === 'light' ? 'bg-white border-gray-200 text-gray-700' : 'bg-[#151515] border-white/10 text-gray-400'}`}>
                                 <FileText className="h-4 w-4" />
                             </button>
@@ -846,7 +943,17 @@ export default function BudgetManager({ records, addItem, deleteItem, theme, onO
                                                                 <td className="p-4 text-xs font-bold text-white">{item.item_metadata?.category || 'Revenue'}</td>
                                                                 <td className="p-4 text-xs text-gray-400">{item.title}</td>
                                                                 <td className="p-4 text-sm font-black text-green-500">${parseFloat(item.item_metadata?.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
-                                                                <td className="p-4 text-right">
+                                                                <td className="p-4 text-right whitespace-nowrap space-x-1">
+                                                                    {bankImportActive && canUseSocialSecurity && !isShowingMock && item.item_metadata?.entry_type === "income" && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => handleMarkAsSSPayment(item)}
+                                                                            title="This is a Social Security payment (creates rule & sends to Deposit Log)"
+                                                                            className="px-2 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                                                        >
+                                                                            <ShieldCheck className="h-3 w-3" /> SS payment
+                                                                        </button>
+                                                                    )}
                                                                     <button onClick={() => deleteItem(item.id)} className="opacity-0 group-hover:opacity-100 p-1.5 text-gray-500 hover:text-red-500 hover:bg-white/10 rounded-lg transition-all">
                                                                         <Trash2 className="h-4 w-4" />
                                                                     </button>
@@ -910,7 +1017,17 @@ export default function BudgetManager({ records, addItem, deleteItem, theme, onO
                                                                 <td className="p-4 text-xs font-bold text-white">{item.item_metadata?.category || 'General'}</td>
                                                                 <td className="p-4 text-xs text-gray-400">{item.title}</td>
                                                                 <td className="p-4 text-sm font-black text-red-500">${parseFloat(item.item_metadata?.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
-                                                                <td className="p-4 text-right">
+                                                                <td className="p-4 text-right whitespace-nowrap space-x-1">
+                                                                    {bankImportActive && canUseSocialSecurity && !isShowingMock && item.item_metadata?.entry_type === "income" && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => handleMarkAsSSPayment(item)}
+                                                                            title="This is a Social Security payment (creates rule & sends to Deposit Log)"
+                                                                            className="px-2 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                                                        >
+                                                                            <ShieldCheck className="h-3 w-3" /> SS payment
+                                                                        </button>
+                                                                    )}
                                                                     <button onClick={() => deleteItem(item.id)} className="opacity-0 group-hover:opacity-100 p-1.5 text-gray-500 hover:text-red-500 hover:bg-white/10 rounded-lg transition-all">
                                                                         <Trash2 className="h-4 w-4" />
                                                                     </button>
@@ -1210,6 +1327,27 @@ export default function BudgetManager({ records, addItem, deleteItem, theme, onO
                         </div>
                     </div>
                 </div>
+            )}
+            {/* Optional Bank Import Modal (only mounted when enabled in Settings & permitted) */}
+            {bankImportActive && user?.id && (
+                <BudgetBankImportModal
+                    userId={user.id}
+                    budgetType={budgetType}
+                    existingRecords={records}
+                    canUseSocialSecurity={canUseSocialSecurity}
+                    addItem={addItem}
+                    bulkAddItems={bulkAddItems}
+                    deleteItem={deleteItem}
+                    onImportedFirstRealData={() => {
+                        setShowMockData(false)
+                        if (typeof window !== "undefined") {
+                            localStorage.setItem("budget_mock_data_enabled", "false")
+                            window.dispatchEvent(new Event("storage"))
+                        }
+                    }}
+                    isOpen={showBankImportModal}
+                    onClose={() => setShowBankImportModal(false)}
+                />
             )}
         </div>
     )

@@ -60,6 +60,7 @@ import ExportData from "./settings/export-data"
 import { AdminAppAccessControl } from "./settings/admin-app-access-control"
 import { supabase } from "@/lib/supabase"
 import { getUserLocalItem, setUserLocalItem, removeUserLocalItem } from "@/lib/user-storage"
+import { isBankImportEnabled, setBankImportEnabled } from "@/lib/bank-import-engine"
 import TwoFactorAuthModal from "@/components/modals/two-factor-auth-modal"
 import { DashboardSettingsPanel } from "@/components/dashboard/DashboardSettingsPanel"
 import { ModuleIcon } from "@/components/module-icon"
@@ -378,7 +379,13 @@ export default function Settings({
   }
 
 
-  const { user, isAdmin } = useAuth()
+  const { user, isAdmin, getAppAccess } = useAuth()
+  const canAccessBankImport = isAdmin || getAppAccess("bank-import") !== "none"
+  const [bankImportOn, setBankImportOn] = useState(false)
+
+  useEffect(() => {
+    setBankImportOn(isBankImportEnabled(user?.id))
+  }, [user?.id])
 
   // Load Biometric State + Session Duration (per-user scoped)
   useEffect(() => {
@@ -997,6 +1004,39 @@ export default function Settings({
           onToggle={() => toggleMainSection("automation")}
         >
           <div className="space-y-6">
+            {/* Optional Add-on: Bank Import (Budget Manager) — OFF by default for every user */}
+            {canAccessBankImport && (
+              <div className="p-4 rounded-xl bg-black/20 border border-white/5 flex items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="font-bold text-sm text-white">Bank import (Budget Manager)</div>
+                  <p className="text-[11px] text-gray-400">
+                    Optional add-on (OFF by default). Enables CSV &amp; QFX/OFX bank file imports, duplicate protection, undo batches, and Social Security Deposit Log detection inside Budget Manager.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={bankImportOn}
+                  onClick={() => {
+                    if (!user?.id) return
+                    const next = !bankImportOn
+                    setBankImportOn(next)
+                    setBankImportEnabled(user.id, next)
+                    toast.success(next ? "Bank import enabled in Budget Manager" : "Bank import disabled")
+                  }}
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                    bankImportOn ? "bg-emerald-600" : "bg-slate-700"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                      bankImportOn ? "translate-x-6" : "translate-x-1"
+                    }`}
+                  />
+                </button>
+              </div>
+            )}
+
             {/* Auto-Lock */}
             <div className="p-4 rounded-xl bg-black/20 border border-white/5">
               <h4 className="font-bold mb-3 text-sm uppercase tracking-wider opacity-70">Auto-Lock Timer</h4>

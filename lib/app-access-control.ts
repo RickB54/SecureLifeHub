@@ -11,7 +11,7 @@ import {
 
 export type AppAccessLevel = "none" | "view" | "full"
 
-export type ControlledAppId = DashboardTileId | "google-calendar-connection"
+export type ControlledAppId = DashboardTileId | "google-calendar-connection" | "bank-import"
 
 export interface ControlledAppDef {
   id: ControlledAppId
@@ -78,6 +78,12 @@ export const SLH_CONTROLLED_APPS: ControlledAppDef[] = [
   {
     id: "google-calendar-connection",
     label: "Google Calendar connection",
+    group: "Integrations",
+    defaultLevel: "none",
+  },
+  {
+    id: "bank-import",
+    label: "Bank import (Budget Manager)",
     group: "Integrations",
     defaultLevel: "none",
   },
