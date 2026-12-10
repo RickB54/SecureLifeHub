@@ -1,331 +1,578 @@
-console.log("%c SecureLifeHub Extension Loaded.", "background: #222; color: #bada55; font-size: 14px");
+// SecureLifeHub Content Script v2.0.0
+// - Shadow DOM isolated icon & popover (immune to site CSS)
+// - Click-only fill (never auto-fills, never auto-submits)
+// - On-demand domain query only when clicked (minimal egress)
+// - Blocks cross-origin iframes; warns clearly on non-HTTPS pages
+// - Zero credential logging, zero web-app session sync
 
-let cachedVaultItems = [];
-let autoFillPreffered = false;
+(function () {
+  "use strict";
 
-// Initialize
-chrome.storage.local.get(['vaultItems', 'autoFillEnabled'], (result) => {
-    cachedVaultItems = result.vaultItems || [];
-    autoFillPreffered = result.autoFillEnabled || false;
-    if (autoFillPreffered) scanPage();
-});
+  const SETTINGS_LOCAL_KEY = "slh_ext_settings_v2";
+  const HOSTNAME = (window.location.hostname || "").replace(/^www\./, "").toLowerCase();
 
-// Watch for changes
-chrome.storage.onChanged.addListener((changes, namespace) => {
-    if (namespace === 'local') {
-        if (changes.vaultItems) cachedVaultItems = changes.vaultItems.newValue || [];
-        if (changes.autoFillEnabled) {
-            autoFillPreffered = changes.autoFillEnabled.newValue;
-            if (autoFillPreffered) scanPage();
-            else removeIcons();
-        }
+  // 1. Never run on SLH's own web app
+  if (!HOSTNAME || HOSTNAME.includes("securelifehub.netlify.app") || (HOSTNAME === "localhost" && window.location.port === "3005")) {
+    return;
+  }
+
+  // 2. Block cross-origin iframes (allow top window and same-origin iframes only)
+  function isCrossOriginFrame() {
+    if (window.top === window) return false;
+    try {
+      return window.top.location.origin !== window.location.origin;
+    } catch {
+      return true;
     }
-});
+  }
+  if (isCrossOriginFrame()) return;
 
-// Observer for dynamic forms (SPA)
-const observer = new MutationObserver((mutations) => {
-    if (autoFillPreffered) scanPage();
-});
-observer.observe(document.body, { childList: true, subtree: true });
+  let autofillEnabled = true;
+  let siteIgnored = false;
+  const decoratedInputs = new Map(); // input -> { hostEl, shadow, btn, fieldType, cleanup }
+  let activePopover = null; // { hostEl, targetInput }
+  let scanScheduled = false;
 
-function scanPage() {
-    // Don't AUTOMATICALLY autofill on our own app
-    const currentHost = window.location.hostname;
-    if (currentHost === 'localhost' || currentHost === '127.0.0.1' || currentHost.includes('securelifehub')) {
-        return;
-    }
-
-    const hostname = window.location.hostname.replace(/^www\./, '').toLowerCase();
-
-    const matches = cachedVaultItems.filter(item => {
-        if (!item.website) return false;
-
-        // Normalize stored website
-        let storedDomain = item.website.toLowerCase().trim();
-        storedDomain = storedDomain.replace(/^https?:\/\//, '');
-        storedDomain = storedDomain.replace(/^www\./, '');
-        storedDomain = storedDomain.split('/')[0].split('?')[0].split(':')[0];
-
-        // Strict match or subdomain match
-        return hostname === storedDomain || hostname.endsWith('.' + storedDomain);
-    });
-
-    let bestMatch = null;
-    if (matches.length > 0) {
-        // Prioritize exact match
-        const exactMatch = matches.find(item => {
-            let storedDomain = item.website.toLowerCase().trim();
-            storedDomain = storedDomain.replace(/^https?:\/\//, '');
-            storedDomain = storedDomain.replace(/^www\./, '');
-            storedDomain = storedDomain.split('/')[0].split('?')[0].split(':')[0];
-            return hostname === storedDomain;
+  function sendBg(message) {
+    return new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage(message, (resp) => {
+          if (chrome.runtime.lastError) {
+            resolve({ ok: false, status: "error", error: chrome.runtime.lastError.message });
+          } else {
+            resolve(resp || { ok: false, status: "error" });
+          }
         });
+      } catch {
+        resolve({ ok: false, status: "error" });
+      }
+    });
+  }
 
-        bestMatch = exactMatch || matches[0];
-        console.log("SecureLifeHub: Credentials found for", hostname, bestMatch);
+  function isVisible(el) {
+    if (!el || !el.isConnected) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width >= 40 && rect.height >= 16;
+  }
+
+  function isCandidateUsername(el) {
+    if (!el || el.disabled || el.readOnly) return false;
+    const type = (el.type || "text").toLowerCase();
+    if (!["text", "email", "tel", ""].includes(type)) return false;
+    if (!isVisible(el)) return false;
+    const ac = (el.getAttribute("autocomplete") || "").toLowerCase();
+    if (ac.includes("username") || ac === "email") return true;
+    if (type === "email") return true;
+    const meta = [
+      el.name || "",
+      el.id || "",
+      el.placeholder || "",
+      el.getAttribute("aria-label") || "",
+      el.getAttribute("data-testid") || "",
+    ]
+      .join(" ")
+      .toLowerCase();
+    return /\b(user|username|email|e-mail|login|userid|account|identifier)\b/.test(meta);
+  }
+
+  function findFormPairs() {
+    const allInputs = Array.from(document.querySelectorAll("input"));
+    const passwords = allInputs.filter(
+      (i) => (i.type || "").toLowerCase() === "password" && !i.disabled && !i.readOnly && isVisible(i)
+    );
+    const targets = new Map(); // input -> 'password' | 'username'
+
+    for (const pw of passwords) {
+      targets.set(pw, "password");
+      // Find paired username input in the same form first, otherwise preceding visible text/email input
+      const scope = pw.form ? Array.from(pw.form.querySelectorAll("input")) : allInputs;
+      const idx = scope.indexOf(pw);
+      let pairedUser = null;
+      for (let i = idx - 1; i >= 0; i--) {
+        const cand = scope[i];
+        const t = (cand.type || "text").toLowerCase();
+        if (["text", "email", "tel", ""].includes(t) && !cand.disabled && !cand.readOnly && isVisible(cand)) {
+          pairedUser = cand;
+          break;
+        }
+      }
+      if (pairedUser && !targets.has(pairedUser)) {
+        targets.set(pairedUser, "username");
+      }
+    }
+
+    // Multi-step login (step 1: username/email field without a password field on screen yet)
+    if (passwords.length === 0) {
+      for (const inp of allInputs) {
+        if (isCandidateUsername(inp) && !targets.has(inp)) {
+          // Only decorate if inside a form or explicitly marked autocomplete="username" / email login
+          const ac = (inp.getAttribute("autocomplete") || "").toLowerCase();
+          if (inp.form || ac.includes("username") || inp.type === "email") {
+            targets.set(inp, "username");
+          }
+        }
+      }
+    }
+
+    return targets;
+  }
+
+  function positionHostOverInput(input, hostEl) {
+    if (!input.isConnected || !isVisible(input)) {
+      hostEl.style.display = "none";
+      return;
+    }
+    const rect = input.getBoundingClientRect();
+    const size = Math.min(22, Math.max(16, Math.round(rect.height - 8)));
+    hostEl.style.display = "block";
+    hostEl.style.position = "fixed";
+    hostEl.style.top = `${Math.round(rect.top + (rect.height - size) / 2)}px`;
+    hostEl.style.left = `${Math.round(rect.right - size - 8)}px`;
+    hostEl.style.width = `${size}px`;
+    hostEl.style.height = `${size}px`;
+    hostEl.style.zIndex = "2147483645";
+  }
+
+  function repositionAll() {
+    for (const [input, entry] of decoratedInputs.entries()) {
+      if (!input.isConnected) {
+        entry.cleanup();
+        decoratedInputs.delete(input);
+      } else {
+        positionHostOverInput(input, entry.hostEl);
+      }
+    }
+    if (activePopover && !activePopover.targetInput.isConnected) {
+      closePopover();
+    }
+  }
+
+  function attachIcon(input, fieldType) {
+    if (decoratedInputs.has(input)) return;
+
+    const hostEl = document.createElement("div");
+    hostEl.setAttribute("data-slh-shadow-host", "icon");
+    hostEl.style.cssText = "position:fixed;z-index:2147483645;pointer-events:auto;";
+    const shadow = hostEl.attachShadow({ mode: "closed" });
+
+    const iconUrl = chrome.runtime.getURL("icons/icon.png");
+    const style = document.createElement("style");
+    style.textContent = `
+      button {
+        all: unset;
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 5px;
+        cursor: pointer;
+        background: rgba(15, 23, 42, 0.88);
+        border: 1px solid rgba(96, 165, 250, 0.65);
+        box-shadow: 0 1px 4px rgba(0,0,0,0.4);
+        transition: transform 0.12s ease, border-color 0.12s ease;
+      }
+      button:hover {
+        transform: scale(1.08);
+        border-color: #93c5fd;
+      }
+      img {
+        width: 80%;
+        height: 80%;
+        object-fit: contain;
+        border-radius: 3px;
+        display: block;
+      }
+    `;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.title = "SecureLifeHub: Click to choose login";
+    btn.setAttribute("aria-label", "SecureLifeHub autofill");
+    const img = document.createElement("img");
+    img.src = iconUrl;
+    img.alt = "SLH";
+    btn.appendChild(img);
+
+    shadow.appendChild(style);
+    shadow.appendChild(btn);
+    document.documentElement.appendChild(hostEl);
+    positionHostOverInput(input, hostEl);
+
+    const onClick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openPopoverForInput(input);
+    };
+    btn.addEventListener("click", onClick);
+
+    const cleanup = () => {
+      btn.removeEventListener("click", onClick);
+      hostEl.remove();
+    };
+
+    decoratedInputs.set(input, { hostEl, shadow, btn, fieldType, cleanup });
+  }
+
+  function removeAllIcons() {
+    closePopover();
+    for (const entry of decoratedInputs.values()) {
+      entry.cleanup();
+    }
+    decoratedInputs.clear();
+  }
+
+  function closePopover() {
+    if (activePopover) {
+      activePopover.hostEl.remove();
+      activePopover = null;
+    }
+  }
+
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  // Framework-safe input filler (React, Angular, Vue, vanilla). NEVER submits form.
+  function setNativeValue(el, value) {
+    if (!el || value === undefined || value === null) return;
+    el.focus();
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+    if (setter) {
+      setter.call(el, value);
     } else {
-        console.log("SecureLifeHub: No credentials found for", hostname);
+      el.value = value;
     }
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    el.dispatchEvent(new Event("blur", { bubbles: true }));
+    el.focus();
+  }
 
-    // Always identify and decorate fields, even if bestMatch is null
-    identifyAndDecorateFields(bestMatch);
-}
+  function fillFormAround(targetInput, username, password) {
+    const scope = targetInput?.form
+      ? Array.from(targetInput.form.querySelectorAll("input"))
+      : Array.from(document.querySelectorAll("input"));
 
-function identifyAndDecorateFields(match) {
-    const inputs = Array.from(document.querySelectorAll('input:not([data-slh-decorated])'));
+    const pwInput =
+      (targetInput?.type || "").toLowerCase() === "password"
+        ? targetInput
+        : scope.find((i) => (i.type || "").toLowerCase() === "password" && !i.disabled && !i.readOnly && isVisible(i));
 
-    // Simple Heuristic for login fields
-    const passwordInput = inputs.find(i => i.type === 'password');
-    let usernameInput = null;
-
-    if (passwordInput) {
-        // Look for preceding text input
-        let currentIndex = inputs.indexOf(passwordInput);
-        for (let i = currentIndex - 1; i >= 0; i--) {
-            const candidate = inputs[i];
-            const type = candidate.type;
-            if ((type === 'text' || type === 'email') && candidate.offsetParent !== null) {
-                usernameInput = candidate;
-                break;
-            }
+    let userInput = null;
+    if (targetInput && (targetInput.type || "").toLowerCase() !== "password" && isVisible(targetInput)) {
+      userInput = targetInput;
+    } else if (pwInput) {
+      const idx = scope.indexOf(pwInput);
+      for (let i = idx - 1; i >= 0; i--) {
+        const cand = scope[i];
+        const t = (cand.type || "text").toLowerCase();
+        if (["text", "email", "tel", ""].includes(t) && !cand.disabled && !cand.readOnly && isVisible(cand)) {
+          userInput = cand;
+          break;
         }
+      }
     } else {
-        // Maybe just a username field (step 1 of 2)
-        usernameInput = inputs.find(i => i.type === 'email' || (i.name && i.name.toLowerCase().includes('user')));
+      userInput = scope.find((i) => isCandidateUsername(i));
     }
 
-    if (usernameInput) decorateInput(usernameInput, match, 'username');
-    if (passwordInput) decorateInput(passwordInput, match, 'password');
-}
+    let filled = false;
+    if (userInput && username) {
+      setNativeValue(userInput, username);
+      filled = true;
+    }
+    if (pwInput && password) {
+      setNativeValue(pwInput, password);
+      filled = true;
+    }
+    return filled;
+  }
 
-function decorateInput(input, match, fieldType) {
-    input.setAttribute('data-slh-decorated', 'true'); // Mark as handled
-    input.setAttribute('data-slh-field-type', fieldType); // Mark field type
+  async function openPopoverForInput(targetInput) {
+    if (activePopover && activePopover.targetInput === targetInput) {
+      closePopover();
+      return;
+    }
+    closePopover();
 
-    // Ensure parent is relative so absolute icon works
-    const parent = input.parentElement;
-    const computedStyle = window.getComputedStyle(parent);
-    if (computedStyle.position === 'static') {
-        parent.style.position = 'relative';
+    const rect = targetInput.getBoundingClientRect();
+    const hostEl = document.createElement("div");
+    hostEl.setAttribute("data-slh-shadow-host", "popover");
+    const popWidth = 280;
+    const left = Math.max(8, Math.min(window.innerWidth - popWidth - 8, rect.right - popWidth));
+    const top = Math.min(window.innerHeight - 240, rect.bottom + 6);
+
+    hostEl.style.cssText = `position:fixed;left:${Math.round(left)}px;top:${Math.round(top)}px;width:${popWidth}px;z-index:2147483647;`;
+    const shadow = hostEl.attachShadow({ mode: "closed" });
+
+    const style = document.createElement("style");
+    style.textContent = `
+      * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+      .card {
+        background: #0f172a;
+        color: #f1f5f9;
+        border: 1px solid #334155;
+        border-radius: 12px;
+        box-shadow: 0 12px 32px rgba(0,0,0,0.55);
+        overflow: hidden;
+      }
+      .hdr {
+        padding: 8px 10px;
+        background: #020617;
+        border-bottom: 1px solid #1e293b;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 11px;
+        font-weight: 800;
+        color: #93c5fd;
+      }
+      .close {
+        all: unset;
+        cursor: pointer;
+        color: #94a3b8;
+        font-size: 13px;
+        padding: 0 4px;
+      }
+      .close:hover { color: #fff; }
+      .body { padding: 8px; max-height: 220px; overflow-y: auto; }
+      .item {
+        all: unset;
+        box-sizing: border-box;
+        width: 100%;
+        display: block;
+        padding: 7px 9px;
+        margin-bottom: 4px;
+        border-radius: 8px;
+        background: #1e293b;
+        border: 1px solid transparent;
+        cursor: pointer;
+      }
+      .item:hover { border-color: #3b82f6; background: #1e3a5f; }
+      .title { font-size: 12px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .sub { font-size: 11px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .msg { font-size: 12px; color: #cbd5e1; line-height: 1.4; padding: 4px 2px; }
+      .warn {
+        padding: 7px 9px;
+        margin-bottom: 8px;
+        border-radius: 8px;
+        background: rgba(245,158,11,0.16);
+        border: 1px solid rgba(245,158,11,0.45);
+        color: #fde68a;
+        font-size: 11px;
+        line-height: 1.35;
+      }
+      .btn {
+        all: unset;
+        box-sizing: border-box;
+        display: inline-block;
+        padding: 6px 10px;
+        border-radius: 7px;
+        background: #2563eb;
+        color: #fff;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+        margin-top: 6px;
+      }
+      .ftr {
+        padding: 6px 10px;
+        border-top: 1px solid #1e293b;
+        background: #020617;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .link {
+        all: unset;
+        font-size: 10px;
+        color: #94a3b8;
+        cursor: pointer;
+      }
+      .link:hover { color: #fda4af; }
+    `;
+
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML = `
+      <div class="hdr">
+        <span>SecureLifeHub · ${escapeHtml(HOSTNAME)}</span>
+        <button type="button" class="close" aria-label="Close">✕</button>
+      </div>
+      <div class="body"><div class="msg">Checking matching logins...</div></div>
+      <div class="ftr">
+        <button type="button" class="link" id="slh-never">Never show on this site</button>
+        <button type="button" class="link" id="slh-open-app" style="color:#93c5fd;">Open SLH ↗</button>
+      </div>
+    `;
+
+    shadow.appendChild(style);
+    shadow.appendChild(card);
+    document.documentElement.appendChild(hostEl);
+    activePopover = { hostEl, targetInput };
+
+    card.querySelector(".close").addEventListener("click", closePopover);
+    card.querySelector("#slh-open-app").addEventListener("click", () => {
+      sendBg({ type: "OPEN_WEB_APP" });
+      closePopover();
+    });
+    card.querySelector("#slh-never").addEventListener("click", async () => {
+      await sendBg({ type: "IGNORE_HOST", hostname: HOSTNAME });
+      siteIgnored = true;
+      removeAllIcons();
+    });
+
+    const body = card.querySelector(".body");
+    const isInsecureHttp =
+      window.location.protocol !== "https:" &&
+      HOSTNAME !== "localhost" &&
+      HOSTNAME !== "127.0.0.1";
+
+    const resp = await sendBg({ type: "GET_SITE_LOGINS", hostname: HOSTNAME });
+
+    if (!resp?.ok) {
+      if (resp?.status === "signed_out") {
+        body.innerHTML = `<div class="msg">You are signed out. Click the <strong>SecureLifeHub</strong> icon in Chrome&apos;s toolbar to sign in.</div>`;
+      } else if (resp?.status === "locked") {
+        body.innerHTML = `<div class="msg">Extension is locked. Click the <strong>SecureLifeHub</strong> toolbar icon and enter your login password to unlock.</div>`;
+      } else if (resp?.status === "must_change_password") {
+        body.innerHTML = `<div class="msg">You must set a new password in the SecureLifeHub web app first.</div>`;
+      } else if (resp?.status === "no_access") {
+        body.innerHTML = `<div class="msg">Your account does not have access to Password Vault.</div>`;
+      } else {
+        body.innerHTML = `<div class="msg">Could not load logins (${escapeHtml(resp?.error || "offline")}).</div>`;
+      }
+      return;
     }
 
-    // Create Icon
-    const icon = document.createElement('img');
-    icon.src = chrome.runtime.getURL('icons/field-icon.jpg'); // Adjust if copied elsewhere
-    icon.className = 'slh-field-icon';
+    const items = resp.items || [];
+    if (items.length === 0) {
+      body.innerHTML = `<div class="msg">No saved logins match <strong>${escapeHtml(HOSTNAME)}</strong>. Open the SecureLifeHub extension to search your vault.</div>`;
+      return;
+    }
 
-    if (match) {
-        icon.title = `SecureLifeHub: Fill ${fieldType === 'username' ? match.username : '••••••••'}`;
+    body.innerHTML = "";
+    let httpConfirmed = !isInsecureHttp;
+    if (isInsecureHttp) {
+      const warn = document.createElement("div");
+      warn.className = "warn";
+      warn.innerHTML = `⚠️ <strong>Insecure HTTP page.</strong> Filling passwords on non-HTTPS sites is risky.
+        <label style="display:flex;align-items:center;gap:5px;margin-top:5px;cursor:pointer;">
+          <input type="checkbox" id="slh-http-ok" /> Allow filling on this HTTP page
+        </label>`;
+      warn.querySelector("#slh-http-ok").addEventListener("change", (e) => {
+        httpConfirmed = e.target.checked;
+      });
+      body.appendChild(warn);
+    }
+
+    for (const item of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "item";
+      btn.innerHTML = `<div class="title">${escapeHtml(item.title)}</div><div class="sub">${escapeHtml(item.username || item.website)}</div>`;
+      btn.addEventListener("click", async () => {
+        if (!httpConfirmed) {
+          body.querySelector(".warn")?.scrollIntoView();
+          return;
+        }
+        btn.disabled = true;
+        const secretResp = await sendBg({ type: "GET_LOGIN_SECRET", id: item.id });
+        if (secretResp?.ok && secretResp.item) {
+          const { username, password } = secretResp.item;
+          fillFormAround(targetInput, username || "", password || "");
+        }
+        closePopover();
+      });
+      body.appendChild(btn);
+    }
+  }
+
+  function scanPage() {
+    scanScheduled = false;
+    if (!autofillEnabled || siteIgnored) {
+      removeAllIcons();
+      return;
+    }
+    const targets = findFormPairs();
+    // Remove icons for inputs no longer in DOM
+    for (const [inp, entry] of decoratedInputs.entries()) {
+      if (!inp.isConnected || !targets.has(inp)) {
+        entry.cleanup();
+        decoratedInputs.delete(inp);
+      }
+    }
+    for (const [inp, fieldType] of targets.entries()) {
+      attachIcon(inp, fieldType);
+    }
+    repositionAll();
+  }
+
+  function scheduleScan() {
+    if (scanScheduled) return;
+    scanScheduled = true;
+    requestAnimationFrame(scanPage);
+  }
+
+  // Close popover on outside click or Escape
+  document.addEventListener("mousedown", (e) => {
+    if (!activePopover) return;
+    const path = e.composedPath ? e.composedPath() : [];
+    if (path.includes(activePopover.hostEl)) return;
+    for (const entry of decoratedInputs.values()) {
+      if (path.includes(entry.hostEl)) return;
+    }
+    closePopover();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closePopover();
+  });
+  window.addEventListener("scroll", repositionAll, true);
+  window.addEventListener("resize", repositionAll);
+
+  // Listen for manual fill from Popup ("Fill on Page" button)
+  chrome.runtime.onMessage.addListener((req, _sender, sendResponse) => {
+    if (req?.action === "SLH_FILL_CREDENTIALS") {
+      const ok = fillFormAround(null, req.username || "", req.password || "");
+      sendResponse({ ok });
+      return true;
+    }
+  });
+
+  // Load extension's own settings (ON by default) and watch for live changes
+  function applySettings(raw) {
+    const cfg = raw || {};
+    autofillEnabled = cfg.autofillEnabled !== false;
+    const ignored = Array.isArray(cfg.ignoredHosts) ? cfg.ignoredHosts : [];
+    siteIgnored = ignored.includes(HOSTNAME);
+    if (!autofillEnabled || siteIgnored) {
+      removeAllIcons();
     } else {
-        icon.title = 'SecureLifeHub: Save new credentials';
-        icon.style.filter = 'grayscale(100%) opacity(0.7)'; // Dimmed and greyscale if no match
+      scheduleScan();
     }
+  }
 
-    // Inject
-    parent.appendChild(icon);
+  chrome.storage.local.get([SETTINGS_LOCAL_KEY], (res) => {
+    applySettings(res?.[SETTINGS_LOCAL_KEY]);
+  });
 
-    // Event
-    icon.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-
-        if (match) {
-            fillCredentials(match);
-        } else {
-            const add = confirm('SecureLifeHub: No credentials found for this site. Open your vault to add a new password?');
-            if (add) {
-                window.open('https://securelifehub.netlify.app', '_blank');
-            }
-        }
-    });
-}
-
-function removeIcons() {
-    document.querySelectorAll('.slh-field-icon').forEach(el => el.remove());
-    document.querySelectorAll('[data-slh-decorated]').forEach(el => {
-        el.removeAttribute('data-slh-decorated');
-        el.removeAttribute('data-slh-field-type');
-    });
-}
-
-function fillCredentials(data) {
-    console.log("SecureLifeHub: Filling credentials", {
-        username: data.username,
-        website: data.website
-    });
-
-    const inputs = Array.from(document.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"])'));
-
-    // 1. Identify Password Field
-    let passwordInput = inputs.find(i => i.type === 'password' && i.offsetParent !== null);
-
-    // 2. Identify Username Field
-    let usernameInput = null;
-
-    // Strategy A: Find by common attributes (broad match)
-    const usernamePatterns = ['user', 'email', 'login', 'id', 'account', 'name', 'uname', 'userid', 'username'];
-    usernameInput = inputs.find(i => {
-        if (i.type === 'password') return false;
-        if (i.offsetParent === null) return false;
-        const meta = [
-            i.name || '',
-            i.id || '',
-            i.placeholder || '',
-            i.getAttribute('aria-label') || '',
-            i.getAttribute('autocomplete') || '',
-            i.getAttribute('data-testid') || ''
-        ].join(' ').toLowerCase();
-        return usernamePatterns.some(p => meta.includes(p));
-    });
-
-    // Strategy B: If password exists, look for ANY visible text/email/tel input preceding it
-    if (!usernameInput && passwordInput) {
-        let idx = inputs.indexOf(passwordInput);
-        for (let i = idx - 1; i >= 0; i--) {
-            const candidate = inputs[i];
-            const t = candidate.type;
-            if ((t === 'text' || t === 'email' || t === 'tel' || t === '') && candidate.offsetParent !== null) {
-                usernameInput = candidate;
-                break;
-            }
-        }
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes[SETTINGS_LOCAL_KEY]) {
+      applySettings(changes[SETTINGS_LOCAL_KEY].newValue);
     }
+  });
 
-    // Strategy C: Absolute fallback — first visible non‑password input on the page
-    if (!usernameInput && passwordInput) {
-        usernameInput = inputs.find(i => i.type !== 'password' && i.offsetParent !== null);
-    }
-
-    // Fill them
-    if (usernameInput && data.username) performFill(usernameInput, data.username);
-    if (passwordInput && data.password) performFill(passwordInput, data.password);
-
-    // Feedback for user (visual flash)
-    if (usernameInput) {
-        const originalBg = usernameInput.style.backgroundColor;
-        usernameInput.style.backgroundColor = 'rgba(59, 130, 246, 0.2)';
-        setTimeout(() => usernameInput.style.backgroundColor = originalBg, 500);
-    }
-}
-
-function performFill(element, value) {
-    // Focus first so the field is "active"
-    element.focus();
-
-    // Clear the field using native setter to bypass React/Vue watchers
-    const nativeInputValueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-    nativeInputValueSetter.call(element, '');
-    element.dispatchEvent(new Event('input', { bubbles: true }));
-
-    // Set the new value via native setter
-    nativeInputValueSetter.call(element, value);
-
-    // Fire a comprehensive set of events so all JS frameworks detect the change
-    ['input', 'change', 'keydown', 'keyup', 'keypress'].forEach(evtName => {
-        element.dispatchEvent(new Event(evtName, { bubbles: true, cancelable: true }));
-    });
-
-    // Some frameworks (Angular, older jQuery) need a blur to commit
-    element.dispatchEvent(new Event('blur', { bubbles: true }));
-    // Then re-focus so the user sees it active
-    element.focus();
-
-    console.log("SecureLifeHub: Filled field '", element.name || element.id || element.placeholder, "' with", value.length, "chars");
-}
-
-// Listen for manual fill requests from popup
-chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-    if (request.action === 'ping') {
-        // Confirm the content script is alive so popup doesn't try to re-inject
-        sendResponse({ status: 'alive' });
-        return true;
-    }
-    if (request.action === 'fill' && request.data) {
-        console.log("SecureLifeHub: Manual fill requested", request.data);
-        fillCredentials(request.data);
-        sendResponse({ status: 'ok' });
-    }
-    return true; // Keep message channel open for async response
-});
-
-// --- SESSION SYNC LOGIC ---
-
-/**
- * Detects if we are on a SecureLifeHub domain and syncs the session to the extension.
- * This allows "Login to Web App -> Auto Login Extension" flow.
- */
-function syncSessionWithWebApp() {
-    const hostname = window.location.hostname;
-    const isAppDomain = hostname === 'localhost' ||
-        hostname === '127.0.0.1' ||
-        hostname.includes('securelifehub.netlify.app');
-
-    if (!isAppDomain) return;
-
-    // Supabase stores the session in localStorage under a key like 'sb-<project-ref>-auth-token'
-    // Project Ref: uhkfmppomxibrwhtaxsg
-    const PROJECT_REF = "uhkfmppomxibrwhtaxsg";
-    const AUTH_KEY = `sb-${PROJECT_REF}-auth-token`;
-
-    const rawSession = localStorage.getItem(AUTH_KEY);
-    if (rawSession) {
-        try {
-            const session = JSON.parse(rawSession);
-            if (session && session.access_token) {
-                console.log("SecureLifeHub: Web App Session detected, syncing to extension...");
-                chrome.runtime.sendMessage({
-                    type: 'SYNC_SESSION',
-                    session: session
-                });
-            }
-        } catch (e) {
-            console.error("SecureLifeHub: Failed to parse web app session", e);
-        }
-    }
-
-    // Also listen for changes to localStorage (in case user logs in while tab is open)
-    window.addEventListener('storage', (e) => {
-        if (e.key === AUTH_KEY && e.newValue) {
-            try {
-                const session = JSON.parse(e.newValue);
-                chrome.runtime.sendMessage({
-                    type: 'SYNC_SESSION',
-                    session: session
-                });
-            } catch (err) { }
-        } else if (e.key === AUTH_KEY && !e.newValue) {
-            // Logout sync
-            chrome.runtime.sendMessage({ type: 'LOGOUT_SESSION' });
-        }
-    });
-
-    // Check periodically for session (in case of SPA navigation or same-tab login)
-    let lastKnownSession = localStorage.getItem(AUTH_KEY);
-    setInterval(() => {
-        const currentSession = localStorage.getItem(AUTH_KEY);
-
-        if (currentSession !== lastKnownSession) {
-            if (currentSession) {
-                try {
-                    const session = JSON.parse(currentSession);
-                    if (session && session.access_token) {
-                        console.log("SecureLifeHub: Web App Session changed/detected, syncing to extension...");
-                        chrome.runtime.sendMessage({
-                            type: 'SYNC_SESSION',
-                            session: session
-                        });
-                    }
-                } catch (e) { }
-            } else {
-                console.log("SecureLifeHub: Web App Session removed, notifying extension...");
-                chrome.runtime.sendMessage({ type: 'LOGOUT_SESSION' });
-            }
-            lastKnownSession = currentSession;
-        }
-    }, 2000); // Check every 2 seconds
-}
-
-// Run sync check
-syncSessionWithWebApp();
-
-console.log("SecureLifeHub: Content script ready.");
+  // SPA / dynamic form observer
+  const observer = new MutationObserver(() => {
+    if (autofillEnabled && !siteIgnored) scheduleScan();
+  });
+  if (document.body) {
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+})();

@@ -1,1302 +1,896 @@
-import { createClient } from '@supabase/supabase-js'
-import { SUPABASE_URL, SUPABASE_ANON_KEY, WEB_VAULT_URL } from './config.js'
+import {
+  CORE_APPS_REGISTRY,
+  QUICK_TOOLS_REGISTRY,
+  buildWebAppUrl,
+  resolveAccess,
+} from "./sections-registry.js";
 
-const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+const manifest = chrome.runtime.getManifest();
+const APP_VERSION = `v${manifest.version}`;
 
-// -- State --
-let user = null
-let allItems = [] // The full vault
-let filteredItems = [] // Currently shown in list
-let folders = [] // The folders
-let recentItemsIds = [] // IDs of recently used items
-let currentView = 'vault' // 'vault' or 'sections'
-let currentMode = 'all' // 'all' or 'recents'
-let preferenceItem = null // System pref item
-let selectedItem = null // Currently viewed item
-let currentCustomFields = [] // Custom fields in edit form
+let authState = null; // { status, access, email, autoLockMinutes, settings, webVaultUrl }
+let activeTab = "vault";
+let currentPageHost = "";
+let currentChromeTabId = null;
 
-// -- Elements --
-const authSection = document.getElementById('auth-section')
-const vaultSection = document.getElementById('vault-section')
+let vaultItems = null; // lazy-loaded when Vault tab opens
+let cardsItems = null; // lazy-loaded when Cards tab opens
+let clipboardClearTimer = null;
+const revealTimers = new Map();
 
-// List & Sidebar
-const itemsList = document.getElementById('items-list')
-const searchInput = document.getElementById('search')
-const addBtn = document.getElementById('add-btn')
-const menuBtn = document.getElementById('menu-btn')
-const vaultView = document.getElementById('vault-view')
-const sectionsView = document.getElementById('sections-view')
-const tabVault = document.getElementById('tab-vault')
-const tabCards = document.getElementById('tab-cards')
-const tabSections = document.getElementById('tab-sections')
+// DOM references
+const viewSignin = document.getElementById("view-signin");
+const viewLocked = document.getElementById("view-locked");
+const viewMain = document.getElementById("view-main");
 
-// Main Panel (Views)
-const emptyState = document.getElementById('empty-state')
-const detailView = document.getElementById('detail-view')
-const editForm = document.getElementById('edit-form')
+const signinVersion = document.getElementById("signin-version");
+const headerVersion = document.getElementById("header-version");
+const headerEmail = document.getElementById("header-email");
+const lockedEmail = document.getElementById("locked-email");
 
-// Details View Elements
-const viewIcon = document.getElementById('view-icon')
-const viewTitle = document.getElementById('view-title')
-const viewFavBtn = document.getElementById('view-fav-btn')
-const viewUsername = document.getElementById('view-username')
-const viewPassword = document.getElementById('view-password')
-const viewWebsite = document.getElementById('view-website')
-const viewNotes = document.getElementById('view-notes')
-const togglePassBtn = document.getElementById('toggle-pass-btn')
-const launchBtn = document.getElementById('launch-btn')
-const editBtn = document.getElementById('edit-btn')
+const signinForm = document.getElementById("signin-form");
+const signinEmail = document.getElementById("signin-email");
+const signinPassword = document.getElementById("signin-password");
+const signinTogglePw = document.getElementById("signin-toggle-pw");
+const signinError = document.getElementById("signin-error");
+const signinOpenAppBtn = document.getElementById("signin-open-app-btn");
+const signinSubmit = document.getElementById("signin-submit");
 
-// Edit Form Elements
-const editId = document.getElementById('edit-id')
-const editTitle = document.getElementById('edit-title')
-const editUsername = document.getElementById('edit-username')
-const editPassword = document.getElementById('edit-password')
-const editWebsite = document.getElementById('edit-website')
-const editCategory = document.getElementById('edit-category')
-const editFolder = document.getElementById('edit-folder')
-const editPictureInput = document.getElementById('edit-picture-input')
-const editPicturePreview = document.getElementById('edit-picture-preview')
-const editCustomFieldsList = document.getElementById('edit-custom-fields-list')
-const addCustomFieldBtn = document.getElementById('add-custom-field-btn')
-const editNotes = document.getElementById('edit-notes')
-const genPassBtn = document.getElementById('gen-pass-btn')
-const cancelEditBtn = document.getElementById('cancel-edit-btn')
-const saveBtn = document.getElementById('save-btn')
-const deleteBtn = document.getElementById('delete-btn')
+const unlockForm = document.getElementById("unlock-form");
+const unlockPassword = document.getElementById("unlock-password");
+const unlockError = document.getElementById("unlock-error");
+const unlockSubmit = document.getElementById("unlock-submit");
+const unlockSignoutBtn = document.getElementById("unlock-signout-btn");
 
-// Menus
-const menuDropdown = document.getElementById('menu-dropdown')
-const menuOverlay = document.getElementById('menu-overlay')
-const menuUserEmail = document.getElementById('menu-user-email')
+const toastBar = document.getElementById("toast-bar");
 
-// -- Initialization --
-console.log("SecureLifeHub Popup v2 Loaded")
+const panelVault = document.getElementById("panel-vault");
+const panelCards = document.getElementById("panel-cards");
+const panelSections = document.getElementById("panel-sections");
+const panelSettings = document.getElementById("panel-settings");
+const settingsBody = document.getElementById("settings-body");
+
+const vaultSearch = document.getElementById("vault-search");
+const vaultRefresh = document.getElementById("vault-refresh");
+const vaultList = document.getElementById("vault-list");
+const vaultDetail = document.getElementById("vault-detail");
+
+const cardsSearch = document.getElementById("cards-search");
+const cardsRefresh = document.getElementById("cards-refresh");
+const cardsList = document.getElementById("cards-list");
+
+signinVersion.textContent = APP_VERSION;
+headerVersion.textContent = APP_VERSION;
+
+function sendBg(message) {
+  return new Promise((resolve) => {
+    chrome.runtime.sendMessage(message, (resp) => {
+      if (chrome.runtime.lastError) {
+        resolve({ ok: false, error: chrome.runtime.lastError.message });
+      } else {
+        resolve(resp || { ok: false, error: "No response" });
+      }
+    });
+  });
+}
+
+let toastTimer = null;
+function showToast(msg, isError = false) {
+  toastBar.textContent = msg;
+  toastBar.style.background = isError ? "#9f1239" : "#065f46";
+  toastBar.style.color = isError ? "#ffe4e6" : "#d1fae5";
+  toastBar.classList.remove("hidden");
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastBar.classList.add("hidden"), 2600);
+}
+
+async function copySensitive(value, label = "Copied") {
+  try {
+    await navigator.clipboard.writeText(value);
+    showToast(`${label} — clipboard clears in 30s`);
+    if (clipboardClearTimer) clearTimeout(clipboardClearTimer);
+    clipboardClearTimer = setTimeout(async () => {
+      try {
+        const cur = await navigator.clipboard.readText().catch(() => null);
+        if (cur === null || cur === value) {
+          await navigator.clipboard.writeText("");
+        }
+      } catch {}
+    }, 30000);
+  } catch {
+    showToast("Could not copy to clipboard", true);
+  }
+}
+
+async function copyPlain(value, label = "Copied") {
+  try {
+    await navigator.clipboard.writeText(value);
+    showToast(label);
+  } catch {
+    showToast("Could not copy to clipboard", true);
+  }
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function normalizeHost(raw) {
+  if (!raw) return "";
+  return String(raw)
+    .toLowerCase()
+    .trim()
+    .replace(/^https?:\/\//, "")
+    .replace(/^www\./, "")
+    .split("/")[0]
+    .split("?")[0]
+    .split(":")[0];
+}
+
+function maskCardNumber(raw) {
+  const digits = String(raw || "").replace(/\s+/g, "");
+  if (!digits) return "•••• •••• •••• ••••";
+  const last4 = digits.slice(-4);
+  return `•••• •••• •••• ${last4}`;
+}
+
+function showView(name) {
+  viewSignin.classList.add("hidden");
+  viewLocked.classList.add("hidden");
+  viewMain.classList.add("hidden");
+  if (name === "signin") viewSignin.classList.remove("hidden");
+  else if (name === "locked") viewLocked.classList.remove("hidden");
+  else if (name === "main") viewMain.classList.remove("hidden");
+}
+
+async function detectActiveTab() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab?.id) currentChromeTabId = tab.id;
+    if (tab?.url && /^https?:\/\//i.test(tab.url)) {
+      currentPageHost = normalizeHost(new URL(tab.url).hostname);
+    } else {
+      currentPageHost = "";
+    }
+  } catch {
+    currentPageHost = "";
+  }
+}
 
 async function init() {
-    // 1. Check synced session state from chrome storage
-    const { sync_session } = await chrome.storage.local.get(['sync_session'])
+  await detectActiveTab();
+  const res = await sendBg({ type: "GET_AUTH_STATE" });
+  authState = res;
 
-    // 2. Check extension's own Supabase state
-    const { data: { session: localSession } } = await supabase.auth.getSession()
+  if (!res?.ok || res.status === "signed_out") {
+    showView("signin");
+    signinEmail.focus();
+    return;
+  }
 
-    if (!sync_session) {
-        // Web app is logged out. Extension must follow.
-        console.log("SecureLifeHub: No synced session found. Ensuring extension is logged out.")
-        if (localSession) {
-            await supabase.auth.signOut()
-        }
-        user = null
-        showLogin()
-        return
-    }
+  if (res.status === "must_change_password") {
+    showView("signin");
+    signinError.textContent = "You must create a new password in the SecureLifeHub web app before using the extension.";
+    signinError.classList.remove("hidden");
+    signinOpenAppBtn.classList.remove("hidden");
+    return;
+  }
 
-    // 3. Web app is logged in. Apply sync_session if missing or mismatched.
-    if (!localSession || localSession.access_token !== sync_session.access_token) {
-        console.log("SecureLifeHub: Mismatch/Missing local session. Applying synced session...")
-        try {
-            const { data, error } = await supabase.auth.setSession({
-                access_token: sync_session.access_token,
-                refresh_token: sync_session.refresh_token
-            })
-            if (!error && data.session) {
-                user = data.session.user
-            }
-        } catch (e) {
-            console.error("Failed to apply synced session:", e)
-        }
-    } else {
-        user = localSession.user
-    }
+  if (res.status === "locked") {
+    lockedEmail.textContent = res.email || "";
+    unlockPassword.value = "";
+    unlockError.classList.add("hidden");
+    showView("locked");
+    unlockPassword.focus();
+    return;
+  }
 
-    // Load Preferences & State from local storage
-    const storage = await chrome.storage.local.get(['recentItemsIds', 'lastActiveTab', 'lastSelectedItemId'])
-    recentItemsIds = storage.recentItemsIds || []
-    
-    // Restore Last View
-    if (storage.lastActiveTab) {
-        currentView = storage.lastActiveTab
-    }
-
-    if (user) {
-        showVault() // This triggers fetchItems()
-        
-        // Items will be fetched shortly. We can't select the item immediately 
-        // because allItems is empty. fetchItems handles the final restore.
-    } else {
-        showLogin()
-    }
-
-    // Listen for storage changes while popup is open to handle real-time logout/login
-    chrome.storage.onChanged.addListener((changes, namespace) => {
-        if (namespace === 'local' && changes.sync_session) {
-            console.log("SecureLifeHub: Real-time session change detected via sync.");
-            init(); // Re-initialize state
-        }
-    });
+  // Authenticated
+  headerEmail.textContent = res.email || "";
+  showView("main");
+  switchTab("vault");
 }
 
-function showLogin() {
-    authSection.classList.remove('hidden')
-    vaultSection.classList.add('hidden')
+// --- SIGN IN ---
+signinTogglePw.addEventListener("click", () => {
+  const isPw = signinPassword.type === "password";
+  signinPassword.type = isPw ? "text" : "password";
+  signinTogglePw.textContent = isPw ? "Hide" : "Show";
+});
+
+signinOpenAppBtn.addEventListener("click", () => {
+  sendBg({ type: "OPEN_WEB_APP", url: authState?.webVaultUrl });
+});
+
+signinForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  signinError.classList.add("hidden");
+  signinOpenAppBtn.classList.add("hidden");
+  signinSubmit.disabled = true;
+  signinSubmit.textContent = "Signing in...";
+
+  const resp = await sendBg({
+    type: "SIGN_IN",
+    email: signinEmail.value,
+    password: signinPassword.value,
+  });
+
+  signinSubmit.disabled = false;
+  signinSubmit.textContent = "Sign In";
+  signinPassword.value = ""; // never keep password in DOM
+
+  if (!resp?.ok) {
+    signinError.textContent = resp?.error || "Sign-in failed.";
+    signinError.classList.remove("hidden");
+    if (resp?.code === "must_change_password") {
+      signinOpenAppBtn.classList.remove("hidden");
+    }
+    return;
+  }
+
+  vaultItems = null;
+  cardsItems = null;
+  await init();
+});
+
+// --- UNLOCK ---
+unlockForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  unlockError.classList.add("hidden");
+  unlockSubmit.disabled = true;
+  unlockSubmit.textContent = "Unlocking...";
+
+  const resp = await sendBg({
+    type: "UNLOCK",
+    password: unlockPassword.value,
+  });
+
+  unlockSubmit.disabled = false;
+  unlockSubmit.textContent = "Unlock";
+  unlockPassword.value = "";
+
+  if (!resp?.ok) {
+    unlockError.textContent = resp?.error || "Incorrect password.";
+    unlockError.classList.remove("hidden");
+    return;
+  }
+
+  vaultItems = null;
+  cardsItems = null;
+  await init();
+});
+
+unlockSignoutBtn.addEventListener("click", async () => {
+  await sendBg({ type: "SIGN_OUT" });
+  vaultItems = null;
+  cardsItems = null;
+  showView("signin");
+});
+
+// --- HEADER ACTIONS ---
+document.getElementById("btn-open-app").addEventListener("click", () => {
+  sendBg({ type: "OPEN_WEB_APP", url: authState?.webVaultUrl });
+});
+
+document.getElementById("btn-lock").addEventListener("click", async () => {
+  await sendBg({ type: "LOCK" });
+  vaultItems = null;
+  cardsItems = null;
+  await init();
+});
+
+document.getElementById("btn-settings").addEventListener("click", () => {
+  renderSettings();
+  panelSettings.classList.remove("hidden");
+});
+
+document.getElementById("settings-close").addEventListener("click", () => {
+  panelSettings.classList.add("hidden");
+});
+
+// --- TABS ---
+document.querySelectorAll("nav button[data-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+});
+
+function switchTab(tab) {
+  activeTab = tab;
+  panelSettings.classList.add("hidden");
+  panelVault.classList.add("hidden");
+  panelCards.classList.add("hidden");
+  panelSections.classList.add("hidden");
+
+  document.querySelectorAll("nav button[data-tab]").forEach((btn) => {
+    const isAct = btn.dataset.tab === tab;
+    btn.style.color = isAct ? "#60a5fa" : "#94a3b8";
+    btn.style.borderBottomColor = isAct ? "#3b82f6" : "transparent";
+  });
+
+  if (tab === "vault") {
+    panelVault.classList.remove("hidden");
+    loadVaultTab(false);
+  } else if (tab === "cards") {
+    panelCards.classList.remove("hidden");
+    loadCardsTab(false);
+  } else {
+    panelSections.classList.remove("hidden");
+    renderSectionsTab();
+  }
 }
 
-function showVault() {
-    authSection.classList.add('hidden')
-    vaultSection.classList.remove('hidden')
-    if (menuUserEmail) menuUserEmail.textContent = user.email
+// --- VAULT TAB ---
+vaultSearch.addEventListener("input", () => renderVaultList());
+vaultRefresh.addEventListener("click", () => loadVaultTab(true));
 
-    // Notify background script of login to sync back to any open web app tabs
-    supabase.auth.getSession().then(({ data: { session } }) => {
-        if (session) {
-            chrome.runtime.sendMessage({
-                type: 'SYNC_TO_WEB_APP',
-                session: session
-            });
-        }
-    });
+async function loadVaultTab(force = false) {
+  vaultDetail.classList.add("hidden");
+  vaultList.classList.remove("hidden");
 
-    fetchItems()
+  if (resolveAccess(authState?.access, "passwords") === "none") {
+    vaultList.innerHTML = `<div style="padding:24px;text-align:center;color:#94a3b8;font-size:12px;">
+      <div style="font-size:24px;margin-bottom:8px;">🔒</div>
+      <div style="font-weight:700;color:#e2e8f0;">No access to Password Vault</div>
+      <p style="margin:6px 0 0;">Contact your administrator if you need Vault access.</p>
+    </div>`;
+    return;
+  }
+
+  if (!force && Array.isArray(vaultItems)) {
+    renderVaultList();
+    return;
+  }
+
+  vaultList.innerHTML = `<div style="padding:24px;text-align:center;color:#94a3b8;font-size:12px;">Loading vault index...</div>`;
+  const resp = await sendBg({ type: "GET_VAULT_INDEX", force });
+  if (!resp?.ok) {
+    if (resp?.status === "locked" || resp?.status === "signed_out") {
+      await init();
+      return;
+    }
+    vaultList.innerHTML = `<div style="padding:20px;color:#fda4af;font-size:12px;">Could not load Vault: ${escapeHtml(resp?.error || "Error")}</div>`;
+    return;
+  }
+
+  vaultItems = resp.items || [];
+  renderVaultList();
 }
 
-// -- Data Access --
-async function fetchItems() {
-    // Fetch Items
-    const { data: itemData, error: itemError } = await supabase
-        .from('vault_items')
-        .select('*')
-        .order('created_at', { ascending: false })
+function renderVaultList() {
+  if (!Array.isArray(vaultItems)) return;
+  const q = vaultSearch.value.trim().toLowerCase();
 
-    // Fetch Folders
-    const { data: folderData, error: folderError } = await supabase
-        .from('folders')
-        .select('*')
-        .order('name')
+  const filtered = vaultItems.filter((item) => {
+    if (!q) return true;
+    return (
+      String(item.title || "").toLowerCase().includes(q) ||
+      String(item.username || "").toLowerCase().includes(q) ||
+      String(item.website || "").toLowerCase().includes(q)
+    );
+  });
 
-    if (itemData) {
-        allItems = itemData
-        console.log("Fetched items:", allItems.length)
-        preferenceItem = allItems.find(i => i.title === "[SYSTEM] User Preferences")
-        cacheData(allItems)
+  if (filtered.length === 0) {
+    vaultList.innerHTML = `<div style="padding:28px;text-align:center;color:#94a3b8;font-size:12px;">
+      ${q ? "No matching logins." : "Your Password Vault is empty."}
+    </div>`;
+    return;
+  }
 
-        // Initial Filter
-        switchSidebarTab(currentView) // Ensure tab styles are correct
+  // Split into Matching this site (when no search query) + All Logins
+  const matching = !q && currentPageHost
+    ? filtered.filter((item) => {
+        const stored = normalizeHost(item.website);
+        return stored && (currentPageHost === stored || currentPageHost.endsWith("." + stored));
+      })
+    : [];
+  const matchingIds = new Set(matching.map((m) => m.id));
+  const others = filtered.filter((i) => !matchingIds.has(i.id));
 
-        // Check for current tab match to auto-select or highlight
-        checkForMatches()
+  vaultList.innerHTML = "";
 
-        // Restore Selected Item if it exists in the newly fetched list
-        const { lastSelectedItemId } = await chrome.storage.local.get(['lastSelectedItemId'])
-        if (lastSelectedItemId) {
-            const lastItem = allItems.find(i => i.id === lastSelectedItemId)
-            if (lastItem) selectItem(lastItem, false) // false = don't re-save to trigger loop
-        }
-    }
+  const appendGroup = (title, list) => {
+    if (list.length === 0) return;
+    const hdr = document.createElement("div");
+    hdr.style.cssText = "font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:0.08em;color:#60a5fa;padding:6px 4px 4px;";
+    hdr.textContent = `${title} (${list.length})`;
+    vaultList.appendChild(hdr);
 
-    if (itemError) {
-        console.error("Error fetching items:", itemError)
-        alert("Sync failed: " + itemError.message)
-    }
-
-    if (folderData) {
-        folders = folderData
-        populateFolderDropdown()
-    }
-}
-
-function populateFolderDropdown() {
-    if (!editFolder) return
-    editFolder.innerHTML = '<option value="">None</option>'
-    folders.forEach(f => {
-        const opt = document.createElement('option')
-        opt.value = f.id
-        opt.textContent = f.name
-        editFolder.appendChild(opt)
-    })
-}
-
-function cacheData(items) {
-    const isAutoFillEnabled = preferenceItem?.item_metadata?.auto_fill_enabled === true
-    chrome.storage.local.set({
-        vaultItems: items,
-        autoFillEnabled: isAutoFillEnabled
-    })
-    updateAutoFillBadge(isAutoFillEnabled)
-}
-
-function updateAutoFillBadge(enabled) {
-    const badge = document.getElementById('autofill-status')
-    if (badge) {
-        if (enabled) {
-            badge.textContent = "ON"
-            badge.className = "text-xs font-bold px-2 py-0.5 rounded bg-green-500 text-white"
-        } else {
-            badge.textContent = "OFF"
-            badge.className = "text-xs font-bold px-2 py-0.5 rounded bg-gray-600 text-gray-300"
-        }
-    }
-}
-
-// -- Sidebar Rendering --
-function filterItems(query = "") {
-    itemsList.innerHTML = ""
-    query = query.toLowerCase().trim()
-
-    if (currentView === 'cards') {
-        const header = document.createElement('div')
-        header.className = "px-3 py-1.5 bg-[#2d2d2d] border-b border-[#3e3e42]"
-        header.innerHTML = `
-            <span class="text-[10px] font-bold text-emerald-400 uppercase tracking-widest">Financial Cards</span>
-        `
-        itemsList.appendChild(header)
-    }
-
-    // 1. Get filtered items
-    const passwordItems = allItems.filter(item => {
-        // Strict Tab Filtering
-        if (currentView === 'cards' && item.type !== 'financial-card') return false
-        if (currentView === 'vault' && (item.type !== 'password' || item.category === 'Secure Notes')) return false
-        
-        // General type filtering
-        const isAllowedType = item.type === 'password' || item.type === 'financial-card'
-        if (!isAllowedType) return false
-
-        // Exclusion filtering (Shared across views)
-        if (item.category === 'Medications' || item.category === 'Health Records') return false
-        if (item.title?.startsWith("[SYSTEM]")) return false
-
-        // Query filtering
-        if (query === "") return true
-        
-        return (
-            item.title?.toLowerCase().includes(query) ||
-            item.username?.toLowerCase().includes(query) ||
-            item.website?.toLowerCase().includes(query) ||
-            (item.item_metadata?.cardNumber && item.item_metadata.cardNumber.includes(query))
-        )
-    })
-    
-    // Sort cards: Favorites first, then Debit cards
-    if (currentView === 'cards') {
-        passwordItems.sort((a, b) => {
-            // 1. Favorites first
-            const aFav = a.is_favorite || a.favorite || a.item_metadata?.is_favorite || a.item_metadata?.favorite
-            const bFav = b.is_favorite || b.favorite || b.item_metadata?.is_favorite || b.item_metadata?.favorite
-            
-            if (aFav && !bFav) return -1
-            if (!aFav && bFav) return 1
-            
-            // 2. Debit first within same favorite status
-            const aIsDebit = (a.item_metadata?.cardType?.toLowerCase().includes('debit')) || (a.category?.toLowerCase().includes('debit')) || (a.title?.toLowerCase().includes('debit'))
-            const bIsDebit = (b.item_metadata?.cardType?.toLowerCase().includes('debit')) || (b.category?.toLowerCase().includes('debit')) || (b.title?.toLowerCase().includes('debit'))
-            
-            if (aIsDebit && !bIsDebit) return -1
-            if (!aIsDebit && bIsDebit) return 1
-
-            return (a.title || "").localeCompare(b.title || "")
-        })
-    }
-
-    // 2. If no query and in vault mode, show Recents at the top
-    if (query === "" && currentView === 'vault' && recentItemsIds.length > 0) {
-        const recents = recentItemsIds
-            .map(id => allItems.find(i => i.id === id))
-            .filter(item =>
-                item &&
-                item.type === 'password' &&
-                item.category !== 'Medications' &&
-                item.category !== 'Health Records'
-            )
-            .slice(0, 5) // Show top 5 recents
-
-        if (recents.length > 0) {
-            const header = document.createElement('div')
-            header.className = "px-3 py-1.5 text-[10px] font-bold text-gray-400 uppercase tracking-wider bg-[#252526] border-b border-[#3e3e42]"
-            header.textContent = "Quick Access (Recents)"
-            itemsList.appendChild(header)
-
-            recents.forEach(item => {
-                const el = createListItem(item, true)
-                itemsList.appendChild(el)
-            })
-
-            const spacer = document.createElement('div')
-            spacer.className = "h-4"
-            itemsList.appendChild(spacer)
-
-            const allHeader = document.createElement('div')
-            allHeader.className = "px-3 py-1.5 text-[10px] font-bold text-gray-400 uppercase tracking-wider bg-[#252526] border-b border-[#3e3e42]"
-            allHeader.textContent = "Vault Items"
-            itemsList.appendChild(allHeader)
-        }
-    }
-
-    // 3. Render the list
-    if (passwordItems.length === 0) {
-        if (query !== "") {
-            itemsList.innerHTML += `<div class="text-center text-gray-500 py-8 text-xs">No passwords found for "${query}"</div>`
-        } else {
-            itemsList.innerHTML += `<div class="text-center text-gray-500 py-8 text-xs">No passwords in vault</div>`
-        }
-        return
-    }
-
-    passwordItems.forEach(item => {
-        const el = createListItem(item)
-        itemsList.appendChild(el)
-    })
-}
-
-function renderSections() {
-    sectionsView.innerHTML = ""
-
-    // High-level sections
-    const sections = [
-        { id: "dashboard", label: "Dashboard", icon: "🏠", page: "dashboard", color: "text-blue-400" },
-        { id: "favorites", label: "Favorites", icon: "⭐", page: "favorites", color: "text-yellow-400" },
-        { id: "payment-cards", label: "Financial Cards", icon: "💳", page: "financial-cards", color: "text-emerald-400" },
-        { id: "secure-database", label: "Secure Database", icon: "🗄️", page: "secure-database", color: "text-purple-400" },
-        { id: "personal-info", label: "Personal Info", icon: "👤", page: "personal-info", color: "text-indigo-400" },
-        { id: "private-notes", label: "Private Notes", icon: "📝", page: "type-secure-notes", color: "text-amber-400" },
-        { id: "healthHub", label: "Health Hub", icon: "🏥", page: "type-health-records", color: "text-red-400" },
-        { id: "vehicles", label: "Vehicles", icon: "🚗", page: "type-vehicles", color: "text-orange-400" },
-        { id: "business", label: "Business", icon: "💼", page: "type-business", color: "text-blue-500" },
-        { id: "digitalLife", label: "Digital Life", icon: "🌐", page: "type-digital-life", color: "text-cyan-400" },
-        { id: "settings", label: "Settings", icon: "⚙️", page: "settings", color: "text-gray-400" }
-    ]
-
-    const header = document.createElement('div')
-    header.className = "px-2 py-1 text-[10px] font-bold text-gray-500 uppercase tracking-wider"
-    header.textContent = "Application Sections"
-    sectionsView.appendChild(header)
-
-    sections.forEach(sec => {
-        const div = document.createElement('div')
-        div.className = "flex items-center gap-3 p-2.5 hover:bg-[#333] rounded cursor-pointer transition-colors group"
-        div.innerHTML = `
-            <div class="w-8 h-8 rounded-lg bg-gray-800 flex items-center justify-center text-lg shadow-inner group-hover:scale-110 transition-transform">
-                ${sec.icon}
-            </div>
-            <div class="flex-1">
-                <div class="text-sm font-medium text-gray-200">${sec.label}</div>
-            </div>
-            <div class="p-1.5 hover:bg-[#444] rounded-md transition-all group-hover:text-white section-arrow-btn" title="Open in Extension">
-                <svg class="w-4 h-4 text-gray-500 group-hover:text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
-                </svg>
-            </div>
-        `
-
-        // Right Arrow Click: Extension internal "open/expand" behavior
-        const arrowBtn = div.querySelector('.section-arrow-btn')
-        arrowBtn.addEventListener('click', (e) => {
-            e.stopPropagation()
-            if (sec.id === 'payment-cards') {
-                switchSidebarTab('cards')
-                searchInput.value = ""
-                searchInput.placeholder = "Search Cards..."
-            } else if (sec.id === 'dashboard' || sec.id === 'favorites') {
-                switchSidebarTab('vault')
-                searchInput.value = ""
-                searchInput.placeholder = "Search Vault..."
-            } else {
-                // If no specific extension view, default to web vault for "open" request
-                openInWebVault(sec.page)
-            }
-        })
-
-        // Main Div/Text Click: Directed directly to the main menu item (Web Vault)
-        div.addEventListener('click', () => {
-            openInWebVault(sec.page)
-        })
-        sectionsView.appendChild(div)
-    })
-}
-
-async function openInWebVault(page = "dashboard") {
-    console.log("Opening web vault to page:", page);
-    try {
-        const { data: { session } } = await supabase.auth.getSession()
-        let url = `${WEB_VAULT_URL}`
-
-        const params = new URLSearchParams()
-        if (page !== "dashboard") params.append("page", page)
-
-        if (session?.access_token && session?.refresh_token) {
-            params.append("access_token", session.access_token)
-            params.append("refresh_token", session.refresh_token)
-        }
-
-        const finalUrl = params.toString() ? `${url}?${params.toString()}` : url
-        console.log("Final URL:", finalUrl);
-        chrome.tabs.create({ url: finalUrl })
-        closeMenu()
-    } catch (err) {
-        console.error("Failed to open web vault:", err);
-        // Fallback: just open the URL
-        chrome.tabs.create({ url: WEB_VAULT_URL })
-    }
-}
-
-function switchSidebarTab(tab) {
-    currentView = tab
-    chrome.storage.local.set({ lastActiveTab: tab })
-
-    // Reset styles
-    tabVault.className = "flex-1 py-2 text-[10px] font-bold uppercase tracking-wider text-gray-500 hover:text-gray-300 transition-colors"
-    tabCards.className = "flex-1 py-2 text-[10px] font-bold uppercase tracking-wider text-gray-500 hover:text-gray-300 transition-colors"
-    tabSections.className = "flex-1 py-2 text-[10px] font-bold uppercase tracking-wider text-gray-500 hover:text-gray-300 transition-colors"
-    
-    vaultView.classList.add('hidden')
-    sectionsView.classList.add('hidden')
-
-    if (tab === 'vault') {
-        tabVault.className = "flex-1 py-2 text-[10px] font-bold uppercase tracking-wider text-blue-500 border-b-2 border-blue-500 transition-colors"
-        vaultView.classList.remove('hidden')
-        searchInput.placeholder = "Search Vault..."
-        filterItems(searchInput.value)
-    } else if (tab === 'cards') {
-        tabCards.className = "flex-1 py-2 text-[10px] font-bold uppercase tracking-wider text-emerald-500 border-b-2 border-emerald-500 transition-colors"
-        vaultView.classList.remove('hidden')
-        searchInput.placeholder = "Search Cards..."
-        filterItems(searchInput.value)
-    } else {
-        tabSections.className = "flex-1 py-2 text-[10px] font-bold uppercase tracking-wider text-blue-500 border-b-2 border-blue-500 transition-colors"
-        sectionsView.classList.remove('hidden')
-        renderSections()
-    }
-}
-
-function createListItem(item, isRecent = false) {
-    const div = document.createElement('div')
-    // Highlight if selected
-    const isSelected = selectedItem && selectedItem.id === item.id
-    const bgClass = isSelected ? "bg-blue-900/40 border-l-2 border-blue-500" : "hover:bg-[#333] border-l-2 border-transparent"
-
-    div.className = `flex items-center group gap-3 p-3 rounded-r cursor-pointer transition-colors ${bgClass}`
-
-    // Icon
-    let iconHTML = `<div class="w-8 h-8 rounded-full bg-gray-700 flex items-center justify-center text-xs font-bold text-gray-300 shrink-0">${(item.title || "?")[0].toUpperCase()}</div>`
-    if (item.type === 'financial-card') {
-        const cardColor = item.item_metadata?.cardColor || '#10b981' // default emerald
-        iconHTML = `<div class="w-8 h-8 rounded-lg flex items-center justify-center text-lg text-white shrink-0 shadow-sm" style="background-color: ${cardColor}; border: 1px solid rgba(255,255,255,0.1)">💳</div>`
-    }
-
-    div.innerHTML = `
-        ${iconHTML}
-        <div class="overflow-hidden flex-1">
-            <div class="text-sm font-medium text-gray-200 truncate">${item.title || "Untitled"}</div>
-            <div class="text-xs text-gray-500 truncate">${item.type === 'financial-card' ? (item.item_metadata?.cardNumber ? '•••• ' + item.item_metadata.cardNumber.slice(-4) : 'Card') : (item.username || "")}</div>
+    for (const item of list.slice(0, 120)) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.style.cssText =
+        "width:100%;text-align:left;padding:9px 10px;margin-bottom:5px;border-radius:10px;border:1px solid #1e293b;background:#0f172a;color:#f1f5f9;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;";
+      row.innerHTML = `
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:12px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(item.title || "Untitled")}</div>
+          <div style="font-size:11px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(item.username || item.website || "")}</div>
         </div>
-        <div class="flex items-center gap-1 shrink-0">
-            ${item.type === 'financial-card' && item.item_metadata?.cardNumber ? `
-                <button class="list-copy-fin-btn p-1.5 hover:bg-[#444] rounded text-emerald-400 opacity-0 group-hover:opacity-100 transition-all" data-value="${item.item_metadata.cardNumber}" title="Copy Card Number">
-                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
-                </button>
-            ` : ''}
-            ${isRecent ? `
-                <div class="${item.type === 'financial-card' ? 'hidden group-hover:hidden' : 'opacity-0 group-hover:opacity-100'} transition-opacity">
-                    <svg class="w-4 h-4 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path>
-                    </svg>
-                </div>` : ''}
+        <span style="font-size:11px;color:#64748b;flex-shrink:0;">›</span>
+      `;
+      row.addEventListener("click", () => openVaultDetail(item));
+      vaultList.appendChild(row);
+    }
+    if (list.length > 120) {
+      const note = document.createElement("div");
+      note.style.cssText = "font-size:11px;color:#64748b;text-align:center;padding:6px;";
+      note.textContent = `Showing first 120 of ${list.length} — use Search to narrow results.`;
+      vaultList.appendChild(note);
+    }
+  };
+
+  if (matching.length > 0) appendGroup(`Matching ${currentPageHost}`, matching);
+  appendGroup(matching.length > 0 ? "All Logins" : "Vault Logins", others);
+}
+
+async function openVaultDetail(summary) {
+  vaultList.classList.add("hidden");
+  vaultDetail.classList.remove("hidden");
+  vaultDetail.innerHTML = `<div style="padding:20px;text-align:center;color:#94a3b8;font-size:12px;">Loading credentials...</div>`;
+
+  const resp = await sendBg({ type: "GET_LOGIN_SECRET", id: summary.id });
+  if (!resp?.ok || !resp.item) {
+    vaultDetail.innerHTML = `<div style="padding:12px;color:#fda4af;font-size:12px;">Could not load item. <button id="vd-back-err" style="margin-left:8px;color:#93c5fd;background:none;border:none;cursor:pointer;font-weight:700;">← Back</button></div>`;
+    document.getElementById("vd-back-err")?.addEventListener("click", () => {
+      vaultDetail.classList.add("hidden");
+      vaultList.classList.remove("hidden");
+    });
+    return;
+  }
+
+  const item = resp.item;
+  let revealed = false;
+
+  vaultDetail.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;gap:8px;">
+      <button type="button" id="vd-back" style="padding:5px 9px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;font-size:11px;font-weight:700;cursor:pointer;">← Back</button>
+      <div style="display:flex;gap:6px;">
+        <button type="button" id="vd-fill" style="padding:6px 10px;border-radius:8px;border:none;background:#2563eb;color:#fff;font-size:11px;font-weight:800;cursor:pointer;">Fill on Page</button>
+        ${item.website ? `<button type="button" id="vd-launch" style="padding:6px 9px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;font-size:11px;font-weight:700;cursor:pointer;">Open ↗</button>` : ""}
+      </div>
+    </div>
+
+    <h3 style="margin:0 0 12px;font-size:15px;font-weight:800;color:#fff;word-break:break-word;">${escapeHtml(item.title || "Untitled")}</h3>
+
+    <div style="display:flex;flex-direction:column;gap:10px;">
+      <div style="padding:10px;border-radius:10px;background:#0f172a;border:1px solid #1e293b;">
+        <div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;margin-bottom:4px;">Username / Email</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <span style="font-size:13px;color:#f1f5f9;word-break:break-all;">${escapeHtml(item.username || "—")}</span>
+          ${item.username ? `<button type="button" id="vd-copy-user" style="padding:4px 8px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;font-size:11px;font-weight:700;cursor:pointer;flex-shrink:0;">Copy</button>` : ""}
         </div>
-    `
-
-    // Stop propagation for the copy button so it doesn't select the item
-    const copyBtn = div.querySelector('.list-copy-fin-btn')
-    if (copyBtn) {
-        copyBtn.addEventListener('click', (e) => {
-            e.stopPropagation()
-            navigator.clipboard.writeText(copyBtn.dataset.value)
-            const originalHTML = copyBtn.innerHTML
-            copyBtn.innerHTML = `<svg class="w-3.5 h-3.5 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>`
-            setTimeout(() => { if (copyBtn) copyBtn.innerHTML = originalHTML }, 1500)
-        })
-    }
-
-    div.addEventListener('click', () => {
-        selectItem(item)
-        if (isRecent) {
-            launchItem(item)
-        }
-    })
-    return div
-}
-
-// -- Selection & Views --
-function selectItem(item, shouldSave = true) {
-    selectedItem = item
-    if (shouldSave) {
-        chrome.storage.local.set({ lastSelectedItemId: item.id })
-    }
-
-    // Re-render list to update selection highlight
-    filterItems(searchInput.value)
-
-    // Show Details
-    renderDetailView(item)
-}
-
-function renderDetailView(item) {
-    emptyState.classList.add('hidden')
-    editForm.classList.add('hidden')
-    detailView.classList.remove('hidden')
-
-    // Populate Fields
-    viewTitle.textContent = item.title || "Untitled"
-    if (item.type === 'financial-card') {
-        const cardColor = item.item_metadata?.cardColor || '#10b981'
-        viewIcon.innerHTML = `<div class="w-full h-full flex items-center justify-center text-2xl" style="background-color: ${cardColor}; color: white; border-radius: inherit;">💳</div>`
-        viewIcon.style.backgroundColor = 'transparent'
-    } else {
-        viewIcon.textContent = (item.title || "?")[0].toUpperCase()
-        viewIcon.style.backgroundColor = '' // CSS default
-    }
-
-    viewUsername.textContent = item.username || "---"
-    viewPassword.textContent = item.password // Will be blurred via CSS
-    viewWebsite.textContent = item.website || "---"
-    viewNotes.textContent = item.notes || "No notes."
-
-    // Reset password blur
-    viewPassword.classList.add('blur-[4px]')
-
-    // Update Favorite Icon (basic visual toggle for now)
-    if (item.is_favorite) {
-        viewFavBtn.classList.add('text-yellow-500')
-    } else {
-        viewFavBtn.classList.remove('text-yellow-500')
-    }
-
-    // Hide auto-fill, website, and password if financial card (unless they have values/website)
-    const manualFillBtn = document.getElementById('manual-fill-btn')
-    const passField = viewPassword.parentElement.parentElement
-    if (item.type === 'financial-card') {
-        if (!item.website) manualFillBtn.parentElement.parentElement.classList.add('hidden')
-        else manualFillBtn.parentElement.parentElement.classList.remove('hidden')
-        passField.classList.add('hidden')
-    } else {
-        manualFillBtn.parentElement.parentElement.classList.remove('hidden')
-        passField.classList.remove('hidden')
-    }
-
-    // Custom Fields
-    const customFieldsContainer = document.getElementById('view-custom-fields-container')
-    const customFieldsList = document.getElementById('custom-fields-list')
-    const customFields = item.item_metadata?.customFields || []
-
-    if (customFields.length > 0) {
-        customFieldsContainer.classList.remove('hidden')
-        customFieldsList.innerHTML = ""
-        customFields.forEach(field => {
-            const fieldDiv = document.createElement('div')
-            fieldDiv.className = "group"
-
-            const isSensitive = field.type === 'password' || field.type === 'pin' || field.type === 'hidden'
-            const displayValue = isSensitive ? "••••••••" : (field.value || "---")
-            const fieldId = `custom-${field.id}`
-
-            fieldDiv.innerHTML = `
-                <label class="block text-[10px] text-gray-500 uppercase font-bold mb-0.5">${field.label}</label>
-                <div class="flex items-center justify-between text-gray-200 text-sm py-1 border-b border-[#333] group-hover:border-gray-500 transition-colors">
-                    <span id="${fieldId}" class="${isSensitive ? 'tracking-widest' : 'truncate'} select-all mr-2">${displayValue}</span>
-                    <div class="flex gap-1 shrink-0">
-                        ${isSensitive ? `
-                            <button class="toggle-custom-btn text-gray-500 hover:text-white p-1" data-id="${field.id}" data-value="${field.value}">
-                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
-                            </button>
-                        ` : ''}
-                        <button class="copy-custom-btn text-gray-500 hover:text-white p-1" data-value="${field.value}">
-                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
-                        </button>
-                    </div>
-                </div>
-            `
-            customFieldsList.appendChild(fieldDiv)
-        })
-
-        // Add Listeners for custom field buttons
-        customFieldsList.querySelectorAll('.toggle-custom-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const span = document.getElementById(`custom-${btn.dataset.id}`)
-                const val = btn.dataset.value
-                if (span.textContent === "••••••••") {
-                    span.textContent = val
-                    span.classList.remove('tracking-widest')
-                    span.classList.add('bg-blue-600', 'px-1', 'rounded', 'text-white', 'font-medium')
-                } else {
-                    span.textContent = "••••••••"
-                    span.classList.add('tracking-widest')
-                    span.classList.remove('bg-blue-600', 'px-1', 'rounded', 'font-medium')
-                }
-            })
-        })
-
-        customFieldsList.querySelectorAll('.copy-custom-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                navigator.clipboard.writeText(btn.dataset.value)
-                const originalHTML = btn.innerHTML
-                btn.innerHTML = `<svg class="w-3.5 h-3.5 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>`
-                setTimeout(() => btn.innerHTML = originalHTML, 1500)
-            })
-        })
-
-    } else {
-        customFieldsContainer.classList.add('hidden')
-    }
-
-    // Financial Card Fields
-    const financialFieldsContainer = document.getElementById('view-financial-fields-container')
-    const financialFieldsList = document.getElementById('financial-fields-list')
-    
-    if (item.type === 'financial-card') {
-        financialFieldsContainer.classList.remove('hidden')
-        financialFieldsList.innerHTML = ""
-        
-        const metadata = item.item_metadata || {}
-        const fields = [
-            { label: "Card Number", value: metadata.cardNumber },
-            { label: "Card Holder", value: metadata.name },
-            { label: "Expiration", value: metadata.expiry },
-            { label: "CVV", value: metadata.cvv, sensitive: true }
-        ]
-        
-        fields.forEach(field => {
-            if (field.value) {
-                const fieldDiv = document.createElement('div')
-                fieldDiv.className = "group"
-                const displayValue = field.sensitive ? "•••" : field.value
-                const fieldId = `fin-${field.label.replace(/\s/g, '-')}`
-                
-                fieldDiv.innerHTML = `
-                    <label class="block text-[10px] text-gray-500 uppercase font-bold mb-0.5">${field.label}</label>
-                    <div class="flex items-center justify-between text-gray-200 text-sm py-1 border-b border-[#333] group-hover:border-gray-500 transition-colors">
-                        <span id="${fieldId}" class="${field.sensitive ? 'tracking-widest' : 'truncate'} select-all mr-2 font-mono scrollbar-hide overflow-x-auto whitespace-nowrap">${displayValue}</span>
-                        <div class="flex gap-1 shrink-0">
-                            ${field.sensitive ? `
-                                <button class="toggle-fin-btn text-gray-500 hover:text-white p-1" data-id="${fieldId}" data-value="${field.value}">
-                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
-                                </button>
-                            ` : ''}
-                            <button class="copy-fin-btn text-gray-500 hover:text-white p-1" data-value="${field.value}">
-                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
-                            </button>
-                        </div>
-                    </div>
-                `
-                financialFieldsList.appendChild(fieldDiv)
-            }
-        })
-        
-        // Listeners for financial field buttons
-        financialFieldsList.querySelectorAll('.toggle-fin-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const span = document.getElementById(btn.dataset.id)
-                if (span.textContent === "•••") {
-                    span.textContent = btn.dataset.value
-                    span.classList.remove('tracking-widest')
-                } else {
-                    span.textContent = "•••"
-                    span.classList.add('tracking-widest')
-                }
-            })
-        })
-        
-        financialFieldsList.querySelectorAll('.copy-fin-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                navigator.clipboard.writeText(btn.dataset.value)
-                const originalHTML = btn.innerHTML
-                btn.innerHTML = `<svg class="w-3.5 h-3.5 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>`
-                setTimeout(() => { if (btn) btn.innerHTML = originalHTML }, 1500)
-            })
-        })
-    } else {
-        financialFieldsContainer.classList.add('hidden')
-    }
-}
-
-function renderEditForm(item = null) {
-    emptyState.classList.add('hidden')
-    detailView.classList.add('hidden')
-    editForm.classList.remove('hidden')
-
-    if (item) {
-        document.getElementById('form-title').textContent = "Edit Item"
-        editId.value = item.id
-        editTitle.value = item.title || ""
-        editUsername.value = item.username || ""
-        editPassword.value = item.password || ""
-        editWebsite.value = item.website || ""
-        editCategory.value = item.category || "General"
-        editFolder.value = item.folder_id || ""
-        editNotes.value = item.notes || ""
-
-        // Handle Picture
-        const picture = item.picture || item.item_metadata?.picture
-        if (picture) {
-            editPicturePreview.innerHTML = `<img src="${picture}" class="w-full h-full object-contain">`
-        } else {
-            editPicturePreview.innerHTML = `<span class="text-[10px] text-gray-500">No Image</span>`
-        }
-
-        // Handle Custom Fields
-        currentCustomFields = JSON.parse(JSON.stringify(item.item_metadata?.customFields || []))
-        renderEditCustomFields()
-
-        deleteBtn.classList.remove('hidden')
-    } else {
-        document.getElementById('form-title').textContent = "New Item"
-        editId.value = ""
-        editTitle.value = ""
-        editUsername.value = ""
-        editPassword.value = ""
-        editWebsite.value = ""
-        editCategory.value = "General"
-        editFolder.value = ""
-        editNotes.value = ""
-        editPicturePreview.innerHTML = `<span class="text-[10px] text-gray-500">No Image</span>`
-        currentCustomFields = []
-        renderEditCustomFields()
-        deleteBtn.classList.add('hidden') // Can't delete what doesn't exist yet
-    }
-}
-
-function renderEditCustomFields() {
-    editCustomFieldsList.innerHTML = ""
-    currentCustomFields.forEach((field, index) => {
-        const div = document.createElement('div')
-        div.className = "space-y-1 p-2 bg-[#252526] rounded border border-[#333]"
-        div.innerHTML = `
-            <div class="flex items-center justify-between gap-2">
-                <input type="text" value="${field.label}" placeholder="Label" class="bg-transparent border-b border-gray-700 text-[10px] text-blue-400 font-medium py-0 focus:outline-none focus:border-blue-500 w-1/2 custom-label" data-index="${index}">
-                <button type="button" class="text-gray-500 hover:text-red-400 delete-custom-field" data-index="${index}">
-                   <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
-                </button>
-            </div>
-            <input type="text" value="${field.value}" placeholder="Value" class="w-full bg-[#333] border border-gray-700 rounded px-2 py-1 text-sm text-white focus:outline-none focus:border-blue-500 custom-value" data-index="${index}">
-        `
-        editCustomFieldsList.appendChild(div)
-    })
-
-    // Listeners for custom field edits
-    editCustomFieldsList.querySelectorAll('.custom-label').forEach(input => {
-        input.addEventListener('change', (e) => {
-            currentCustomFields[e.target.dataset.index].label = e.target.value
-        })
-    })
-    editCustomFieldsList.querySelectorAll('.custom-value').forEach(input => {
-        input.addEventListener('change', (e) => {
-            currentCustomFields[e.target.dataset.index].value = e.target.value
-        })
-    })
-    editCustomFieldsList.querySelectorAll('.delete-custom-field').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            const index = btn.closest('button').dataset.index
-            currentCustomFields.splice(index, 1)
-            renderEditCustomFields()
-        })
-    })
-}
-
-// Picture upload handling
-editPictureInput.addEventListener('change', (e) => {
-    const file = e.target.files[0]
-    if (file) {
-        const reader = new FileReader()
-        reader.onload = (event) => {
-            const base64String = event.target.result
-            editPicturePreview.innerHTML = `<img src="${base64String}" class="w-full h-full object-contain">`
-            // Store temporarily in a property or data attribute? 
-            // We'll pull from preview's img src on save.
-        }
-        reader.readAsDataURL(file)
-    }
-})
-
-// Add custom field
-addCustomFieldBtn.addEventListener('click', () => {
-    currentCustomFields.push({ id: Math.random().toString(36).substring(2, 9), label: "New Field", value: "", type: "text" })
-    renderEditCustomFields()
-})
-
-// -- Actions --
-
-// Save
-saveBtn.addEventListener('click', async () => {
-    const isNew = !editId.value
-
-    // Get picture from preview
-    const pictureImg = editPicturePreview.querySelector('img')
-    const pictureData = pictureImg ? pictureImg.src : null
-
-    // Prepare metadata
-    const existingMetadata = selectedItem?.item_metadata || {}
-    const item_metadata = {
-        ...existingMetadata,
-        customFields: currentCustomFields,
-        picture: pictureData
-    }
-
-    const payload = {
-        user_id: user.id,
-        title: editTitle.value,
-        username: editUsername.value,
-        password: editPassword.value,
-        website: editWebsite.value,
-        category: editCategory.value,
-        folder_id: editFolder.value || null,
-        notes: editNotes.value,
-        type: 'password', // Default type
-        item_metadata: item_metadata
-    }
-
-    // Optimistic Update
-    saveBtn.textContent = "Saving..."
-    saveBtn.disabled = true
-
-    let error = null
-    let resultItem = null
-
-    try {
-        if (isNew) {
-            const { data, error: err } = await supabase.from('vault_items').insert(payload).select().single()
-            error = err
-            resultItem = data
-        } else {
-            const { data, error: err } = await supabase.from('vault_items').update(payload).eq('id', editId.value).select().single()
-            error = err
-            resultItem = data
-        }
-    } catch (err) {
-        console.error("Supabase error:", err)
-        error = err
-    }
-
-    saveBtn.textContent = "Save"
-    saveBtn.disabled = false
-
-    if (!error && resultItem) {
-        if (isNew) allItems.unshift(resultItem) // Add to top
-        else {
-            const idx = allItems.findIndex(i => i.id === resultItem.id)
-            if (idx !== -1) allItems[idx] = resultItem
-        }
-
-        cacheData(allItems) // Sync to local storage
-        selectItem(resultItem) // Go back to view
-    } else {
-        console.error("Save failed", error)
-        alert("Failed to save item: " + (error?.message || "Unknown error"))
-    }
-})
-
-// Delete
-deleteBtn.addEventListener('click', async () => {
-    if (!confirm("Are you sure you want to delete this item?")) return
-
-    const id = editId.value
-    const { error } = await supabase.from('vault_items').delete().eq('id', id)
-
-    if (!error) {
-        allItems = allItems.filter(i => i.id !== id)
-        cacheData(allItems)
-
-        selectedItem = null
-        filterItems(searchInput.value)
-        emptyState.classList.remove('hidden')
-        editForm.classList.add('hidden')
-    }
-})
-
-// Copy Utils
-document.querySelectorAll('.copy-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-        const targetId = btn.getAttribute('data-target')
-        const el = document.getElementById(targetId)
-        if (el) {
-            navigator.clipboard.writeText(el.textContent)
-
-            // Visual feedback
-            const originalHTML = btn.innerHTML
-            btn.innerHTML = `<svg class="w-4 h-4 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>`
-            setTimeout(() => btn.innerHTML = originalHTML, 1500)
-        }
-    })
-})
-
-// Launch
-launchBtn.addEventListener('click', async () => {
-    if (selectedItem) {
-        launchItem(selectedItem)
-    }
-})
-
-async function launchItem(item) {
-    if (item.website) {
-        let url = item.website
-        if (!url.startsWith('http')) url = 'https://' + url
-
-        addToRecents(item)
-
-        // Open tab
-        chrome.tabs.create({ url }, (tab) => {
-            // We can try to proactively fill, but content script usually handles onLoad check.
-            // But we can also send an explicit message to be safe.
-        })
-    }
-}
-
-function addToRecents(item) {
-    // Remove if already exists
-    recentItemsIds = recentItemsIds.filter(id => id !== item.id)
-    // Add to front
-    recentItemsIds.unshift(item.id)
-    // Limit to 25
-    if (recentItemsIds.length > 25) {
-        recentItemsIds = recentItemsIds.slice(0, 25)
-    }
-    // Save
-    chrome.storage.local.set({ recentItemsIds })
-}
-
-// Toggle Password Visibility
-togglePassBtn.addEventListener('click', () => {
-    if (viewPassword.classList.contains('blur-[4px]')) {
-        viewPassword.classList.remove('blur-[4px]')
-        viewPassword.classList.add('bg-blue-600', 'px-1', 'rounded', 'text-white', 'font-medium')
-    } else {
-        viewPassword.classList.add('blur-[4px]')
-        viewPassword.classList.remove('bg-blue-600', 'px-1', 'rounded', 'font-medium')
-    }
-})
-
-// Navigation & Toolbar
-addBtn.addEventListener('click', () => renderEditForm(null))
-editBtn.addEventListener('click', () => renderEditForm(selectedItem))
-cancelEditBtn.addEventListener('click', () => {
-    if (selectedItem) renderDetailView(selectedItem)
-    else {
-        editForm.classList.add('hidden')
-        emptyState.classList.remove('hidden')
-    }
-})
-
-// Search
-searchInput.addEventListener('input', (e) => {
-    if (e.target.value !== "") {
-        currentMode = 'all'
-        switchSidebarTab('vault')
-    }
-    filterItems(e.target.value)
-})
-
-// Tabs
-tabVault.addEventListener('click', () => switchSidebarTab('vault'))
-tabCards.addEventListener('click', () => switchSidebarTab('cards'))
-tabSections.addEventListener('click', () => switchSidebarTab('sections'))
-
-// Matches
-async function checkForMatches() {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
-    if (tab && tab.url) {
-        let currentDomain = ""
-        try {
-            currentDomain = new URL(tab.url).hostname.toLowerCase().replace(/^www\./, '')
-        } catch (e) {
-            console.log("Invalid tab URL", tab.url)
-            return
-        }
-
-        console.log("Checking matches for domain:", currentDomain)
-
-        // Find ALL matches
-        const matches = allItems.filter(item => {
-            if (!item.website) return false
-
-            // Normalize stored website
-            let storedDomain = item.website.toLowerCase().trim()
-
-            // Remove protocol
-            storedDomain = storedDomain.replace(/^https?:\/\//, '')
-            // Remove www.
-            storedDomain = storedDomain.replace(/^www\./, '')
-            // Remove path/query
-            storedDomain = storedDomain.split('/')[0].split('?')[0].split(':')[0]
-
-            // Check if domains match (or are subdomains)
-            const isMatch = currentDomain === storedDomain || currentDomain.endsWith('.' + storedDomain)
-            return isMatch
-        })
-
-        if (matches.length > 0) {
-            console.log("Found matches:", matches)
-            // 1. Filter the list to show only matches
-            filteredItems = matches
-            itemsList.innerHTML = ""
-            filteredItems.forEach(item => {
-                const el = createListItem(item)
-                itemsList.appendChild(el)
-            })
-
-            // 2. Auto-select the first one
-            selectItem(matches[0])
-        }
-    }
-}
-
-// Manual Auto-Fill Button
-const manualFillBtn = document.getElementById('manual-fill-btn')
-if (manualFillBtn) {
-    manualFillBtn.addEventListener('click', async () => {
-        if (!selectedItem) {
-            console.warn("SecureLifeHub: No item selected for Auto-Fill")
-            return
-        }
-
-        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
-        if (!tab) {
-            console.error("SecureLifeHub: No active tab found")
-            return
-        }
-
-        // Visual feedback: show "Filling..."
-        const originalHTML = manualFillBtn.innerHTML
-        manualFillBtn.textContent = 'Filling...'
-        manualFillBtn.disabled = true
-
-        const doFill = () => {
-            chrome.tabs.sendMessage(tab.id, { action: 'fill', data: selectedItem }, (response) => {
-                if (chrome.runtime.lastError) {
-                    console.warn("SecureLifeHub: sendMessage error:", chrome.runtime.lastError.message)
-                }
-            })
-            setTimeout(() => {
-                manualFillBtn.innerHTML = originalHTML
-                manualFillBtn.disabled = false
-            }, 800)
-        }
-
-        // First try sending directly; if that fails, inject the content script and retry
-        chrome.tabs.sendMessage(tab.id, { action: 'ping' }, (response) => {
-            if (chrome.runtime.lastError || !response) {
-                // Content script not loaded — inject it first
-                console.log("SecureLifeHub: Content script not detected, injecting...")
-                chrome.scripting.executeScript(
-                    { target: { tabId: tab.id }, files: ['src/content.js'] },
-                    () => {
-                        if (chrome.runtime.lastError) {
-                            console.error("SecureLifeHub: Script injection failed:", chrome.runtime.lastError.message)
-                            manualFillBtn.innerHTML = originalHTML
-                            manualFillBtn.disabled = false
-                            return
-                        }
-                        // Give the script a moment to initialise before filling
-                        setTimeout(doFill, 300)
-                    }
-                )
-            } else {
-                doFill()
-            }
-        })
-    })
-}
-
-
-// -- Menu & Auth --
-
-// Menu Toggle
-menuBtn.addEventListener('click', () => {
-    const isHidden = menuDropdown.classList.contains('hidden')
-    if (isHidden) {
-        menuDropdown.classList.remove('hidden')
-        menuOverlay.classList.remove('hidden')
-    } else {
-        closeMenu()
-    }
-})
-menuOverlay.addEventListener('click', closeMenu)
-
-function closeMenu() {
-    menuDropdown.classList.add('hidden')
-    menuOverlay.classList.add('hidden')
-}
-
-// Recents Menu Button
-document.getElementById('menu-recents-btn').addEventListener('click', () => {
-    switchSidebarTab('vault')
-    searchInput.value = ""
-    filterItems("")
-    closeMenu()
-})
-
-// Login
-const loginForm = document.getElementById('login-form')
-loginForm.addEventListener('submit', async (e) => {
-    e.preventDefault()
-    const email = document.getElementById('email').value
-    const password = document.getElementById('password').value
-
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password })
-    if (error) {
-        document.getElementById('error-msg').textContent = error.message
-        document.getElementById('error-msg').classList.remove('hidden')
-    } else {
-        user = data.user
-        showVault()
-    }
-})
-
-// Logout
-document.getElementById('logout-menu-btn').addEventListener('click', async () => {
-    await supabase.auth.signOut()
-
-    // Sync logout to web app via background script
-    chrome.runtime.sendMessage({ type: 'LOGOUT_SESSIONS' });
-
-    // Clear Local Cache
-    chrome.storage.local.clear()
-
-    // Attempt global logout?
-    // We can't easily access the main app's LocalStorage from here due to domain isolation.
-    // But we can open a logout URL in the background.
-
-    user = null
-    showLogin()
-    closeMenu()
-})
-
-// Auto-Fill Toggle (Menu Item)
-document.getElementById('autofill-toggle-btn').addEventListener('click', async () => {
-    await toggleAutoFill()
-})
-
-async function toggleAutoFill(forceState = null) {
-    if (!preferenceItem) {
-        // Create defaults if missing
-        const { data } = await supabase.from('vault_items').insert({
-            user_id: user.id,
-            title: "[SYSTEM] User Preferences",
-            type: "note",
-            item_metadata: { auto_fill_enabled: true }
-        }).select().single()
-        preferenceItem = data
-    } else {
-        const newState = forceState !== null ? forceState : !(preferenceItem.item_metadata?.auto_fill_enabled === true)
-        preferenceItem.item_metadata = { ...preferenceItem.item_metadata, auto_fill_enabled: newState }
-
-        // UI Update
-        updateAutoFillBadge(newState)
-
-        // Cache Update
-        chrome.storage.local.set({ autoFillEnabled: newState })
-
-        // DB Update
-        await supabase.from('vault_items').update({
-            item_metadata: preferenceItem.item_metadata
-        }).eq('id', preferenceItem.id)
-    }
-}
-
-// Open Web Vault
-document.getElementById('open-vault-btn').addEventListener('click', () => {
-    openInWebVault("dashboard")
-})
-
-// Open Financial Cards
-document.getElementById('open-financial-btn').addEventListener('click', () => {
-    openInWebVault("financial-cards")
-})
-
-// Generate Password (Simple)
-genPassBtn.addEventListener('click', () => {
-    const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*"
-    let pass = ""
-    for (let i = 0; i < 16; i++) {
-        pass += chars.charAt(Math.floor(Math.random() * chars.length))
-    }
-    editPassword.value = pass
-})
-
-
-// Toggle Favorite
-viewFavBtn.addEventListener('click', async () => {
-    if (!selectedItem) return
-
-    const newFavStatus = !selectedItem.is_favorite
-    selectedItem.is_favorite = newFavStatus
-
-    // Optimistic UI update
-    if (newFavStatus) {
-        viewFavBtn.classList.add('text-yellow-500')
-    } else {
-        viewFavBtn.classList.remove('text-yellow-500')
-    }
-
-    // Database Update
-    const { error } = await supabase
-        .from('vault_items')
-        .update({ is_favorite: newFavStatus })
-        .eq('id', selectedItem.id)
-
-    if (error) {
-        console.error("Failed to update favorite", error)
-        // Revert UI
-        selectedItem.is_favorite = !newFavStatus
-        renderDetailView(selectedItem)
-        alert("Failed to update favorite status")
-    } else {
-        // Update local cache
-        const idx = allItems.findIndex(i => i.id === selectedItem.id)
-        if (idx !== -1) allItems[idx] = selectedItem
-        cacheData(allItems)
-    }
-})
-
-// Extension Reload
-document.getElementById('extension-reload-btn').addEventListener('click', () => {
-    chrome.runtime.reload()
-})
-
-// Sync Now (Menu Item)
-const quickSyncBtn = document.getElementById('quick-sync')
-if (quickSyncBtn) {
-    quickSyncBtn.addEventListener('click', async () => {
-        const originalHTML = quickSyncBtn.innerHTML
-        quickSyncBtn.innerHTML = `
-            <div class="flex items-center gap-3">
-                <svg class="w-5 h-5 animate-spin text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
-                </svg>
-                <span>Syncing Data...</span>
-            </div>
-        `
-        try {
-            await fetchItems()
-            quickSyncBtn.innerHTML = `
-                <div class="flex items-center gap-3 text-green-400">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
-                    </svg>
-                    <span>Sync Complete!</span>
-                </div>
-            `
-        } catch (e) {
-            console.error("Sync error:", e)
-            quickSyncBtn.innerHTML = `
-                <div class="flex items-center gap-3 text-red-400">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
-                    </svg>
-                    <span>Sync Failed</span>
-                </div>
-            `
-        }
+      </div>
+
+      <div style="padding:10px;border-radius:10px;background:#0f172a;border:1px solid #1e293b;">
+        <div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;margin-bottom:4px;">Password</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <span id="vd-pw-text" style="font-size:13px;font-family:monospace;color:#f1f5f9;word-break:break-all;">••••••••••••</span>
+          <div style="display:flex;gap:4px;flex-shrink:0;">
+            ${item.password ? `<button type="button" id="vd-reveal-pw" style="padding:4px 8px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;font-size:11px;font-weight:700;cursor:pointer;">Reveal</button>` : ""}
+            ${item.password ? `<button type="button" id="vd-copy-pw" style="padding:4px 8px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#93c5fd;font-size:11px;font-weight:700;cursor:pointer;">Copy</button>` : ""}
+          </div>
+        </div>
+      </div>
+
+      ${item.website ? `
+      <div style="padding:10px;border-radius:10px;background:#0f172a;border:1px solid #1e293b;">
+        <div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;margin-bottom:4px;">Website</div>
+        <div style="font-size:12px;color:#93c5fd;word-break:break-all;">${escapeHtml(item.website)}</div>
+      </div>` : ""}
+
+      ${item.notes ? `
+      <div style="padding:10px;border-radius:10px;background:#0f172a;border:1px solid #1e293b;">
+        <div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;margin-bottom:4px;">Notes</div>
+        <div style="font-size:12px;color:#cbd5e1;white-space:pre-wrap;word-break:break-word;">${escapeHtml(item.notes)}</div>
+      </div>` : ""}
+    </div>
+  `;
+
+  document.getElementById("vd-back").addEventListener("click", () => {
+    vaultDetail.classList.add("hidden");
+    vaultList.classList.remove("hidden");
+  });
+
+  document.getElementById("vd-copy-user")?.addEventListener("click", () => {
+    copyPlain(item.username, "Username copied");
+  });
+
+  document.getElementById("vd-copy-pw")?.addEventListener("click", () => {
+    copySensitive(item.password, "Password copied");
+  });
+
+  document.getElementById("vd-reveal-pw")?.addEventListener("click", () => {
+    const span = document.getElementById("vd-pw-text");
+    const btn = document.getElementById("vd-reveal-pw");
+    revealed = !revealed;
+    span.textContent = revealed ? item.password : "••••••••••••";
+    btn.textContent = revealed ? "Hide" : "Reveal";
+    if (revealTimers.has("vd-pw")) clearTimeout(revealTimers.get("vd-pw"));
+    if (revealed) {
+      revealTimers.set(
+        "vd-pw",
         setTimeout(() => {
-            quickSyncBtn.innerHTML = originalHTML
-            closeMenu()
-        }, 1500)
-    })
+          revealed = false;
+          if (span) span.textContent = "••••••••••••";
+          if (btn) btn.textContent = "Reveal";
+        }, 15000)
+      );
+    }
+  });
+
+  document.getElementById("vd-launch")?.addEventListener("click", () => {
+    const url = /^https?:\/\//i.test(item.website) ? item.website : `https://${item.website}`;
+    sendBg({ type: "OPEN_WEB_APP", url });
+  });
+
+  document.getElementById("vd-fill")?.addEventListener("click", async () => {
+    if (!currentChromeTabId) {
+      showToast("No active web page to fill", true);
+      return;
+    }
+    chrome.tabs.sendMessage(
+      currentChromeTabId,
+      { action: "SLH_FILL_CREDENTIALS", username: item.username || "", password: item.password || "" },
+      (resp) => {
+        if (chrome.runtime.lastError || !resp?.ok) {
+          showToast("No login form found on this page", true);
+        } else {
+          showToast("Filled login fields (not submitted)");
+        }
+      }
+    );
+  });
 }
 
-init()
+// --- CARDS TAB ---
+cardsSearch.addEventListener("input", () => renderCardsList());
+cardsRefresh.addEventListener("click", () => loadCardsTab(true));
+
+async function loadCardsTab(force = false) {
+  if (resolveAccess(authState?.access, "financial-cards") === "none") {
+    cardsList.innerHTML = `<div style="padding:24px;text-align:center;color:#94a3b8;font-size:12px;">
+      <div style="font-size:24px;margin-bottom:8px;">🔒</div>
+      <div style="font-weight:700;color:#e2e8f0;">No access to Financial Cards</div>
+      <p style="margin:6px 0 0;">Contact your administrator if you need access.</p>
+    </div>`;
+    return;
+  }
+
+  if (!force && Array.isArray(cardsItems)) {
+    renderCardsList();
+    return;
+  }
+
+  cardsList.innerHTML = `<div style="padding:24px;text-align:center;color:#94a3b8;font-size:12px;">Loading cards...</div>`;
+  const resp = await sendBg({ type: "GET_CARDS", force });
+  if (!resp?.ok) {
+    if (resp?.status === "locked" || resp?.status === "signed_out") {
+      await init();
+      return;
+    }
+    cardsList.innerHTML = `<div style="padding:20px;color:#fda4af;font-size:12px;">Could not load Cards: ${escapeHtml(resp?.error || "Error")}</div>`;
+    return;
+  }
+  cardsItems = resp.items || [];
+  renderCardsList();
+}
+
+function renderCardsList() {
+  if (!Array.isArray(cardsItems)) return;
+  const q = cardsSearch.value.trim().toLowerCase();
+  const list = cardsItems.filter((c) => {
+    if (!q) return true;
+    const m = c.item_metadata || {};
+    return (
+      String(c.title || "").toLowerCase().includes(q) ||
+      String(m.bank || m.issuer || "").toLowerCase().includes(q) ||
+      String(m.cardNumber || "").slice(-4).includes(q)
+    );
+  });
+
+  if (list.length === 0) {
+    cardsList.innerHTML = `<div style="padding:28px;text-align:center;color:#94a3b8;font-size:12px;">
+      ${q ? "No matching cards." : "No Financial Cards saved."}
+    </div>`;
+    return;
+  }
+
+  cardsList.innerHTML = "";
+  for (const card of list) {
+    const m = card.item_metadata || {};
+    const num = m.cardNumber || m.number || "";
+    const cvv = m.cvv || m.securityCode || "";
+    const exp = m.expiry || m.expiration || "";
+    const holder = m.name || m.cardholder || "";
+
+    const el = document.createElement("div");
+    el.style.cssText =
+      "padding:12px;margin-bottom:8px;border-radius:12px;border:1px solid #1e293b;background:#0f172a;display:flex;flex-direction:column;gap:8px;";
+
+    let numRevealed = false;
+    let cvvRevealed = false;
+
+    el.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <div style="font-size:13px;font-weight:800;color:#fff;word-break:break-word;">💳 ${escapeHtml(card.title || "Card")}</div>
+        ${exp ? `<span style="font-size:11px;color:#94a3b8;font-family:monospace;flex-shrink:0;">Exp ${escapeHtml(exp)}</span>` : ""}
+      </div>
+      ${holder ? `<div style="font-size:11px;color:#94a3b8;">${escapeHtml(holder)}</div>` : ""}
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px 9px;border-radius:8px;background:#020617;border:1px solid #1e293b;">
+        <span class="card-num-val" style="font-size:12px;font-family:monospace;color:#e2e8f0;letter-spacing:0.05em;">${escapeHtml(maskCardNumber(num))}</span>
+        <div style="display:flex;gap:4px;">
+          ${num ? `<button type="button" class="card-num-reveal" style="padding:3px 7px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;font-size:10px;font-weight:700;cursor:pointer;">Reveal</button>` : ""}
+          ${num ? `<button type="button" class="card-num-copy" style="padding:3px 7px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#34d399;font-size:10px;font-weight:700;cursor:pointer;">Copy</button>` : ""}
+        </div>
+      </div>
+      ${cvv ? `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 9px;border-radius:8px;background:#020617;border:1px solid #1e293b;">
+        <span style="font-size:11px;color:#94a3b8;">CVV: <strong class="card-cvv-val" style="color:#e2e8f0;font-family:monospace;">•••</strong></span>
+        <div style="display:flex;gap:4px;">
+          <button type="button" class="card-cvv-reveal" style="padding:3px 7px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;font-size:10px;font-weight:700;cursor:pointer;">Reveal</button>
+          <button type="button" class="card-cvv-copy" style="padding:3px 7px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#34d399;font-size:10px;font-weight:700;cursor:pointer;">Copy</button>
+        </div>
+      </div>` : ""}
+    `;
+
+    const numSpan = el.querySelector(".card-num-val");
+    const numRevBtn = el.querySelector(".card-num-reveal");
+    const numCopyBtn = el.querySelector(".card-num-copy");
+    if (numRevBtn) {
+      numRevBtn.addEventListener("click", () => {
+        numRevealed = !numRevealed;
+        numSpan.textContent = numRevealed ? num : maskCardNumber(num);
+        numRevBtn.textContent = numRevealed ? "Hide" : "Reveal";
+        if (numRevealed) {
+          setTimeout(() => {
+            numRevealed = false;
+            numSpan.textContent = maskCardNumber(num);
+            numRevBtn.textContent = "Reveal";
+          }, 15000);
+        }
+      });
+    }
+    if (numCopyBtn) {
+      numCopyBtn.addEventListener("click", () => copySensitive(num, "Card number copied"));
+    }
+
+    const cvvSpan = el.querySelector(".card-cvv-val");
+    const cvvRevBtn = el.querySelector(".card-cvv-reveal");
+    const cvvCopyBtn = el.querySelector(".card-cvv-copy");
+    if (cvvRevBtn) {
+      cvvRevBtn.addEventListener("click", () => {
+        cvvRevealed = !cvvRevealed;
+        cvvSpan.textContent = cvvRevealed ? cvv : "•••";
+        cvvRevBtn.textContent = cvvRevealed ? "Hide" : "Reveal";
+        if (cvvRevealed) {
+          setTimeout(() => {
+            cvvRevealed = false;
+            cvvSpan.textContent = "•••";
+            cvvRevBtn.textContent = "Reveal";
+          }, 15000);
+        }
+      });
+    }
+    if (cvvCopyBtn) {
+      cvvCopyBtn.addEventListener("click", () => copySensitive(cvv, "CVV copied"));
+    }
+
+    cardsList.appendChild(el);
+  }
+}
+
+// --- SECTIONS TAB (Core Apps + Quick Tools + Merged & Social Security sub-sections) ---
+function renderSectionsTab() {
+  const access = authState?.access;
+  const baseUrl = authState?.webVaultUrl;
+  panelSections.innerHTML = "";
+
+  const canUse = (id) => resolveAccess(access, id) !== "none";
+
+  const renderGroup = (title, apps) => {
+    const visibleApps = apps.filter((app) => {
+      if (canUse(app.id)) return true;
+      return (app.children || []).some((ch) => canUse(ch.parentPermId || ch.id));
+    });
+    if (visibleApps.length === 0) return;
+
+    const section = document.createElement("div");
+    section.style.marginBottom = "14px";
+
+    const hdr = document.createElement("div");
+    hdr.style.cssText =
+      "font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:0.08em;color:#60a5fa;padding:4px 2px 6px;";
+    hdr.textContent = `${title} (${visibleApps.length})`;
+    section.appendChild(hdr);
+
+    for (const app of visibleApps) {
+      const parentAllowed = canUse(app.id);
+      const accessibleChildren = (app.children || []).filter((ch) =>
+        canUse(ch.parentPermId || ch.id)
+      );
+
+      const card = document.createElement("div");
+      card.style.cssText =
+        "margin-bottom:6px;border-radius:10px;border:1px solid #1e293b;background:#0f172a;overflow:hidden;";
+
+      const row = document.createElement("div");
+      row.style.cssText =
+        "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;";
+
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.style.cssText =
+        "flex:1;min-width:0;text-align:left;background:none;border:none;color:#f1f5f9;font-size:12px;font-weight:700;display:flex;align-items:center;gap:8px;cursor:pointer;padding:0;";
+      openBtn.innerHTML = `<span>${app.icon}</span><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(app.label)}</span>`;
+      openBtn.addEventListener("click", () => {
+        if (!parentAllowed) return;
+        if (app.inExtensionTab) {
+          switchTab(app.inExtensionTab);
+        } else {
+          sendBg({ type: "OPEN_WEB_APP", url: buildWebAppUrl(baseUrl, app) });
+        }
+      });
+
+      const rightControls = document.createElement("div");
+      rightControls.style.cssText = "display:flex;align-items:center;gap:4px;flex-shrink:0;";
+
+      let subContainer = null;
+      if (accessibleChildren.length > 0) {
+        const menuBtn = document.createElement("button");
+        menuBtn.type = "button";
+        menuBtn.textContent = `Menu (${accessibleChildren.length}) ▾`;
+        menuBtn.style.cssText =
+          "padding:3px 7px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;font-size:10px;font-weight:700;cursor:pointer;";
+        subContainer = document.createElement("div");
+        subContainer.className = "hidden";
+        subContainer.style.cssText =
+          "border-top:1px solid #1e293b;background:#020617;padding:6px 8px;display:flex;flex-direction:column;gap:3px;";
+
+        let lastGroup = null;
+        for (const ch of accessibleChildren) {
+          if (ch.group && ch.group !== lastGroup) {
+            lastGroup = ch.group;
+            const gLbl = document.createElement("div");
+            gLbl.style.cssText =
+              "font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:0.08em;color:#60a5fa;padding:4px 4px 1px;";
+            gLbl.textContent = ch.group;
+            subContainer.appendChild(gLbl);
+          }
+          const chBtn = document.createElement("button");
+          chBtn.type = "button";
+          chBtn.style.cssText =
+            "width:100%;text-align:left;padding:6px 8px;border-radius:7px;border:none;background:transparent;color:#cbd5e1;font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:space-between;cursor:pointer;";
+          chBtn.innerHTML = `<span>${ch.icon || "•"} ${escapeHtml(ch.label)}</span><span style="color:#64748b;font-size:10px;">${ch.inExtensionTab ? "Tab" : "↗"}</span>`;
+          chBtn.addEventListener("mouseenter", () => (chBtn.style.background = "#1e293b"));
+          chBtn.addEventListener("mouseleave", () => (chBtn.style.background = "transparent"));
+          chBtn.addEventListener("click", () => {
+            if (ch.inExtensionTab) {
+              switchTab(ch.inExtensionTab);
+            } else {
+              sendBg({ type: "OPEN_WEB_APP", url: buildWebAppUrl(baseUrl, ch) });
+            }
+          });
+          subContainer.appendChild(chBtn);
+        }
+
+        menuBtn.addEventListener("click", () => {
+          const opening = subContainer.classList.contains("hidden");
+          subContainer.classList.toggle("hidden");
+          menuBtn.textContent = `Menu (${accessibleChildren.length}) ${opening ? "▴" : "▾"}`;
+        });
+        rightControls.appendChild(menuBtn);
+      }
+
+      if (parentAllowed) {
+        const extBtn = document.createElement("button");
+        extBtn.type = "button";
+        extBtn.title = `Open ${app.label} in Web App`;
+        extBtn.textContent = "↗";
+        extBtn.style.cssText =
+          "padding:3px 7px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#93c5fd;font-size:11px;font-weight:700;cursor:pointer;";
+        extBtn.addEventListener("click", () => {
+          sendBg({ type: "OPEN_WEB_APP", url: buildWebAppUrl(baseUrl, app) });
+        });
+        rightControls.appendChild(extBtn);
+      }
+
+      row.appendChild(openBtn);
+      row.appendChild(rightControls);
+      card.appendChild(row);
+      if (subContainer) card.appendChild(subContainer);
+      section.appendChild(card);
+    }
+
+    panelSections.appendChild(section);
+  };
+
+  renderGroup("Core Apps", CORE_APPS_REGISTRY);
+  renderGroup("Quick Tools", QUICK_TOOLS_REGISTRY);
+}
+
+// --- SETTINGS PANEL ---
+async function renderSettings() {
+  const { settings } = await sendBg({ type: "GET_SETTINGS" });
+  const autofillOn = settings?.autofillEnabled !== false;
+  const ignored = Array.isArray(settings?.ignoredHosts) ? settings.ignoredHosts : [];
+  const isCurrentIgnored = currentPageHost && ignored.includes(currentPageHost);
+
+  settingsBody.innerHTML = `
+    <div style="padding:12px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+      <div>
+        <div style="font-size:12px;font-weight:800;color:#fff;">Autofill Field Icon</div>
+        <div style="font-size:11px;color:#94a3b8;margin-top:2px;">Show SLH icon inside login fields (fills only when clicked, never auto-submits).</div>
+      </div>
+      <input type="checkbox" id="set-autofill-toggle" ${autofillOn ? "checked" : ""} style="width:18px;height:18px;accent-color:#3b82f6;cursor:pointer;flex-shrink:0;" />
+    </div>
+
+    ${currentPageHost ? `
+    <div style="padding:12px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+      <div style="min-width:0;">
+        <div style="font-size:12px;font-weight:800;color:#fff;">Current site</div>
+        <div style="font-size:11px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(currentPageHost)}</div>
+      </div>
+      <button type="button" id="set-toggle-site"
+        style="padding:6px 10px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:${isCurrentIgnored ? "#34d399" : "#fda4af"};font-size:11px;font-weight:700;cursor:pointer;flex-shrink:0;">
+        ${isCurrentIgnored ? "Re-enable on this site" : "Never show on this site"}
+      </button>
+    </div>` : ""}
+
+    <div style="padding:12px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;">
+      <div style="font-size:12px;font-weight:800;color:#fff;margin-bottom:6px;">Ignored Sites (${ignored.length})</div>
+      <div id="set-ignored-list" style="display:flex;flex-direction:column;gap:5px;">
+        ${ignored.length === 0 ? `<div style="font-size:11px;color:#64748b;">No ignored sites.</div>` : ""}
+      </div>
+    </div>
+
+    <div style="padding:12px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;font-size:11px;color:#94a3b8;line-height:1.5;">
+      <div><strong style="color:#e2e8f0;">Version:</strong> ${APP_VERSION}</div>
+      <div><strong style="color:#e2e8f0;">Auto-Lock:</strong> ${authState?.autoLockMinutes > 0 ? `${authState.autoLockMinutes} min (from SLH Settings)` : "Disabled"}</div>
+      <div><strong style="color:#e2e8f0;">Storage:</strong> Session-only (clears on browser close)</div>
+    </div>
+
+    <button type="button" id="set-signout"
+      style="width:100%;padding:10px;border-radius:10px;border:1px solid rgba(244,63,94,0.4);background:rgba(244,63,94,0.14);color:#fecdd3;font-size:12px;font-weight:800;cursor:pointer;">
+      Sign Out
+    </button>
+  `;
+
+  document.getElementById("set-autofill-toggle").addEventListener("change", async (e) => {
+    await sendBg({ type: "UPDATE_SETTINGS", patch: { autofillEnabled: e.target.checked } });
+    showToast(e.target.checked ? "Autofill enabled" : "Autofill paused");
+  });
+
+  document.getElementById("set-toggle-site")?.addEventListener("click", async () => {
+    await sendBg({
+      type: isCurrentIgnored ? "UNIGNORE_HOST" : "IGNORE_HOST",
+      hostname: currentPageHost,
+    });
+    showToast(isCurrentIgnored ? `Re-enabled on ${currentPageHost}` : `Hidden on ${currentPageHost}`);
+    renderSettings();
+  });
+
+  const ignoredListEl = document.getElementById("set-ignored-list");
+  for (const host of ignored) {
+    const row = document.createElement("div");
+    row.style.cssText =
+      "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:7px;background:#020617;font-size:11px;";
+    row.innerHTML = `<span style="color:#cbd5e1;">${escapeHtml(host)}</span><button type="button" style="background:none;border:none;color:#93c5fd;font-size:11px;font-weight:700;cursor:pointer;">Remove</button>`;
+    row.querySelector("button").addEventListener("click", async () => {
+      await sendBg({ type: "UNIGNORE_HOST", hostname: host });
+      renderSettings();
+    });
+    ignoredListEl.appendChild(row);
+  }
+
+  document.getElementById("set-signout").addEventListener("click", async () => {
+    await sendBg({ type: "SIGN_OUT" });
+    vaultItems = null;
+    cardsItems = null;
+    panelSettings.classList.add("hidden");
+    showView("signin");
+  });
+}
+
+init();

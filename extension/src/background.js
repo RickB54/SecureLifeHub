@@ -1,95 +1,577 @@
-// SecureLifeHub Background Service Worker
-console.log("SecureLifeHub background service worker loaded.");
+import { createClient } from "@supabase/supabase-js";
+import { SUPABASE_URL, SUPABASE_ANON_KEY, WEB_VAULT_URL } from "./config.js";
+import { resolveAccess } from "./sections-registry.js";
 
-const PROJECT_REF = "uhkfmppomxibrwhtaxsg";
-const AUTH_KEY = `sb-${PROJECT_REF}-auth-token`;
+const SESSION_AUTH_KEY = "slh_ext_supabase_session_v2";
+const SESSION_META_KEY = "slh_ext_meta_v2";
+const SETTINGS_LOCAL_KEY = "slh_ext_settings_v2";
+const CLEANUP_FLAG_KEY = "slh_ext_v2_cleaned";
+const LOCK_ALARM_NAME = "slh_ext_autolock_check";
 
-// Listen for messages from content scripts and popup
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    if (message.type === 'LOGOUT_SESSIONS') {
-        logoutAllSessions();
-    } else if (message.type === 'SYNC_SESSION') {
-        syncSession(message.session);
-    } else if (message.type === 'LOGOUT_SESSION') {
-        clearExtensionSession();
-    } else if (message.type === 'SYNC_TO_WEB_APP') {
-        syncToWebApp(message.session);
+// Custom storage adapter backed strictly by chrome.storage.session (cleared on browser close).
+// Never writes auth tokens or credentials to chrome.storage.local.
+const chromeSessionStorage = {
+  async getItem(key) {
+    try {
+      const res = await chrome.storage.session.get([key]);
+      return typeof res[key] === "string" ? res[key] : null;
+    } catch {
+      return null;
     }
+  },
+  async setItem(key, value) {
+    try {
+      await chrome.storage.session.set({ [key]: value });
+    } catch {}
+  },
+  async removeItem(key) {
+    try {
+      await chrome.storage.session.remove([key]);
+    } catch {}
+  },
+};
+
+const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  auth: {
+    storage: chromeSessionStorage,
+    storageKey: SESSION_AUTH_KEY,
+    autoRefreshToken: true,
+    persistSession: true,
+    detectSessionInUrl: false,
+  },
 });
 
-/**
- * Update any open web app tabs with session from extension
- */
-async function syncToWebApp(session) {
-    console.log("SecureLifeHub: Syncing session TO web app tabs.");
-    const tabs = await chrome.tabs.query({});
-    const appTabs = tabs.filter(t => t.url && (t.url.includes('localhost') || t.url.includes('securelifehub.netlify.app')));
+// Strict in-memory caches ONLY (never written to persistent storage, wiped on lock/signout)
+let accessCache = null; // { userId, email, isAdmin, mustChangePassword, permissions, autoLockMinutes }
+let vaultIndexCache = null; // { userId, fetchedAt, items }
+let cardsCache = null; // { userId, fetchedAt, items }
+const domainTabCache = new Map(); // `${userId}:${host}` -> { fetchedAt, items }
 
-    for (const tab of appTabs) {
-        try {
-            chrome.scripting.executeScript({
-                target: { tabId: tab.id },
-                func: (key, sessionData) => {
-                    // Only sync if not already logged in or if the session is different
-                    const current = localStorage.getItem(key);
-                    if (!current || JSON.stringify(JSON.parse(current)) !== JSON.stringify(sessionData)) {
-                        localStorage.setItem(key, JSON.stringify(sessionData));
-                        window.location.reload();
-                    }
-                },
-                args: [AUTH_KEY, session]
-            });
-        } catch (e) {
-            console.error("Failed to sync session to tab", e);
-        }
-    }
+const DEFAULT_SETTINGS = {
+  autofillEnabled: true,
+  ignoredHosts: [],
+};
+
+function clearInMemoryCaches() {
+  accessCache = null;
+  vaultIndexCache = null;
+  cardsCache = null;
+  domainTabCache.clear();
 }
 
-/**
- * Update extension's auth storage with session from web app
- */
-function syncSession(session) {
-    console.log("SecureLifeHub: External session sync triggered.");
-    // We store it in chrome storage so the popup can find it, 
-    // AND we can try to inject it into the internal storage used by supabase-js if needed.
-    // However, supabase-js in the extension popup uses its own localStorage.
-    // To truely sync, we might need the popup to check chrome.storage on load.
+// One-time cleanup on install/update/startup: wipe legacy insecure plaintext caches from chrome.storage.local
+async function cleanupLegacyLocalStorage() {
+  try {
+    const check = await chrome.storage.local.get([CLEANUP_FLAG_KEY]);
+    if (check[CLEANUP_FLAG_KEY]) return;
+    await chrome.storage.local.remove([
+      "vaultItems",
+      "sync_session",
+      "user",
+      "autoFillEnabled",
+      "lastSelectedItemId",
+      "recentItemsIds",
+    ]);
+    await chrome.storage.local.set({ [CLEANUP_FLAG_KEY]: true });
+  } catch {}
+}
 
-    chrome.storage.local.set({
-        'sync_session': session,
-        'user': session.user
+chrome.runtime.onInstalled.addListener(() => {
+  cleanupLegacyLocalStorage();
+  chrome.alarms.create(LOCK_ALARM_NAME, { periodInMinutes: 1 });
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  cleanupLegacyLocalStorage();
+  chrome.alarms.create(LOCK_ALARM_NAME, { periodInMinutes: 1 });
+});
+
+cleanupLegacyLocalStorage();
+
+async function getExtSettings() {
+  try {
+    const res = await chrome.storage.local.get([SETTINGS_LOCAL_KEY]);
+    const raw = res[SETTINGS_LOCAL_KEY] || {};
+    return {
+      autofillEnabled: raw.autofillEnabled !== false,
+      ignoredHosts: Array.isArray(raw.ignoredHosts) ? raw.ignoredHosts : [],
+    };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+async function saveExtSettings(partial) {
+  const cur = await getExtSettings();
+  const next = {
+    autofillEnabled:
+      partial.autofillEnabled !== undefined ? Boolean(partial.autofillEnabled) : cur.autofillEnabled,
+    ignoredHosts: Array.isArray(partial.ignoredHosts) ? partial.ignoredHosts : cur.ignoredHosts,
+  };
+  await chrome.storage.local.set({ [SETTINGS_LOCAL_KEY]: next });
+  return next;
+}
+
+async function getSessionMeta() {
+  try {
+    const res = await chrome.storage.session.get([SESSION_META_KEY]);
+    return res[SESSION_META_KEY] || { isLocked: false, lastActivityAt: Date.now(), email: null, autoLockMinutes: 15 };
+  } catch {
+    return { isLocked: false, lastActivityAt: Date.now(), email: null, autoLockMinutes: 15 };
+  }
+}
+
+async function setSessionMeta(patch) {
+  const cur = await getSessionMeta();
+  const next = { ...cur, ...patch };
+  try {
+    await chrome.storage.session.set({ [SESSION_META_KEY]: next });
+  } catch {}
+  return next;
+}
+
+async function touchActivity() {
+  const meta = await getSessionMeta();
+  if (!meta.isLocked) {
+    await setSessionMeta({ lastActivityAt: Date.now() });
+  }
+}
+
+async function checkAutoLock() {
+  const meta = await getSessionMeta();
+  if (meta.isLocked || !meta.email) return;
+  const timeoutMins = Number(meta.autoLockMinutes);
+  if (!timeoutMins || timeoutMins <= 0) return;
+  const elapsedMs = Date.now() - (meta.lastActivityAt || Date.now());
+  if (elapsedMs >= timeoutMins * 60 * 1000) {
+    clearInMemoryCaches();
+    await setSessionMeta({ isLocked: true });
+  }
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === LOCK_ALARM_NAME) {
+    checkAutoLock();
+  }
+});
+
+// Load user role, app permissions, and Auto-Lock timeout ONCE per session
+async function loadUserAccessState(sessionUser, force = false) {
+  if (!sessionUser?.id) return null;
+  if (!force && accessCache && accessCache.userId === sessionUser.id) {
+    return accessCache;
+  }
+
+  const mustChangePassword = Boolean(sessionUser.app_metadata?.must_change_password);
+  const email = (sessionUser.email || "").toLowerCase();
+
+  let isAdmin = false;
+  const permissions = {};
+  let autoLockMinutes = 15;
+
+  if (!mustChangePassword) {
+    try {
+      const [roleRes, permsRes, settingsRes] = await Promise.all([
+        supabase
+          .from("user_roles")
+          .select("role")
+          .eq("user_id", sessionUser.id)
+          .maybeSingle(),
+        supabase
+          .from("user_app_permissions")
+          .select("app_id, access_level")
+          .eq("user_id", sessionUser.id),
+        supabase
+          .from("app_settings")
+          .select("settings_json")
+          .eq("user_id", sessionUser.id)
+          .maybeSingle(),
+      ]);
+
+      if (!roleRes.error && roleRes.data?.role === "admin") {
+        isAdmin = true;
+      }
+      if (!permsRes.error && Array.isArray(permsRes.data)) {
+        for (const row of permsRes.data) {
+          if (row.app_id && row.access_level) {
+            permissions[row.app_id] = row.access_level;
+          }
+        }
+      }
+      const sj = settingsRes.data?.settings_json;
+      if (sj && typeof sj === "object") {
+        const rawTimeout = sj.autoLockTimeout ?? sj.auto_lock_timeout;
+        if (rawTimeout === "disabled" || rawTimeout === 0 || rawTimeout === "0") {
+          autoLockMinutes = 0;
+        } else if (rawTimeout !== undefined && !Number.isNaN(Number(rawTimeout))) {
+          autoLockMinutes = Math.max(1, Number(rawTimeout));
+        }
+      }
+    } catch {}
+  }
+
+  accessCache = {
+    userId: sessionUser.id,
+    email,
+    isAdmin,
+    mustChangePassword,
+    permissions,
+    autoLockMinutes,
+  };
+
+  await setSessionMeta({ email, autoLockMinutes });
+  return accessCache;
+}
+
+async function getValidSession() {
+  await checkAutoLock();
+  const meta = await getSessionMeta();
+  const { data, error } = await supabase.auth.getSession();
+  if (error || !data?.session?.user) {
+    return { status: "signed_out", session: null, meta };
+  }
+  const session = data.session;
+  // Proactively refresh if expiring within 60s
+  if (session.expires_at && session.expires_at * 1000 - Date.now() < 60000) {
+    const refreshed = await supabase.auth.refreshSession();
+    if (refreshed.error || !refreshed.data?.session) {
+      return { status: "signed_out", session: null, meta };
+    }
+  }
+  const access = await loadUserAccessState(session.user);
+  if (access?.mustChangePassword) {
+    return { status: "must_change_password", session, access, meta };
+  }
+  if (meta.isLocked) {
+    return { status: "locked", session, access, meta };
+  }
+  return { status: "authenticated", session, access, meta };
+}
+
+function normalizeHost(raw) {
+  if (!raw) return "";
+  let s = String(raw).toLowerCase().trim();
+  s = s.replace(/^https?:\/\//, "");
+  s = s.replace(/^www\./, "");
+  s = s.split("/")[0].split("?")[0].split("#")[0].split(":")[0];
+  return s;
+}
+
+function getRegistrableDomain(hostname) {
+  const clean = normalizeHost(hostname);
+  if (!clean) return "";
+  const parts = clean.split(".").filter(Boolean);
+  if (parts.length <= 2) return clean;
+  // Handle common 2-part public suffixes like co.uk, com.au
+  const lastTwo = parts.slice(-2).join(".");
+  if (/^(co|com|org|net|gov|edu)\.(uk|au|nz|jp|br|in|za)$/.test(lastTwo) && parts.length >= 3) {
+    return parts.slice(-3).join(".");
+  }
+  return lastTwo;
+}
+
+function hostMatchesStoredWebsite(currentHost, storedWebsite) {
+  const host = normalizeHost(currentHost);
+  const stored = normalizeHost(storedWebsite);
+  if (!host || !stored) return false;
+  if (host === stored) return true;
+  if (host.endsWith("." + stored)) return true;
+  if (stored.endsWith("." + host)) return true;
+  // Same registrable domain (e.g. accounts.google.com matches mail.google.com? Only exact/parent/subdomain)
+  const hostReg = getRegistrableDomain(host);
+  const storedReg = getRegistrableDomain(stored);
+  return Boolean(hostReg && storedReg && hostReg === storedReg);
+}
+
+function isVaultLoginRow(r) {
+  if (!r) return false;
+  if (r.type !== "password" && r.type !== "login") return false;
+  if (r.is_archived) return false;
+  const cat = String(r.category || "").toLowerCase();
+  if (cat === "medications" || cat === "health records") return false;
+  if (String(r.title || "").startsWith("[SYSTEM]")) return false;
+  return true;
+}
+
+async function handleSignIn({ email, password }) {
+  if (!navigator.onLine) {
+    return { ok: false, code: "offline", error: "You appear to be offline. Check your connection and try again." };
+  }
+  try {
+    const cleanEmail = String(email || "").trim().toLowerCase();
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: cleanEmail,
+      password: String(password || ""),
     });
-}
-
-function clearExtensionSession() {
-    console.log("SecureLifeHub: External logout sync triggered.");
-    chrome.storage.local.remove(['sync_session', 'user', 'vaultItems']);
-}
-
-// Function to logout from both extension and web app
-async function logoutAllSessions() {
-    console.log("Logging out of all sessions...");
-
-    // 1. Clear extension local storage
-    await chrome.storage.local.clear();
-
-    // 2. Find and notify web app tabs (both localhost and production)
-    const tabs = await chrome.tabs.query({});
-    const appTabs = tabs.filter(t => t.url && (t.url.includes('localhost') || t.url.includes('securelifehub.netlify.app')));
-
-    for (const tab of appTabs) {
-        try {
-            chrome.scripting.executeScript({
-                target: { tabId: tab.id },
-                func: (key) => {
-                    localStorage.removeItem(key);
-                    sessionStorage.clear();
-                    window.location.reload();
-                },
-                args: [AUTH_KEY]
-            });
-        } catch (e) {
-            console.error("Failed to clear tab storage", e);
-        }
+    if (error || !data?.session?.user) {
+      const msg = error?.message || "Invalid email or password.";
+      return { ok: false, code: "invalid_credentials", error: msg };
     }
+    clearInMemoryCaches();
+    const access = await loadUserAccessState(data.session.user, true);
+    if (access.mustChangePassword) {
+      await supabase.auth.signOut();
+      await chrome.storage.session.clear();
+      return {
+        ok: false,
+        code: "must_change_password",
+        error: "You must set a new password in the SecureLifeHub web app before using the extension.",
+      };
+    }
+    await setSessionMeta({
+      isLocked: false,
+      lastActivityAt: Date.now(),
+      email: access.email,
+      autoLockMinutes: access.autoLockMinutes,
+    });
+    return { ok: true, access };
+  } catch {
+    return { ok: false, code: "network", error: "Network error while signing in. Please try again." };
+  }
 }
+
+async function handleUnlock({ password }) {
+  const meta = await getSessionMeta();
+  if (!meta.email) {
+    return { ok: false, code: "signed_out", error: "Session expired. Please sign in again." };
+  }
+  return handleSignIn({ email: meta.email, password });
+}
+
+async function handleLock() {
+  clearInMemoryCaches();
+  await setSessionMeta({ isLocked: true });
+  return { ok: true };
+}
+
+async function handleSignOut() {
+  clearInMemoryCaches();
+  try {
+    await supabase.auth.signOut();
+  } catch {}
+  try {
+    await chrome.storage.session.clear();
+  } catch {}
+  return { ok: true };
+}
+
+// On-demand domain-filtered query for autofill (light columns ONLY — no password fetched until click!)
+async function handleGetSiteLogins({ hostname }) {
+  const state = await getValidSession();
+  if (state.status !== "authenticated") {
+    return { ok: false, status: state.status };
+  }
+  if (resolveAccess(state.access, "passwords") === "none") {
+    return { ok: false, status: "no_access" };
+  }
+  await touchActivity();
+
+  const cleanHost = normalizeHost(hostname);
+  const regDomain = getRegistrableDomain(cleanHost);
+  if (!regDomain) return { ok: true, items: [] };
+
+  const cacheKey = `${state.access.userId}:${cleanHost}`;
+  const cached = domainTabCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < 60000) {
+    return { ok: true, items: cached.items };
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from("vault_items")
+      .select("id, title, username, website, type, category, is_favorite, is_archived")
+      .eq("user_id", state.access.userId)
+      .in("type", ["password", "login"])
+      .ilike("website", `%${regDomain}%`)
+      .limit(25);
+
+    if (error) {
+      return { ok: false, status: "error", error: error.message };
+    }
+
+    const matches = (data || [])
+      .filter((r) => isVaultLoginRow(r) && hostMatchesStoredWebsite(cleanHost, r.website))
+      .sort((a, b) => {
+        const aExact = normalizeHost(a.website) === cleanHost ? 1 : 0;
+        const bExact = normalizeHost(b.website) === cleanHost ? 1 : 0;
+        if (aExact !== bExact) return bExact - aExact;
+        return (b.is_favorite ? 1 : 0) - (a.is_favorite ? 1 : 0);
+      })
+      .map((r) => ({
+        id: r.id,
+        title: r.title || "Untitled",
+        username: r.username || "",
+        website: r.website || "",
+        is_favorite: Boolean(r.is_favorite),
+      }));
+
+    domainTabCache.set(cacheKey, { fetchedAt: Date.now(), items: matches });
+    return { ok: true, items: matches };
+  } catch {
+    return { ok: false, status: "offline", error: "Offline" };
+  }
+}
+
+// Fetch password ONLY for the single clicked login item (never cached persistently)
+async function handleGetLoginSecret({ id }) {
+  const state = await getValidSession();
+  if (state.status !== "authenticated") {
+    return { ok: false, status: state.status };
+  }
+  if (resolveAccess(state.access, "passwords") === "none") {
+    return { ok: false, status: "no_access" };
+  }
+  await touchActivity();
+
+  const { data, error } = await supabase
+    .from("vault_items")
+    .select("id, title, username, password, website, notes")
+    .eq("user_id", state.access.userId)
+    .eq("id", id)
+    .maybeSingle();
+
+  if (error || !data) {
+    return { ok: false, error: error?.message || "Record not found" };
+  }
+  return { ok: true, item: data };
+}
+
+// Lazy-loaded Vault tab index (light projection — NO passwords or notes!)
+async function handleGetVaultIndex({ force = false } = {}) {
+  const state = await getValidSession();
+  if (state.status !== "authenticated") {
+    return { ok: false, status: state.status };
+  }
+  if (resolveAccess(state.access, "passwords") === "none") {
+    return { ok: false, status: "no_access" };
+  }
+  await touchActivity();
+
+  if (!force && vaultIndexCache && vaultIndexCache.userId === state.access.userId && Date.now() - vaultIndexCache.fetchedAt < 120000) {
+    return { ok: true, items: vaultIndexCache.items };
+  }
+
+  const { data, error } = await supabase
+    .from("vault_items")
+    .select("id, title, username, website, type, category, is_favorite, is_archived, updated_at")
+    .eq("user_id", state.access.userId)
+    .in("type", ["password", "login"])
+    .order("title", { ascending: true });
+
+  if (error) return { ok: false, error: error.message };
+
+  const items = (data || []).filter(isVaultLoginRow);
+  vaultIndexCache = { userId: state.access.userId, fetchedAt: Date.now(), items };
+  return { ok: true, items };
+}
+
+// Lazy-loaded Financial Cards tab (only when Cards tab is opened)
+async function handleGetCards({ force = false } = {}) {
+  const state = await getValidSession();
+  if (state.status !== "authenticated") {
+    return { ok: false, status: state.status };
+  }
+  if (resolveAccess(state.access, "financial-cards") === "none") {
+    return { ok: false, status: "no_access" };
+  }
+  await touchActivity();
+
+  if (!force && cardsCache && cardsCache.userId === state.access.userId && Date.now() - cardsCache.fetchedAt < 120000) {
+    return { ok: true, items: cardsCache.items };
+  }
+
+  const { data, error } = await supabase
+    .from("vault_items")
+    .select("id, title, category, is_favorite, item_metadata, updated_at")
+    .eq("user_id", state.access.userId)
+    .eq("type", "financial-card")
+    .order("title", { ascending: true });
+
+  if (error) return { ok: false, error: error.message };
+
+  const items = (data || []).filter((c) => !c.is_archived);
+  cardsCache = { userId: state.access.userId, fetchedAt: Date.now(), items };
+  return { ok: true, items };
+}
+
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  (async () => {
+    try {
+      switch (message?.type) {
+        case "GET_AUTH_STATE": {
+          const st = await getValidSession();
+          const settings = await getExtSettings();
+          sendResponse({
+            ok: true,
+            status: st.status,
+            access: st.access || null,
+            email: st.meta?.email || st.access?.email || null,
+            autoLockMinutes: st.meta?.autoLockMinutes ?? 15,
+            settings,
+            webVaultUrl: WEB_VAULT_URL,
+          });
+          return;
+        }
+        case "SIGN_IN":
+          sendResponse(await handleSignIn(message));
+          return;
+        case "UNLOCK":
+          sendResponse(await handleUnlock(message));
+          return;
+        case "LOCK":
+          sendResponse(await handleLock());
+          return;
+        case "SIGN_OUT":
+          sendResponse(await handleSignOut());
+          return;
+        case "GET_SETTINGS":
+          sendResponse({ ok: true, settings: await getExtSettings() });
+          return;
+        case "UPDATE_SETTINGS":
+          sendResponse({ ok: true, settings: await saveExtSettings(message.patch || {}) });
+          return;
+        case "IGNORE_HOST": {
+          const host = normalizeHost(message.hostname);
+          const cur = await getExtSettings();
+          const set = new Set(cur.ignoredHosts);
+          if (host) set.add(host);
+          const next = await saveExtSettings({ ignoredHosts: Array.from(set) });
+          sendResponse({ ok: true, settings: next });
+          return;
+        }
+        case "UNIGNORE_HOST": {
+          const host = normalizeHost(message.hostname);
+          const cur = await getExtSettings();
+          const next = await saveExtSettings({
+            ignoredHosts: cur.ignoredHosts.filter((h) => h !== host),
+          });
+          sendResponse({ ok: true, settings: next });
+          return;
+        }
+        case "GET_SITE_LOGINS":
+          sendResponse(await handleGetSiteLogins(message));
+          return;
+        case "GET_LOGIN_SECRET":
+          sendResponse(await handleGetLoginSecret(message));
+          return;
+        case "GET_VAULT_INDEX":
+          sendResponse(await handleGetVaultIndex(message));
+          return;
+        case "GET_CARDS":
+          sendResponse(await handleGetCards(message));
+          return;
+        case "OPEN_WEB_APP": {
+          const url = message.url || WEB_VAULT_URL;
+          await chrome.tabs.create({ url });
+          sendResponse({ ok: true });
+          return;
+        }
+        default:
+          sendResponse({ ok: false, error: "Unknown message type" });
+      }
+    } catch (err) {
+      sendResponse({ ok: false, error: err?.message || "Unexpected extension error" });
+    }
+  })();
+  return true; // keep channel open for async response
+});
