@@ -943,29 +943,37 @@ const HELP_PAGES: HelpPage[] = [
         content: (
             <div className="space-y-4">
                 <p className="text-gray-300 leading-relaxed">
-                    Use the SecureLifeHub Chrome Extension (v2.1.0) on any computer to sign in directly, view your Vault &amp; Financial Cards (checkout-ready), jump to any Core App or Quick Tool without signing in twice, and click-to-fill logins.
+                    Use the SecureLifeHub Chrome Extension (v2.3.0) on any computer to sign in directly, view your Vault &amp; Financial Cards (checkout-ready), jump to any Core App or Quick Tool without signing in twice, and click-to-fill logins.
                 </p>
                 <div className="p-4 rounded-2xl bg-blue-500/10 border border-blue-500/25 text-xs text-gray-300 space-y-1.5">
                     <div className="font-bold text-blue-300">First-Time Install (Chrome)</div>
-                    <div>1. Click <strong>Download Extension</strong> in <strong>Settings → Chrome Extension</strong> (requires sign-in) and unzip <code>SLH-Extension-v2.1.0.zip</code> to a permanent folder.</div>
+                    <div>1. Click <strong>Download Extension</strong> in <strong>Settings → Chrome Extension</strong> (requires sign-in) and unzip <code>SLH-Extension-v2.3.0.zip</code> to a permanent folder.</div>
                     <div>2. Open <code>chrome://extensions</code> in Chrome.</div>
                     <div>3. Turn ON <strong>Developer mode</strong> (top-right toggle).</div>
-                    <div>4. Click <strong>Load unpacked</strong> and choose the unzipped <code>SLH-Extension-v2.1.0</code> folder.</div>
+                    <div>4. Click <strong>Load unpacked</strong> and choose the unzipped <code>SLH-Extension-v2.3.0</code> folder.</div>
                     <div>5. Click the puzzle icon (🧩) in Chrome&apos;s toolbar and <strong>Pin</strong> SecureLifeHub.</div>
-                    <div>6. Click the pinned SLH icon and sign in with your SLH email and login password (session stays in memory only and clears when Chrome closes).</div>
+                    <div>6. Click the pinned SLH icon and sign in with your SLH email and login password (session stays in <code>chrome.storage.session</code> only and clears when Chrome closes).</div>
                 </div>
                 <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-gray-300 space-y-1.5">
                     <div className="font-bold text-emerald-300">Updating Later</div>
                     <div>1. Download the new zip from Settings → Chrome Extension and unzip it, replacing the files in your extension folder.</div>
                     <div>2. Open <code>chrome://extensions</code> and click the <strong>Reload (↻)</strong> button on SecureLifeHub.</div>
-                    <div>3. Open the popup and confirm the new version number appears in the top header.</div>
+                    <div>3. Open the popup and confirm the new version number (<strong>v2.3.0</strong>) appears in the top header.</div>
+                </div>
+                <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-xs text-gray-300 space-y-1.5">
+                    <div className="font-bold text-amber-300">Production vs Local Dev: what it does and when to use each</div>
+                    <div>This setting in Extension Settings (and the badge in the popup header) chooses which SecureLifeHub website opens when you click <strong>App ↗</strong> or any section in the extension. Your account and saved vault data stay the same either way.</div>
+                    <div>• <strong>Production (Netlify)</strong> (<code>https://securelifehub.netlify.app</code>) — Use this for normal everyday browsing and on any computer where you are not running a local dev server.</div>
+                    <div>• <strong>Local Dev (localhost:3005)</strong> (<code>http://localhost:3005</code>) — Use this only while actively running the local development server on your own machine to test changes. If the dev server is stopped, links won&apos;t load until you switch back to Production.</div>
+                    <div>• <strong>Custom address</strong> — Use only if you host SecureLifeHub at a different domain.</div>
                 </div>
                 <div className="p-4 rounded-2xl bg-purple-500/10 border border-purple-500/25 text-xs text-gray-300 space-y-1.5">
-                    <div className="font-bold text-purple-300">Sign-In, Autofill &amp; Security</div>
-                    <div>• <strong>Click-only autofill:</strong> A small SLH icon appears inside login fields (Shadow DOM isolated). Clicking it fetches only logins matching the current domain and fills without auto-submitting.</div>
-                    <div>• <strong>Never show on this site:</strong> Use the link in the autofill popover or Extension Settings to hide the icon on specific sites.</div>
-                    <div>• <strong>No second sign-in:</strong> Clicking a section in the extension creates a single-use, short-lived handoff link to open the web app already signed in.</div>
-                    <div>• <strong>Auto-Lock &amp; Clipboard:</strong> Respects your SLH Auto-Lock timeout; copied passwords/cards clear from the clipboard after 30 seconds.</div>
+                    <div className="font-bold text-purple-300">Sign-In, Autofill, Locking &amp; Security</div>
+                    <div>• <strong>Click-only autofill &amp; Search Vault:</strong> A small SLH icon appears inside login fields (Shadow DOM isolated). Clicking it matches logins by registrable domain (including subdomains and multiple saved URLs). If nothing matches, use <strong>Search my vault</strong> right in the popover (with a domain-mismatch warning before filling).</div>
+                    <div>• <strong>Unlock from the login page:</strong> If the extension is locked, clicking <strong>Unlock SecureLifeHub</strong> opens a small trusted SLH window (never inside the website&apos;s page) and returns you to the login field with matching logins ready automatically.</div>
+                    <div>• <strong>Extension Lock Settings:</strong> Lock state lives in <code>chrome.storage.session</code>, so Chrome background restarts never lock you. Configure <strong>Lock after</strong> (Never while open, 5, 15, 30, or 60 min) and <strong>Lock when my computer locks</strong> in Extension Settings.</div>
+                    <div>• <strong>Remember my login:</strong> Saves only your email address on the device (never your password) and can be cleared anytime with <strong>Not you? Forget this device</strong>.</div>
+                    <div>• <strong>No second sign-in &amp; Clipboard:</strong> Clicking a section creates a single-use, short-lived handoff link to open the web app already signed in. Copied passwords and card fields clear from the clipboard after 30 seconds.</div>
                 </div>
             </div>
         )

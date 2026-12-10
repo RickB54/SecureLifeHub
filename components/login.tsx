@@ -1,7 +1,8 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import { Lock, Mail, Loader2, ArrowRight, Fingerprint, Shield, Globe } from "lucide-react"
+import { Lock, Mail, Loader2, ArrowRight, Fingerprint, Shield, Globe, HelpCircle } from "lucide-react"
+import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import { PasswordInput } from "@/components/ui/password-input"
 import { supabase } from "@/lib/supabase"
 import { useRouter, useSearchParams } from "next/navigation"
@@ -30,6 +31,37 @@ export default function Login({ isUnlockMode = false }: LoginProps) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const { setIsLocked, signOut } = useAuth()
+  const [rememberLogin, setRememberLogin] = useState(true)
+  const [hasRememberedEmail, setHasRememberedEmail] = useState(false)
+
+  const REMEMBER_EMAIL_KEY = "slh_remembered_login_email"
+  const REMEMBER_PREF_KEY = "slh_remember_login_pref"
+
+  const persistRememberedEmail = (shouldRemember: boolean, rawEmail: string) => {
+    if (typeof window === "undefined") return
+    try {
+      localStorage.setItem(REMEMBER_PREF_KEY, String(shouldRemember))
+      if (shouldRemember && rawEmail.trim()) {
+        const clean = rawEmail.trim().toLowerCase()
+        localStorage.setItem(REMEMBER_EMAIL_KEY, clean)
+        localStorage.setItem("lastLoginEmail", clean)
+        setHasRememberedEmail(true)
+      } else {
+        localStorage.removeItem(REMEMBER_EMAIL_KEY)
+        localStorage.removeItem("lastLoginEmail")
+        setHasRememberedEmail(false)
+      }
+    } catch {}
+  }
+
+  const handleForgetDevice = () => {
+    try {
+      localStorage.removeItem(REMEMBER_EMAIL_KEY)
+      localStorage.removeItem("lastLoginEmail")
+    } catch {}
+    setEmail("")
+    setHasRememberedEmail(false)
+  }
 
   // Consolidated Initialization: Recovery Detection and Storage Loading
   useEffect(() => {
@@ -53,11 +85,17 @@ export default function Login({ isUnlockMode = false }: LoginProps) {
       setEmail("") // Ensure email is blank until session is established
       setIsSignUp(false)
     } else {
-      // Normal flow: Load last used email
-      const savedEmail = localStorage.getItem('lastLoginEmail')
-      if (savedEmail) {
-        setEmail(savedEmail)
-        setIsSignUp(false)
+      // Normal flow: Load remembered login email (non-secret; password is never stored)
+      const pref = localStorage.getItem(REMEMBER_PREF_KEY)
+      const shouldRemember = pref !== "false"
+      setRememberLogin(shouldRemember)
+      if (shouldRemember) {
+        const savedEmail = localStorage.getItem(REMEMBER_EMAIL_KEY) || localStorage.getItem("lastLoginEmail")
+        if (savedEmail) {
+          setEmail(savedEmail)
+          setHasRememberedEmail(true)
+          setIsSignUp(false)
+        }
       }
     }
 
@@ -341,7 +379,7 @@ export default function Login({ isUnlockMode = false }: LoginProps) {
           return
         }
 
-        localStorage.setItem('lastLoginEmail', trimmedEmail)
+        persistRememberedEmail(rememberLogin, trimmedEmail)
         // Stamp the time of full master-password login so biometric session duration can be enforced
         localStorage.setItem('full_login_timestamp', Date.now().toString())
         const target = searchParams.get('page')
@@ -439,7 +477,7 @@ export default function Login({ isUnlockMode = false }: LoginProps) {
   const handleVerify2FA = (e: React.FormEvent) => {
     e.preventDefault()
     if (twoFactorCode === "123456") {
-      localStorage.setItem('lastLoginEmail', email.trim().toLowerCase())
+      persistRememberedEmail(rememberLogin, email)
       localStorage.setItem('full_login_timestamp', Date.now().toString())
       const target = searchParams.get('page')
       if (target) {
@@ -542,13 +580,48 @@ export default function Login({ isUnlockMode = false }: LoginProps) {
         <form onSubmit={handleAuth} className="space-y-6">
           <div className="space-y-4">
             {!isUnlockMode && (
-              <div className="relative group">
-                <Mail className="absolute left-3 top-3 h-5 w-5 text-gray-500 group-focus-within:text-blue-400 transition-colors" />
-                <input
-                  type="email" value={email} onChange={(e) => setEmail(e.target.value)} required
-                  className="w-full bg-black/20 border border-white/10 text-white rounded-xl py-3 pl-10 pr-4 focus:outline-none focus:border-blue-500/50 transition-all placeholder:text-gray-600"
-                  placeholder="Email address"
-                />
+              <div className="space-y-2">
+                <div className="relative group">
+                  <Mail className="absolute left-3 top-3 h-5 w-5 text-gray-500 group-focus-within:text-blue-400 transition-colors" />
+                  <input
+                    type="email" value={email} onChange={(e) => setEmail(e.target.value)} required
+                    className="w-full bg-black/20 border border-white/10 text-white rounded-xl py-3 pl-10 pr-4 focus:outline-none focus:border-blue-500/50 transition-all placeholder:text-gray-600"
+                    placeholder="Email address"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 px-0.5 text-xs">
+                  <label className="inline-flex items-center gap-2 text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={rememberLogin}
+                      onChange={(e) => {
+                        const checked = e.target.checked
+                        setRememberLogin(checked)
+                        if (!checked) {
+                          persistRememberedEmail(false, "")
+                        } else {
+                          try { localStorage.setItem(REMEMBER_PREF_KEY, "true") } catch {}
+                        }
+                      }}
+                      className="h-3.5 w-3.5 accent-blue-500 rounded cursor-pointer"
+                    />
+                    <span>Remember my login on this device</span>
+                    <HealthTooltip content="Saves only your email address on this device so you don't have to retype it next time. Your password is never saved.">
+                      <span className="inline-flex items-center justify-center text-slate-400 hover:text-blue-300 cursor-help">
+                        <HelpCircle className="h-3.5 w-3.5" />
+                      </span>
+                    </HealthTooltip>
+                  </label>
+                  {hasRememberedEmail && (
+                    <button
+                      type="button"
+                      onClick={handleForgetDevice}
+                      className="text-[11px] font-semibold text-amber-300/80 hover:text-amber-200 underline underline-offset-2 cursor-pointer shrink-0"
+                    >
+                      Not you? Forget this device
+                    </button>
+                  )}
+                </div>
               </div>
             )}
             <div className="relative group">

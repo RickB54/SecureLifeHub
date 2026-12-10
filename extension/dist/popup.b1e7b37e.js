@@ -351,12 +351,15 @@ const $e3ba92ab3b2980d6$var$viewMain = document.getElementById("view-main");
 const $e3ba92ab3b2980d6$var$signinVersion = document.getElementById("signin-version");
 const $e3ba92ab3b2980d6$var$headerVersion = document.getElementById("header-version");
 const $e3ba92ab3b2980d6$var$headerEmail = document.getElementById("header-email");
+const $e3ba92ab3b2980d6$var$headerModeBadge = document.getElementById("header-mode-badge");
 const $e3ba92ab3b2980d6$var$lockedEmail = document.getElementById("locked-email");
 const $e3ba92ab3b2980d6$var$mainTabsNav = document.getElementById("main-tabs-nav");
 const $e3ba92ab3b2980d6$var$signinForm = document.getElementById("signin-form");
 const $e3ba92ab3b2980d6$var$signinEmail = document.getElementById("signin-email");
 const $e3ba92ab3b2980d6$var$signinPassword = document.getElementById("signin-password");
 const $e3ba92ab3b2980d6$var$signinTogglePw = document.getElementById("signin-toggle-pw");
+const $e3ba92ab3b2980d6$var$signinRemember = document.getElementById("signin-remember");
+const $e3ba92ab3b2980d6$var$signinForgetBtn = document.getElementById("signin-forget-btn");
 const $e3ba92ab3b2980d6$var$signinError = document.getElementById("signin-error");
 const $e3ba92ab3b2980d6$var$signinOpenAppBtn = document.getElementById("signin-open-app-btn");
 const $e3ba92ab3b2980d6$var$signinSubmit = document.getElementById("signin-submit");
@@ -519,6 +522,47 @@ function $e3ba92ab3b2980d6$var$buildSectionPath(item) {
     if (item.sstab) return `/?page=type-social-security&sstab=${encodeURIComponent(item.sstab)}`;
     return `/?page=${encodeURIComponent(item.id)}`;
 }
+const $e3ba92ab3b2980d6$var$PROD_WEB_APP_URL = "https://securelifehub.netlify.app";
+const $e3ba92ab3b2980d6$var$LOCAL_WEB_APP_URL = "http://localhost:3005";
+function $e3ba92ab3b2980d6$var$normalizeWebUrl(url) {
+    return String(url || "").trim().replace(/\/+$/, "").toLowerCase();
+}
+function $e3ba92ab3b2980d6$var$classifyWebAppUrl(url) {
+    const norm = $e3ba92ab3b2980d6$var$normalizeWebUrl(url);
+    if (norm === $e3ba92ab3b2980d6$var$PROD_WEB_APP_URL) return {
+        mode: "production",
+        label: "Production (Netlify)",
+        badge: "Production",
+        bg: "rgba(16,185,129,0.18)",
+        color: "#6ee7b7",
+        border: "rgba(16,185,129,0.45)"
+    };
+    if (norm === $e3ba92ab3b2980d6$var$LOCAL_WEB_APP_URL || norm === "http://127.0.0.1:3005") return {
+        mode: "local",
+        label: "Local Dev (localhost:3005)",
+        badge: "Local",
+        bg: "rgba(245,158,11,0.18)",
+        color: "#fcd34d",
+        border: "rgba(245,158,11,0.45)"
+    };
+    return {
+        mode: "custom",
+        label: "Custom address",
+        badge: "Custom",
+        bg: "rgba(148,163,184,0.18)",
+        color: "#cbd5e1",
+        border: "rgba(148,163,184,0.4)"
+    };
+}
+function $e3ba92ab3b2980d6$var$updateHeaderModeBadge(url) {
+    if (!$e3ba92ab3b2980d6$var$headerModeBadge) return;
+    const info = $e3ba92ab3b2980d6$var$classifyWebAppUrl(url);
+    $e3ba92ab3b2980d6$var$headerModeBadge.textContent = info.badge;
+    $e3ba92ab3b2980d6$var$headerModeBadge.style.background = info.bg;
+    $e3ba92ab3b2980d6$var$headerModeBadge.style.color = info.color;
+    $e3ba92ab3b2980d6$var$headerModeBadge.style.borderColor = info.border;
+    $e3ba92ab3b2980d6$var$headerModeBadge.setAttribute("data-tip", `Currently using: ${info.label}. Click \u{2699}\u{FE0F} Settings to switch between Production and Local Dev.`);
+}
 function $e3ba92ab3b2980d6$var$getUserPrefs() {
     return $e3ba92ab3b2980d6$var$authState?.userPrefs || {
         tabOrder: [
@@ -529,7 +573,9 @@ function $e3ba92ab3b2980d6$var$getUserPrefs() {
         defaultTab: "vault",
         sectionOrder: [],
         hiddenSections: [],
-        webAppUrl: $e3ba92ab3b2980d6$var$authState?.webVaultUrl || "https://securelifehub.netlify.app"
+        webAppUrl: $e3ba92ab3b2980d6$var$authState?.webVaultUrl || $e3ba92ab3b2980d6$var$PROD_WEB_APP_URL,
+        lockAfterMinutes: 30,
+        lockOnComputerLock: true
     };
 }
 function $e3ba92ab3b2980d6$var$showView(name) {
@@ -651,6 +697,15 @@ function $e3ba92ab3b2980d6$var$renderTabsNav() {
         $e3ba92ab3b2980d6$var$mainTabsNav.appendChild(btn);
     }
 }
+function $e3ba92ab3b2980d6$var$applyRememberedLogin(res) {
+    const remembered = res?.rememberedEmail || "";
+    const rememberPref = res?.rememberPref !== false;
+    if ($e3ba92ab3b2980d6$var$signinRemember) $e3ba92ab3b2980d6$var$signinRemember.checked = rememberPref;
+    if (remembered && rememberPref) {
+        if (!$e3ba92ab3b2980d6$var$signinEmail.value) $e3ba92ab3b2980d6$var$signinEmail.value = remembered;
+        $e3ba92ab3b2980d6$var$signinForgetBtn?.classList.remove("hidden");
+    } else $e3ba92ab3b2980d6$var$signinForgetBtn?.classList.add("hidden");
+}
 async function $e3ba92ab3b2980d6$var$init() {
     await $e3ba92ab3b2980d6$var$detectActiveTab();
     const res = await $e3ba92ab3b2980d6$var$sendBg({
@@ -659,11 +714,14 @@ async function $e3ba92ab3b2980d6$var$init() {
     $e3ba92ab3b2980d6$var$authState = res;
     if (!res?.ok || res.status === "signed_out") {
         $e3ba92ab3b2980d6$var$showView("signin");
-        $e3ba92ab3b2980d6$var$signinEmail.focus();
+        $e3ba92ab3b2980d6$var$applyRememberedLogin(res);
+        if ($e3ba92ab3b2980d6$var$signinEmail.value) $e3ba92ab3b2980d6$var$signinPassword.focus();
+        else $e3ba92ab3b2980d6$var$signinEmail.focus();
         return;
     }
     if (res.status === "must_change_password") {
         $e3ba92ab3b2980d6$var$showView("signin");
+        $e3ba92ab3b2980d6$var$applyRememberedLogin(res);
         $e3ba92ab3b2980d6$var$signinError.textContent = "You must create a new password in the SecureLifeHub web app before using the extension.";
         $e3ba92ab3b2980d6$var$signinError.classList.remove("hidden");
         $e3ba92ab3b2980d6$var$signinOpenAppBtn.classList.remove("hidden");
@@ -678,8 +736,9 @@ async function $e3ba92ab3b2980d6$var$init() {
         return;
     }
     $e3ba92ab3b2980d6$var$headerEmail.textContent = res.email || "";
-    $e3ba92ab3b2980d6$var$showView("main");
     const prefs = $e3ba92ab3b2980d6$var$getUserPrefs();
+    $e3ba92ab3b2980d6$var$updateHeaderModeBadge(prefs.webAppUrl || res.webVaultUrl);
+    $e3ba92ab3b2980d6$var$showView("main");
     $e3ba92ab3b2980d6$var$activeTab = prefs.defaultTab || prefs.tabOrder[0] || "vault";
     $e3ba92ab3b2980d6$var$renderTabsNav();
     $e3ba92ab3b2980d6$var$switchTab($e3ba92ab3b2980d6$var$activeTab);
@@ -689,6 +748,23 @@ $e3ba92ab3b2980d6$var$signinTogglePw.addEventListener("click", ()=>{
     const isPw = $e3ba92ab3b2980d6$var$signinPassword.type === "password";
     $e3ba92ab3b2980d6$var$signinPassword.type = isPw ? "text" : "password";
     $e3ba92ab3b2980d6$var$signinTogglePw.textContent = isPw ? "Hide" : "Show";
+});
+$e3ba92ab3b2980d6$var$signinRemember?.addEventListener("change", async ()=>{
+    const checked = $e3ba92ab3b2980d6$var$signinRemember.checked;
+    await $e3ba92ab3b2980d6$var$sendBg({
+        type: "SET_REMEMBER_PREF",
+        remember: checked
+    });
+    if (!checked) $e3ba92ab3b2980d6$var$signinForgetBtn?.classList.add("hidden");
+});
+$e3ba92ab3b2980d6$var$signinForgetBtn?.addEventListener("click", async ()=>{
+    await $e3ba92ab3b2980d6$var$sendBg({
+        type: "FORGET_REMEMBERED_LOGIN"
+    });
+    $e3ba92ab3b2980d6$var$signinEmail.value = "";
+    $e3ba92ab3b2980d6$var$signinPassword.value = "";
+    $e3ba92ab3b2980d6$var$signinForgetBtn.classList.add("hidden");
+    $e3ba92ab3b2980d6$var$signinEmail.focus();
 });
 $e3ba92ab3b2980d6$var$signinOpenAppBtn.addEventListener("click", ()=>{
     $e3ba92ab3b2980d6$var$sendBg({
@@ -705,7 +781,8 @@ $e3ba92ab3b2980d6$var$signinForm.addEventListener("submit", async (e)=>{
     const resp = await $e3ba92ab3b2980d6$var$sendBg({
         type: "SIGN_IN",
         email: $e3ba92ab3b2980d6$var$signinEmail.value,
-        password: $e3ba92ab3b2980d6$var$signinPassword.value
+        password: $e3ba92ab3b2980d6$var$signinPassword.value,
+        rememberLogin: $e3ba92ab3b2980d6$var$signinRemember ? $e3ba92ab3b2980d6$var$signinRemember.checked : true
     });
     $e3ba92ab3b2980d6$var$signinSubmit.disabled = false;
     $e3ba92ab3b2980d6$var$signinSubmit.textContent = "Sign In";
@@ -748,7 +825,7 @@ $e3ba92ab3b2980d6$var$unlockSignoutBtn.addEventListener("click", async ()=>{
     });
     $e3ba92ab3b2980d6$var$vaultItems = null;
     $e3ba92ab3b2980d6$var$cardsItems = null;
-    $e3ba92ab3b2980d6$var$showView("signin");
+    await $e3ba92ab3b2980d6$var$init();
 });
 // --- HEADER ACTIONS ---
 document.getElementById("btn-open-app").addEventListener("click", ()=>{
@@ -1384,12 +1461,44 @@ async function $e3ba92ab3b2980d6$var$renderSettings() {
     const autofillOn = settings?.autofillEnabled !== false;
     const ignored = Array.isArray(settings?.ignoredHosts) ? settings.ignoredHosts : [];
     const isCurrentIgnored = $e3ba92ab3b2980d6$var$currentPageHost && ignored.includes($e3ba92ab3b2980d6$var$currentPageHost);
+    const lockAfter = typeof prefs.lockAfterMinutes === "number" ? prefs.lockAfterMinutes : 30;
+    const lockOnComp = prefs.lockOnComputerLock !== false;
+    const urlInfo = $e3ba92ab3b2980d6$var$classifyWebAppUrl(prefs.webAppUrl);
+    const isProdActive = urlInfo.mode === "production";
+    const isLocalActive = urlInfo.mode === "local";
+    const activeBtnStyle = "padding:5px 9px;border-radius:7px;border:1px solid #10b981;background:rgba(16,185,129,0.22);color:#6ee7b7;font-size:10px;font-weight:800;cursor:pointer;";
+    const neutralBtnStyle = "padding:5px 9px;border-radius:7px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;font-size:10px;font-weight:700;cursor:pointer;";
     const { core: core, quick: quick, hiddenSet: hiddenSet } = $e3ba92ab3b2980d6$var$getOrderedSectionsForUser();
     const allOrderedSections = [
         ...core,
         ...quick
     ];
     $e3ba92ab3b2980d6$var$settingsBody.innerHTML = `
+    <!-- Lock & Idle Security -->
+    <div style="padding:11px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;display:flex;flex-direction:column;gap:9px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <div style="display:flex;align-items:center;gap:6px;">
+          <span style="font-size:12px;font-weight:800;color:#fff;">Lock &amp; Idle Security</span>
+          <span class="tip-badge" tabindex="0" data-tip="Controls when this extension locks. Chrome background restarts never lock you. Always locks when Chrome closes.">?</span>
+        </div>
+        <span style="font-size:10px;font-weight:800;color:#6ee7b7;">\u{25CF} Unlocked</span>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <label for="set-lock-after" style="font-size:11px;color:#cbd5e1;font-weight:600;">Lock after idle</label>
+        <select id="set-lock-after" style="padding:5px 8px;border-radius:7px;border:1px solid #334155;background:#020617;color:#fff;font-size:11px;">
+          <option value="0" ${lockAfter === 0 ? "selected" : ""}>Never while browser is open</option>
+          <option value="5" ${lockAfter === 5 ? "selected" : ""}>5 minutes</option>
+          <option value="15" ${lockAfter === 15 ? "selected" : ""}>15 minutes</option>
+          <option value="30" ${lockAfter === 30 ? "selected" : ""}>30 minutes (Default)</option>
+          <option value="60" ${lockAfter === 60 ? "selected" : ""}>60 minutes</option>
+        </select>
+      </div>
+      <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;">
+        <span style="font-size:11px;color:#cbd5e1;font-weight:600;">Lock when my computer locks</span>
+        <input type="checkbox" id="set-lock-computer" ${lockOnComp ? "checked" : ""} style="width:16px;height:16px;accent-color:#3b82f6;cursor:pointer;flex-shrink:0;" />
+      </label>
+    </div>
+
     <!-- Autofill -->
     <div style="padding:11px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;display:flex;align-items:center;justify-content:space-between;gap:10px;">
       <div>
@@ -1401,16 +1510,23 @@ async function $e3ba92ab3b2980d6$var$renderSettings() {
 
     <!-- Web App Address -->
     <div style="padding:11px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;display:flex;flex-direction:column;gap:8px;">
-      <div style="font-size:12px;font-weight:800;color:#fff;">Web App Address (One-Time Sign-In Handoff)</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+        <span style="font-size:12px;font-weight:800;color:#fff;">Web App Address</span>
+        <span class="tip-badge" tabindex="0" data-tip="Chooses which SLH web app opens when you click App or a section. Production is for everyday use; Local Dev is only when running localhost:3005.">?</span>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" id="set-preset-prod" style="${isProdActive ? activeBtnStyle : neutralBtnStyle}">${isProdActive ? "\u2713 " : ""}Production (Netlify)</button>
+        <button type="button" id="set-preset-local" style="${isLocalActive ? activeBtnStyle : neutralBtnStyle}">${isLocalActive ? "\u2713 " : ""}Local Dev (localhost:3005)</button>
+      </div>
+      <div id="set-url-status" style="font-size:11px;color:#cbd5e1;display:flex;align-items:center;gap:6px;">
+        <span style="color:#94a3b8;">Currently using:</span>
+        <strong style="color:${urlInfo.color};">${$e3ba92ab3b2980d6$var$escapeHtml(urlInfo.label)}</strong>
+      </div>
       <div style="display:flex;gap:6px;">
         <input id="set-webapp-url" type="url" value="${$e3ba92ab3b2980d6$var$escapeHtml(prefs.webAppUrl)}" placeholder="https://securelifehub.netlify.app"
           style="flex:1;padding:7px 9px;border-radius:8px;border:1px solid #334155;background:#020617;color:#fff;font-size:11px;outline:none;" />
         <button type="button" id="set-save-url"
           style="padding:6px 10px;border-radius:8px;border:none;background:#2563eb;color:#fff;font-size:11px;font-weight:700;cursor:pointer;">Save</button>
-      </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;">
-        <button type="button" id="set-preset-prod" style="padding:4px 8px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;font-size:10px;font-weight:700;cursor:pointer;">Production (Netlify)</button>
-        <button type="button" id="set-preset-local" style="padding:4px 8px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;font-size:10px;font-weight:700;cursor:pointer;">Local Dev (localhost:3005)</button>
       </div>
     </div>
 
@@ -1460,8 +1576,8 @@ async function $e3ba92ab3b2980d6$var$renderSettings() {
         <button type="button" id="set-install-help-btn" title="Step-by-step install and update instructions"
           style="padding:3px 8px;border-radius:999px;border:1px solid rgba(96,165,250,0.45);background:rgba(59,130,246,0.16);color:#93c5fd;font-size:10px;font-weight:800;cursor:pointer;">? Install &amp; Update Help</button>
       </div>
-      <div><strong style="color:#e2e8f0;">Auto-Lock:</strong> ${$e3ba92ab3b2980d6$var$authState?.autoLockMinutes > 0 ? `${$e3ba92ab3b2980d6$var$authState.autoLockMinutes} min (from SLH Settings)` : "Disabled"}</div>
-      <div><strong style="color:#e2e8f0;">Storage:</strong> Auth in session memory only; layout prefs per user</div>
+      <div><strong style="color:#e2e8f0;">Auto-Lock:</strong> ${lockAfter > 0 ? `${lockAfter} min idle` : "Never while browser is open"}${lockOnComp ? " \u2022 locks on computer lock" : ""}</div>
+      <div><strong style="color:#e2e8f0;">Storage:</strong> Session &amp; lock state in chrome.storage.session only; non-secret prefs per user</div>
       <div id="set-install-help-box" class="hidden" style="margin-top:8px;padding:9px;border-radius:9px;background:#020617;border:1px solid #334155;color:#cbd5e1;font-size:11px;line-height:1.5;">
         <div style="font-weight:800;color:#93c5fd;margin-bottom:4px;">Install on Chrome (First Time)</div>
         <ol style="margin:0 0 8px 16px;padding:0;">
@@ -1473,11 +1589,18 @@ async function $e3ba92ab3b2980d6$var$renderSettings() {
           <li>Click the pinned icon and sign in with your SLH email and login password.</li>
         </ol>
         <div style="font-weight:800;color:#34d399;margin-bottom:4px;">Update Later</div>
-        <ol style="margin:0 0 0 16px;padding:0;">
+        <ol style="margin:0 0 8px 16px;padding:0;">
           <li>Download &amp; unzip the new version, replacing the files in that same folder.</li>
           <li>Open <strong>chrome://extensions</strong> and click <strong>Reload (\u{21BB})</strong> on SecureLifeHub.</li>
           <li>Confirm the new version number appears in the popup header.</li>
         </ol>
+        <div style="font-weight:800;color:#fcd34d;margin-bottom:4px;">Production vs Local Dev: what it does and when to use each</div>
+        <p style="margin:0 0 5px;">This setting picks which SecureLifeHub website opens when you click <strong>App \u{2197}</strong> or any section in the extension. Your account and saved vault data stay the same either way.</p>
+        <ul style="margin:0 0 0 16px;padding:0;">
+          <li><strong>Production (Netlify)</strong> \u{2014} Use this for normal everyday browsing and on any computer where you aren&apos;t running a local server.</li>
+          <li><strong>Local Dev (localhost:3005)</strong> \u{2014} Use this only while running the local development server on your own computer to test changes. If the dev server is stopped, links won&apos;t load until you switch back to Production.</li>
+          <li><strong>Custom address</strong> \u{2014} Use only if you host SecureLifeHub at another domain.</li>
+        </ul>
       </div>
     </div>
 
@@ -1579,6 +1702,33 @@ async function $e3ba92ab3b2980d6$var$renderSettings() {
         sectionsListEl.appendChild(row);
     });
     // Wire settings handlers
+    document.getElementById("set-lock-after")?.addEventListener("change", async (e)=>{
+        const mins = Number(e.target.value);
+        const r = await $e3ba92ab3b2980d6$var$sendBg({
+            type: "SAVE_USER_PREFS",
+            patch: {
+                lockAfterMinutes: mins
+            }
+        });
+        if (r?.ok) {
+            $e3ba92ab3b2980d6$var$authState.userPrefs = r.userPrefs;
+            $e3ba92ab3b2980d6$var$showToast(mins === 0 ? "Auto-lock set to Never while browser is open" : `Auto-lock set to ${mins} minutes`);
+            $e3ba92ab3b2980d6$var$renderSettings();
+        }
+    });
+    document.getElementById("set-lock-computer")?.addEventListener("change", async (e)=>{
+        const r = await $e3ba92ab3b2980d6$var$sendBg({
+            type: "SAVE_USER_PREFS",
+            patch: {
+                lockOnComputerLock: e.target.checked
+            }
+        });
+        if (r?.ok) {
+            $e3ba92ab3b2980d6$var$authState.userPrefs = r.userPrefs;
+            $e3ba92ab3b2980d6$var$showToast(e.target.checked ? "Will lock when your computer locks" : "Computer-lock trigger turned off");
+            $e3ba92ab3b2980d6$var$renderSettings();
+        }
+    });
     document.getElementById("set-autofill-toggle").addEventListener("change", async (e)=>{
         await $e3ba92ab3b2980d6$var$sendBg({
             type: "UPDATE_SETTINGS",
@@ -1598,15 +1748,17 @@ async function $e3ba92ab3b2980d6$var$renderSettings() {
         if (r?.ok) {
             $e3ba92ab3b2980d6$var$authState.userPrefs = r.userPrefs;
             $e3ba92ab3b2980d6$var$authState.webVaultUrl = r.userPrefs.webAppUrl;
-            $e3ba92ab3b2980d6$var$showToast(`Web App set to ${r.userPrefs.webAppUrl}`);
+            $e3ba92ab3b2980d6$var$updateHeaderModeBadge(r.userPrefs.webAppUrl);
+            const info = $e3ba92ab3b2980d6$var$classifyWebAppUrl(r.userPrefs.webAppUrl);
+            $e3ba92ab3b2980d6$var$showToast(`Web App set to ${info.label}`);
             $e3ba92ab3b2980d6$var$renderSettings();
         }
     };
     document.getElementById("set-save-url").addEventListener("click", ()=>{
         saveUrl(document.getElementById("set-webapp-url").value);
     });
-    document.getElementById("set-preset-prod").addEventListener("click", ()=>saveUrl("https://securelifehub.netlify.app"));
-    document.getElementById("set-preset-local").addEventListener("click", ()=>saveUrl("http://localhost:3005"));
+    document.getElementById("set-preset-prod").addEventListener("click", ()=>saveUrl($e3ba92ab3b2980d6$var$PROD_WEB_APP_URL));
+    document.getElementById("set-preset-local").addEventListener("click", ()=>saveUrl($e3ba92ab3b2980d6$var$LOCAL_WEB_APP_URL));
     document.getElementById("set-default-tab").addEventListener("change", async (e)=>{
         const r = await $e3ba92ab3b2980d6$var$sendBg({
             type: "SAVE_USER_PREFS",
@@ -1624,6 +1776,7 @@ async function $e3ba92ab3b2980d6$var$renderSettings() {
         if (r?.ok) {
             $e3ba92ab3b2980d6$var$authState.userPrefs = r.userPrefs;
             $e3ba92ab3b2980d6$var$authState.webVaultUrl = r.userPrefs.webAppUrl;
+            $e3ba92ab3b2980d6$var$updateHeaderModeBadge(r.userPrefs.webAppUrl);
             $e3ba92ab3b2980d6$var$renderTabsNav();
             if ($e3ba92ab3b2980d6$var$activeTab === "sections") $e3ba92ab3b2980d6$var$renderSectionsTab();
             $e3ba92ab3b2980d6$var$showToast("Extension layout reset to defaults");
@@ -1662,7 +1815,7 @@ async function $e3ba92ab3b2980d6$var$renderSettings() {
         $e3ba92ab3b2980d6$var$vaultItems = null;
         $e3ba92ab3b2980d6$var$cardsItems = null;
         $e3ba92ab3b2980d6$var$panelSettings.classList.add("hidden");
-        $e3ba92ab3b2980d6$var$showView("signin");
+        await $e3ba92ab3b2980d6$var$init();
     });
 }
 $e3ba92ab3b2980d6$var$init();

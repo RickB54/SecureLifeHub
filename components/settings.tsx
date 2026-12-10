@@ -1529,7 +1529,7 @@ export default function Settings({
           helpId="chrome-extension"
           isOpen={openMainSections.chromeExtension}
           onToggle={() => toggleMainSection("chromeExtension")}
-          badge="v2.2.0"
+          badge="v2.3.0"
         >
           <div className="space-y-4">
             <p className="text-xs text-slate-300 leading-relaxed">

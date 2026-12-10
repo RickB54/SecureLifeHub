@@ -135,6 +135,17 @@ html, body {
         </div>
       </div>
 
+      <div style="justify-content: space-between; align-items: center; gap: 8px; margin-top: -2px; display: flex">
+        <label style="color: #cbd5e1; cursor: pointer; user-select: none; align-items: center; gap: 6px; font-size: 11px; display: inline-flex">
+          <input id="signin-remember" type="checkbox" checked="" style="accent-color: #3b82f6; cursor: pointer; width: 14px; height: 14px; margin: 0">
+          <span>Remember my login on this device</span>
+          <span class="tip-badge" tabindex="0" data-tip="Saves only your email address on this device so you do not have to retype it. Your password is never stored.">?</span>
+        </label>
+        <button type="button" id="signin-forget-btn" class="hidden" style="color: #93c5fd; cursor: pointer; background: none; border: none; flex-shrink: 0; padding: 2px 0; font-size: 10px; font-weight: 700; text-decoration: underline">
+          Not you? Forget this device
+        </button>
+      </div>
+
       <div id="signin-error" class="hidden" style="color: #fecdd3; background: #f43f5e24; border: 1px solid #f43f5e59; border-radius: 10px; padding: 10px 12px; font-size: 12px; line-height: 1.4"></div>
       <button type="button" id="signin-open-app-btn" class="hidden" style="color: #fde68a; cursor: pointer; background: #fbbf2426; border: 1px solid #fbbf2466; border-radius: 10px; width: 100%; padding: 9px; font-size: 12px; font-weight: 700">
         Open SecureLifeHub Web App
@@ -154,6 +165,7 @@ html, body {
   <div id="view-locked" class="hidden" style="background: radial-gradient(circle at top, #1e293b, #0b1120 65%); flex-direction: column; justify-content: center; height: 100%; padding: 28px; display: flex">
     <div style="text-align: center; margin-bottom: 20px">
       <div style="background: #f59e0b26; border: 1px solid #f59e0b59; border-radius: 14px; justify-content: center; align-items: center; width: 52px; height: 52px; margin: 0 auto 10px; font-size: 24px; display: flex">🔒</div>
+      <span style="color: #fcd34d; background: #f59e0b2e; border: 1px solid #f59e0b66; border-radius: 999px; align-items: center; gap: 4px; margin-bottom: 8px; padding: 2px 8px; font-size: 10px; font-weight: 800; display: inline-flex">● Locked</span>
       <h2 style="color: #fff; margin: 0; font-size: 17px; font-weight: 800">Extension Locked</h2>
       <p id="locked-email" style="color: #94a3b8; margin: 6px 0 0; font-size: 12px"></p>
     </div>
@@ -177,11 +189,13 @@ html, body {
       <div style="align-items: center; gap: 8px; min-width: 0; display: flex">
         <img src="/icons/icon.png" alt="SLH" style="border-radius: 6px; flex-shrink: 0; width: 24px; height: 24px">
         <div style="min-width: 0">
-          <div style="align-items: center; gap: 6px; display: flex">
+          <div style="flex-wrap: wrap; align-items: center; gap: 5px; display: flex">
             <span style="color: #fff; font-size: 13px; font-weight: 800">SecureLifeHub</span>
-            <span id="header-version" style="color: #93c5fd; background: #3b82f62e; border: 1px solid #3b82f659; border-radius: 999px; padding: 1px 6px; font-size: 10px; font-weight: 700"></span>
+            <span id="header-version" style="color: #93c5fd; background: #3b82f62e; border: 1px solid #3b82f659; border-radius: 999px; padding: 1px 5px; font-size: 9px; font-weight: 700"></span>
+            <span id="header-lock-status" data-tip="Extension is unlocked for this browser session" style="color: #6ee7b7; background: #10b9812e; border: 1px solid #10b98166; border-radius: 999px; padding: 1px 6px; font-size: 9px; font-weight: 800">● Unlocked</span>
+            <span id="header-mode-badge" data-tip="Which SecureLifeHub web app opens when you click App or a section (change in Settings)" style="color: #6ee7b7; background: #10b9812e; border: 1px solid #10b98166; border-radius: 999px; padding: 1px 6px; font-size: 9px; font-weight: 800">Production</span>
           </div>
-          <div id="header-email" style="color: #94a3b8; white-space: nowrap; text-overflow: ellipsis; max-width: 210px; font-size: 10px; overflow: hidden"></div>
+          <div id="header-email" style="color: #94a3b8; white-space: nowrap; text-overflow: ellipsis; max-width: 225px; font-size: 10px; overflow: hidden"></div>
         </div>
       </div>
       <div style="flex-shrink: 0; align-items: center; gap: 6px; display: flex">

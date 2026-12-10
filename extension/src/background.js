@@ -5,10 +5,13 @@ import { resolveAccess } from "./sections-registry.js";
 const SESSION_AUTH_KEY = "slh_ext_supabase_session_v2";
 const SESSION_META_KEY = "slh_ext_meta_v2";
 const SETTINGS_LOCAL_KEY = "slh_ext_settings_v2";
+const REMEMBERED_EMAIL_KEY = "slh_ext_remembered_email";
+const REMEMBER_PREF_KEY = "slh_ext_remember_pref";
 const CLEANUP_FLAG_KEY = "slh_ext_v2_cleaned";
 const LOCK_ALARM_NAME = "slh_ext_autolock_check";
 
 const DEFAULT_TAB_ORDER = ["vault", "cards", "sections"];
+const VALID_LOCK_MINUTES = [0, 5, 15, 30, 60];
 
 function userPrefsKey(userId) {
   return `u:${userId}:slh_ext_ui_prefs_v1`;
@@ -34,6 +37,8 @@ function defaultUserPrefs() {
     hiddenSections: [],
     recentVaultIds: [],
     webAppUrl: WEB_VAULT_URL,
+    lockAfterMinutes: 30,
+    lockOnComputerLock: true,
   };
 }
 
@@ -57,7 +62,51 @@ function sanitizeUserPrefs(raw) {
     ? Array.from(new Set(raw.recentVaultIds.filter((x) => typeof x === "string"))).slice(0, 5)
     : [];
   const webAppUrl = sanitizeWebAppUrl(raw.webAppUrl);
-  return { tabOrder, defaultTab, sectionOrder, hiddenSections, recentVaultIds, webAppUrl };
+  const rawLock = Number(raw.lockAfterMinutes);
+  const lockAfterMinutes = VALID_LOCK_MINUTES.includes(rawLock) ? rawLock : 30;
+  const lockOnComputerLock = raw.lockOnComputerLock !== false;
+  return {
+    tabOrder,
+    defaultTab,
+    sectionOrder,
+    hiddenSections,
+    recentVaultIds,
+    webAppUrl,
+    lockAfterMinutes,
+    lockOnComputerLock,
+  };
+}
+
+async function getRememberedLogin() {
+  try {
+    const res = await chrome.storage.local.get([REMEMBERED_EMAIL_KEY, REMEMBER_PREF_KEY]);
+    return {
+      rememberLogin: res[REMEMBER_PREF_KEY] !== false,
+      rememberedEmail: typeof res[REMEMBERED_EMAIL_KEY] === "string" ? res[REMEMBERED_EMAIL_KEY] : "",
+    };
+  } catch {
+    return { rememberLogin: true, rememberedEmail: "" };
+  }
+}
+
+async function saveRememberedLogin(remember, email) {
+  try {
+    if (remember && email) {
+      await chrome.storage.local.set({
+        [REMEMBER_PREF_KEY]: true,
+        [REMEMBERED_EMAIL_KEY]: String(email).trim().toLowerCase(),
+      });
+    } else {
+      await chrome.storage.local.set({ [REMEMBER_PREF_KEY]: Boolean(remember) });
+      await chrome.storage.local.remove([REMEMBERED_EMAIL_KEY]);
+    }
+  } catch {}
+}
+
+async function forgetRememberedLogin() {
+  try {
+    await chrome.storage.local.remove([REMEMBERED_EMAIL_KEY]);
+  } catch {}
 }
 
 async function recordRecentVaultId(userId, itemId) {
@@ -201,9 +250,9 @@ async function saveExtSettings(partial) {
 async function getSessionMeta() {
   try {
     const res = await chrome.storage.session.get([SESSION_META_KEY]);
-    return res[SESSION_META_KEY] || { isLocked: false, lastActivityAt: Date.now(), email: null, autoLockMinutes: 15 };
+    return res[SESSION_META_KEY] || { isLocked: false, lastActivityAt: Date.now(), email: null, userId: null };
   } catch {
-    return { isLocked: false, lastActivityAt: Date.now(), email: null, autoLockMinutes: 15 };
+    return { isLocked: false, lastActivityAt: Date.now(), email: null, userId: null };
   }
 }
 
@@ -223,13 +272,46 @@ async function touchActivity() {
   }
 }
 
+function queryIdleState(seconds) {
+  return new Promise((resolve) => {
+    try {
+      if (!chrome.idle?.queryState) {
+        resolve("active");
+        return;
+      }
+      chrome.idle.queryState(Math.max(15, seconds), (state) => {
+        if (chrome.runtime.lastError) resolve("active");
+        else resolve(state || "active");
+      });
+    } catch {
+      resolve("active");
+    }
+  });
+}
+
+// Lock ONLY when: (a) browser closes (chrome.storage.session clears), (b) computer locks (if enabled),
+// (c) chosen idle time passes while actually idle, or (d) user clicks Lock.
+// A service-worker restart NEVER locks the extension.
 async function checkAutoLock() {
   const meta = await getSessionMeta();
-  if (meta.isLocked || !meta.email) return;
-  const timeoutMins = Number(meta.autoLockMinutes);
-  if (!timeoutMins || timeoutMins <= 0) return;
+  if (meta.isLocked || !meta.email || !meta.userId) return;
+  const prefs = await getUserPrefs(meta.userId);
+  const timeoutMins = Number(prefs.lockAfterMinutes);
+  if (!timeoutMins || timeoutMins <= 0) return; // "Never while browser is open"
+
+  const idleState = await queryIdleState(timeoutMins * 60);
+  if (idleState === "active") {
+    // User is actively using Chrome — keep unlocked and refresh lastActivityAt
+    await setSessionMeta({ lastActivityAt: Date.now() });
+    return;
+  }
+  if (idleState === "locked" && prefs.lockOnComputerLock) {
+    clearInMemoryCaches();
+    await setSessionMeta({ isLocked: true });
+    return;
+  }
   const elapsedMs = Date.now() - (meta.lastActivityAt || Date.now());
-  if (elapsedMs >= timeoutMins * 60 * 1000) {
+  if (idleState === "idle" && elapsedMs >= timeoutMins * 60 * 1000) {
     clearInMemoryCaches();
     await setSessionMeta({ isLocked: true });
   }
@@ -241,7 +323,23 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   }
 });
 
-// Load user role, app permissions, and Auto-Lock timeout ONCE per session
+// Lock immediately when the computer locks (if "Lock when my computer locks" is ON)
+if (chrome.idle?.onStateChanged) {
+  chrome.idle.onStateChanged.addListener(async (newState) => {
+    if (newState === "locked") {
+      const meta = await getSessionMeta();
+      if (!meta.isLocked && meta.userId) {
+        const prefs = await getUserPrefs(meta.userId);
+        if (prefs.lockOnComputerLock) {
+          clearInMemoryCaches();
+          await setSessionMeta({ isLocked: true });
+        }
+      }
+    }
+  });
+}
+
+// Load user role & app permissions ONCE per session (extension uses its own Lock settings, not web app's Auto-Lock)
 async function loadUserAccessState(sessionUser, force = false) {
   if (!sessionUser?.id) return null;
   if (!force && accessCache && accessCache.userId === sessionUser.id) {
@@ -253,11 +351,10 @@ async function loadUserAccessState(sessionUser, force = false) {
 
   let isAdmin = false;
   const permissions = {};
-  let autoLockMinutes = 15;
 
   if (!mustChangePassword) {
     try {
-      const [roleRes, permsRes, settingsRes] = await Promise.all([
+      const [roleRes, permsRes] = await Promise.all([
         supabase
           .from("user_roles")
           .select("role")
@@ -267,11 +364,6 @@ async function loadUserAccessState(sessionUser, force = false) {
           .from("user_app_permissions")
           .select("app_id, access_level")
           .eq("user_id", sessionUser.id),
-        supabase
-          .from("app_settings")
-          .select("settings_json")
-          .eq("user_id", sessionUser.id)
-          .maybeSingle(),
       ]);
 
       if (!roleRes.error && roleRes.data?.role === "admin") {
@@ -284,15 +376,6 @@ async function loadUserAccessState(sessionUser, force = false) {
           }
         }
       }
-      const sj = settingsRes.data?.settings_json;
-      if (sj && typeof sj === "object") {
-        const rawTimeout = sj.autoLockTimeout ?? sj.auto_lock_timeout;
-        if (rawTimeout === "disabled" || rawTimeout === 0 || rawTimeout === "0") {
-          autoLockMinutes = 0;
-        } else if (rawTimeout !== undefined && !Number.isNaN(Number(rawTimeout))) {
-          autoLockMinutes = Math.max(1, Number(rawTimeout));
-        }
-      }
     } catch {}
   }
 
@@ -302,10 +385,9 @@ async function loadUserAccessState(sessionUser, force = false) {
     isAdmin,
     mustChangePassword,
     permissions,
-    autoLockMinutes,
   };
 
-  await setSessionMeta({ email, autoLockMinutes });
+  await setSessionMeta({ email, userId: sessionUser.id });
   return accessCache;
 }
 
@@ -356,17 +438,29 @@ function getRegistrableDomain(hostname) {
   return lastTwo;
 }
 
+function extractWebsites(rawWebsite) {
+  if (!rawWebsite) return [];
+  return String(rawWebsite)
+    .split(/[\s,;]+/)
+    .map((s) => normalizeHost(s))
+    .filter(Boolean);
+}
+
 function hostMatchesStoredWebsite(currentHost, storedWebsite) {
   const host = normalizeHost(currentHost);
-  const stored = normalizeHost(storedWebsite);
-  if (!host || !stored) return false;
-  if (host === stored) return true;
-  if (host.endsWith("." + stored)) return true;
-  if (stored.endsWith("." + host)) return true;
-  // Same registrable domain (e.g. accounts.google.com matches mail.google.com? Only exact/parent/subdomain)
+  if (!host || !storedWebsite) return false;
   const hostReg = getRegistrableDomain(host);
-  const storedReg = getRegistrableDomain(stored);
-  return Boolean(hostReg && storedReg && hostReg === storedReg);
+  const candidates = extractWebsites(storedWebsite);
+  for (const stored of candidates) {
+    if (host === stored || host.endsWith("." + stored) || stored.endsWith("." + host)) {
+      return true;
+    }
+    const storedReg = getRegistrableDomain(stored);
+    if (hostReg && storedReg && hostReg === storedReg) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function isVaultLoginRow(r) {
@@ -379,7 +473,7 @@ function isVaultLoginRow(r) {
   return true;
 }
 
-async function handleSignIn({ email, password }) {
+async function handleSignIn({ email, password, rememberLogin }) {
   if (!navigator.onLine) {
     return { ok: false, code: "offline", error: "You appear to be offline. Check your connection and try again." };
   }
@@ -404,11 +498,14 @@ async function handleSignIn({ email, password }) {
         error: "You must set a new password in the SecureLifeHub web app before using the extension.",
       };
     }
+    if (rememberLogin !== undefined) {
+      await saveRememberedLogin(Boolean(rememberLogin), cleanEmail);
+    }
     await setSessionMeta({
       isLocked: false,
       lastActivityAt: Date.now(),
       email: access.email,
-      autoLockMinutes: access.autoLockMinutes,
+      userId: access.userId,
     });
     return { ok: true, access };
   } catch {
@@ -679,26 +776,90 @@ async function handleOpenWebApp({ path: rawPath, url: rawUrl } = {}) {
   return { ok: true, handoff: false, handoffError };
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+// On-demand vault search for autofill popover when current domain has no match (light columns ONLY)
+async function handleSearchVaultLogins({ query }) {
+  const state = await getValidSession();
+  if (state.status !== "authenticated") {
+    return { ok: false, status: state.status };
+  }
+  if (resolveAccess(state.access, "passwords") === "none") {
+    return { ok: false, status: "no_access" };
+  }
+  await touchActivity();
+
+  const q = String(query || "").trim();
+  if (!q) return { ok: true, items: [] };
+
+  const safePattern = `%${q.replace(/[%_,()]/g, "")}%`;
+  const { data, error } = await supabase
+    .from("vault_items")
+    .select("id, title, username, website, type, category, is_favorite, is_archived")
+    .eq("user_id", state.access.userId)
+    .in("type", ["password", "login"])
+    .or(`title.ilike.${safePattern},username.ilike.${safePattern},website.ilike.${safePattern}`)
+    .limit(15);
+
+  if (error) return { ok: false, error: error.message };
+  const items = (data || [])
+    .filter(isVaultLoginRow)
+    .map((r) => ({
+      id: r.id,
+      title: r.title || "Untitled",
+      username: r.username || "",
+      website: r.website || "",
+    }));
+  return { ok: true, items };
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
     try {
       switch (message?.type) {
         case "GET_AUTH_STATE": {
           const st = await getValidSession();
           const settings = await getExtSettings();
-          const userPrefs = await getUserPrefs(st.access?.userId || null);
+          const userPrefs = await getUserPrefs(st.access?.userId || st.meta?.userId || null);
+          const rem = await getRememberedLogin();
           sendResponse({
             ok: true,
             status: st.status,
             access: st.access || null,
             email: st.meta?.email || st.access?.email || null,
-            autoLockMinutes: st.meta?.autoLockMinutes ?? 15,
             settings,
             userPrefs,
+            rememberLogin: rem.rememberLogin,
+            rememberedEmail: rem.rememberedEmail,
             webVaultUrl: userPrefs.webAppUrl || WEB_VAULT_URL,
           });
           return;
         }
+        case "FORGET_REMEMBERED_LOGIN": {
+          await forgetRememberedLogin();
+          sendResponse({ ok: true });
+          return;
+        }
+        case "SET_REMEMBER_PREF": {
+          await saveRememberedLogin(Boolean(message.remember), message.remember ? message.email : "");
+          sendResponse({ ok: true });
+          return;
+        }
+        case "OPEN_UNLOCK_WINDOW": {
+          const tabId = sender?.tab?.id || message.tabId || "";
+          const windowId = sender?.tab?.windowId || message.windowId || "";
+          const url = chrome.runtime.getURL(`unlock.html?tabId=${encodeURIComponent(tabId)}&windowId=${encodeURIComponent(windowId)}`);
+          await chrome.windows.create({
+            url,
+            type: "popup",
+            width: 390,
+            height: 430,
+            focused: true,
+          });
+          sendResponse({ ok: true });
+          return;
+        }
+        case "SEARCH_VAULT_LOGINS":
+          sendResponse(await handleSearchVaultLogins(message));
+          return;
         case "GET_USER_PREFS": {
           const st = await getValidSession();
           sendResponse({ ok: true, userPrefs: await getUserPrefs(st.access?.userId || null) });

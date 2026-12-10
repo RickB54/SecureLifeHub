@@ -31,6 +31,7 @@
   let siteIgnored = false;
   const decoratedInputs = new Map(); // input -> { hostEl, shadow, btn, fieldType, cleanup }
   let activePopover = null; // { hostEl, targetInput }
+  let lastClickedInput = null;
   let scanScheduled = false;
 
   function sendBg(message) {
@@ -300,6 +301,7 @@
       return;
     }
     closePopover();
+    lastClickedInput = targetInput;
 
     const rect = targetInput.getBoundingClientRect();
     const hostEl = document.createElement("div");
@@ -438,9 +440,17 @@
 
     if (!resp?.ok) {
       if (resp?.status === "signed_out") {
-        body.innerHTML = `<div class="msg">You are signed out. Click the <strong>SecureLifeHub</strong> icon in Chrome&apos;s toolbar to sign in.</div>`;
+        body.innerHTML = `<div class="msg">You are signed out of SecureLifeHub.</div>
+          <button type="button" class="btn" id="slh-unlock-btn" style="width:100%;text-align:center;">Sign In (Trusted SLH Window)</button>`;
+        body.querySelector("#slh-unlock-btn")?.addEventListener("click", () => {
+          sendBg({ type: "OPEN_UNLOCK_WINDOW" });
+        });
       } else if (resp?.status === "locked") {
-        body.innerHTML = `<div class="msg">Extension is locked. Click the <strong>SecureLifeHub</strong> toolbar icon and enter your login password to unlock.</div>`;
+        body.innerHTML = `<div class="msg">SecureLifeHub is locked. Unlock in a trusted SLH window to see matching logins.</div>
+          <button type="button" class="btn" id="slh-unlock-btn" style="width:100%;text-align:center;">🔒 Unlock SecureLifeHub</button>`;
+        body.querySelector("#slh-unlock-btn")?.addEventListener("click", () => {
+          sendBg({ type: "OPEN_UNLOCK_WINDOW" });
+        });
       } else if (resp?.status === "must_change_password") {
         body.innerHTML = `<div class="msg">You must set a new password in the SecureLifeHub web app first.</div>`;
       } else if (resp?.status === "no_access") {
@@ -453,7 +463,68 @@
 
     const items = resp.items || [];
     if (items.length === 0) {
-      body.innerHTML = `<div class="msg">No saved logins match <strong>${escapeHtml(HOSTNAME)}</strong>. Open the SecureLifeHub extension to search your vault.</div>`;
+      body.innerHTML = `
+        <div class="msg" style="margin-bottom:6px;">No saved logins match <strong>${escapeHtml(HOSTNAME)}</strong>.</div>
+        <input id="slh-vault-q" type="search" placeholder="Search my vault (e.g. Best Buy)..."
+          style="width:100%;padding:6px 8px;border-radius:7px;border:1px solid #334155;background:#020617;color:#fff;font-size:11px;outline:none;margin-bottom:6px;" />
+        <div id="slh-search-results"></div>
+      `;
+      const qInput = body.querySelector("#slh-vault-q");
+      const resBox = body.querySelector("#slh-search-results");
+      let searchTimer = null;
+
+      const renderSearchResults = (found) => {
+        resBox.innerHTML = "";
+        if (!found || found.length === 0) {
+          resBox.innerHTML = `<div class="msg" style="color:#64748b;">No matching logins found.</div>`;
+          return;
+        }
+        for (const item of found) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "item";
+          btn.innerHTML = `<div class="title">${escapeHtml(item.title)}</div><div class="sub">${escapeHtml(item.username || item.website || "")}</div>`;
+          btn.addEventListener("click", () => {
+            // Clear warning that domain differs before filling
+            resBox.innerHTML = `
+              <div class="warn">
+                ⚠️ <strong>Domain differs:</strong> This login is saved for <strong>${escapeHtml(item.website || "(no website)")}</strong>, not <strong>${escapeHtml(HOSTNAME)}</strong>. Only fill if you trust this sign-on page.
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="btn" id="slh-confirm-mismatch" style="flex:1;text-align:center;">Fill Anyway</button>
+                <button type="button" class="btn" id="slh-cancel-mismatch" style="background:#334155;">Back</button>
+              </div>
+            `;
+            resBox.querySelector("#slh-confirm-mismatch")?.addEventListener("click", async () => {
+              const secretResp = await sendBg({ type: "GET_LOGIN_SECRET", id: item.id });
+              if (secretResp?.ok && secretResp.item) {
+                fillFormAround(targetInput, secretResp.item.username || "", secretResp.item.password || "");
+              }
+              closePopover();
+            });
+            resBox.querySelector("#slh-cancel-mismatch")?.addEventListener("click", () => {
+              renderSearchResults(found);
+            });
+          });
+          resBox.appendChild(btn);
+        }
+      };
+
+      qInput?.addEventListener("input", () => {
+        const val = qInput.value.trim();
+        if (searchTimer) clearTimeout(searchTimer);
+        if (val.length < 2) {
+          resBox.innerHTML = "";
+          return;
+        }
+        resBox.innerHTML = `<div class="msg" style="color:#94a3b8;">Searching vault...</div>`;
+        searchTimer = setTimeout(async () => {
+          const sr = await sendBg({ type: "SEARCH_VAULT_LOGINS", query: val });
+          if (sr?.ok) renderSearchResults(sr.items || []);
+          else resBox.innerHTML = `<div class="msg" style="color:#fda4af;">Search unavailable.</div>`;
+        }, 250);
+      });
+      setTimeout(() => qInput?.focus(), 30);
       return;
     }
 
@@ -536,11 +607,23 @@
   window.addEventListener("scroll", repositionAll, true);
   window.addEventListener("resize", repositionAll);
 
-  // Listen for manual fill from Popup ("Fill on Page" button)
+  // Listen for manual fill from Popup & auto-reopen after trusted Unlock window completes
   chrome.runtime.onMessage.addListener((req, _sender, sendResponse) => {
     if (req?.action === "SLH_FILL_CREDENTIALS") {
       const ok = fillFormAround(null, req.username || "", req.password || "");
       sendResponse({ ok });
+      return true;
+    }
+    if (req?.action === "SLH_UNLOCKED_REOPEN") {
+      const target =
+        (lastClickedInput && lastClickedInput.isConnected ? lastClickedInput : null) ||
+        Array.from(decoratedInputs.keys()).find((i) => i.isConnected) ||
+        null;
+      if (target) {
+        closePopover();
+        openPopoverForInput(target);
+      }
+      sendResponse({ ok: Boolean(target) });
       return true;
     }
   });
