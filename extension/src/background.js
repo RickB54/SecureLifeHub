@@ -8,6 +8,80 @@ const SETTINGS_LOCAL_KEY = "slh_ext_settings_v2";
 const CLEANUP_FLAG_KEY = "slh_ext_v2_cleaned";
 const LOCK_ALARM_NAME = "slh_ext_autolock_check";
 
+const DEFAULT_TAB_ORDER = ["vault", "cards", "sections"];
+
+function userPrefsKey(userId) {
+  return `u:${userId}:slh_ext_ui_prefs_v1`;
+}
+
+function sanitizeWebAppUrl(raw) {
+  const s = String(raw || "").trim().replace(/\/+$/, "");
+  if (!s) return WEB_VAULT_URL;
+  try {
+    const u = new URL(s);
+    if (u.protocol === "https:" || (u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1"))) {
+      return `${u.protocol}//${u.host}`;
+    }
+  } catch {}
+  return WEB_VAULT_URL;
+}
+
+function defaultUserPrefs() {
+  return {
+    tabOrder: [...DEFAULT_TAB_ORDER],
+    defaultTab: "vault",
+    sectionOrder: [],
+    hiddenSections: [],
+    webAppUrl: WEB_VAULT_URL,
+  };
+}
+
+function sanitizeUserPrefs(raw) {
+  const def = defaultUserPrefs();
+  if (!raw || typeof raw !== "object") return def;
+  const tabOrder = Array.isArray(raw.tabOrder)
+    ? Array.from(new Set(raw.tabOrder.filter((t) => DEFAULT_TAB_ORDER.includes(t))))
+    : [];
+  for (const t of DEFAULT_TAB_ORDER) {
+    if (!tabOrder.includes(t)) tabOrder.push(t);
+  }
+  const defaultTab = DEFAULT_TAB_ORDER.includes(raw.defaultTab) ? raw.defaultTab : tabOrder[0];
+  const sectionOrder = Array.isArray(raw.sectionOrder)
+    ? Array.from(new Set(raw.sectionOrder.filter((x) => typeof x === "string")))
+    : [];
+  const hiddenSections = Array.isArray(raw.hiddenSections)
+    ? Array.from(new Set(raw.hiddenSections.filter((x) => typeof x === "string")))
+    : [];
+  const webAppUrl = sanitizeWebAppUrl(raw.webAppUrl);
+  return { tabOrder, defaultTab, sectionOrder, hiddenSections, webAppUrl };
+}
+
+async function getUserPrefs(userId) {
+  if (!userId) return defaultUserPrefs();
+  try {
+    const key = userPrefsKey(userId);
+    const res = await chrome.storage.local.get([key]);
+    return sanitizeUserPrefs(res[key]);
+  } catch {
+    return defaultUserPrefs();
+  }
+}
+
+async function saveUserPrefs(userId, patch) {
+  if (!userId) return defaultUserPrefs();
+  const cur = await getUserPrefs(userId);
+  const next = sanitizeUserPrefs({ ...cur, ...patch });
+  await chrome.storage.local.set({ [userPrefsKey(userId)]: next });
+  return next;
+}
+
+async function resetUserPrefs(userId) {
+  if (!userId) return defaultUserPrefs();
+  const def = defaultUserPrefs();
+  await chrome.storage.local.set({ [userPrefsKey(userId)]: def });
+  return def;
+}
+
 // Custom storage adapter backed strictly by chrome.storage.session (cleared on browser close).
 // Never writes auth tokens or credentials to chrome.storage.local.
 const chromeSessionStorage = {
@@ -465,7 +539,7 @@ async function handleGetVaultIndex({ force = false } = {}) {
   return { ok: true, items };
 }
 
-// Lazy-loaded Financial Cards tab (only when Cards tab is opened)
+// Lazy-loaded Financial Cards list (light fields ONLY — NO cardNumber or cvv over the wire!)
 async function handleGetCards({ force = false } = {}) {
   const state = await getValidSession();
   if (state.status !== "authenticated") {
@@ -482,16 +556,107 @@ async function handleGetCards({ force = false } = {}) {
 
   const { data, error } = await supabase
     .from("vault_items")
-    .select("id, title, category, is_favorite, item_metadata, updated_at")
+    .select(
+      "id, title, category, is_favorite, is_archived, updated_at, cardType:item_metadata->>cardType, expiry:item_metadata->>expiry, expiryDate:item_metadata->>expiryDate, expiration:item_metadata->>expiration, cardColor:item_metadata->>cardColor"
+    )
     .eq("user_id", state.access.userId)
     .eq("type", "financial-card")
     .order("title", { ascending: true });
 
   if (error) return { ok: false, error: error.message };
 
-  const items = (data || []).filter((c) => !c.is_archived);
+  const items = (data || [])
+    .filter((c) => !c.is_archived)
+    .map((c) => ({
+      id: c.id,
+      title: c.title || "Untitled Card",
+      category: c.category || "",
+      is_favorite: Boolean(c.is_favorite),
+      cardType: c.cardType || "",
+      expiry: c.expiry || c.expiryDate || c.expiration || "",
+      cardColor: c.cardColor || "#1e3a8a",
+    }));
+
   cardsCache = { userId: state.access.userId, fetchedAt: Date.now(), items };
   return { ok: true, items };
+}
+
+// Fetch full Financial Card details ONLY for the single clicked card (never cached persistently)
+async function handleGetCardDetail({ id }) {
+  const state = await getValidSession();
+  if (state.status !== "authenticated") {
+    return { ok: false, status: state.status };
+  }
+  if (resolveAccess(state.access, "financial-cards") === "none") {
+    return { ok: false, status: "no_access" };
+  }
+  await touchActivity();
+
+  const { data, error } = await supabase
+    .from("vault_items")
+    .select("id, title, category, notes, item_metadata")
+    .eq("user_id", state.access.userId)
+    .eq("id", id)
+    .maybeSingle();
+
+  if (error || !data) {
+    return { ok: false, error: error?.message || "Card not found" };
+  }
+  return { ok: true, item: data };
+}
+
+// Safe one-time handoff to SLH Web App (calls POST /api/auth/extension-handoff with access token)
+async function handleOpenWebApp({ path: rawPath, url: rawUrl } = {}) {
+  const state = await getValidSession();
+  const userId = state.access?.userId || null;
+  const prefs = await getUserPrefs(userId);
+  const baseUrl = sanitizeWebAppUrl(prefs.webAppUrl || WEB_VAULT_URL);
+
+  // External non-SLH URL (e.g. launching a saved website from Vault): open directly with no handoff
+  if (rawUrl && !rawUrl.startsWith(baseUrl) && !rawUrl.startsWith(WEB_VAULT_URL) && !rawUrl.startsWith("http://localhost:3005")) {
+    await chrome.tabs.create({ url: rawUrl });
+    return { ok: true };
+  }
+
+  let nextPath = "/";
+  if (rawPath && typeof rawPath === "string" && rawPath.startsWith("/")) {
+    nextPath = rawPath;
+  } else if (rawUrl && typeof rawUrl === "string") {
+    try {
+      const u = new URL(rawUrl);
+      nextPath = `${u.pathname}${u.search}` || "/";
+    } catch {}
+  }
+
+  // If locked, require unlocking inside the extension first (never bypass lock via web app)
+  if (state.status === "locked") {
+    return { ok: false, status: "locked", error: "Unlock the extension first." };
+  }
+
+  // If authenticated, request a single-use short-lived sign-in link from the web app server
+  if (state.status === "authenticated" && state.session?.access_token) {
+    try {
+      const resp = await fetch(`${baseUrl}/api/auth/extension-handoff`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${state.session.access_token}`,
+        },
+        body: JSON.stringify({ next: nextPath }),
+      });
+      if (resp.ok) {
+        const json = await resp.json().catch(() => null);
+        if (json?.ok && typeof json.handoffUrl === "string") {
+          await chrome.tabs.create({ url: json.handoffUrl });
+          return { ok: true, handoff: true };
+        }
+      }
+    } catch {}
+  }
+
+  // Fallback: open the target SLH page directly
+  await chrome.tabs.create({ url: `${baseUrl}${nextPath}` });
+  return { ok: true, handoff: false };
 }
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -501,6 +666,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         case "GET_AUTH_STATE": {
           const st = await getValidSession();
           const settings = await getExtSettings();
+          const userPrefs = await getUserPrefs(st.access?.userId || null);
           sendResponse({
             ok: true,
             status: st.status,
@@ -508,8 +674,34 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             email: st.meta?.email || st.access?.email || null,
             autoLockMinutes: st.meta?.autoLockMinutes ?? 15,
             settings,
-            webVaultUrl: WEB_VAULT_URL,
+            userPrefs,
+            webVaultUrl: userPrefs.webAppUrl || WEB_VAULT_URL,
           });
+          return;
+        }
+        case "GET_USER_PREFS": {
+          const st = await getValidSession();
+          sendResponse({ ok: true, userPrefs: await getUserPrefs(st.access?.userId || null) });
+          return;
+        }
+        case "SAVE_USER_PREFS": {
+          const st = await getValidSession();
+          if (!st.access?.userId) {
+            sendResponse({ ok: false, error: "Not signed in" });
+            return;
+          }
+          const next = await saveUserPrefs(st.access.userId, message.patch || {});
+          sendResponse({ ok: true, userPrefs: next });
+          return;
+        }
+        case "RESET_USER_PREFS": {
+          const st = await getValidSession();
+          if (!st.access?.userId) {
+            sendResponse({ ok: false, error: "Not signed in" });
+            return;
+          }
+          const def = await resetUserPrefs(st.access.userId);
+          sendResponse({ ok: true, userPrefs: def });
           return;
         }
         case "SIGN_IN":
@@ -560,10 +752,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         case "GET_CARDS":
           sendResponse(await handleGetCards(message));
           return;
+        case "GET_CARD_DETAIL":
+          sendResponse(await handleGetCardDetail(message));
+          return;
         case "OPEN_WEB_APP": {
-          const url = message.url || WEB_VAULT_URL;
-          await chrome.tabs.create({ url });
-          sendResponse({ ok: true });
+          sendResponse(await handleOpenWebApp(message));
           return;
         }
         default:

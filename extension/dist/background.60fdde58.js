@@ -49,6 +49,83 @@ const $acf6ce898a345e0f$var$SESSION_META_KEY = "slh_ext_meta_v2";
 const $acf6ce898a345e0f$var$SETTINGS_LOCAL_KEY = "slh_ext_settings_v2";
 const $acf6ce898a345e0f$var$CLEANUP_FLAG_KEY = "slh_ext_v2_cleaned";
 const $acf6ce898a345e0f$var$LOCK_ALARM_NAME = "slh_ext_autolock_check";
+const $acf6ce898a345e0f$var$DEFAULT_TAB_ORDER = [
+    "vault",
+    "cards",
+    "sections"
+];
+function $acf6ce898a345e0f$var$userPrefsKey(userId) {
+    return `u:${userId}:slh_ext_ui_prefs_v1`;
+}
+function $acf6ce898a345e0f$var$sanitizeWebAppUrl(raw) {
+    const s = String(raw || "").trim().replace(/\/+$/, "");
+    if (!s) return 0, $PiK9O.WEB_VAULT_URL;
+    try {
+        const u = new URL(s);
+        if (u.protocol === "https:" || u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1")) return `${u.protocol}//${u.host}`;
+    } catch  {}
+    return 0, $PiK9O.WEB_VAULT_URL;
+}
+function $acf6ce898a345e0f$var$defaultUserPrefs() {
+    return {
+        tabOrder: [
+            ...$acf6ce898a345e0f$var$DEFAULT_TAB_ORDER
+        ],
+        defaultTab: "vault",
+        sectionOrder: [],
+        hiddenSections: [],
+        webAppUrl: (0, $PiK9O.WEB_VAULT_URL)
+    };
+}
+function $acf6ce898a345e0f$var$sanitizeUserPrefs(raw) {
+    const def = $acf6ce898a345e0f$var$defaultUserPrefs();
+    if (!raw || typeof raw !== "object") return def;
+    const tabOrder = Array.isArray(raw.tabOrder) ? Array.from(new Set(raw.tabOrder.filter((t)=>$acf6ce898a345e0f$var$DEFAULT_TAB_ORDER.includes(t)))) : [];
+    for (const t of $acf6ce898a345e0f$var$DEFAULT_TAB_ORDER)if (!tabOrder.includes(t)) tabOrder.push(t);
+    const defaultTab = $acf6ce898a345e0f$var$DEFAULT_TAB_ORDER.includes(raw.defaultTab) ? raw.defaultTab : tabOrder[0];
+    const sectionOrder = Array.isArray(raw.sectionOrder) ? Array.from(new Set(raw.sectionOrder.filter((x)=>typeof x === "string"))) : [];
+    const hiddenSections = Array.isArray(raw.hiddenSections) ? Array.from(new Set(raw.hiddenSections.filter((x)=>typeof x === "string"))) : [];
+    const webAppUrl = $acf6ce898a345e0f$var$sanitizeWebAppUrl(raw.webAppUrl);
+    return {
+        tabOrder: tabOrder,
+        defaultTab: defaultTab,
+        sectionOrder: sectionOrder,
+        hiddenSections: hiddenSections,
+        webAppUrl: webAppUrl
+    };
+}
+async function $acf6ce898a345e0f$var$getUserPrefs(userId) {
+    if (!userId) return $acf6ce898a345e0f$var$defaultUserPrefs();
+    try {
+        const key = $acf6ce898a345e0f$var$userPrefsKey(userId);
+        const res = await chrome.storage.local.get([
+            key
+        ]);
+        return $acf6ce898a345e0f$var$sanitizeUserPrefs(res[key]);
+    } catch  {
+        return $acf6ce898a345e0f$var$defaultUserPrefs();
+    }
+}
+async function $acf6ce898a345e0f$var$saveUserPrefs(userId, patch) {
+    if (!userId) return $acf6ce898a345e0f$var$defaultUserPrefs();
+    const cur = await $acf6ce898a345e0f$var$getUserPrefs(userId);
+    const next = $acf6ce898a345e0f$var$sanitizeUserPrefs({
+        ...cur,
+        ...patch
+    });
+    await chrome.storage.local.set({
+        [$acf6ce898a345e0f$var$userPrefsKey(userId)]: next
+    });
+    return next;
+}
+async function $acf6ce898a345e0f$var$resetUserPrefs(userId) {
+    if (!userId) return $acf6ce898a345e0f$var$defaultUserPrefs();
+    const def = $acf6ce898a345e0f$var$defaultUserPrefs();
+    await chrome.storage.local.set({
+        [$acf6ce898a345e0f$var$userPrefsKey(userId)]: def
+    });
+    return def;
+}
 // Custom storage adapter backed strictly by chrome.storage.session (cleared on browser close).
 // Never writes auth tokens or credentials to chrome.storage.local.
 const $acf6ce898a345e0f$var$chromeSessionStorage = {
@@ -537,7 +614,7 @@ async function $acf6ce898a345e0f$var$handleGetVaultIndex({ force: force = false 
         items: items
     };
 }
-// Lazy-loaded Financial Cards tab (only when Cards tab is opened)
+// Lazy-loaded Financial Cards list (light fields ONLY — NO cardNumber or cvv over the wire!)
 async function $acf6ce898a345e0f$var$handleGetCards({ force: force = false } = {}) {
     const state = await $acf6ce898a345e0f$var$getValidSession();
     if (state.status !== "authenticated") return {
@@ -553,14 +630,22 @@ async function $acf6ce898a345e0f$var$handleGetCards({ force: force = false } = {
         ok: true,
         items: $acf6ce898a345e0f$var$cardsCache.items
     };
-    const { data: data, error: error } = await $acf6ce898a345e0f$var$supabase.from("vault_items").select("id, title, category, is_favorite, item_metadata, updated_at").eq("user_id", state.access.userId).eq("type", "financial-card").order("title", {
+    const { data: data, error: error } = await $acf6ce898a345e0f$var$supabase.from("vault_items").select("id, title, category, is_favorite, is_archived, updated_at, cardType:item_metadata->>cardType, expiry:item_metadata->>expiry, expiryDate:item_metadata->>expiryDate, expiration:item_metadata->>expiration, cardColor:item_metadata->>cardColor").eq("user_id", state.access.userId).eq("type", "financial-card").order("title", {
         ascending: true
     });
     if (error) return {
         ok: false,
         error: error.message
     };
-    const items = (data || []).filter((c)=>!c.is_archived);
+    const items = (data || []).filter((c)=>!c.is_archived).map((c)=>({
+            id: c.id,
+            title: c.title || "Untitled Card",
+            category: c.category || "",
+            is_favorite: Boolean(c.is_favorite),
+            cardType: c.cardType || "",
+            expiry: c.expiry || c.expiryDate || c.expiration || "",
+            cardColor: c.cardColor || "#1e3a8a"
+        }));
     $acf6ce898a345e0f$var$cardsCache = {
         userId: state.access.userId,
         fetchedAt: Date.now(),
@@ -571,6 +656,89 @@ async function $acf6ce898a345e0f$var$handleGetCards({ force: force = false } = {
         items: items
     };
 }
+// Fetch full Financial Card details ONLY for the single clicked card (never cached persistently)
+async function $acf6ce898a345e0f$var$handleGetCardDetail({ id: id }) {
+    const state = await $acf6ce898a345e0f$var$getValidSession();
+    if (state.status !== "authenticated") return {
+        ok: false,
+        status: state.status
+    };
+    if ((0, $gvTCP.resolveAccess)(state.access, "financial-cards") === "none") return {
+        ok: false,
+        status: "no_access"
+    };
+    await $acf6ce898a345e0f$var$touchActivity();
+    const { data: data, error: error } = await $acf6ce898a345e0f$var$supabase.from("vault_items").select("id, title, category, notes, item_metadata").eq("user_id", state.access.userId).eq("id", id).maybeSingle();
+    if (error || !data) return {
+        ok: false,
+        error: error?.message || "Card not found"
+    };
+    return {
+        ok: true,
+        item: data
+    };
+}
+// Safe one-time handoff to SLH Web App (calls POST /api/auth/extension-handoff with access token)
+async function $acf6ce898a345e0f$var$handleOpenWebApp({ path: rawPath, url: rawUrl } = {}) {
+    const state = await $acf6ce898a345e0f$var$getValidSession();
+    const userId = state.access?.userId || null;
+    const prefs = await $acf6ce898a345e0f$var$getUserPrefs(userId);
+    const baseUrl = $acf6ce898a345e0f$var$sanitizeWebAppUrl(prefs.webAppUrl || (0, $PiK9O.WEB_VAULT_URL));
+    // External non-SLH URL (e.g. launching a saved website from Vault): open directly with no handoff
+    if (rawUrl && !rawUrl.startsWith(baseUrl) && !rawUrl.startsWith((0, $PiK9O.WEB_VAULT_URL)) && !rawUrl.startsWith("http://localhost:3005")) {
+        await chrome.tabs.create({
+            url: rawUrl
+        });
+        return {
+            ok: true
+        };
+    }
+    let nextPath = "/";
+    if (rawPath && typeof rawPath === "string" && rawPath.startsWith("/")) nextPath = rawPath;
+    else if (rawUrl && typeof rawUrl === "string") try {
+        const u = new URL(rawUrl);
+        nextPath = `${u.pathname}${u.search}` || "/";
+    } catch  {}
+    // If locked, require unlocking inside the extension first (never bypass lock via web app)
+    if (state.status === "locked") return {
+        ok: false,
+        status: "locked",
+        error: "Unlock the extension first."
+    };
+    // If authenticated, request a single-use short-lived sign-in link from the web app server
+    if (state.status === "authenticated" && state.session?.access_token) try {
+        const resp = await fetch(`${baseUrl}/api/auth/extension-handoff`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${state.session.access_token}`
+            },
+            body: JSON.stringify({
+                next: nextPath
+            })
+        });
+        if (resp.ok) {
+            const json = await resp.json().catch(()=>null);
+            if (json?.ok && typeof json.handoffUrl === "string") {
+                await chrome.tabs.create({
+                    url: json.handoffUrl
+                });
+                return {
+                    ok: true,
+                    handoff: true
+                };
+            }
+        }
+    } catch  {}
+    // Fallback: open the target SLH page directly
+    await chrome.tabs.create({
+        url: `${baseUrl}${nextPath}`
+    });
+    return {
+        ok: true,
+        handoff: false
+    };
+}
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse)=>{
     (async ()=>{
         try {
@@ -579,6 +747,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse)=>{
                     {
                         const st = await $acf6ce898a345e0f$var$getValidSession();
                         const settings = await $acf6ce898a345e0f$var$getExtSettings();
+                        const userPrefs = await $acf6ce898a345e0f$var$getUserPrefs(st.access?.userId || null);
                         sendResponse({
                             ok: true,
                             status: st.status,
@@ -586,7 +755,51 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse)=>{
                             email: st.meta?.email || st.access?.email || null,
                             autoLockMinutes: st.meta?.autoLockMinutes ?? 15,
                             settings: settings,
-                            webVaultUrl: (0, $PiK9O.WEB_VAULT_URL)
+                            userPrefs: userPrefs,
+                            webVaultUrl: userPrefs.webAppUrl || (0, $PiK9O.WEB_VAULT_URL)
+                        });
+                        return;
+                    }
+                case "GET_USER_PREFS":
+                    {
+                        const st = await $acf6ce898a345e0f$var$getValidSession();
+                        sendResponse({
+                            ok: true,
+                            userPrefs: await $acf6ce898a345e0f$var$getUserPrefs(st.access?.userId || null)
+                        });
+                        return;
+                    }
+                case "SAVE_USER_PREFS":
+                    {
+                        const st = await $acf6ce898a345e0f$var$getValidSession();
+                        if (!st.access?.userId) {
+                            sendResponse({
+                                ok: false,
+                                error: "Not signed in"
+                            });
+                            return;
+                        }
+                        const next = await $acf6ce898a345e0f$var$saveUserPrefs(st.access.userId, message.patch || {});
+                        sendResponse({
+                            ok: true,
+                            userPrefs: next
+                        });
+                        return;
+                    }
+                case "RESET_USER_PREFS":
+                    {
+                        const st = await $acf6ce898a345e0f$var$getValidSession();
+                        if (!st.access?.userId) {
+                            sendResponse({
+                                ok: false,
+                                error: "Not signed in"
+                            });
+                            return;
+                        }
+                        const def = await $acf6ce898a345e0f$var$resetUserPrefs(st.access.userId);
+                        sendResponse({
+                            ok: true,
+                            userPrefs: def
                         });
                         return;
                     }
@@ -654,17 +867,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse)=>{
                 case "GET_CARDS":
                     sendResponse(await $acf6ce898a345e0f$var$handleGetCards(message));
                     return;
+                case "GET_CARD_DETAIL":
+                    sendResponse(await $acf6ce898a345e0f$var$handleGetCardDetail(message));
+                    return;
                 case "OPEN_WEB_APP":
-                    {
-                        const url = message.url || (0, $PiK9O.WEB_VAULT_URL);
-                        await chrome.tabs.create({
-                            url: url
-                        });
-                        sendResponse({
-                            ok: true
-                        });
-                        return;
-                    }
+                    sendResponse(await $acf6ce898a345e0f$var$handleOpenWebApp(message));
+                    return;
                 default:
                     sendResponse({
                         ok: false,

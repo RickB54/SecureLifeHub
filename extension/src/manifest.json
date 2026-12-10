@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SecureLifeHub Auto-Fill & Vault",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Sign in to your SecureLifeHub vault, view cards and sections, and click-to-fill logins securely.",
   "permissions": [
     "storage",

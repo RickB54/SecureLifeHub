@@ -23,7 +23,7 @@ html, body {
 }
 
 .scroll-area::-webkit-scrollbar {
-  width: 6px;
+  width: 5px;
 }
 
 .scroll-area::-webkit-scrollbar-track {
@@ -33,6 +33,44 @@ html, body {
 .scroll-area::-webkit-scrollbar-thumb {
   background: #334155;
   border-radius: 999px;
+}
+
+.az-strip {
+  user-select: none;
+  touch-action: none;
+  background: #0f172aeb;
+  border-left: 1px solid #1e293b;
+  flex-direction: column;
+  flex-shrink: 0;
+  justify-content: space-between;
+  align-items: center;
+  width: 22px;
+  padding: 4px 2px;
+  display: flex;
+}
+
+.az-letter {
+  cursor: pointer;
+  color: #cbd5e1;
+  border-radius: 4px;
+  justify-content: center;
+  align-items: center;
+  width: 18px;
+  height: 15px;
+  font-size: 9px;
+  font-weight: 800;
+  transition: background .1s, color .1s;
+  display: flex;
+}
+
+.az-letter.dim {
+  color: #334155;
+  cursor: default;
+}
+
+.az-letter.active {
+  color: #fff;
+  background: #2563eb;
 }
 </style>
 </head>
@@ -114,12 +152,8 @@ html, body {
       </div>
     </header>
 
-    <!-- Tabs -->
-    <nav style="background: #0f172a; border-bottom: 1px solid #1e293b; flex-shrink: 0; display: flex">
-      <button type="button" id="tab-vault" data-tab="vault" style="color: #60a5fa; letter-spacing: .06em; text-transform: uppercase; cursor: pointer; background: none; border: none; border-bottom: 2px solid #3b82f6; flex: 1; padding: 9px 6px; font-size: 11px; font-weight: 800">Vault</button>
-      <button type="button" id="tab-cards" data-tab="cards" style="color: #94a3b8; letter-spacing: .06em; text-transform: uppercase; cursor: pointer; background: none; border: none; border-bottom: 2px solid #0000; flex: 1; padding: 9px 6px; font-size: 11px; font-weight: 800">Cards</button>
-      <button type="button" id="tab-sections" data-tab="sections" style="color: #94a3b8; letter-spacing: .06em; text-transform: uppercase; cursor: pointer; background: none; border: none; border-bottom: 2px solid #0000; flex: 1; padding: 9px 6px; font-size: 11px; font-weight: 800">Sections</button>
-    </nav>
+    <!-- Dynamic Reorderable Tabs -->
+    <nav id="main-tabs-nav" style="background: #0f172a; border-bottom: 1px solid #1e293b; flex-shrink: 0; display: flex"></nav>
 
     <!-- Toast bar -->
     <div id="toast-bar" class="hidden" style="color: #d1fae5; text-align: center; background: #065f46; flex-shrink: 0; padding: 7px 12px; font-size: 11px; font-weight: 700"></div>
@@ -128,21 +162,28 @@ html, body {
     <main style="flex-direction: column; flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden">
       <!-- VAULT TAB -->
       <section id="panel-vault" style="flex-direction: column; flex: 1; min-height: 0; display: flex">
-        <div style="flex-shrink: 0; gap: 6px; padding: 10px 12px 6px; display: flex">
+        <div id="vault-search-bar" style="flex-shrink: 0; gap: 6px; padding: 10px 12px 6px; display: flex">
           <input id="vault-search" type="search" placeholder="Search logins, usernames, websites..." style="color: #fff; background: #0f172a; border: 1px solid #334155; border-radius: 9px; outline: none; flex: 1; padding: 8px 10px; font-size: 12px">
           <button type="button" id="vault-refresh" title="Refresh Vault" style="color: #cbd5e1; cursor: pointer; background: #1e293b; border: 1px solid #334155; border-radius: 9px; padding: 0 10px; font-size: 12px">↻</button>
         </div>
-        <div id="vault-list" class="scroll-area" style="flex: 1; padding: 6px 12px 12px; overflow-y: auto"></div>
+        <div id="vault-list-wrap" style="flex: 1; min-height: 0; display: flex; overflow: hidden">
+          <div id="vault-list" class="scroll-area" style="flex: 1; padding: 6px 10px 12px 12px; overflow-y: auto"></div>
+          <div id="vault-az-strip" class="az-strip hidden" aria-label="Vault A to Z index"></div>
+        </div>
         <div id="vault-detail" class="hidden scroll-area" style="flex: 1; padding: 12px; overflow-y: auto"></div>
       </section>
 
       <!-- CARDS TAB -->
       <section id="panel-cards" class="hidden" style="flex-direction: column; flex: 1; min-height: 0; display: flex">
-        <div style="flex-shrink: 0; gap: 6px; padding: 10px 12px 6px; display: flex">
+        <div id="cards-search-bar" style="flex-shrink: 0; gap: 6px; padding: 10px 12px 6px; display: flex">
           <input id="cards-search" type="search" placeholder="Search financial cards..." style="color: #fff; background: #0f172a; border: 1px solid #334155; border-radius: 9px; outline: none; flex: 1; padding: 8px 10px; font-size: 12px">
           <button type="button" id="cards-refresh" title="Refresh Cards" style="color: #cbd5e1; cursor: pointer; background: #1e293b; border: 1px solid #334155; border-radius: 9px; padding: 0 10px; font-size: 12px">↻</button>
         </div>
-        <div id="cards-list" class="scroll-area" style="flex: 1; padding: 6px 12px 12px; overflow-y: auto"></div>
+        <div id="cards-list-wrap" style="flex: 1; min-height: 0; display: flex; overflow: hidden">
+          <div id="cards-list" class="scroll-area" style="flex: 1; padding: 6px 10px 12px 12px; overflow-y: auto"></div>
+          <div id="cards-az-strip" class="az-strip hidden" aria-label="Cards A to Z index"></div>
+        </div>
+        <div id="card-detail" class="hidden scroll-area" style="flex: 1; padding: 12px; overflow-y: auto"></div>
       </section>
 
       <!-- SECTIONS TAB -->

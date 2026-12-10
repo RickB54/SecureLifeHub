@@ -327,12 +327,21 @@ function $67407b348d2779f6$export$8a766086a5e0f044(baseUrl, item) {
 
 const $e3ba92ab3b2980d6$var$manifest = chrome.runtime.getManifest();
 const $e3ba92ab3b2980d6$var$APP_VERSION = `v${$e3ba92ab3b2980d6$var$manifest.version}`;
-let $e3ba92ab3b2980d6$var$authState = null; // { status, access, email, autoLockMinutes, settings, webVaultUrl }
+const $e3ba92ab3b2980d6$var$ALPHABET = [
+    "#",
+    ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("")
+];
+const $e3ba92ab3b2980d6$var$TAB_LABELS = {
+    vault: "Vault",
+    cards: "Cards",
+    sections: "Sections"
+};
+let $e3ba92ab3b2980d6$var$authState = null; // { status, access, email, autoLockMinutes, settings, userPrefs, webVaultUrl }
 let $e3ba92ab3b2980d6$var$activeTab = "vault";
 let $e3ba92ab3b2980d6$var$currentPageHost = "";
 let $e3ba92ab3b2980d6$var$currentChromeTabId = null;
 let $e3ba92ab3b2980d6$var$vaultItems = null; // lazy-loaded when Vault tab opens
-let $e3ba92ab3b2980d6$var$cardsItems = null; // lazy-loaded when Cards tab opens
+let $e3ba92ab3b2980d6$var$cardsItems = null; // lazy-loaded when Cards tab opens (lightweight index only)
 let $e3ba92ab3b2980d6$var$clipboardClearTimer = null;
 const $e3ba92ab3b2980d6$var$revealTimers = new Map();
 // DOM references
@@ -343,6 +352,7 @@ const $e3ba92ab3b2980d6$var$signinVersion = document.getElementById("signin-vers
 const $e3ba92ab3b2980d6$var$headerVersion = document.getElementById("header-version");
 const $e3ba92ab3b2980d6$var$headerEmail = document.getElementById("header-email");
 const $e3ba92ab3b2980d6$var$lockedEmail = document.getElementById("locked-email");
+const $e3ba92ab3b2980d6$var$mainTabsNav = document.getElementById("main-tabs-nav");
 const $e3ba92ab3b2980d6$var$signinForm = document.getElementById("signin-form");
 const $e3ba92ab3b2980d6$var$signinEmail = document.getElementById("signin-email");
 const $e3ba92ab3b2980d6$var$signinPassword = document.getElementById("signin-password");
@@ -361,13 +371,20 @@ const $e3ba92ab3b2980d6$var$panelCards = document.getElementById("panel-cards");
 const $e3ba92ab3b2980d6$var$panelSections = document.getElementById("panel-sections");
 const $e3ba92ab3b2980d6$var$panelSettings = document.getElementById("panel-settings");
 const $e3ba92ab3b2980d6$var$settingsBody = document.getElementById("settings-body");
+const $e3ba92ab3b2980d6$var$vaultSearchBar = document.getElementById("vault-search-bar");
 const $e3ba92ab3b2980d6$var$vaultSearch = document.getElementById("vault-search");
 const $e3ba92ab3b2980d6$var$vaultRefresh = document.getElementById("vault-refresh");
+const $e3ba92ab3b2980d6$var$vaultListWrap = document.getElementById("vault-list-wrap");
 const $e3ba92ab3b2980d6$var$vaultList = document.getElementById("vault-list");
+const $e3ba92ab3b2980d6$var$vaultAzStrip = document.getElementById("vault-az-strip");
 const $e3ba92ab3b2980d6$var$vaultDetail = document.getElementById("vault-detail");
+const $e3ba92ab3b2980d6$var$cardsSearchBar = document.getElementById("cards-search-bar");
 const $e3ba92ab3b2980d6$var$cardsSearch = document.getElementById("cards-search");
 const $e3ba92ab3b2980d6$var$cardsRefresh = document.getElementById("cards-refresh");
+const $e3ba92ab3b2980d6$var$cardsListWrap = document.getElementById("cards-list-wrap");
 const $e3ba92ab3b2980d6$var$cardsList = document.getElementById("cards-list");
+const $e3ba92ab3b2980d6$var$cardsAzStrip = document.getElementById("cards-az-strip");
+const $e3ba92ab3b2980d6$var$cardDetail = document.getElementById("card-detail");
 $e3ba92ab3b2980d6$var$signinVersion.textContent = $e3ba92ab3b2980d6$var$APP_VERSION;
 $e3ba92ab3b2980d6$var$headerVersion.textContent = $e3ba92ab3b2980d6$var$APP_VERSION;
 function $e3ba92ab3b2980d6$var$sendBg(message) {
@@ -426,8 +443,42 @@ function $e3ba92ab3b2980d6$var$normalizeHost(raw) {
 function $e3ba92ab3b2980d6$var$maskCardNumber(raw) {
     const digits = String(raw || "").replace(/\s+/g, "");
     if (!digits) return "\u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022";
-    const last4 = digits.slice(-4);
-    return `\u{2022}\u{2022}\u{2022}\u{2022} \u{2022}\u{2022}\u{2022}\u{2022} \u{2022}\u{2022}\u{2022}\u{2022} ${last4}`;
+    return `\u{2022}\u{2022}\u{2022}\u{2022} \u{2022}\u{2022}\u{2022}\u{2022} \u{2022}\u{2022}\u{2022}\u{2022} ${digits.slice(-4)}`;
+}
+function $e3ba92ab3b2980d6$var$getLetterKey(title) {
+    const first = String(title || "").trim().charAt(0).toUpperCase();
+    return first >= "A" && first <= "Z" ? first : "#";
+}
+function $e3ba92ab3b2980d6$var$isCardExpired(expiryRaw) {
+    if (!expiryRaw) return false;
+    const m = String(expiryRaw).trim().match(/^(\d{1,2})\s*[/\-]\s*(\d{2,4})$/);
+    if (!m) return false;
+    const month = parseInt(m[1], 10);
+    let year = parseInt(m[2], 10);
+    if (month < 1 || month > 12) return false;
+    if (year < 100) year += 2000;
+    const now = new Date();
+    const curYear = now.getFullYear();
+    const curMonth = now.getMonth() + 1;
+    return year < curYear || year === curYear && month < curMonth;
+}
+function $e3ba92ab3b2980d6$var$buildSectionPath(item) {
+    if (item.path) return item.path;
+    if (item.sstab) return `/?page=type-social-security&sstab=${encodeURIComponent(item.sstab)}`;
+    return `/?page=${encodeURIComponent(item.id)}`;
+}
+function $e3ba92ab3b2980d6$var$getUserPrefs() {
+    return $e3ba92ab3b2980d6$var$authState?.userPrefs || {
+        tabOrder: [
+            "vault",
+            "cards",
+            "sections"
+        ],
+        defaultTab: "vault",
+        sectionOrder: [],
+        hiddenSections: [],
+        webAppUrl: $e3ba92ab3b2980d6$var$authState?.webVaultUrl || "https://securelifehub.netlify.app"
+    };
 }
 function $e3ba92ab3b2980d6$var$showView(name) {
     $e3ba92ab3b2980d6$var$viewSignin.classList.add("hidden");
@@ -448,6 +499,98 @@ async function $e3ba92ab3b2980d6$var$detectActiveTab() {
         else $e3ba92ab3b2980d6$var$currentPageHost = "";
     } catch  {
         $e3ba92ab3b2980d6$var$currentPageHost = "";
+    }
+}
+// --- REUSABLE A-Z STRIP CONTROLLER (Tap + Drag + Scroll Highlight) ---
+function $e3ba92ab3b2980d6$var$setupAzStrip(stripEl, listEl, availableLetters) {
+    if (!stripEl || !listEl) return;
+    if (availableLetters.size === 0) {
+        stripEl.classList.add("hidden");
+        return;
+    }
+    stripEl.classList.remove("hidden");
+    stripEl.innerHTML = "";
+    const letterEls = new Map();
+    let currentActive = null;
+    const setActive = (letter)=>{
+        if (currentActive === letter) return;
+        currentActive = letter;
+        for (const [l, el] of letterEls.entries())el.classList.toggle("active", l === letter);
+    };
+    const jumpToLetter = (letter)=>{
+        if (!availableLetters.has(letter)) return;
+        const anchor = listEl.querySelector(`[data-letter-anchor="${CSS.escape(letter)}"]`);
+        if (anchor) {
+            anchor.scrollIntoView({
+                block: "start",
+                behavior: "auto"
+            });
+            setActive(letter);
+        }
+    };
+    for (const letter of $e3ba92ab3b2980d6$var$ALPHABET){
+        const el = document.createElement("div");
+        const hasItems = availableLetters.has(letter);
+        el.className = `az-letter${hasItems ? "" : " dim"}`;
+        el.textContent = letter;
+        el.dataset.letter = letter;
+        stripEl.appendChild(el);
+        letterEls.set(letter, el);
+    }
+    const pickAtPoint = (clientY)=>{
+        const rect = stripEl.getBoundingClientRect();
+        if (rect.height <= 0) return;
+        const ratio = Math.max(0, Math.min(0.9999, (clientY - rect.top) / rect.height));
+        const idx = Math.floor(ratio * $e3ba92ab3b2980d6$var$ALPHABET.length);
+        const letter = $e3ba92ab3b2980d6$var$ALPHABET[idx];
+        if (letter) jumpToLetter(letter);
+    };
+    let dragging = false;
+    stripEl.onpointerdown = (e)=>{
+        dragging = true;
+        try {
+            stripEl.setPointerCapture(e.pointerId);
+        } catch  {}
+        pickAtPoint(e.clientY);
+    };
+    stripEl.onpointermove = (e)=>{
+        if (!dragging) return;
+        pickAtPoint(e.clientY);
+    };
+    stripEl.onpointerup = ()=>{
+        dragging = false;
+    };
+    stripEl.onpointercancel = ()=>{
+        dragging = false;
+    };
+    // Highlight active letter on scroll
+    listEl.onscroll = ()=>{
+        const anchors = Array.from(listEl.querySelectorAll("[data-letter-anchor]"));
+        if (anchors.length === 0) return;
+        const listTop = listEl.getBoundingClientRect().top;
+        let active = anchors[0].dataset.letterAnchor;
+        for (const a of anchors){
+            if (a.getBoundingClientRect().top - listTop <= 18) active = a.dataset.letterAnchor;
+            else break;
+        }
+        if (active) setActive(active);
+    };
+    const firstAvailable = $e3ba92ab3b2980d6$var$ALPHABET.find((l)=>availableLetters.has(l));
+    if (firstAvailable) setActive(firstAvailable);
+}
+// --- DYNAMIC TABS NAV ---
+function $e3ba92ab3b2980d6$var$renderTabsNav() {
+    const prefs = $e3ba92ab3b2980d6$var$getUserPrefs();
+    $e3ba92ab3b2980d6$var$mainTabsNav.innerHTML = "";
+    for (const tabId of prefs.tabOrder){
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.dataset.tab = tabId;
+        btn.textContent = $e3ba92ab3b2980d6$var$TAB_LABELS[tabId] || tabId;
+        const isAct = tabId === $e3ba92ab3b2980d6$var$activeTab;
+        btn.style.cssText = `flex:1;padding:9px 6px;border:none;border-bottom:2px solid ${isAct ? "#3b82f6" : "transparent"};background:transparent;color:${isAct ? "#60a5fa" : "#94a3b8"};font-size:11px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;cursor:pointer;`;
+        btn.addEventListener("click", ()=>$e3ba92ab3b2980d6$var$switchTab(tabId));
+        $e3ba92ab3b2980d6$var$mainTabsNav.appendChild(btn);
     }
 }
 async function $e3ba92ab3b2980d6$var$init() {
@@ -476,10 +619,12 @@ async function $e3ba92ab3b2980d6$var$init() {
         $e3ba92ab3b2980d6$var$unlockPassword.focus();
         return;
     }
-    // Authenticated
     $e3ba92ab3b2980d6$var$headerEmail.textContent = res.email || "";
     $e3ba92ab3b2980d6$var$showView("main");
-    $e3ba92ab3b2980d6$var$switchTab("vault");
+    const prefs = $e3ba92ab3b2980d6$var$getUserPrefs();
+    $e3ba92ab3b2980d6$var$activeTab = prefs.defaultTab || prefs.tabOrder[0] || "vault";
+    $e3ba92ab3b2980d6$var$renderTabsNav();
+    $e3ba92ab3b2980d6$var$switchTab($e3ba92ab3b2980d6$var$activeTab);
 }
 // --- SIGN IN ---
 $e3ba92ab3b2980d6$var$signinTogglePw.addEventListener("click", ()=>{
@@ -490,7 +635,7 @@ $e3ba92ab3b2980d6$var$signinTogglePw.addEventListener("click", ()=>{
 $e3ba92ab3b2980d6$var$signinOpenAppBtn.addEventListener("click", ()=>{
     $e3ba92ab3b2980d6$var$sendBg({
         type: "OPEN_WEB_APP",
-        url: $e3ba92ab3b2980d6$var$authState?.webVaultUrl
+        path: "/"
     });
 });
 $e3ba92ab3b2980d6$var$signinForm.addEventListener("submit", async (e)=>{
@@ -506,7 +651,7 @@ $e3ba92ab3b2980d6$var$signinForm.addEventListener("submit", async (e)=>{
     });
     $e3ba92ab3b2980d6$var$signinSubmit.disabled = false;
     $e3ba92ab3b2980d6$var$signinSubmit.textContent = "Sign In";
-    $e3ba92ab3b2980d6$var$signinPassword.value = ""; // never keep password in DOM
+    $e3ba92ab3b2980d6$var$signinPassword.value = "";
     if (!resp?.ok) {
         $e3ba92ab3b2980d6$var$signinError.textContent = resp?.error || "Sign-in failed.";
         $e3ba92ab3b2980d6$var$signinError.classList.remove("hidden");
@@ -551,7 +696,7 @@ $e3ba92ab3b2980d6$var$unlockSignoutBtn.addEventListener("click", async ()=>{
 document.getElementById("btn-open-app").addEventListener("click", ()=>{
     $e3ba92ab3b2980d6$var$sendBg({
         type: "OPEN_WEB_APP",
-        url: $e3ba92ab3b2980d6$var$authState?.webVaultUrl
+        path: "/"
     });
 });
 document.getElementById("btn-lock").addEventListener("click", async ()=>{
@@ -569,21 +714,14 @@ document.getElementById("btn-settings").addEventListener("click", ()=>{
 document.getElementById("settings-close").addEventListener("click", ()=>{
     $e3ba92ab3b2980d6$var$panelSettings.classList.add("hidden");
 });
-// --- TABS ---
-document.querySelectorAll("nav button[data-tab]").forEach((btn)=>{
-    btn.addEventListener("click", ()=>$e3ba92ab3b2980d6$var$switchTab(btn.dataset.tab));
-});
+// --- TAB SWITCH ---
 function $e3ba92ab3b2980d6$var$switchTab(tab) {
     $e3ba92ab3b2980d6$var$activeTab = tab;
     $e3ba92ab3b2980d6$var$panelSettings.classList.add("hidden");
     $e3ba92ab3b2980d6$var$panelVault.classList.add("hidden");
     $e3ba92ab3b2980d6$var$panelCards.classList.add("hidden");
     $e3ba92ab3b2980d6$var$panelSections.classList.add("hidden");
-    document.querySelectorAll("nav button[data-tab]").forEach((btn)=>{
-        const isAct = btn.dataset.tab === tab;
-        btn.style.color = isAct ? "#60a5fa" : "#94a3b8";
-        btn.style.borderBottomColor = isAct ? "#3b82f6" : "transparent";
-    });
+    $e3ba92ab3b2980d6$var$renderTabsNav();
     if (tab === "vault") {
         $e3ba92ab3b2980d6$var$panelVault.classList.remove("hidden");
         $e3ba92ab3b2980d6$var$loadVaultTab(false);
@@ -595,13 +733,15 @@ function $e3ba92ab3b2980d6$var$switchTab(tab) {
         $e3ba92ab3b2980d6$var$renderSectionsTab();
     }
 }
-// --- VAULT TAB ---
+// --- VAULT TAB (with A-Z Strip) ---
 $e3ba92ab3b2980d6$var$vaultSearch.addEventListener("input", ()=>$e3ba92ab3b2980d6$var$renderVaultList());
 $e3ba92ab3b2980d6$var$vaultRefresh.addEventListener("click", ()=>$e3ba92ab3b2980d6$var$loadVaultTab(true));
 async function $e3ba92ab3b2980d6$var$loadVaultTab(force = false) {
     $e3ba92ab3b2980d6$var$vaultDetail.classList.add("hidden");
-    $e3ba92ab3b2980d6$var$vaultList.classList.remove("hidden");
+    $e3ba92ab3b2980d6$var$vaultSearchBar.classList.remove("hidden");
+    $e3ba92ab3b2980d6$var$vaultListWrap.classList.remove("hidden");
     if ((0, $67407b348d2779f6$export$da760b8d7f3882bd)($e3ba92ab3b2980d6$var$authState?.access, "passwords") === "none") {
+        $e3ba92ab3b2980d6$var$vaultAzStrip.classList.add("hidden");
         $e3ba92ab3b2980d6$var$vaultList.innerHTML = `<div style="padding:24px;text-align:center;color:#94a3b8;font-size:12px;">
       <div style="font-size:24px;margin-bottom:8px;">\u{1F512}</div>
       <div style="font-weight:700;color:#e2e8f0;">No access to Password Vault</div>
@@ -613,6 +753,7 @@ async function $e3ba92ab3b2980d6$var$loadVaultTab(force = false) {
         $e3ba92ab3b2980d6$var$renderVaultList();
         return;
     }
+    $e3ba92ab3b2980d6$var$vaultAzStrip.classList.add("hidden");
     $e3ba92ab3b2980d6$var$vaultList.innerHTML = `<div style="padding:24px;text-align:center;color:#94a3b8;font-size:12px;">Loading vault index...</div>`;
     const resp = await $e3ba92ab3b2980d6$var$sendBg({
         type: "GET_VAULT_INDEX",
@@ -635,14 +776,14 @@ function $e3ba92ab3b2980d6$var$renderVaultList() {
     const filtered = $e3ba92ab3b2980d6$var$vaultItems.filter((item)=>{
         if (!q) return true;
         return String(item.title || "").toLowerCase().includes(q) || String(item.username || "").toLowerCase().includes(q) || String(item.website || "").toLowerCase().includes(q);
-    });
+    }).sort((a, b)=>String(a.title || "").localeCompare(String(b.title || "")));
     if (filtered.length === 0) {
+        $e3ba92ab3b2980d6$var$vaultAzStrip.classList.add("hidden");
         $e3ba92ab3b2980d6$var$vaultList.innerHTML = `<div style="padding:28px;text-align:center;color:#94a3b8;font-size:12px;">
       ${q ? "No matching logins." : "Your Password Vault is empty."}
     </div>`;
         return;
     }
-    // Split into Matching this site (when no search query) + All Logins
     const matching = !q && $e3ba92ab3b2980d6$var$currentPageHost ? filtered.filter((item)=>{
         const stored = $e3ba92ab3b2980d6$var$normalizeHost(item.website);
         return stored && ($e3ba92ab3b2980d6$var$currentPageHost === stored || $e3ba92ab3b2980d6$var$currentPageHost.endsWith("." + stored));
@@ -650,38 +791,48 @@ function $e3ba92ab3b2980d6$var$renderVaultList() {
     const matchingIds = new Set(matching.map((m)=>m.id));
     const others = filtered.filter((i)=>!matchingIds.has(i.id));
     $e3ba92ab3b2980d6$var$vaultList.innerHTML = "";
-    const appendGroup = (title, list)=>{
-        if (list.length === 0) return;
-        const hdr = document.createElement("div");
-        hdr.style.cssText = "font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:0.08em;color:#60a5fa;padding:6px 4px 4px;";
-        hdr.textContent = `${title} (${list.length})`;
-        $e3ba92ab3b2980d6$var$vaultList.appendChild(hdr);
-        for (const item of list.slice(0, 120)){
-            const row = document.createElement("button");
-            row.type = "button";
-            row.style.cssText = "width:100%;text-align:left;padding:9px 10px;margin-bottom:5px;border-radius:10px;border:1px solid #1e293b;background:#0f172a;color:#f1f5f9;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;";
-            row.innerHTML = `
-        <div style="min-width:0;flex:1;">
-          <div style="font-size:12px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${$e3ba92ab3b2980d6$var$escapeHtml(item.title || "Untitled")}</div>
-          <div style="font-size:11px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${$e3ba92ab3b2980d6$var$escapeHtml(item.username || item.website || "")}</div>
-        </div>
-        <span style="font-size:11px;color:#64748b;flex-shrink:0;">\u{203A}</span>
-      `;
-            row.addEventListener("click", ()=>$e3ba92ab3b2980d6$var$openVaultDetail(item));
-            $e3ba92ab3b2980d6$var$vaultList.appendChild(row);
-        }
-        if (list.length > 120) {
-            const note = document.createElement("div");
-            note.style.cssText = "font-size:11px;color:#64748b;text-align:center;padding:6px;";
-            note.textContent = `Showing first 120 of ${list.length} \u{2014} use Search to narrow results.`;
-            $e3ba92ab3b2980d6$var$vaultList.appendChild(note);
-        }
+    const createRow = (item)=>{
+        const row = document.createElement("button");
+        row.type = "button";
+        row.style.cssText = "width:100%;text-align:left;padding:8px 10px;margin-bottom:5px;border-radius:10px;border:1px solid #1e293b;background:#0f172a;color:#f1f5f9;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;";
+        row.innerHTML = `
+      <div style="min-width:0;flex:1;">
+        <div style="font-size:12px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${$e3ba92ab3b2980d6$var$escapeHtml(item.title || "Untitled")}</div>
+        <div style="font-size:11px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${$e3ba92ab3b2980d6$var$escapeHtml(item.username || item.website || "")}</div>
+      </div>
+      <span style="font-size:11px;color:#64748b;flex-shrink:0;">\u{203A}</span>
+    `;
+        row.addEventListener("click", ()=>$e3ba92ab3b2980d6$var$openVaultDetail(item));
+        return row;
     };
-    if (matching.length > 0) appendGroup(`Matching ${$e3ba92ab3b2980d6$var$currentPageHost}`, matching);
-    appendGroup(matching.length > 0 ? "All Logins" : "Vault Logins", others);
+    if (matching.length > 0) {
+        const hdr = document.createElement("div");
+        hdr.style.cssText = "font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:0.08em;color:#34d399;padding:4px 4px 4px;";
+        hdr.textContent = `Matching ${$e3ba92ab3b2980d6$var$currentPageHost} (${matching.length})`;
+        $e3ba92ab3b2980d6$var$vaultList.appendChild(hdr);
+        for (const item of matching)$e3ba92ab3b2980d6$var$vaultList.appendChild(createRow(item));
+    }
+    // Group remaining logins by A-Z letter so the A-Z strip jumps cleanly to every letter
+    const availableLetters = new Set();
+    let lastLetter = null;
+    for (const item of others){
+        const letter = $e3ba92ab3b2980d6$var$getLetterKey(item.title);
+        availableLetters.add(letter);
+        if (letter !== lastLetter) {
+            lastLetter = letter;
+            const anchor = document.createElement("div");
+            anchor.dataset.letterAnchor = letter;
+            anchor.style.cssText = "font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:0.08em;color:#60a5fa;padding:6px 4px 3px;";
+            anchor.textContent = letter === "#" ? "# Numbers & Symbols" : letter;
+            $e3ba92ab3b2980d6$var$vaultList.appendChild(anchor);
+        }
+        $e3ba92ab3b2980d6$var$vaultList.appendChild(createRow(item));
+    }
+    $e3ba92ab3b2980d6$var$setupAzStrip($e3ba92ab3b2980d6$var$vaultAzStrip, $e3ba92ab3b2980d6$var$vaultList, availableLetters);
 }
 async function $e3ba92ab3b2980d6$var$openVaultDetail(summary) {
-    $e3ba92ab3b2980d6$var$vaultList.classList.add("hidden");
+    $e3ba92ab3b2980d6$var$vaultSearchBar.classList.add("hidden");
+    $e3ba92ab3b2980d6$var$vaultListWrap.classList.add("hidden");
     $e3ba92ab3b2980d6$var$vaultDetail.classList.remove("hidden");
     $e3ba92ab3b2980d6$var$vaultDetail.innerHTML = `<div style="padding:20px;text-align:center;color:#94a3b8;font-size:12px;">Loading credentials...</div>`;
     const resp = await $e3ba92ab3b2980d6$var$sendBg({
@@ -692,7 +843,8 @@ async function $e3ba92ab3b2980d6$var$openVaultDetail(summary) {
         $e3ba92ab3b2980d6$var$vaultDetail.innerHTML = `<div style="padding:12px;color:#fda4af;font-size:12px;">Could not load item. <button id="vd-back-err" style="margin-left:8px;color:#93c5fd;background:none;border:none;cursor:pointer;font-weight:700;">\u{2190} Back</button></div>`;
         document.getElementById("vd-back-err")?.addEventListener("click", ()=>{
             $e3ba92ab3b2980d6$var$vaultDetail.classList.add("hidden");
-            $e3ba92ab3b2980d6$var$vaultList.classList.remove("hidden");
+            $e3ba92ab3b2980d6$var$vaultSearchBar.classList.remove("hidden");
+            $e3ba92ab3b2980d6$var$vaultListWrap.classList.remove("hidden");
         });
         return;
     }
@@ -744,14 +896,11 @@ async function $e3ba92ab3b2980d6$var$openVaultDetail(summary) {
   `;
     document.getElementById("vd-back").addEventListener("click", ()=>{
         $e3ba92ab3b2980d6$var$vaultDetail.classList.add("hidden");
-        $e3ba92ab3b2980d6$var$vaultList.classList.remove("hidden");
+        $e3ba92ab3b2980d6$var$vaultSearchBar.classList.remove("hidden");
+        $e3ba92ab3b2980d6$var$vaultListWrap.classList.remove("hidden");
     });
-    document.getElementById("vd-copy-user")?.addEventListener("click", ()=>{
-        $e3ba92ab3b2980d6$var$copyPlain(item.username, "Username copied");
-    });
-    document.getElementById("vd-copy-pw")?.addEventListener("click", ()=>{
-        $e3ba92ab3b2980d6$var$copySensitive(item.password, "Password copied");
-    });
+    document.getElementById("vd-copy-user")?.addEventListener("click", ()=>$e3ba92ab3b2980d6$var$copyPlain(item.username, "Username copied"));
+    document.getElementById("vd-copy-pw")?.addEventListener("click", ()=>$e3ba92ab3b2980d6$var$copySensitive(item.password, "Password copied"));
     document.getElementById("vd-reveal-pw")?.addEventListener("click", ()=>{
         const span = document.getElementById("vd-pw-text");
         const btn = document.getElementById("vd-reveal-pw");
@@ -772,7 +921,7 @@ async function $e3ba92ab3b2980d6$var$openVaultDetail(summary) {
             url: url
         });
     });
-    document.getElementById("vd-fill")?.addEventListener("click", async ()=>{
+    document.getElementById("vd-fill")?.addEventListener("click", ()=>{
         if (!$e3ba92ab3b2980d6$var$currentChromeTabId) {
             $e3ba92ab3b2980d6$var$showToast("No active web page to fill", true);
             return;
@@ -781,17 +930,21 @@ async function $e3ba92ab3b2980d6$var$openVaultDetail(summary) {
             action: "SLH_FILL_CREDENTIALS",
             username: item.username || "",
             password: item.password || ""
-        }, (resp)=>{
-            if (chrome.runtime.lastError || !resp?.ok) $e3ba92ab3b2980d6$var$showToast("No login form found on this page", true);
+        }, (r)=>{
+            if (chrome.runtime.lastError || !r?.ok) $e3ba92ab3b2980d6$var$showToast("No login form found on this page", true);
             else $e3ba92ab3b2980d6$var$showToast("Filled login fields (not submitted)");
         });
     });
 }
-// --- CARDS TAB ---
+// --- CARDS TAB (Light list with Expiry + Expired badge, A-Z strip when long, Checkout-Order lazy detail) ---
 $e3ba92ab3b2980d6$var$cardsSearch.addEventListener("input", ()=>$e3ba92ab3b2980d6$var$renderCardsList());
 $e3ba92ab3b2980d6$var$cardsRefresh.addEventListener("click", ()=>$e3ba92ab3b2980d6$var$loadCardsTab(true));
 async function $e3ba92ab3b2980d6$var$loadCardsTab(force = false) {
+    $e3ba92ab3b2980d6$var$cardDetail.classList.add("hidden");
+    $e3ba92ab3b2980d6$var$cardsSearchBar.classList.remove("hidden");
+    $e3ba92ab3b2980d6$var$cardsListWrap.classList.remove("hidden");
     if ((0, $67407b348d2779f6$export$da760b8d7f3882bd)($e3ba92ab3b2980d6$var$authState?.access, "financial-cards") === "none") {
+        $e3ba92ab3b2980d6$var$cardsAzStrip.classList.add("hidden");
         $e3ba92ab3b2980d6$var$cardsList.innerHTML = `<div style="padding:24px;text-align:center;color:#94a3b8;font-size:12px;">
       <div style="font-size:24px;margin-bottom:8px;">\u{1F512}</div>
       <div style="font-weight:700;color:#e2e8f0;">No access to Financial Cards</div>
@@ -803,6 +956,7 @@ async function $e3ba92ab3b2980d6$var$loadCardsTab(force = false) {
         $e3ba92ab3b2980d6$var$renderCardsList();
         return;
     }
+    $e3ba92ab3b2980d6$var$cardsAzStrip.classList.add("hidden");
     $e3ba92ab3b2980d6$var$cardsList.innerHTML = `<div style="padding:24px;text-align:center;color:#94a3b8;font-size:12px;">Loading cards...</div>`;
     const resp = await $e3ba92ab3b2980d6$var$sendBg({
         type: "GET_CARDS",
@@ -824,87 +978,215 @@ function $e3ba92ab3b2980d6$var$renderCardsList() {
     const q = $e3ba92ab3b2980d6$var$cardsSearch.value.trim().toLowerCase();
     const list = $e3ba92ab3b2980d6$var$cardsItems.filter((c)=>{
         if (!q) return true;
-        const m = c.item_metadata || {};
-        return String(c.title || "").toLowerCase().includes(q) || String(m.bank || m.issuer || "").toLowerCase().includes(q) || String(m.cardNumber || "").slice(-4).includes(q);
-    });
+        return String(c.title || "").toLowerCase().includes(q) || String(c.cardType || "").toLowerCase().includes(q) || String(c.expiry || "").toLowerCase().includes(q);
+    }).sort((a, b)=>String(a.title || "").localeCompare(String(b.title || "")));
     if (list.length === 0) {
+        $e3ba92ab3b2980d6$var$cardsAzStrip.classList.add("hidden");
         $e3ba92ab3b2980d6$var$cardsList.innerHTML = `<div style="padding:28px;text-align:center;color:#94a3b8;font-size:12px;">
       ${q ? "No matching cards." : "No Financial Cards saved."}
     </div>`;
         return;
     }
+    const showAz = list.length >= 8;
+    const availableLetters = new Set();
+    let lastLetter = null;
     $e3ba92ab3b2980d6$var$cardsList.innerHTML = "";
     for (const card of list){
-        const m = card.item_metadata || {};
-        const num = m.cardNumber || m.number || "";
-        const cvv = m.cvv || m.securityCode || "";
-        const exp = m.expiry || m.expiration || "";
-        const holder = m.name || m.cardholder || "";
-        const el = document.createElement("div");
-        el.style.cssText = "padding:12px;margin-bottom:8px;border-radius:12px;border:1px solid #1e293b;background:#0f172a;display:flex;flex-direction:column;gap:8px;";
-        let numRevealed = false;
-        let cvvRevealed = false;
-        el.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-        <div style="font-size:13px;font-weight:800;color:#fff;word-break:break-word;">\u{1F4B3} ${$e3ba92ab3b2980d6$var$escapeHtml(card.title || "Card")}</div>
-        ${exp ? `<span style="font-size:11px;color:#94a3b8;font-family:monospace;flex-shrink:0;">Exp ${$e3ba92ab3b2980d6$var$escapeHtml(exp)}</span>` : ""}
-      </div>
-      ${holder ? `<div style="font-size:11px;color:#94a3b8;">${$e3ba92ab3b2980d6$var$escapeHtml(holder)}</div>` : ""}
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px 9px;border-radius:8px;background:#020617;border:1px solid #1e293b;">
-        <span class="card-num-val" style="font-size:12px;font-family:monospace;color:#e2e8f0;letter-spacing:0.05em;">${$e3ba92ab3b2980d6$var$escapeHtml($e3ba92ab3b2980d6$var$maskCardNumber(num))}</span>
-        <div style="display:flex;gap:4px;">
-          ${num ? `<button type="button" class="card-num-reveal" style="padding:3px 7px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;font-size:10px;font-weight:700;cursor:pointer;">Reveal</button>` : ""}
-          ${num ? `<button type="button" class="card-num-copy" style="padding:3px 7px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#34d399;font-size:10px;font-weight:700;cursor:pointer;">Copy</button>` : ""}
+        const letter = $e3ba92ab3b2980d6$var$getLetterKey(card.title);
+        availableLetters.add(letter);
+        if (showAz && letter !== lastLetter) {
+            lastLetter = letter;
+            const anchor = document.createElement("div");
+            anchor.dataset.letterAnchor = letter;
+            anchor.style.cssText = "font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:0.08em;color:#34d399;padding:6px 4px 3px;";
+            anchor.textContent = letter === "#" ? "# Numbers & Symbols" : letter;
+            $e3ba92ab3b2980d6$var$cardsList.appendChild(anchor);
+        }
+        const expired = $e3ba92ab3b2980d6$var$isCardExpired(card.expiry);
+        const typeLabel = card.cardType ? card.cardType.charAt(0).toUpperCase() + card.cardType.slice(1) : "";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.style.cssText = `width:100%;text-align:left;padding:10px;margin-bottom:6px;border-radius:11px;border:1px solid ${expired ? "rgba(244,63,94,0.45)" : "#1e293b"};background:#0f172a;color:#f1f5f9;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;`;
+        btn.innerHTML = `
+      <div style="display:flex;align-items:center;gap:9px;min-width:0;flex:1;">
+        <span style="width:28px;height:28px;border-radius:8px;background:${$e3ba92ab3b2980d6$var$escapeHtml(card.cardColor || "#1e3a8a")};border:1px solid rgba(255,255,255,0.18);display:flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0;">\u{1F4B3}</span>
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:12px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${$e3ba92ab3b2980d6$var$escapeHtml(card.title)}</div>
+          <div style="display:flex;align-items:center;gap:6px;margin-top:2px;flex-wrap:wrap;">
+            ${typeLabel ? `<span style="font-size:10px;font-weight:700;color:#93c5fd;background:rgba(59,130,246,0.14);padding:1px 5px;border-radius:4px;">${$e3ba92ab3b2980d6$var$escapeHtml(typeLabel)}</span>` : ""}
+            ${card.expiry ? `<span style="font-size:11px;font-family:monospace;color:${expired ? "#fda4af" : "#94a3b8"};">Exp ${$e3ba92ab3b2980d6$var$escapeHtml(card.expiry)}</span>` : `<span style="font-size:10px;color:#64748b;">No expiry</span>`}
+            ${expired ? `<span style="font-size:9px;font-weight:900;color:#fecdd3;background:rgba(244,63,94,0.28);border:1px solid rgba(244,63,94,0.5);padding:1px 5px;border-radius:4px;text-transform:uppercase;">Expired</span>` : ""}
+          </div>
         </div>
       </div>
-      ${cvv ? `
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 9px;border-radius:8px;background:#020617;border:1px solid #1e293b;">
-        <span style="font-size:11px;color:#94a3b8;">CVV: <strong class="card-cvv-val" style="color:#e2e8f0;font-family:monospace;">\u{2022}\u{2022}\u{2022}</strong></span>
-        <div style="display:flex;gap:4px;">
-          <button type="button" class="card-cvv-reveal" style="padding:3px 7px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;font-size:10px;font-weight:700;cursor:pointer;">Reveal</button>
-          <button type="button" class="card-cvv-copy" style="padding:3px 7px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#34d399;font-size:10px;font-weight:700;cursor:pointer;">Copy</button>
-        </div>
-      </div>` : ""}
+      <span style="font-size:12px;color:#64748b;flex-shrink:0;">\u{203A}</span>
     `;
-        const numSpan = el.querySelector(".card-num-val");
-        const numRevBtn = el.querySelector(".card-num-reveal");
-        const numCopyBtn = el.querySelector(".card-num-copy");
-        if (numRevBtn) numRevBtn.addEventListener("click", ()=>{
-            numRevealed = !numRevealed;
-            numSpan.textContent = numRevealed ? num : $e3ba92ab3b2980d6$var$maskCardNumber(num);
-            numRevBtn.textContent = numRevealed ? "Hide" : "Reveal";
-            if (numRevealed) setTimeout(()=>{
-                numRevealed = false;
-                numSpan.textContent = $e3ba92ab3b2980d6$var$maskCardNumber(num);
-                numRevBtn.textContent = "Reveal";
-            }, 15000);
-        });
-        if (numCopyBtn) numCopyBtn.addEventListener("click", ()=>$e3ba92ab3b2980d6$var$copySensitive(num, "Card number copied"));
-        const cvvSpan = el.querySelector(".card-cvv-val");
-        const cvvRevBtn = el.querySelector(".card-cvv-reveal");
-        const cvvCopyBtn = el.querySelector(".card-cvv-copy");
-        if (cvvRevBtn) cvvRevBtn.addEventListener("click", ()=>{
-            cvvRevealed = !cvvRevealed;
-            cvvSpan.textContent = cvvRevealed ? cvv : "\u2022\u2022\u2022";
-            cvvRevBtn.textContent = cvvRevealed ? "Hide" : "Reveal";
-            if (cvvRevealed) setTimeout(()=>{
-                cvvRevealed = false;
-                cvvSpan.textContent = "\u2022\u2022\u2022";
-                cvvRevBtn.textContent = "Reveal";
-            }, 15000);
-        });
-        if (cvvCopyBtn) cvvCopyBtn.addEventListener("click", ()=>$e3ba92ab3b2980d6$var$copySensitive(cvv, "CVV copied"));
-        $e3ba92ab3b2980d6$var$cardsList.appendChild(el);
+        btn.addEventListener("click", ()=>$e3ba92ab3b2980d6$var$openCardDetail(card));
+        $e3ba92ab3b2980d6$var$cardsList.appendChild(btn);
     }
+    if (showAz) $e3ba92ab3b2980d6$var$setupAzStrip($e3ba92ab3b2980d6$var$cardsAzStrip, $e3ba92ab3b2980d6$var$cardsList, availableLetters);
+    else $e3ba92ab3b2980d6$var$cardsAzStrip.classList.add("hidden");
 }
-// --- SECTIONS TAB (Core Apps + Quick Tools + Merged & Social Security sub-sections) ---
+async function $e3ba92ab3b2980d6$var$openCardDetail(summary) {
+    $e3ba92ab3b2980d6$var$cardsSearchBar.classList.add("hidden");
+    $e3ba92ab3b2980d6$var$cardsListWrap.classList.add("hidden");
+    $e3ba92ab3b2980d6$var$cardDetail.classList.remove("hidden");
+    $e3ba92ab3b2980d6$var$cardDetail.innerHTML = `<div style="padding:20px;text-align:center;color:#94a3b8;font-size:12px;">Loading card details...</div>`;
+    const resp = await $e3ba92ab3b2980d6$var$sendBg({
+        type: "GET_CARD_DETAIL",
+        id: summary.id
+    });
+    if (!resp?.ok || !resp.item) {
+        $e3ba92ab3b2980d6$var$cardDetail.innerHTML = `<div style="padding:12px;color:#fda4af;font-size:12px;">Could not load card. <button id="cd-back-err" style="margin-left:8px;color:#93c5fd;background:none;border:none;cursor:pointer;font-weight:700;">\u{2190} Back</button></div>`;
+        document.getElementById("cd-back-err")?.addEventListener("click", ()=>{
+            $e3ba92ab3b2980d6$var$cardDetail.classList.add("hidden");
+            $e3ba92ab3b2980d6$var$cardsSearchBar.classList.remove("hidden");
+            $e3ba92ab3b2980d6$var$cardsListWrap.classList.remove("hidden");
+        });
+        return;
+    }
+    const card = resp.item;
+    const m = card.item_metadata || {};
+    const cardType = m.cardType || summary.cardType || "";
+    const holder = m.name || m.cardholder || m.holderName || "";
+    const num = m.cardNumber || m.number || "";
+    const expiry = m.expiry || m.expiryDate || m.expiration || summary.expiry || "";
+    const cvv = m.cvv || m.securityCode || "";
+    const expired = $e3ba92ab3b2980d6$var$isCardExpired(expiry);
+    // Extract Billing ZIP / Address from metadata or custom_fields
+    const customFields = Array.isArray(m.custom_fields) ? m.custom_fields : [];
+    let billingZipOrAddr = m.billingZip || m.zip || m.billingAddress || m.billing_zip || m.billing_address || "";
+    const extraCustomFields = [];
+    for (const cf of customFields){
+        const lbl = String(cf?.label || "").toLowerCase();
+        if (!billingZipOrAddr && (lbl.includes("zip") || lbl.includes("postal") || lbl.includes("billing"))) billingZipOrAddr = cf.value || "";
+        else if (cf?.label && cf?.value) extraCustomFields.push(cf);
+    }
+    const typeLabel = cardType ? cardType.charAt(0).toUpperCase() + cardType.slice(1) + " Card" : "Payment Card";
+    $e3ba92ab3b2980d6$var$cardDetail.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:8px;">
+      <button type="button" id="cd-back" style="padding:5px 9px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;font-size:11px;font-weight:700;cursor:pointer;">\u{2190} Back</button>
+      <span style="font-size:10px;font-weight:800;text-transform:uppercase;color:#34d399;background:rgba(16,185,129,0.14);border:1px solid rgba(16,185,129,0.35);padding:3px 8px;border-radius:999px;">${$e3ba92ab3b2980d6$var$escapeHtml(typeLabel)}</span>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;">
+      <span style="width:12px;height:12px;border-radius:999px;background:${$e3ba92ab3b2980d6$var$escapeHtml(m.cardColor || summary.cardColor || "#1e3a8a")};border:1px solid rgba(255,255,255,0.3);flex-shrink:0;"></span>
+      <h3 style="margin:0;font-size:15px;font-weight:800;color:#fff;word-break:break-word;">${$e3ba92ab3b2980d6$var$escapeHtml(card.title || "Card")}</h3>
+      ${expired ? `<span style="font-size:9px;font-weight:900;color:#fecdd3;background:rgba(244,63,94,0.28);border:1px solid rgba(244,63,94,0.5);padding:2px 6px;border-radius:5px;text-transform:uppercase;flex-shrink:0;">Expired</span>` : ""}
+    </div>
+
+    <div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:6px;">Checkout Order (Clipboard clears in 30s)</div>
+
+    <div id="cd-fields" style="display:flex;flex-direction:column;gap:8px;"></div>
+  `;
+    document.getElementById("cd-back").addEventListener("click", ()=>{
+        $e3ba92ab3b2980d6$var$cardDetail.classList.add("hidden");
+        $e3ba92ab3b2980d6$var$cardsSearchBar.classList.remove("hidden");
+        $e3ba92ab3b2980d6$var$cardsListWrap.classList.remove("hidden");
+    });
+    const fieldsContainer = document.getElementById("cd-fields");
+    const addFieldRow = ({ label: label, value: value, maskedValue: maskedValue, sensitive: sensitive = false, badge: badge = "" })=>{
+        const row = document.createElement("div");
+        row.style.cssText = "padding:9px 10px;border-radius:10px;background:#0f172a;border:1px solid #1e293b;";
+        let revealed = false;
+        row.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:3px;">
+        <span style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;">${$e3ba92ab3b2980d6$var$escapeHtml(label)}</span>
+        ${badge}
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <span class="cd-val" style="font-size:13px;font-family:${sensitive ? "monospace" : "inherit"};color:${value ? "#f1f5f9" : "#475569"};word-break:break-all;">${$e3ba92ab3b2980d6$var$escapeHtml(value ? sensitive ? maskedValue : value : "\u2014")}</span>
+        <div style="display:flex;gap:4px;flex-shrink:0;">
+          ${sensitive && value ? `<button type="button" class="cd-reveal" style="padding:4px 8px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;font-size:11px;font-weight:700;cursor:pointer;">Reveal</button>` : ""}
+          ${value ? `<button type="button" class="cd-copy" style="padding:4px 8px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#34d399;font-size:11px;font-weight:700;cursor:pointer;">Copy</button>` : ""}
+        </div>
+      </div>
+    `;
+        const valSpan = row.querySelector(".cd-val");
+        const revBtn = row.querySelector(".cd-reveal");
+        const copyBtn = row.querySelector(".cd-copy");
+        if (revBtn) revBtn.addEventListener("click", ()=>{
+            revealed = !revealed;
+            valSpan.textContent = revealed ? value : maskedValue;
+            revBtn.textContent = revealed ? "Hide" : "Reveal";
+            const key = `cd-${label}`;
+            if ($e3ba92ab3b2980d6$var$revealTimers.has(key)) clearTimeout($e3ba92ab3b2980d6$var$revealTimers.get(key));
+            if (revealed) $e3ba92ab3b2980d6$var$revealTimers.set(key, setTimeout(()=>{
+                revealed = false;
+                valSpan.textContent = maskedValue;
+                revBtn.textContent = "Reveal";
+            }, 15000));
+        });
+        if (copyBtn) copyBtn.addEventListener("click", ()=>$e3ba92ab3b2980d6$var$copySensitive(value, `${label} copied`));
+        fieldsContainer.appendChild(row);
+    };
+    // Checkout order: 1. Name on Card, 2. Card Number, 3. Expiry Date, 4. Security Code (CVV), 5. Billing ZIP / Address
+    addFieldRow({
+        label: "Name on Card",
+        value: holder
+    });
+    addFieldRow({
+        label: "Card Number",
+        value: num,
+        maskedValue: $e3ba92ab3b2980d6$var$maskCardNumber(num),
+        sensitive: true
+    });
+    addFieldRow({
+        label: "Expiry Date",
+        value: expiry,
+        badge: expired ? `<span style="font-size:9px;font-weight:900;color:#fecdd3;background:rgba(244,63,94,0.28);padding:1px 5px;border-radius:4px;">EXPIRED</span>` : ""
+    });
+    addFieldRow({
+        label: "Security Code (CVV)",
+        value: cvv,
+        maskedValue: "\u2022\u2022\u2022",
+        sensitive: true
+    });
+    if (billingZipOrAddr) addFieldRow({
+        label: "Billing ZIP / Address",
+        value: billingZipOrAddr
+    });
+    for (const cf of extraCustomFields)addFieldRow({
+        label: cf.label,
+        value: cf.value
+    });
+}
+// --- SECTIONS TAB (Respects per-user order & hidden sections + Core Apps / Quick Tools + Handoff) ---
+function $e3ba92ab3b2980d6$var$getOrderedSectionsForUser() {
+    const prefs = $e3ba92ab3b2980d6$var$getUserPrefs();
+    const all = [
+        ...(0, $67407b348d2779f6$export$82851847b2eea3c5).map((a)=>({
+                ...a,
+                groupName: "Core Apps"
+            })),
+        ...(0, $67407b348d2779f6$export$20d9a4459caa71a1).map((a)=>({
+                ...a,
+                groupName: "Quick Tools"
+            }))
+    ];
+    const orderIndex = new Map();
+    prefs.sectionOrder.forEach((id, idx)=>orderIndex.set(id, idx));
+    const sortGroup = (items)=>[
+            ...items
+        ].sort((a, b)=>{
+            const ia = orderIndex.has(a.id) ? orderIndex.get(a.id) : 9999;
+            const ib = orderIndex.has(b.id) ? orderIndex.get(b.id) : 9999;
+            return ia - ib;
+        });
+    return {
+        core: sortGroup(all.filter((a)=>a.groupName === "Core Apps")),
+        quick: sortGroup(all.filter((a)=>a.groupName === "Quick Tools")),
+        hiddenSet: new Set(prefs.hiddenSections || [])
+    };
+}
 function $e3ba92ab3b2980d6$var$renderSectionsTab() {
     const access = $e3ba92ab3b2980d6$var$authState?.access;
-    const baseUrl = $e3ba92ab3b2980d6$var$authState?.webVaultUrl;
     $e3ba92ab3b2980d6$var$panelSections.innerHTML = "";
     const canUse = (id)=>(0, $67407b348d2779f6$export$da760b8d7f3882bd)(access, id) !== "none";
+    const { core: core, quick: quick, hiddenSet: hiddenSet } = $e3ba92ab3b2980d6$var$getOrderedSectionsForUser();
     const renderGroup = (title, apps)=>{
         const visibleApps = apps.filter((app)=>{
+            if (hiddenSet.has(app.id)) return false;
             if (canUse(app.id)) return true;
             return (app.children || []).some((ch)=>canUse(ch.parentPermId || ch.id));
         });
@@ -931,7 +1213,7 @@ function $e3ba92ab3b2980d6$var$renderSectionsTab() {
                 if (app.inExtensionTab) $e3ba92ab3b2980d6$var$switchTab(app.inExtensionTab);
                 else $e3ba92ab3b2980d6$var$sendBg({
                     type: "OPEN_WEB_APP",
-                    url: (0, $67407b348d2779f6$export$8a766086a5e0f044)(baseUrl, app)
+                    path: $e3ba92ab3b2980d6$var$buildSectionPath(app)
                 });
             });
             const rightControls = document.createElement("div");
@@ -964,7 +1246,7 @@ function $e3ba92ab3b2980d6$var$renderSectionsTab() {
                         if (ch.inExtensionTab) $e3ba92ab3b2980d6$var$switchTab(ch.inExtensionTab);
                         else $e3ba92ab3b2980d6$var$sendBg({
                             type: "OPEN_WEB_APP",
-                            url: (0, $67407b348d2779f6$export$8a766086a5e0f044)(baseUrl, ch)
+                            path: $e3ba92ab3b2980d6$var$buildSectionPath(ch)
                         });
                     });
                     subContainer.appendChild(chBtn);
@@ -985,7 +1267,7 @@ function $e3ba92ab3b2980d6$var$renderSectionsTab() {
                 extBtn.addEventListener("click", ()=>{
                     $e3ba92ab3b2980d6$var$sendBg({
                         type: "OPEN_WEB_APP",
-                        url: (0, $67407b348d2779f6$export$8a766086a5e0f044)(baseUrl, app)
+                        path: $e3ba92ab3b2980d6$var$buildSectionPath(app)
                     });
                 });
                 rightControls.appendChild(extBtn);
@@ -998,49 +1280,104 @@ function $e3ba92ab3b2980d6$var$renderSectionsTab() {
         }
         $e3ba92ab3b2980d6$var$panelSections.appendChild(section);
     };
-    renderGroup("Core Apps", (0, $67407b348d2779f6$export$82851847b2eea3c5));
-    renderGroup("Quick Tools", (0, $67407b348d2779f6$export$20d9a4459caa71a1));
+    renderGroup("Core Apps", core);
+    renderGroup("Quick Tools", quick);
+    if ($e3ba92ab3b2980d6$var$panelSections.children.length === 0) $e3ba92ab3b2980d6$var$panelSections.innerHTML = `<div style="padding:24px;text-align:center;color:#94a3b8;font-size:12px;">
+      All sections are hidden. Open \u{2699}\u{FE0F} Settings to show them again.
+    </div>`;
 }
-// --- SETTINGS PANEL ---
+// --- SETTINGS PANEL (Autofill + Web App URL + Tab Reorder/Default + Sections Reorder/Hide + Reset) ---
 async function $e3ba92ab3b2980d6$var$renderSettings() {
-    const { settings: settings } = await $e3ba92ab3b2980d6$var$sendBg({
-        type: "GET_SETTINGS"
-    });
+    const [{ settings: settings }, { userPrefs: userPrefs }] = await Promise.all([
+        $e3ba92ab3b2980d6$var$sendBg({
+            type: "GET_SETTINGS"
+        }),
+        $e3ba92ab3b2980d6$var$sendBg({
+            type: "GET_USER_PREFS"
+        })
+    ]);
+    if ($e3ba92ab3b2980d6$var$authState && userPrefs) {
+        $e3ba92ab3b2980d6$var$authState.userPrefs = userPrefs;
+        $e3ba92ab3b2980d6$var$authState.webVaultUrl = userPrefs.webAppUrl;
+    }
+    const prefs = $e3ba92ab3b2980d6$var$getUserPrefs();
     const autofillOn = settings?.autofillEnabled !== false;
     const ignored = Array.isArray(settings?.ignoredHosts) ? settings.ignoredHosts : [];
     const isCurrentIgnored = $e3ba92ab3b2980d6$var$currentPageHost && ignored.includes($e3ba92ab3b2980d6$var$currentPageHost);
+    const { core: core, quick: quick, hiddenSet: hiddenSet } = $e3ba92ab3b2980d6$var$getOrderedSectionsForUser();
+    const allOrderedSections = [
+        ...core,
+        ...quick
+    ];
     $e3ba92ab3b2980d6$var$settingsBody.innerHTML = `
-    <div style="padding:12px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+    <!-- Autofill -->
+    <div style="padding:11px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;display:flex;align-items:center;justify-content:space-between;gap:10px;">
       <div>
         <div style="font-size:12px;font-weight:800;color:#fff;">Autofill Field Icon</div>
-        <div style="font-size:11px;color:#94a3b8;margin-top:2px;">Show SLH icon inside login fields (fills only when clicked, never auto-submits).</div>
+        <div style="font-size:11px;color:#94a3b8;margin-top:2px;">Click-only fill inside login fields (never auto-submits).</div>
       </div>
       <input type="checkbox" id="set-autofill-toggle" ${autofillOn ? "checked" : ""} style="width:18px;height:18px;accent-color:#3b82f6;cursor:pointer;flex-shrink:0;" />
     </div>
 
+    <!-- Web App Address -->
+    <div style="padding:11px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;display:flex;flex-direction:column;gap:8px;">
+      <div style="font-size:12px;font-weight:800;color:#fff;">Web App Address (One-Time Sign-In Handoff)</div>
+      <div style="display:flex;gap:6px;">
+        <input id="set-webapp-url" type="url" value="${$e3ba92ab3b2980d6$var$escapeHtml(prefs.webAppUrl)}" placeholder="https://securelifehub.netlify.app"
+          style="flex:1;padding:7px 9px;border-radius:8px;border:1px solid #334155;background:#020617;color:#fff;font-size:11px;outline:none;" />
+        <button type="button" id="set-save-url"
+          style="padding:6px 10px;border-radius:8px;border:none;background:#2563eb;color:#fff;font-size:11px;font-weight:700;cursor:pointer;">Save</button>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" id="set-preset-prod" style="padding:4px 8px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;font-size:10px;font-weight:700;cursor:pointer;">Production (Netlify)</button>
+        <button type="button" id="set-preset-local" style="padding:4px 8px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;font-size:10px;font-weight:700;cursor:pointer;">Local Dev (localhost:3005)</button>
+      </div>
+    </div>
+
+    <!-- Tabs Order & Default Tab -->
+    <div style="padding:11px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;display:flex;flex-direction:column;gap:8px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <span style="font-size:12px;font-weight:800;color:#fff;">Tabs Order &amp; Opening Tab</span>
+        <select id="set-default-tab" style="padding:4px 8px;border-radius:6px;border:1px solid #334155;background:#020617;color:#fff;font-size:11px;">
+          ${prefs.tabOrder.map((t)=>`<option value="${t}" ${prefs.defaultTab === t ? "selected" : ""}>Open ${$e3ba92ab3b2980d6$var$TAB_LABELS[t]} first</option>`).join("")}
+        </select>
+      </div>
+      <div id="set-tabs-list" style="display:flex;flex-direction:column;gap:5px;"></div>
+    </div>
+
+    <!-- Sections Order & Visibility -->
+    <div style="padding:11px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;display:flex;flex-direction:column;gap:8px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <span style="font-size:12px;font-weight:800;color:#fff;">Sections Order &amp; Visibility</span>
+        <button type="button" id="set-reset-layout"
+          style="padding:4px 8px;border-radius:6px;border:1px solid rgba(251,191,36,0.4);background:rgba(251,191,36,0.12);color:#fde68a;font-size:10px;font-weight:700;cursor:pointer;">Reset to Default</button>
+      </div>
+      <div id="set-sections-list" style="display:flex;flex-direction:column;gap:4px;max-height:200px;overflow-y:auto;"></div>
+    </div>
+
     ${$e3ba92ab3b2980d6$var$currentPageHost ? `
-    <div style="padding:12px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+    <div style="padding:11px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;display:flex;align-items:center;justify-content:space-between;gap:10px;">
       <div style="min-width:0;">
         <div style="font-size:12px;font-weight:800;color:#fff;">Current site</div>
         <div style="font-size:11px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${$e3ba92ab3b2980d6$var$escapeHtml($e3ba92ab3b2980d6$var$currentPageHost)}</div>
       </div>
       <button type="button" id="set-toggle-site"
         style="padding:6px 10px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:${isCurrentIgnored ? "#34d399" : "#fda4af"};font-size:11px;font-weight:700;cursor:pointer;flex-shrink:0;">
-        ${isCurrentIgnored ? "Re-enable on this site" : "Never show on this site"}
+        ${isCurrentIgnored ? "Re-enable" : "Never show here"}
       </button>
     </div>` : ""}
 
-    <div style="padding:12px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;">
+    <div style="padding:11px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;">
       <div style="font-size:12px;font-weight:800;color:#fff;margin-bottom:6px;">Ignored Sites (${ignored.length})</div>
       <div id="set-ignored-list" style="display:flex;flex-direction:column;gap:5px;">
         ${ignored.length === 0 ? `<div style="font-size:11px;color:#64748b;">No ignored sites.</div>` : ""}
       </div>
     </div>
 
-    <div style="padding:12px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;font-size:11px;color:#94a3b8;line-height:1.5;">
+    <div style="padding:11px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;font-size:11px;color:#94a3b8;line-height:1.5;">
       <div><strong style="color:#e2e8f0;">Version:</strong> ${$e3ba92ab3b2980d6$var$APP_VERSION}</div>
       <div><strong style="color:#e2e8f0;">Auto-Lock:</strong> ${$e3ba92ab3b2980d6$var$authState?.autoLockMinutes > 0 ? `${$e3ba92ab3b2980d6$var$authState.autoLockMinutes} min (from SLH Settings)` : "Disabled"}</div>
-      <div><strong style="color:#e2e8f0;">Storage:</strong> Session-only (clears on browser close)</div>
+      <div><strong style="color:#e2e8f0;">Storage:</strong> Auth in session memory only; layout prefs per user</div>
     </div>
 
     <button type="button" id="set-signout"
@@ -1048,6 +1385,99 @@ async function $e3ba92ab3b2980d6$var$renderSettings() {
       Sign Out
     </button>
   `;
+    // Populate Tabs Reorder rows
+    const tabsListEl = document.getElementById("set-tabs-list");
+    prefs.tabOrder.forEach((tabId, idx)=>{
+        const row = document.createElement("div");
+        row.style.cssText = "display:flex;align-items:center;justify-content:space-between;padding:6px 8px;border-radius:8px;background:#020617;border:1px solid #1e293b;font-size:11px;";
+        row.innerHTML = `
+      <span style="font-weight:700;color:#e2e8f0;">${$e3ba92ab3b2980d6$var$TAB_LABELS[tabId]}</span>
+      <div style="display:flex;gap:4px;">
+        <button type="button" class="mv-up" ${idx === 0 ? "disabled" : ""} style="padding:2px 7px;border-radius:5px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;cursor:pointer;opacity:${idx === 0 ? "0.35" : "1"};">\u{2191}</button>
+        <button type="button" class="mv-dn" ${idx === prefs.tabOrder.length - 1 ? "disabled" : ""} style="padding:2px 7px;border-radius:5px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;cursor:pointer;opacity:${idx === prefs.tabOrder.length - 1 ? "0.35" : "1"};">\u{2193}</button>
+      </div>
+    `;
+        const moveTab = async (dir)=>{
+            const next = [
+                ...prefs.tabOrder
+            ];
+            const t = idx + dir;
+            if (t < 0 || t >= next.length) return;
+            [next[idx], next[t]] = [
+                next[t],
+                next[idx]
+            ];
+            const r = await $e3ba92ab3b2980d6$var$sendBg({
+                type: "SAVE_USER_PREFS",
+                patch: {
+                    tabOrder: next
+                }
+            });
+            if (r?.ok) $e3ba92ab3b2980d6$var$authState.userPrefs = r.userPrefs;
+            $e3ba92ab3b2980d6$var$renderTabsNav();
+            $e3ba92ab3b2980d6$var$renderSettings();
+        };
+        row.querySelector(".mv-up").addEventListener("click", ()=>moveTab(-1));
+        row.querySelector(".mv-dn").addEventListener("click", ()=>moveTab(1));
+        tabsListEl.appendChild(row);
+    });
+    // Populate Sections Reorder & Hide rows
+    const sectionsListEl = document.getElementById("set-sections-list");
+    const currentIds = allOrderedSections.map((s)=>s.id);
+    allOrderedSections.forEach((sec, idx)=>{
+        const isHidden = hiddenSet.has(sec.id);
+        const row = document.createElement("div");
+        row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;border-radius:8px;background:#020617;border:1px solid #1e293b;font-size:11px;";
+        row.innerHTML = `
+      <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${isHidden ? "#64748b" : "#e2e8f0"};text-decoration:${isHidden ? "line-through" : "none"};">
+        ${sec.icon} ${$e3ba92ab3b2980d6$var$escapeHtml(sec.label)}
+      </span>
+      <div style="display:flex;gap:3px;flex-shrink:0;">
+        <button type="button" class="sec-up" ${idx === 0 ? "disabled" : ""} style="padding:2px 6px;border-radius:5px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;cursor:pointer;opacity:${idx === 0 ? "0.35" : "1"};">\u{2191}</button>
+        <button type="button" class="sec-dn" ${idx === allOrderedSections.length - 1 ? "disabled" : ""} style="padding:2px 6px;border-radius:5px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;cursor:pointer;opacity:${idx === allOrderedSections.length - 1 ? "0.35" : "1"};">\u{2193}</button>
+        <button type="button" class="sec-eye" title="${isHidden ? "Show" : "Hide"}" style="padding:2px 6px;border-radius:5px;border:1px solid #334155;background:#1e293b;color:${isHidden ? "#fbbf24" : "#94a3b8"};cursor:pointer;">${isHidden ? "Show" : "Hide"}</button>
+      </div>
+    `;
+        const moveSec = async (dir)=>{
+            const next = [
+                ...currentIds
+            ];
+            const t = idx + dir;
+            if (t < 0 || t >= next.length) return;
+            [next[idx], next[t]] = [
+                next[t],
+                next[idx]
+            ];
+            const r = await $e3ba92ab3b2980d6$var$sendBg({
+                type: "SAVE_USER_PREFS",
+                patch: {
+                    sectionOrder: next
+                }
+            });
+            if (r?.ok) $e3ba92ab3b2980d6$var$authState.userPrefs = r.userPrefs;
+            if ($e3ba92ab3b2980d6$var$activeTab === "sections") $e3ba92ab3b2980d6$var$renderSectionsTab();
+            $e3ba92ab3b2980d6$var$renderSettings();
+        };
+        row.querySelector(".sec-up").addEventListener("click", ()=>moveSec(-1));
+        row.querySelector(".sec-dn").addEventListener("click", ()=>moveSec(1));
+        row.querySelector(".sec-eye").addEventListener("click", async ()=>{
+            const nextHidden = isHidden ? prefs.hiddenSections.filter((x)=>x !== sec.id) : [
+                ...prefs.hiddenSections,
+                sec.id
+            ];
+            const r = await $e3ba92ab3b2980d6$var$sendBg({
+                type: "SAVE_USER_PREFS",
+                patch: {
+                    hiddenSections: nextHidden
+                }
+            });
+            if (r?.ok) $e3ba92ab3b2980d6$var$authState.userPrefs = r.userPrefs;
+            if ($e3ba92ab3b2980d6$var$activeTab === "sections") $e3ba92ab3b2980d6$var$renderSectionsTab();
+            $e3ba92ab3b2980d6$var$renderSettings();
+        });
+        sectionsListEl.appendChild(row);
+    });
+    // Wire settings handlers
     document.getElementById("set-autofill-toggle").addEventListener("change", async (e)=>{
         await $e3ba92ab3b2980d6$var$sendBg({
             type: "UPDATE_SETTINGS",
@@ -1056,6 +1486,48 @@ async function $e3ba92ab3b2980d6$var$renderSettings() {
             }
         });
         $e3ba92ab3b2980d6$var$showToast(e.target.checked ? "Autofill enabled" : "Autofill paused");
+    });
+    const saveUrl = async (val)=>{
+        const r = await $e3ba92ab3b2980d6$var$sendBg({
+            type: "SAVE_USER_PREFS",
+            patch: {
+                webAppUrl: val
+            }
+        });
+        if (r?.ok) {
+            $e3ba92ab3b2980d6$var$authState.userPrefs = r.userPrefs;
+            $e3ba92ab3b2980d6$var$authState.webVaultUrl = r.userPrefs.webAppUrl;
+            $e3ba92ab3b2980d6$var$showToast(`Web App set to ${r.userPrefs.webAppUrl}`);
+            $e3ba92ab3b2980d6$var$renderSettings();
+        }
+    };
+    document.getElementById("set-save-url").addEventListener("click", ()=>{
+        saveUrl(document.getElementById("set-webapp-url").value);
+    });
+    document.getElementById("set-preset-prod").addEventListener("click", ()=>saveUrl("https://securelifehub.netlify.app"));
+    document.getElementById("set-preset-local").addEventListener("click", ()=>saveUrl("http://localhost:3005"));
+    document.getElementById("set-default-tab").addEventListener("change", async (e)=>{
+        const r = await $e3ba92ab3b2980d6$var$sendBg({
+            type: "SAVE_USER_PREFS",
+            patch: {
+                defaultTab: e.target.value
+            }
+        });
+        if (r?.ok) $e3ba92ab3b2980d6$var$authState.userPrefs = r.userPrefs;
+        $e3ba92ab3b2980d6$var$showToast(`Opening tab set to ${$e3ba92ab3b2980d6$var$TAB_LABELS[e.target.value]}`);
+    });
+    document.getElementById("set-reset-layout").addEventListener("click", async ()=>{
+        const r = await $e3ba92ab3b2980d6$var$sendBg({
+            type: "RESET_USER_PREFS"
+        });
+        if (r?.ok) {
+            $e3ba92ab3b2980d6$var$authState.userPrefs = r.userPrefs;
+            $e3ba92ab3b2980d6$var$authState.webVaultUrl = r.userPrefs.webAppUrl;
+            $e3ba92ab3b2980d6$var$renderTabsNav();
+            if ($e3ba92ab3b2980d6$var$activeTab === "sections") $e3ba92ab3b2980d6$var$renderSectionsTab();
+            $e3ba92ab3b2980d6$var$showToast("Extension layout reset to defaults");
+            $e3ba92ab3b2980d6$var$renderSettings();
+        }
     });
     document.getElementById("set-toggle-site")?.addEventListener("click", async ()=>{
         await $e3ba92ab3b2980d6$var$sendBg({
