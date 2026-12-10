@@ -12,6 +12,7 @@ import HealthAI from "./health-ai"
 import GoogleCalendarIntegration from "./google-calendar-integration"
 import { MOCKED_HEALTH } from "../lib/mock-data"
 import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
+import { useDemoMode } from "@/lib/demo-mode"
 import MockDataBanner from "./ui/mock-data-banner"
 import { supabase } from "@/lib/supabase"
 import { useAuth } from "./auth-provider"
@@ -618,45 +619,21 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
         } catch {}
     }, [])
 
+    const { check: checkDemoMode, dismiss: dismissDemoMode } = useDemoMode(user?.id)
+    const realHealthCount = records.filter(r =>
+        r.type === 'health-record' || r.category === 'Health Records' || r.category === 'Vitals' || r.type === 'medication' || r.category === 'Medications'
+    ).length
+    const demoState = checkDemoMode("type-health-records", realHealthCount)
+
     useEffect(() => {
-        if (typeof window !== 'undefined') {
-            const dismissed = getActiveLocalItem('health_mock_dismissed') === 'true'
-            const localMock = mockSettings?.['type-health-records'] || false
-            const realRecordsCount = records.filter(r => 
-                r.type === 'health-record' || r.category === 'Health Records' || r.category === 'Vitals' || r.type === 'medication' || r.category === 'Medications'
-            ).length
-            
-            setIsForcedMock(localMock)
-            
-            // RULE: If there are ANY real records, NEVER show mock data
-            if (realRecordsCount > 0) {
-                setShowMockData(false)
-            } else if (localMock) {
-                setShowMockData(true)
-            } else if (realRecordsCount === 0 && !dismissed) {
-                setShowMockData(true)
-            } else {
-                setShowMockData(false)
-            }
-        }
-    }, [records, mockSettings])
+        setIsForcedMock(demoState.isForced)
+        setShowMockData(demoState.showDemo)
+    }, [demoState.isForced, demoState.showDemo])
 
     const handleClearMockData = () => {
         setShowMockData(false)
-        if (typeof window !== 'undefined') {
-            // Update global settings
-            const saved = localStorage.getItem("hub_mock_settings")
-            let mocks = saved ? JSON.parse(saved) : {}
-            mocks['type-health-records'] = false
-            localStorage.setItem("hub_mock_settings", JSON.stringify(mocks))
-            
-            // Legacy fallbacks
-            setActiveLocalItem('health_mock_dismissed', 'true')
-            setActiveLocalItem('health_mock_enabled', 'false')
-            
-            // Notify other components
-            window.dispatchEvent(new Event('storage'))
-        }
+        dismissDemoMode("type-health-records")
+        toast.success("Demo data hidden. You can re-enable it anytime in Settings → Show demo data.")
     }
 
     // Speech Recognition Setup

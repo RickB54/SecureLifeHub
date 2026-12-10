@@ -9,6 +9,7 @@ import { ForcePasswordChangeScreen } from "@/components/security/force-password-
 import { getControlledAppIdForPage } from "@/lib/app-access-control"
 import { ensurePinReset1234 } from "@/lib/pin-security"
 import { useAuth } from "@/components/auth-provider"
+import { useDemoMode } from "@/lib/demo-mode"
 import { useVault } from "@/hooks/use-vault"
 import { recordPageVisit } from "@/lib/recent-visits"
 
@@ -373,24 +374,8 @@ function HomeContent() {
     return {}
   })
   const [unlockedModules, setUnlockedModules] = useState<string[]>([])
-  const [mockSettings, setMockSettings] = useState<Record<string, boolean>>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem("hub_mock_settings")
-        if (saved) return JSON.parse(saved)
-      } catch (e) {}
-      // Default to true for demo experience if no settings exist yet
-      return { 
-        "type-health-records": true, 
-        "passwords": true, 
-        "type-goals": true, 
-        "type-tasks": true,
-        "type-subscriptions": true,
-        "type-budget": true
-      }
-    }
-    return {}
-  })
+  const { prefs: demoModePrefs } = useDemoMode(user?.id)
+  const mockSettings = demoModePrefs.enabled
 
   // Load security & mock settings on mount, update on activePage change, and listen for live updates
   useEffect(() => {
@@ -399,9 +384,6 @@ function HomeContent() {
         ensurePinReset1234()
         const savedSec = localStorage.getItem("hub_security_settings")
         if (savedSec) setSecuritySettings(JSON.parse(savedSec))
-        
-        const savedMocks = localStorage.getItem("hub_mock_settings")
-        if (savedMocks) setMockSettings(JSON.parse(savedMocks))
       } catch (e) {
         console.error("Failed to load settings", e)
       }

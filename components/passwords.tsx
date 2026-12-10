@@ -55,6 +55,8 @@ import { toast } from "sonner"
 import { isVaultLoginRecord } from "@/lib/vault-count"
 import { MOCKED_PASSWORDS } from "../lib/mock-data"
 import MockDataBanner from "./ui/mock-data-banner"
+import { useDemoMode } from "@/lib/demo-mode"
+import { useAuth } from "@/components/auth-provider"
 
 interface PasswordsProps {
   records: any[]
@@ -159,42 +161,15 @@ export default function Passwords({
   // State for active password popup
   const [activePasswordPopup, setActivePasswordPopup] = useState<string | null>(null)
 
-  // Mock data state
-  const [showMockData, setShowMockData] = useState(false)
-  const [isForcedMock, setIsForcedMock] = useState(false)
-
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const dismissed = localStorage.getItem('passwords_mock_dismissed') === 'true'
-      const localMock = mockSettings?.['passwords'] || false
-      const realRecordsCount = records.filter(r => r.type === 'password' || r.type === 'login' || r.category === 'Logins').length
-      
-      setIsForcedMock(localMock)
-      
-      // RULE: New users always start with a completely blank Password Vault.
-      // Only show mock data if explicitly toggled ON in Settings AND there are 0 real records.
-      if (realRecordsCount > 0) {
-        setShowMockData(false)
-      } else if (localMock && !dismissed) {
-        setShowMockData(true)
-      } else {
-        setShowMockData(false)
-      }
-    }
-  }, [records, mockSettings])
+  // Per-user, cross-device demo mode (blank slate by default; only shown when enabled in Settings)
+  const { user } = useAuth()
+  const { check: checkDemoMode, dismiss: dismissDemoMode } = useDemoMode(user?.id)
+  const realVaultCount = records.filter(isVaultLoginRecord).length
+  const { showDemo: showMockData, isForced: isForcedMock } = checkDemoMode("passwords", realVaultCount)
 
   const handleClearMockData = () => {
-    setShowMockData(false)
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem("hub_mock_settings")
-      let mocks = saved ? JSON.parse(saved) : {}
-      mocks['passwords'] = false
-      localStorage.setItem("hub_mock_settings", JSON.stringify(mocks))
-
-      localStorage.setItem('passwords_mock_dismissed', 'true')
-      localStorage.setItem('passwords_mock_enabled', 'false')
-      window.dispatchEvent(new Event('storage'))
-    }
+    dismissDemoMode("passwords")
+    toast.success("Demo data hidden. You can re-enable it anytime in Settings → Show demo data.")
   }
 
   // Close password popup when clicking outside

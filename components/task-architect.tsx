@@ -21,6 +21,7 @@ import {
 import { toast } from "sonner"
 import { MOCKED_TASKS } from "../lib/mock-data"
 import MockDataBanner from "./ui/mock-data-banner"
+import { useDemoMode } from "@/lib/demo-mode"
 import { useAuth } from "./auth-provider"
 import {
   getCachedPlanningRecords,
@@ -50,36 +51,13 @@ export default function TaskArchitect({ records = [], addItem, updateItem, delet
     return unsub
   }, [user?.id])
 
-  // Strict mock-data check: NEVER show demo tasks when toggle is OFF
-  const isMockEnabled = useMemo(() => {
-    if (mockSettings && typeof mockSettings["type-tasks"] === "boolean") {
-      return mockSettings["type-tasks"]
-    }
-    if (typeof window !== "undefined") {
-      try {
-        const saved = JSON.parse(localStorage.getItem("hub_mock_settings") || "{}")
-        return Boolean(saved["type-tasks"])
-      } catch {
-        return false
-      }
-    }
-    return false
-  }, [mockSettings])
+  // Per-user, cross-device demo mode (OFF by default; only shown when enabled in Settings)
+  const { prefs: demoPrefs, dismiss: dismissDemoMode } = useDemoMode(user?.id)
+  const isMockEnabled = Boolean(demoPrefs.enabled["type-tasks"])
 
   const handleClearMockData = () => {
-    if (typeof window !== "undefined") {
-      try {
-        const saved = localStorage.getItem("hub_mock_settings")
-        const mocks = saved ? JSON.parse(saved) : {}
-        mocks["type-tasks"] = false
-        localStorage.setItem("hub_mock_settings", JSON.stringify(mocks))
-        localStorage.setItem("tasks_mock_dismissed", "true")
-        localStorage.setItem("tasks_mock_enabled", "false")
-        window.dispatchEvent(new Event("storage"))
-      } catch {
-        // ignore
-      }
-    }
+    dismissDemoMode("type-tasks")
+    toast.success("Demo data hidden. You can re-enable it anytime in Settings → Show demo data.")
   }
 
   const realTasks = useMemo(() => {

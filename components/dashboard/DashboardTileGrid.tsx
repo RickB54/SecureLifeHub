@@ -106,15 +106,38 @@ interface TileSubmenuItem {
   label: string
   icon: React.ReactNode
   isMergedApp?: boolean
+  showCount?: boolean
+  groupLabel?: string
 }
 
 const TILE_SUBMENU_ITEMS: Partial<Record<VisibleDashboardTileId, TileSubmenuItem[]>> = {
   passwords: [
     { id: "passwords", label: "Passwords", icon: <Key className="h-3.5 w-3.5 text-purple-400" /> },
+    { id: "financial-cards", label: "Financial Cards", icon: <CreditCard className="h-3.5 w-3.5 text-emerald-400" />, showCount: true },
     { id: "generate-password", label: "Generate Password", icon: <Wand2 className="h-3.5 w-3.5 text-amber-400" /> },
-    { id: "security-audit", label: "Security Audit", icon: <Shield className="h-3.5 w-3.5 text-rose-400" />, isMergedApp: true },
+    { id: "security-audit", label: "Security Audit", icon: <Shield className="h-3.5 w-3.5 text-rose-400" />, isMergedApp: true, showCount: true },
     { id: "favorites", label: "Favorites", icon: <Star className="h-3.5 w-3.5 text-amber-400" /> },
     { id: "trash", label: "Deleted", icon: <Trash className="h-3.5 w-3.5 text-slate-400" /> },
+  ],
+  "type-social-security": [
+    { id: "ss:dashboard", label: "Today Overview", icon: <Shield className="h-3.5 w-3.5 text-blue-400" />, groupLabel: "Today" },
+    { id: "ss:benefit-summary", label: "Benefit Summary", icon: <ClipboardList className="h-3.5 w-3.5 text-cyan-400" />, groupLabel: "My Benefits" },
+    { id: "ss:change-ledger", label: "Change Ledger", icon: <BarChart3 className="h-3.5 w-3.5 text-indigo-400" />, showCount: true },
+    { id: "ss:cola-tracker", label: "COLA Tracker", icon: <Activity className="h-3.5 w-3.5 text-emerald-400" /> },
+    { id: "ss:deposit-log", label: "Deposit Log", icon: <CreditCard className="h-3.5 w-3.5 text-emerald-300" />, showCount: true },
+    { id: "ss:key-figures", label: "Key Figures", icon: <Sparkles className="h-3.5 w-3.5 text-amber-300" /> },
+    { id: "ss:medicare-decision", label: "Medicare & Part B Refusal", icon: <Heart className="h-3.5 w-3.5 text-rose-400" />, groupLabel: "Medicare" },
+    { id: "ss:documents", label: "Paperwork Vault", icon: <FileText className="h-3.5 w-3.5 text-blue-300" />, groupLabel: "Paperwork" },
+    { id: "ss:forms", label: "Forms", icon: <FileCheck2 className="h-3.5 w-3.5 text-sky-400" />, showCount: true },
+    { id: "ss:notices", label: "Notices", icon: <Mail className="h-3.5 w-3.5 text-amber-400" />, showCount: true },
+    { id: "ss:correspondence", label: "Correspondence Log", icon: <Mail className="h-3.5 w-3.5 text-violet-400" />, groupLabel: "Contacts & Links", showCount: true },
+    { id: "ss:contacts", label: "Contacts", icon: <Users className="h-3.5 w-3.5 text-cyan-300" />, showCount: true },
+    { id: "ss:links", label: "Websites & Links", icon: <Globe className="h-3.5 w-3.5 text-emerald-400" />, showCount: true },
+    { id: "ss:help-center", label: "Help Center", icon: <HelpCircle className="h-3.5 w-3.5 text-blue-300" />, groupLabel: "Help" },
+    { id: "ss:info-cards", label: "Info Cards", icon: <BookOpen className="h-3.5 w-3.5 text-indigo-300" /> },
+    { id: "ss:tasks", label: "Tasks", icon: <CheckCircle2 className="h-3.5 w-3.5 text-teal-400" />, groupLabel: "Tools", showCount: true },
+    { id: "ss:notes", label: "Notes", icon: <StickyNote className="h-3.5 w-3.5 text-amber-300" />, showCount: true },
+    { id: "ss:settings", label: "SS Settings", icon: <Settings className="h-3.5 w-3.5 text-slate-400" /> },
   ],
   "type-budget": [
     { id: "type-budget", label: "Budget Manager", icon: <PieChart className="h-3.5 w-3.5 text-emerald-400" /> },
@@ -299,6 +322,9 @@ export function DashboardTileGrid({
   }
 
   const canAccessItem = (itemId: string): boolean => {
+    if (itemId.startsWith("ss:")) {
+      return getAppAccess("type-social-security") !== "none"
+    }
     const controlled = getControlledAppIdForPage(itemId)
     if (!controlled) return true
     return getAppAccess(controlled) !== "none"
@@ -326,11 +352,30 @@ export function DashboardTileGrid({
     (visibleCore.length === 0 || sectionsOpen.core) &&
     (visibleQuick.length === 0 || sectionsOpen.quick)
 
-  // Memoize quick views for all visible tiles + merged children (zero extra Supabase queries)
+  // Counts for Social Security submenu sections from already-loaded records (zero extra queries)
+  const ssSectionCounts = useMemo(() => {
+    const ss = (records || []).filter(
+      (r) => r.type === "social-security" || r.category === "Social Security" || Boolean(r.item_metadata?.ssKind)
+    )
+    const countKind = (kind: string) => ss.filter((r) => r.item_metadata?.ssKind === kind).length
+    return {
+      "ss:change-ledger": countKind("ledger"),
+      "ss:deposit-log": countKind("deposit"),
+      "ss:forms": countKind("form"),
+      "ss:notices": countKind("notice"),
+      "ss:correspondence": countKind("correspondence"),
+      "ss:contacts": countKind("contact"),
+      "ss:links": countKind("link"),
+      "ss:tasks": ss.filter((r) => r.item_metadata?.ssKind === "task" && !r.item_metadata?.task?.done).length,
+      "ss:notes": countKind("note"),
+    } as Record<string, number>
+  }, [records])
+
+  // Memoize quick views for all visible tiles + merged children + linked submenu apps (zero extra Supabase queries)
   const quickViews = useMemo(() => {
     const map: Record<string, ReturnType<typeof computeTileQuickView>> = {}
     const extras = { calendarNext7, calendarCacheLoaded, dbCount, journalCount }
-    const idsToCompute = new Set<DashboardTileId>([...visibleCore, ...visibleQuick])
+    const idsToCompute = new Set<DashboardTileId>([...visibleCore, ...visibleQuick, "financial-cards"])
     for (const parentId of [...visibleCore, ...visibleQuick]) {
       for (const childId of MERGED_CHILDREN_BY_PARENT[parentId] || []) {
         idsToCompute.add(childId)
@@ -534,45 +579,54 @@ export function DashboardTileGrid({
               </button>
             </div>
             {subItems.map((item) => {
-              const mergedCount = item.isMergedApp ? quickViews[item.id]?.bigNumber : undefined
+              const itemCount =
+                item.id in ssSectionCounts
+                  ? ssSectionCounts[item.id]
+                  : (item.isMergedApp || item.showCount) && quickViews[item.id]
+                  ? quickViews[item.id].bigNumber
+                  : undefined
               const isItemFav = favorites.includes(item.id)
-              const canFav = isMergedDashboardApp(item.id)
+              const canFav = isMergedDashboardApp(item.id) || item.id === "financial-cards"
               return (
-                <div
-                  key={item.id}
-                  className="flex items-center gap-1 rounded-lg hover:bg-white/10 transition-colors"
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setOpenSubmenuTileId(null)
-                      onOpenTile(item.id)
-                    }}
-                    className="flex-1 min-w-0 px-2.5 py-2 text-left text-xs font-semibold text-slate-200 hover:text-white flex items-center justify-between gap-2 cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <span className="shrink-0">{item.icon}</span>
-                      <span className="truncate">{item.label}</span>
-                    </span>
-                    {mergedCount !== undefined && (
-                      <span className="px-1.5 py-0.5 rounded-full bg-white/10 text-[10px] font-bold text-slate-300 shrink-0 tabular-nums">
-                        {mergedCount}
-                      </span>
-                    )}
-                  </button>
-                  {canFav && (
+                <React.Fragment key={item.id}>
+                  {item.groupLabel && (
+                    <div className="px-2 pt-1.5 pb-0.5 text-[9px] font-black uppercase tracking-widest text-blue-300/80">
+                      {item.groupLabel}
+                    </div>
+                  )}
+                  <div className="flex items-center gap-1 rounded-lg hover:bg-white/10 transition-colors">
                     <button
                       type="button"
-                      onClick={(e) => toggleFavorite(item.id, e)}
-                      aria-label={isItemFav ? `Unpin ${item.label} from Favorites` : `Pin ${item.label} to Favorites`}
-                      title={isItemFav ? `Unpin ${item.label} from Favorites` : `Pin ${item.label} to Favorites`}
-                      className="p-1.5 mr-1 rounded-md hover:bg-white/10 shrink-0 cursor-pointer"
+                      role="menuitem"
+                      onClick={() => {
+                        setOpenSubmenuTileId(null)
+                        onOpenTile(item.id)
+                      }}
+                      className="flex-1 min-w-0 px-2.5 py-2 text-left text-xs font-semibold text-slate-200 hover:text-white flex items-center justify-between gap-2 cursor-pointer"
                     >
-                      <Star className={`h-3.5 w-3.5 ${isItemFav ? "text-amber-400 fill-amber-400" : "text-slate-500 hover:text-slate-300"}`} />
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span className="shrink-0">{item.icon}</span>
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {itemCount !== undefined && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-white/10 text-[10px] font-bold text-slate-300 shrink-0 tabular-nums">
+                          {itemCount}
+                        </span>
+                      )}
                     </button>
-                  )}
-                </div>
+                    {canFav && (
+                      <button
+                        type="button"
+                        onClick={(e) => toggleFavorite(item.id, e)}
+                        aria-label={isItemFav ? `Unpin ${item.label} from Favorites` : `Pin ${item.label} to Favorites`}
+                        title={isItemFav ? `Unpin ${item.label} from Favorites` : `Pin ${item.label} to Favorites`}
+                        className="p-1.5 mr-1 rounded-md hover:bg-white/10 shrink-0 cursor-pointer"
+                      >
+                        <Star className={`h-3.5 w-3.5 ${isItemFav ? "text-amber-400 fill-amber-400" : "text-slate-500 hover:text-slate-300"}`} />
+                      </button>
+                    )}
+                  </div>
+                </React.Fragment>
               )
             })}
           </div>

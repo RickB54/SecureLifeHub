@@ -69,7 +69,7 @@ export function getFriendlyPageLabel(pageId: string, url?: string): string {
   if (url) {
     try {
       const parsed = new URL(url, "http://localhost")
-      const tab = parsed.searchParams.get("tab")
+      const tab = parsed.searchParams.get("sstab") || parsed.searchParams.get("tab")
       if (tab && tab !== "dashboard") {
         const prettyTab = tab.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
         return `${base} · ${prettyTab}`

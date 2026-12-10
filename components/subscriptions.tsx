@@ -28,6 +28,9 @@ import {
   type PaidServiceItem,
 } from "./app-dev-journal/PaidServicesModal"
 import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
+import { supabase } from "@/lib/supabase"
+import { useAuth } from "@/components/auth-provider"
+import { useDemoMode } from "@/lib/demo-mode"
 
 interface SubscriptionsProps {
   records: any[]
@@ -98,9 +101,47 @@ export default function Subscriptions({
 }: SubscriptionsProps) {
   const router = useRouter()
   const searchParams = useSearchParams()
+  const { user } = useAuth()
   const importInputRef = useRef<HTMLInputElement>(null)
   const handledAddParamRef = useRef<string | null>(null)
   const [returnToPage, setReturnToPage] = useState<string | null>(null)
+
+  // Hydrate item_metadata for this user's Subscriptions rows on demand (useVault Tier 1 omits item_metadata)
+  const [hydratedSubsById, setHydratedSubsById] = useState<Record<string, any>>({})
+  const [subsHydrated, setSubsHydrated] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    if (!user?.id) {
+      setHydratedSubsById({})
+      setSubsHydrated(false)
+      return
+    }
+    ;(async () => {
+      try {
+        const { data, error } = await supabase
+          .from("vault_items")
+          .select("id, user_id, title, type, category, item_metadata, created_at, updated_at")
+          .eq("user_id", user.id)
+          .or("category.eq.Subscriptions,type.eq.subscription")
+          .order("created_at", { ascending: false })
+        if (!cancelled && !error && Array.isArray(data)) {
+          const map: Record<string, any> = {}
+          for (const row of data) {
+            map[row.id] = row
+          }
+          setHydratedSubsById(map)
+        }
+      } catch (err) {
+        console.error("[Subscriptions] Failed to load subscription details:", err)
+      } finally {
+        if (!cancelled) setSubsHydrated(true)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [user?.id])
 
   const [searchTerm, setSearchTerm] = useState("")
   const [statusFilter, setStatusFilter] = useState<string>("all")
@@ -126,9 +167,8 @@ export default function Subscriptions({
     notes: "",
   })
 
-  // Mock data state (preserves existing behavior)
-  const [showMockData, setShowMockData] = useState(false)
-  const [isForcedMock, setIsForcedMock] = useState(false)
+  // Per-user, cross-device demo mode state
+  const { check: checkDemoMode, dismiss: dismissDemoMode } = useDemoMode(user?.id)
   const [paidServicesLocal, setPaidServicesLocal] = useState<PaidServiceItem[]>([])
   const syncedPaidIdsRef = useRef<Set<string>>(new Set())
 
@@ -150,91 +190,160 @@ export default function Subscriptions({
     }
   }, [])
 
-  // Automatically sync any Paid Accounts & Services into Vault Subscriptions (zero duplicates)
+  // Merge Tier-1 records with on-demand hydrated Subscription rows (so item_metadata is always present)
+  const mergedRealSubscriptions = useMemo(() => {
+    const byId = new Map<string, any>()
+    for (const row of Object.values(hydratedSubsById)) {
+      byId.set(row.id, row)
+    }
+    for (const r of records) {
+      if (r.category === "Subscriptions" || r.type === "subscription") {
+        const hydrated = byId.get(r.id)
+        byId.set(r.id, {
+          ...hydrated,
+          ...r,
+          item_metadata:
+            r.item_metadata && Object.keys(r.item_metadata).length > 0
+              ? r.item_metadata
+              : hydrated?.item_metadata || {},
+        })
+      }
+    }
+    // Remove rows that were deleted from records once records has loaded
+    if (records.length > 0) {
+      const recordIds = new Set(records.map((r) => r.id))
+      for (const id of Array.from(byId.keys())) {
+        if (!recordIds.has(id) && !hydratedSubsById[id]?._justCreated) {
+          byId.delete(id)
+        }
+      }
+    }
+    return Array.from(byId.values())
+  }, [records, hydratedSubsById])
+
+  // Automatically sync Paid Accounts & Services into Vault Subscriptions (idempotent, updates linked rows, zero duplicates)
   useEffect(() => {
-    if (!paidServicesLocal.length || !addItem) return
-    const existingSubs = records.filter(
-      (r) => r.category === "Subscriptions" || r.type === "subscription"
-    )
-    const existingByPaidId = new Set(
-      existingSubs.map((r) => r.item_metadata?.paid_service_id).filter(Boolean)
-    )
-    const existingByName = new Set(
-      existingSubs.map((r) => String(r.title || r.name || "").trim().toLowerCase()).filter(Boolean)
-    )
+    if (!subsHydrated || !user?.id || !paidServicesLocal.length || !addItem) return
 
-    const toImport = paidServicesLocal.filter((ps) => {
-      if (!ps?.id || !ps?.name) return false
-      if (syncedPaidIdsRef.current.has(ps.id)) return false
-      if (existingByPaidId.has(ps.id)) return false
-      if (existingByName.has(ps.name.trim().toLowerCase())) return false
-      return true
-    })
+    const existingSubs = mergedRealSubscriptions
+    const byPaidId = new Map<string, any>()
+    const byName = new Map<string, any>()
+    for (const r of existingSubs) {
+      const pid = r.item_metadata?.paid_service_id
+      if (pid && !byPaidId.has(pid)) byPaidId.set(pid, r)
+      const nm = String(r.title || r.name || "").trim().toLowerCase()
+      if (nm && !byName.has(nm)) byName.set(nm, r)
+    }
 
-    if (toImport.length === 0) return
-
-    toImport.forEach((ps) => syncedPaidIdsRef.current.add(ps.id))
+    const buildPayload = (ps: PaidServiceItem) => {
+      const normalizedStatus =
+        ps.status === "Free trial" ? "Trial" : (ps.status || "Active")
+      const normalizedCategory =
+        ps.type === "AI Agent" || ps.type === "Platform" || ps.type === "AI Tool"
+          ? "AI Agents & Platforms"
+          : ps.type || "Software"
+      const projectsText =
+        Array.isArray(ps.linkedProjects) && ps.linkedProjects.length > 0
+          ? `Projects: ${ps.linkedProjects.map((p) => p.name).join(", ")}`
+          : ""
+      const combinedNotes = [projectsText, ps.notes || ""].filter(Boolean).join(" • ")
+      return {
+        title: ps.name,
+        type: "subscription",
+        category: "Subscriptions",
+        item_metadata: {
+          paid_service_id: ps.id,
+          source: "AG Tracker / Paid Services",
+          plan: ps.plan || "",
+          cost: String(ps.cost ?? 0),
+          billing_cycle: ps.billingCycle === "Custom" ? "Monthly" : (ps.billingCycle || "Monthly"),
+          status: normalizedStatus,
+          renewal_date: ps.renewalDate || "",
+          sub_category: normalizedCategory,
+          account: Array.isArray(ps.accounts) ? ps.accounts.join(", ") : "",
+          payment_method: ps.paymentMethod || "",
+          auto_renew: ps.autoRenew !== false,
+          notes: combinedNotes,
+        },
+      }
+    }
 
     ;(async () => {
       let imported = 0
-      for (const ps of toImport) {
-        try {
-          const normalizedStatus =
-            ps.status === "Free trial" ? "Trial" : (ps.status || "Active")
-          const normalizedCategory =
-            ps.type === "AI Agent" || ps.type === "Platform" || ps.type === "AI Tool"
-              ? "AI Agents & Platforms"
-              : ps.type || "Software"
-          const projectsText = Array.isArray(ps.linkedProjects) && ps.linkedProjects.length > 0
-            ? `Projects: ${ps.linkedProjects.map((p) => p.name).join(", ")}`
-            : ""
-          const combinedNotes = [projectsText, ps.notes || ""].filter(Boolean).join(" • ")
+      for (const ps of paidServicesLocal) {
+        if (!ps?.id || !ps?.name) continue
+        const payload = buildPayload(ps)
+        const existing = byPaidId.get(ps.id) || byName.get(ps.name.trim().toLowerCase())
 
-          await addItem({
-            title: ps.name,
-            type: "subscription",
-            category: "Subscriptions",
-            item_metadata: {
-              paid_service_id: ps.id,
-              source: "AG Tracker / Paid Services",
-              plan: ps.plan || "",
-              cost: String(ps.cost ?? 0),
-              billing_cycle: ps.billingCycle === "Custom" ? "Monthly" : (ps.billingCycle || "Monthly"),
-              status: normalizedStatus,
-              renewal_date: ps.renewalDate || "",
-              sub_category: normalizedCategory,
-              account: Array.isArray(ps.accounts) ? ps.accounts.join(", ") : "",
-              payment_method: ps.paymentMethod || "",
-              auto_renew: ps.autoRenew !== false,
-              notes: combinedNotes,
-            },
-          })
+        if (existing) {
+          // Update linked subscription if any Paid Services field changed
+          const em = existing.item_metadata || {}
+          const pm = payload.item_metadata
+          const changed =
+            existing.title !== payload.title ||
+            em.paid_service_id !== pm.paid_service_id ||
+            String(em.cost ?? "") !== String(pm.cost) ||
+            String(em.plan ?? "") !== String(pm.plan) ||
+            String(em.billing_cycle ?? "") !== String(pm.billing_cycle) ||
+            String(em.status ?? "") !== String(pm.status) ||
+            String(em.renewal_date ?? "") !== String(pm.renewal_date) ||
+            String(em.sub_category ?? "") !== String(pm.sub_category) ||
+            String(em.account ?? "") !== String(pm.account) ||
+            String(em.payment_method ?? "") !== String(pm.payment_method) ||
+            Boolean(em.auto_renew !== false) !== Boolean(pm.auto_renew) ||
+            String(em.notes ?? "") !== String(pm.notes)
+
+          if (changed && updateItem && !syncedPaidIdsRef.current.has(`upd:${ps.id}:${JSON.stringify(pm)}`)) {
+            syncedPaidIdsRef.current.add(`upd:${ps.id}:${JSON.stringify(pm)}`)
+            try {
+              await updateItem(existing.id, {
+                ...existing,
+                title: payload.title,
+                category: "Subscriptions",
+                item_metadata: { ...em, ...pm },
+              })
+              setHydratedSubsById((prev) => ({
+                ...prev,
+                [existing.id]: {
+                  ...existing,
+                  title: payload.title,
+                  item_metadata: { ...em, ...pm },
+                },
+              }))
+            } catch (err) {
+              console.error("[Subscriptions] Failed to update linked paid service:", ps.name, err)
+            }
+          }
+          continue
+        }
+
+        if (syncedPaidIdsRef.current.has(`add:${ps.id}`)) continue
+        syncedPaidIdsRef.current.add(`add:${ps.id}`)
+        try {
+          const created = await addItem(payload)
+          if (created?.id) {
+            setHydratedSubsById((prev) => ({
+              ...prev,
+              [created.id]: { ...created, ...payload, _justCreated: true },
+            }))
+          }
           imported++
         } catch (err) {
+          syncedPaidIdsRef.current.delete(`add:${ps.id}`)
           console.error("[Subscriptions] Failed to auto-sync paid service:", ps.name, err)
         }
       }
       if (imported > 0) {
-        toast.success(`Auto-synced ${imported} paid service${imported === 1 ? "" : "s"} from AG Tracker / Journal`)
+        toast.success(`Synced ${imported} paid service${imported === 1 ? "" : "s"} from AG Tracker / Journal`)
       }
     })()
-  }, [paidServicesLocal, records, addItem])
+  }, [subsHydrated, user?.id, paidServicesLocal, mergedRealSubscriptions, addItem, updateItem])
 
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const dismissed = getActiveLocalItem("subs_mock_dismissed") === "true"
-      const localMock = mockSettings?.["type-subscriptions"] || false
-      const realRecordsCount =
-        records.filter((r) => r.category === "Subscriptions" || r.type === "subscription").length +
-        paidServicesLocal.length
-
-      setIsForcedMock(localMock)
-      if (realRecordsCount > 0) setShowMockData(false)
-      else if (localMock) setShowMockData(true)
-      else if (realRecordsCount === 0 && !dismissed) setShowMockData(true)
-      else setShowMockData(false)
-    }
-  }, [records, mockSettings, paidServicesLocal.length])
+  const realSubsCount = mergedRealSubscriptions.length + paidServicesLocal.length
+  const { showDemo: showMockData, isForced: isForcedMock } = checkDemoMode(
+    "type-subscriptions",
+    realSubsCount
+  )
 
   // Deep-link params: ?category=, ?add=1, ?returnTo=<page>, ?name=, ?account=, ?notes=
   useEffect(() => {
@@ -283,16 +392,8 @@ export default function Subscriptions({
   }
 
   const handleClearMockData = () => {
-    setShowMockData(false)
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("hub_mock_settings")
-      const mocks = saved ? JSON.parse(saved) : {}
-      mocks["type-subscriptions"] = false
-      localStorage.setItem("hub_mock_settings", JSON.stringify(mocks))
-      setActiveLocalItem("subs_mock_dismissed", "true")
-      localStorage.setItem("subs_mock_enabled", "false")
-      window.dispatchEvent(new Event("storage"))
-    }
+    dismissDemoMode("type-subscriptions")
+    toast.success("Demo data hidden. You can re-enable it anytime in Settings → Show demo data.")
   }
 
   const paymentCards = useMemo(
@@ -302,9 +403,11 @@ export default function Subscriptions({
 
   // All subscription records
   const allSubscriptions = useMemo(() => {
-    const base = showMockData ? MOCKED_SUBSCRIPTIONS : records
-    return base.filter((r) => r.category === "Subscriptions" || r.type === "subscription")
-  }, [records, showMockData])
+    if (showMockData) {
+      return MOCKED_SUBSCRIPTIONS.filter((r) => r.category === "Subscriptions" || r.type === "subscription")
+    }
+    return mergedRealSubscriptions
+  }, [mergedRealSubscriptions, showMockData])
 
   // Dynamic categories list combining defaults + user categories
   const availableCategories = useMemo(() => {
@@ -466,9 +569,19 @@ export default function Subscriptions({
 
     if (editingItem && updateItem) {
       await updateItem(editingItem.id, payload)
+      setHydratedSubsById((prev) => ({
+        ...prev,
+        [editingItem.id]: { ...editingItem, ...payload },
+      }))
       toast.success("Subscription updated")
     } else {
-      await addItem(payload)
+      const created = await addItem(payload)
+      if (created?.id) {
+        setHydratedSubsById((prev) => ({
+          ...prev,
+          [created.id]: { ...created, ...payload, _justCreated: true },
+        }))
+      }
       toast.success("Subscription added")
     }
     setIsModalOpen(false)
@@ -477,12 +590,20 @@ export default function Subscriptions({
 
   const handleDuplicate = async (sub: any) => {
     const meta = sub.item_metadata || {}
-    await addItem({
+    const { paid_service_id: _dropPaidId, ...restMeta } = meta
+    const payload = {
       title: `${sub.title || sub.name || "Subscription"} (Copy)`,
       type: "subscription",
       category: "Subscriptions",
-      item_metadata: { ...meta },
-    })
+      item_metadata: { ...restMeta },
+    }
+    const created = await addItem(payload)
+    if (created?.id) {
+      setHydratedSubsById((prev) => ({
+        ...prev,
+        [created.id]: { ...created, ...payload, _justCreated: true },
+      }))
+    }
     toast.success("Subscription duplicated")
   }
 
@@ -490,6 +611,11 @@ export default function Subscriptions({
     if (!deleteItem) return
     if (!window.confirm(`Delete "${sub.title || sub.name}" from Subscriptions?`)) return
     await deleteItem(sub.id)
+    setHydratedSubsById((prev) => {
+      const next = { ...prev }
+      delete next[sub.id]
+      return next
+    })
     // Also remove from user-scoped journal-paid-services if it was synced from there so it won't re-import
     const paidId = sub.item_metadata?.paid_service_id
     if (paidId && typeof window !== "undefined") {

@@ -3,6 +3,7 @@
 import { CalendarShortcut } from "./calendar-shortcut"
 import { PaidSubscriptionButton } from "./paid-subscription-button"
 import { useAuth } from "./auth-provider"
+import { useDemoMode } from "@/lib/demo-mode"
 import { BudgetBankImportModal } from "./budget-bank-import"
 import {
   isBankImportEnabled,
@@ -187,18 +188,8 @@ export default function BudgetManager({ records, addItem, bulkAddItems, deleteIt
     const [dateFilter, setDateFilter] = useState<'all' | 'today' | 'week' | 'month' | 'year' | 'custom'>('all')
     const [customRange, setCustomRange] = useState({ start: '', end: '' })
     
-    // Check local storage for forced mock data from settings
-    const [forceMockData, setForceMockData] = useState(false);
-    useEffect(() => {
-        if (typeof window !== 'undefined') {
-            setForceMockData(localStorage.getItem('budget_mock_data_enabled') === 'true');
-            const handler = () => setForceMockData(localStorage.getItem('budget_mock_data_enabled') === 'true');
-            window.addEventListener('storage', handler);
-            return () => window.removeEventListener('storage', handler);
-        }
-    }, []);
-
-    const [showMockData, setShowMockData] = useState(true)
+    // Per-user, cross-device demo mode state (persisted in user-scoped storage + app_settings)
+    const { check: checkDemoMode, dismiss: dismissDemoMode } = useDemoMode(user?.id)
 
     const [selectedAddCategory, setSelectedAddCategory] = useState("")
     const [newCategoryName, setNewCategoryName] = useState("")
@@ -229,7 +220,7 @@ export default function BudgetManager({ records, addItem, bulkAddItems, deleteIt
         )
     }, [records, budgetType])
 
-    const isShowingMock = forceMockData || (showMockData && realBudgetItems.length === 0)
+    const { showDemo: isShowingMock, isForced: forceMockData } = checkDemoMode("type-budget", realBudgetItems.length)
 
     const baseBudgetItems = useMemo(() => {
         if (isShowingMock) {
@@ -542,18 +533,48 @@ export default function BudgetManager({ records, addItem, bulkAddItems, deleteIt
                             </div>
                         </div>
                         <button 
+                            type="button"
                             onClick={() => {
-                                setShowMockData(false);
-                                if (typeof window !== 'undefined') {
-                                    localStorage.setItem('budget_mock_data_enabled', 'false');
-                                    window.dispatchEvent(new Event('storage'));
-                                }
-                                toast.success("Mock data hidden. You can re-enable it in Settings > Danger Zone.");
+                                dismissDemoMode("type-budget");
+                                toast.success("Demo data hidden. You can re-enable it anytime in Settings → Show demo data.");
                             }}
-                            className="px-4 py-2 w-full md:w-auto bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-black uppercase tracking-widest rounded-lg transition-colors shrink-0 shadow-lg shadow-blue-500/20"
+                            className="px-4 py-2 w-full md:w-auto bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-black uppercase tracking-widest rounded-lg transition-colors shrink-0 shadow-lg shadow-blue-500/20 cursor-pointer"
                         >
-                            Clear & Start Real Tracking
+                            Clear &amp; Start Real Tracking
                         </button>
+                    </div>
+                )}
+
+                {!isShowingMock && realBudgetItems.length === 0 && (
+                    <div className="bg-white/5 border border-white/10 p-5 mt-6 mx-4 md:mx-0 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                        <div>
+                            <div className="text-sm font-black uppercase tracking-wider text-white">Ready for Real Tracking</div>
+                            <p className="text-xs text-slate-400 mt-0.5">
+                                No {budgetType} transactions yet. Add your first real income or expense below.
+                            </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setAddEntryType('income')
+                                    setShowAddModal(true)
+                                }}
+                                className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black uppercase tracking-wider inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                                <Plus className="h-3.5 w-3.5" /> Add Income
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setAddEntryType('expense')
+                                    setShowAddModal(true)
+                                }}
+                                className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black uppercase tracking-wider inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                                <Plus className="h-3.5 w-3.5" /> Add Expense
+                            </button>
+                        </div>
                     </div>
                 )}
 
@@ -1339,11 +1360,7 @@ export default function BudgetManager({ records, addItem, bulkAddItems, deleteIt
                     bulkAddItems={bulkAddItems}
                     deleteItem={deleteItem}
                     onImportedFirstRealData={() => {
-                        setShowMockData(false)
-                        if (typeof window !== "undefined") {
-                            localStorage.setItem("budget_mock_data_enabled", "false")
-                            window.dispatchEvent(new Event("storage"))
-                        }
+                        dismissDemoMode("type-budget")
                     }}
                     isOpen={showBankImportModal}
                     onClose={() => setShowBankImportModal(false)}

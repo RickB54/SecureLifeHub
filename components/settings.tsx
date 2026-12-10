@@ -65,6 +65,7 @@ import TwoFactorAuthModal from "@/components/modals/two-factor-auth-modal"
 import { DashboardSettingsPanel } from "@/components/dashboard/DashboardSettingsPanel"
 import { ModuleIcon } from "@/components/module-icon"
 import { MOCKED_HEALTH, MOCKED_BUDGET, MOCKED_PASSWORDS, MOCKED_SUBSCRIPTIONS, MOCKED_GOALS, MOCKED_TASKS } from "@/lib/mock-data"
+import { DEMO_MODE_APPS, useDemoMode, type DemoModeAppId } from "@/lib/demo-mode"
 
 // Robust mock identification logic helper
 const isItemMock = (r: any) => {
@@ -2141,25 +2142,9 @@ function ModuleAccessSettings({
     } catch (e) { return {} }
   })
 
-  const [mockSettings, setMockSettings] = useState<Record<string, boolean>>(() => {
-    try {
-      if (typeof window !== 'undefined') {
-        const saved = localStorage.getItem("hub_mock_settings");
-        if (saved) return JSON.parse(saved);
-        
-        // Match defaults in page.tsx
-        return { 
-          "type-health-records": true, 
-          "passwords": true, 
-          "type-goals": true, 
-          "type-tasks": true,
-          "type-subscriptions": true,
-          "type-budget": true
-        };
-      }
-    } catch (e) { console.error(e) }
-    return {};
-  })
+  const { user: secUser } = useAuth()
+  const { prefs: demoModePrefs, setEnabled: setDemoAppEnabled } = useDemoMode(secUser?.id)
+  const mockSettings = demoModePrefs.enabled
 
   const [editingPin, setEditingPin] = useState<string | null>(null)
   const [tempPin, setTempPin] = useState("")
@@ -2229,15 +2214,8 @@ function ModuleAccessSettings({
       }
     }
 
-    const updated = { ...mockSettings, [moduleId]: newVal };
-    setMockSettings(updated);
-    localStorage.setItem("hub_mock_settings", JSON.stringify(updated));
-    
-    // Explicitly handle budget for backwards compatibility
-    if (moduleId === "type-budget") {
-      localStorage.setItem("budget_mock_data_enabled", newVal.toString());
-    }
-    window.dispatchEvent(new Event('storage'));
+    setDemoAppEnabled(moduleId as DemoModeAppId, newVal)
+    toast.success(`${newVal ? "Enabled" : "Disabled"} demo data for ${modules.find(m => m.id === moduleId)?.label || moduleId}`)
   }
 
   const handleToggleAllMocks = async () => {
@@ -2266,14 +2244,9 @@ function ModuleAccessSettings({
       }
     }
     
-    const updated: Record<string, boolean> = {};
-    modules.forEach(m => {
-      updated[m.id] = newVal;
-    });
-    setMockSettings(updated);
-    localStorage.setItem("hub_mock_settings", JSON.stringify(updated));
-    localStorage.setItem("budget_mock_data_enabled", newVal.toString());
-    window.dispatchEvent(new Event('storage'));
+    DEMO_MODE_APPS.forEach((a) => {
+      setDemoAppEnabled(a.id, newVal)
+    })
   }
 
   const handleFillMissingMockData = async () => {
@@ -2344,9 +2317,9 @@ function ModuleAccessSettings({
     toast.info("Populating modules...");
     try {
       await bulkAddItems(allPayloads);
-      setMockSettings(updatedMocks);
-      localStorage.setItem("hub_mock_settings", JSON.stringify(updatedMocks));
-      window.dispatchEvent(new Event('storage'));
+      DEMO_MODE_APPS.forEach((a) => {
+        if (updatedMocks[a.id]) setDemoAppEnabled(a.id, true)
+      })
       toast.success(`Successfully populated ${totalAdded} demo records across empty modules.`);
     } catch (e) {
       toast.error("Failed to populate demo data. Please try again.");
@@ -2402,6 +2375,37 @@ function ModuleAccessSettings({
 
       {isOpen && (
         <div className="p-4 border-t border-white/10 animate-in fade-in slide-in-from-top-2">
+          {/* Per-User Show Demo Data Toggles */}
+          <div className={`p-4 mb-4 rounded-2xl border space-y-3 ${theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-black/40 border-white/10'}`}>
+            <div>
+              <h4 className={`text-sm font-bold ${theme === 'light' ? 'text-gray-900' : 'text-white'}`}>Show Demo Data (Per App)</h4>
+              <p className="text-[10px] text-gray-400 mt-0.5">
+                Saved per user across your devices. Turning demo data off only hides sample rows — it never deletes or changes your real records.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {DEMO_MODE_APPS.map((app) => {
+                const isOn = Boolean(mockSettings[app.id])
+                return (
+                  <label
+                    key={app.id}
+                    className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-2 cursor-pointer text-xs ${
+                      theme === 'light' ? 'bg-white border-slate-200 text-slate-900' : 'bg-white/[0.03] border-white/10 text-slate-200'
+                    }`}
+                  >
+                    <span className="font-semibold truncate">{app.label}</span>
+                    <input
+                      type="checkbox"
+                      checked={isOn}
+                      onChange={(e) => setDemoAppEnabled(app.id, e.target.checked)}
+                      className="h-4 w-4 accent-amber-500 shrink-0"
+                    />
+                  </label>
+                )
+              })}
+            </div>
+          </div>
+
           {/* Master Mock Toggle */}
           <div className={`flex items-center justify-between p-4 mb-4 rounded-2xl border transition-all ${theme === 'light' ? 'bg-yellow-50 border-yellow-200' : 'bg-black/40 border-yellow-500/20 shadow-lg shadow-yellow-500/5'}`}>
             <div className="flex items-center gap-3">

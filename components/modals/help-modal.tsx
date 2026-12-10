@@ -929,7 +929,7 @@ const HELP_PAGES: HelpPage[] = [
                 </p>
                 <div className="p-4 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 text-xs text-gray-300 space-y-1.5">
                     <div>• <strong>Move between sections:</strong> Tap the switch button on any app to move it between Core Apps and Quick Tools (saved per user).</div>
-                    <div>• <strong>Merged Menu apps:</strong> Clients (Business), Habit Stack (Goals), Vehicles (Travel), Secure Notes (Sticky Notes), Security Audit (Vault), and Smart Bills &amp; Asset Ledger (Budget Manager) live inside their parent tile&apos;s Menu dropdown with live counts.</div>
+                    <div>• <strong>Merged &amp; shortcut Menu apps:</strong> Financial Cards (shortcut) &amp; Security Audit live in Vault&apos;s Menu, Clients in Business, Habit Stack in Goals, Vehicles in Travel, Secure Notes in Sticky Notes, Smart Bills &amp; Asset Ledger in Budget Manager, and all Social Security &amp; Medicare sections (Today, My Benefits, Deposit Log, Medicare, Paperwork, Contacts &amp; Links, Help, Tools) in Social Security&apos;s Menu.</div>
                     <div>• <strong>Hide without deleting:</strong> Tapping the eye icon hides a tile from your Dashboard without deleting any data inside that app.</div>
                     <div>• <strong>Reorder:</strong> Use the Up/Down arrows to put your daily apps at the top.</div>
                 </div>

@@ -379,6 +379,10 @@ export default function Dashboard({
         onOpenTile={(tileId) => {
           if (tileId === "calendar") {
             router.push("/calendar")
+          } else if (tileId.startsWith("ss:")) {
+            const sstab = tileId.slice(3)
+            router.push(`/?page=type-social-security&sstab=${encodeURIComponent(sstab)}`, { scroll: false })
+            setActivePage("type-social-security")
           } else {
             setActivePage(tileId)
           }

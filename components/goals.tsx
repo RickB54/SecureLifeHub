@@ -10,6 +10,7 @@ import Lightbox from "./media/lightbox"
 import { toast } from "sonner"
 import { MOCKED_GOALS } from "../lib/mock-data"
 import MockDataBanner from "./ui/mock-data-banner"
+import { useDemoMode } from "@/lib/demo-mode"
 import { useAuth } from "./auth-provider"
 import { HealthTooltip } from "./health-ui/health-tooltip"
 import {
@@ -56,36 +57,13 @@ export default function Goals({ records = [], addItem, updateItem, deleteItem, t
     const [lightboxItems, setLightboxItems] = useState<any[]>([])
     const [lightboxIndex, setLightboxIndex] = useState(0)
 
-    // Strict mock-data flag: ONLY show demo data when explicitly turned ON in Settings > Module Access
-    const isMockEnabled = useMemo(() => {
-        if (mockSettings && typeof mockSettings["type-goals"] === "boolean") {
-            return mockSettings["type-goals"]
-        }
-        if (typeof window !== "undefined") {
-            try {
-                const saved = JSON.parse(localStorage.getItem("hub_mock_settings") || "{}")
-                return Boolean(saved["type-goals"])
-            } catch {
-                return false
-            }
-        }
-        return false
-    }, [mockSettings])
+    // Per-user, cross-device demo mode (OFF by default; only shown when enabled in Settings)
+    const { prefs: demoPrefs, dismiss: dismissDemoMode } = useDemoMode(user?.id)
+    const isMockEnabled = Boolean(demoPrefs.enabled["type-goals"])
 
     const handleClearMockData = () => {
-        if (typeof window !== "undefined") {
-            try {
-                const saved = localStorage.getItem("hub_mock_settings")
-                const mocks = saved ? JSON.parse(saved) : {}
-                mocks["type-goals"] = false
-                localStorage.setItem("hub_mock_settings", JSON.stringify(mocks))
-                localStorage.setItem("goals_mock_dismissed", "true")
-                localStorage.setItem("goals_mock_enabled", "false")
-                window.dispatchEvent(new Event("storage"))
-            } catch {
-                // ignore
-            }
-        }
+        dismissDemoMode("type-goals")
+        toast.success("Demo data hidden. You can re-enable it anytime in Settings → Show demo data.")
     }
 
     const isDark = theme !== "light"
