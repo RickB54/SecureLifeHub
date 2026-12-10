@@ -359,7 +359,23 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
         setLockedWithPersistence(false)
         prevUserIdRef.current = null
         clearTransientSessionState()
-        await supabase.auth.signOut()
+        try {
+            await supabase.auth.signOut({ scope: "local" })
+        } catch {}
+        try {
+            await supabase.auth.signOut()
+        } catch {}
+        if (typeof window !== "undefined") {
+            // Ensure Supabase auth token keys are always cleared even if offline/network failed
+            try {
+                for (let i = localStorage.length - 1; i >= 0; i--) {
+                    const k = localStorage.key(i)
+                    if (k && /^sb-.*-auth-token/.test(k)) {
+                        localStorage.removeItem(k)
+                    }
+                }
+            } catch {}
+        }
         setUser(null)
         setSession(null)
         if (typeof window !== "undefined") {

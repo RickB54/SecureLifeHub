@@ -259,6 +259,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
 
     // Overview Accordion State (all non-green Health Hub sections, defaulted to expanded)
     const OVERVIEW_SECTION_KEYS = ['records', 'meds', 'ai', 'vitals', 'labs', 'doctors', 'appointments', 'calendar', 'checkin'] as const
+    const [overviewLayout, setOverviewLayout] = useState<"tiles" | "detailed">("tiles")
     const [expandedOverviewSections, setExpandedOverviewSections] = useState<Record<string, boolean>>({
         records: true,
         meds: true,
@@ -1201,37 +1202,54 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
 
         return (
             <div className={`space-y-6 animate-in fade-in duration-300 ${hubSettings.appearance.textSize === "large" ? "text-[15px]" : hubSettings.appearance.textSize === "small" ? "text-xs" : ""}`}>
-                {/* Quick Stats - Summary Cards */}
+                {/* Quick Stats - Modern Dashboard-Style Summary Cards */}
                 {(!summaryPref || summaryPref.visible) && (
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-                    <div className={`p-5 rounded-2xl ${cardBg} border flex flex-col items-center justify-center text-center shadow-xl`}>
-                        <div className="text-3xl sm:text-4xl font-black text-blue-500 mb-1">{upcomingAppts.length}</div>
-                        <div className="text-xs uppercase font-bold text-gray-400 tracking-widest">Appointments</div>
-                    </div>
-                    <div className={`p-5 rounded-2xl ${cardBg} border flex flex-col items-center justify-center text-center shadow-xl`}>
-                        <div className="text-3xl sm:text-4xl font-black text-emerald-500 mb-1">{currentStreak}</div>
-                        <div className="text-xs uppercase font-bold text-gray-400 tracking-widest">Day Streak</div>
-                    </div>
-                    <div className={`p-5 rounded-2xl ${cardBg} border flex flex-col items-center justify-center text-center shadow-xl`}>
-                        <div className="text-3xl sm:text-4xl font-black text-amber-500 mb-1">{medRecords.length}</div>
-                        <div className="text-xs uppercase font-bold text-gray-400 tracking-widest">Medications</div>
-                    </div>
-                    <div className={`p-5 rounded-2xl ${cardBg} border flex flex-col items-center justify-center text-center shadow-xl`}>
-                        <div className="text-3xl sm:text-4xl font-black text-rose-500 mb-1">{healthRecords.length}</div>
-                        <div className="text-xs uppercase font-bold text-gray-400 tracking-widest">Records</div>
-                    </div>
-                    <div
-                        onClick={() => navigateToTab('labs')}
-                        className={`col-span-2 md:col-span-1 p-5 rounded-2xl ${cardBg} border hover:border-cyan-500/40 flex flex-col items-center justify-center text-center shadow-xl cursor-pointer transition-colors`}
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                    <button
+                        type="button"
+                        onClick={() => navigateToTab('appointments')}
+                        className="p-4 rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-white/10 hover:border-blue-500/40 flex flex-col items-center justify-center text-center shadow-lg transition-all cursor-pointer"
                     >
-                        <div className="text-3xl sm:text-4xl font-black text-cyan-400 mb-1">
+                        <div className="text-3xl font-black text-blue-400 leading-none mb-1.5">{upcomingAppts.length}</div>
+                        <div className="text-[10px] uppercase font-black text-slate-400 tracking-widest">Appointments</div>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => navigateToTab('checkin')}
+                        className="p-4 rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-white/10 hover:border-emerald-500/40 flex flex-col items-center justify-center text-center shadow-lg transition-all cursor-pointer"
+                    >
+                        <div className="text-3xl font-black text-emerald-400 leading-none mb-1.5">{currentStreak}</div>
+                        <div className="text-[10px] uppercase font-black text-slate-400 tracking-widest">Day Streak</div>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => navigateToTab('meds')}
+                        className="p-4 rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-white/10 hover:border-purple-500/40 flex flex-col items-center justify-center text-center shadow-lg transition-all cursor-pointer"
+                    >
+                        <div className="text-3xl font-black text-purple-400 leading-none mb-1.5">{medRecords.length}</div>
+                        <div className="text-[10px] uppercase font-black text-slate-400 tracking-widest">Medications</div>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => navigateToTab('records')}
+                        className="p-4 rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-white/10 hover:border-rose-500/40 flex flex-col items-center justify-center text-center shadow-lg transition-all cursor-pointer"
+                    >
+                        <div className="text-3xl font-black text-rose-400 leading-none mb-1.5">{healthRecords.length}</div>
+                        <div className="text-[10px] uppercase font-black text-slate-400 tracking-widest">Records</div>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => navigateToTab('labs')}
+                        className="col-span-2 md:col-span-1 p-4 rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-white/10 hover:border-cyan-500/40 flex flex-col items-center justify-center text-center shadow-lg transition-all cursor-pointer"
+                    >
+                        <div className="text-3xl font-black text-cyan-400 leading-none mb-1.5">
                             {labOverview?.latestReportId ? labOverview.latestFlaggedCount : 0}
                         </div>
-                        <div className="text-xs uppercase font-bold text-gray-400 tracking-widest">Labs Flagged</div>
-                        <div className="text-[10px] text-gray-500 mt-0.5 truncate max-w-full">
+                        <div className="text-[10px] uppercase font-black text-slate-400 tracking-widest">Labs Flagged</div>
+                        <div className="text-[10px] text-slate-500 mt-0.5 truncate max-w-full">
                             {labOverview?.latestDateCollected ? `Latest ${labOverview.latestDateCollected}` : 'No reports yet'}
                         </div>
-                    </div>
+                    </button>
                 </div>
                 )}
 
@@ -1298,31 +1316,261 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                 </div>
                 )}
 
-                {/* Overview Sections Header + Collapse / Expand All Toggle */}
-                <div className="flex items-center justify-between gap-3 px-1">
+                {/* Overview Sections Header + Modern Tiles / Detailed Toggle */}
+                <div className="flex items-center justify-between gap-3 px-1 flex-wrap">
                     <div className="flex items-center gap-2">
-                        <h2 className="text-xs font-black uppercase tracking-widest text-gray-400">
+                        <h2 className="text-xs font-black uppercase tracking-widest text-slate-300">
                             Health Hub Sections Overview
                         </h2>
-                        <HealthTooltip content={anyOverviewExpanded ? "Collapse all overview sections" : "Expand all overview sections"}>
-                            <button
-                                type="button"
-                                onClick={toggleAllOverviewSections}
-                                aria-label={anyOverviewExpanded ? "Collapse all sections" : "Expand all sections"}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white text-[11px] font-bold transition-colors cursor-pointer"
-                            >
-                                {anyOverviewExpanded ? (
-                                    <ChevronsDownUp className="h-3.5 w-3.5" />
-                                ) : (
-                                    <ChevronsUpDown className="h-3.5 w-3.5" />
-                                )}
-                                <span>{anyOverviewExpanded ? "Collapse all" : "Expand all"}</span>
-                            </button>
-                        </HealthTooltip>
+                        {overviewLayout === "detailed" && (
+                            <HealthTooltip content={anyOverviewExpanded ? "Collapse all overview sections" : "Expand all overview sections"}>
+                                <button
+                                    type="button"
+                                    onClick={toggleAllOverviewSections}
+                                    aria-label={anyOverviewExpanded ? "Collapse all sections" : "Expand all sections"}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white text-[11px] font-bold transition-colors cursor-pointer"
+                                >
+                                    {anyOverviewExpanded ? (
+                                        <ChevronsDownUp className="h-3.5 w-3.5" />
+                                    ) : (
+                                        <ChevronsUpDown className="h-3.5 w-3.5" />
+                                    )}
+                                    <span>{anyOverviewExpanded ? "Collapse all" : "Expand all"}</span>
+                                </button>
+                            </HealthTooltip>
+                        )}
+                    </div>
+                    <div className="inline-flex items-center rounded-xl bg-slate-900 border border-white/10 p-0.5 text-[11px] font-bold">
+                        <button
+                            type="button"
+                            onClick={() => setOverviewLayout("tiles")}
+                            className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                                overviewLayout === "tiles" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
+                            }`}
+                        >
+                            Tiles
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setOverviewLayout("detailed")}
+                            className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                                overviewLayout === "detailed" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
+                            }`}
+                        >
+                            Detailed
+                        </button>
                     </div>
                 </div>
 
-                {/* Collapsible Accordions for all Health Hub sections (ordered by Health Hub Settings) */}
+                {/* MODERN DASHBOARD-FORMAT TILE GRID (Default) */}
+                {overviewLayout === "tiles" && (() => {
+                    const modernTiles = [
+                        {
+                            key: "appointments",
+                            tab: "appointments" as const,
+                            title: "Appointments",
+                            sectionLabel: "SCHEDULE & VISITS",
+                            badge: `${upcomingAppts.length} UPCOMING`,
+                            subheading: "NEXT VISITS",
+                            bigNumber: upcomingAppts.length,
+                            accent: "text-blue-400",
+                            badgeBg: "bg-blue-500/15 text-blue-300 border-blue-500/30",
+                            icon: <CalendarIcon className="h-5 w-5" />,
+                            lines: upcomingAppts.slice(0, 3).map((a) => `${a.item_metadata?.doctor || a.title || "Visit"} (${safeFormat(a.item_metadata?.date, "MMM d")})`),
+                            empty: "No upcoming appointments",
+                        },
+                        {
+                            key: "meds",
+                            tab: "meds" as const,
+                            title: "Meds",
+                            sectionLabel: "PRESCRIPTIONS & DOSES",
+                            badge: `${medRecords.length} MEDS`,
+                            subheading: "ACTIVE MEDICATIONS",
+                            bigNumber: medRecords.length,
+                            accent: "text-purple-400",
+                            badgeBg: "bg-purple-500/15 text-purple-300 border-purple-500/30",
+                            icon: <Pill className="h-5 w-5" />,
+                            lines: medRecords.slice(0, 3).map((m) => `${m.title}${m.item_metadata?.dosage ? ` · ${m.item_metadata.dosage}` : ""}`),
+                            empty: "No medications logged yet",
+                        },
+                        {
+                            key: "records",
+                            tab: "records" as const,
+                            title: "Medical History",
+                            sectionLabel: "DOCUMENTS & VISITS",
+                            badge: `${nonApptHistoryRecords.length} RECORDS`,
+                            subheading: "RECENT HISTORY",
+                            bigNumber: nonApptHistoryRecords.length,
+                            accent: "text-rose-400",
+                            badgeBg: "bg-rose-500/15 text-rose-300 border-rose-500/30",
+                            icon: <FileText className="h-5 w-5" />,
+                            lines: nonApptHistoryRecords.slice(0, 3).map((r) => `${r.title || "Medical Record"} (${safeFormat(r.item_metadata?.date || r.created_at, "MMM d")})`),
+                            empty: "No medical history added yet",
+                        },
+                        {
+                            key: "vitals",
+                            tab: "vitals" as const,
+                            title: "Vitals",
+                            sectionLabel: "METRICS & TRENDS",
+                            badge: `${vitalSummaryCards.length} METRICS`,
+                            subheading: "LATEST READINGS",
+                            bigNumber: activeVitalRecords.length,
+                            accent: "text-emerald-400",
+                            badgeBg: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+                            icon: <Activity className="h-5 w-5" />,
+                            lines: vitalSummaryCards.slice(0, 3).map((v: any) => `${v.label}: ${v.latestValue}${v.unit ? ` ${v.unit}` : ""}`),
+                            empty: "No vitals logged yet",
+                        },
+                        {
+                            key: "labs",
+                            tab: "labs" as const,
+                            title: "Lab Results",
+                            sectionLabel: "BLOODWORK & PANELS",
+                            badge: `${labOverview?.latestFlaggedCount || 0} FLAGGED`,
+                            subheading: "LATEST PANEL",
+                            bigNumber: labOverview?.totalReports || 0,
+                            accent: "text-cyan-400",
+                            badgeBg: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
+                            icon: <FlaskConical className="h-5 w-5" />,
+                            lines: labOverview?.latestDateCollected
+                                ? [`Latest collected: ${labOverview.latestDateCollected}`, `${labOverview.latestFlaggedCount || 0} flagged marker(s)`]
+                                : [],
+                            empty: "No lab reports yet",
+                        },
+                        {
+                            key: "doctors",
+                            tab: "doctors" as const,
+                            title: "My Doctors",
+                            sectionLabel: "CARE TEAM",
+                            badge: `${savedDoctors.length} DOCTORS`,
+                            subheading: "SAVED PROVIDERS",
+                            bigNumber: savedDoctors.length,
+                            accent: "text-sky-400",
+                            badgeBg: "bg-sky-500/15 text-sky-300 border-sky-500/30",
+                            icon: <Stethoscope className="h-5 w-5" />,
+                            lines: savedDoctors.slice(0, 3).map((d: any) => d.title || d.name || "Doctor"),
+                            empty: "No doctors saved yet",
+                        },
+                        {
+                            key: "ai",
+                            tab: "ai" as const,
+                            title: "Dr. AI",
+                            sectionLabel: "CLINICAL ASSISTANT",
+                            badge: "READY",
+                            subheading: "ASK & PREPARE",
+                            bigNumber: 1,
+                            accent: "text-indigo-400",
+                            badgeBg: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30",
+                            icon: <Sparkles className="h-5 w-5" />,
+                            lines: ["Analyze symptoms, labs & meds", "Prep questions for your next visit"],
+                            empty: "Open Dr. AI",
+                        },
+                        {
+                            key: "calendar",
+                            tab: "calendar" as const,
+                            title: "Health Calendar",
+                            sectionLabel: "TIMELINE VIEW",
+                            badge: `${upcomingAppts.length} EVENTS`,
+                            subheading: "HEALTH SCHEDULE",
+                            bigNumber: upcomingAppts.length,
+                            accent: "text-teal-400",
+                            badgeBg: "bg-teal-500/15 text-teal-300 border-teal-500/30",
+                            icon: <CalendarIcon className="h-5 w-5" />,
+                            lines: ["View appointments & med schedule", "Syncs with Central Calendar"],
+                            empty: "Open Calendar",
+                        },
+                        {
+                            key: "checkin",
+                            tab: "checkin" as const,
+                            title: "Daily Check-In",
+                            sectionLabel: "HABIT & ENERGY",
+                            badge: `${currentStreak}D STREAK`,
+                            subheading: "WELLNESS LOG",
+                            bigNumber: currentStreak,
+                            accent: "text-amber-400",
+                            badgeBg: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+                            icon: <Heart className="h-5 w-5" />,
+                            lines: [`Current streak: ${currentStreak} day(s)`, "Log mood, energy & symptoms"],
+                            empty: "Start today's check-in",
+                        },
+                    ]
+                        .filter((t) => {
+                            const pref = hubSettings.overview.sections.find((s) => s.id === t.key)
+                            return !pref || pref.visible
+                        })
+                        .sort((a, b) => {
+                            const ia = hubSettings.overview.sections.findIndex((s) => s.id === a.key)
+                            const ib = hubSettings.overview.sections.findIndex((s) => s.id === b.key)
+                            return (ia >= 0 ? ia : 99) - (ib >= 0 ? ib : 99)
+                        })
+
+                    return (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                            {modernTiles.map((tile) => (
+                                <div
+                                    key={tile.key}
+                                    role="button"
+                                    tabIndex={0}
+                                    onClick={() => navigateToTab(tile.tab)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === "Enter" || e.key === " ") {
+                                            e.preventDefault()
+                                            navigateToTab(tile.tab)
+                                        }
+                                    }}
+                                    className="group relative rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-white/10 hover:border-blue-500/40 p-4 flex flex-col justify-between gap-2.5 transition-all cursor-pointer select-none shadow-lg"
+                                >
+                                    <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl">
+                                        <div className={`absolute -right-3 -bottom-3 opacity-[0.06] scale-[3.2] ${tile.accent}`}>
+                                            {tile.icon}
+                                        </div>
+                                    </div>
+                                    <div className="flex items-start justify-between gap-2 relative z-10">
+                                        <div className="flex items-center gap-2 min-w-0">
+                                            <div className={`h-9 w-9 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center shrink-0 ${tile.accent}`}>
+                                                {tile.icon}
+                                            </div>
+                                            <div className="min-w-0">
+                                                <h3 className="text-sm font-black text-white truncate">{tile.title}</h3>
+                                                <div className="text-[9px] font-black uppercase tracking-widest text-slate-400 truncate">
+                                                    {tile.sectionLabel}
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <span className={`px-2 py-0.5 rounded-full border text-[9px] font-black uppercase tracking-wider shrink-0 ${tile.badgeBg}`}>
+                                            {tile.badge}
+                                        </span>
+                                    </div>
+                                    <div className="relative z-10 space-y-1 min-h-[52px]">
+                                        <div className={`text-[9px] font-black uppercase tracking-widest ${tile.accent}`}>
+                                            {tile.subheading}
+                                        </div>
+                                        {tile.lines.length === 0 ? (
+                                            <p className="text-[11px] text-slate-500">{tile.empty}</p>
+                                        ) : (
+                                            tile.lines.slice(0, 3).map((line, i) => (
+                                                <div key={i} className="text-[11px] text-slate-300 truncate leading-snug">
+                                                    • {line}
+                                                </div>
+                                            ))
+                                        )}
+                                    </div>
+                                    <div className="relative z-10 flex items-center justify-between gap-2 pt-1.5 border-t border-white/5">
+                                        <div className="text-2xl font-black tracking-tight text-white leading-none">
+                                            {tile.bigNumber}
+                                        </div>
+                                        <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-blue-300 group-hover:text-blue-200">
+                                            OPEN →
+                                        </span>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    )
+                })()}
+
+                {/* Collapsible Accordions for all Health Hub sections (Detailed View) */}
+                {overviewLayout === "detailed" && (
                 <div className="flex flex-col gap-4">
                     {/* 1. Medical History */}
                     {renderAccordionSection({
@@ -1711,6 +1959,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                         ),
                     })}
                 </div>
+                )}
             </div>
         )
     }

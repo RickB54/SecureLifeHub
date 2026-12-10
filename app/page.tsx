@@ -470,18 +470,12 @@ function HomeContent() {
     setTheme(theme === "dark" ? "light" : "dark")
   }
 
-  // Handle logout
+  // Handle logout (always truly signs out; use "Lock Vault" to lock without signing out)
   const handleLogout = async () => {
     setNavHistory([])
     setActivePage("dashboard")
     scrollPositions.current = {} // Reset scroll memory on logout
-    if (typeof window !== 'undefined' && localStorage.getItem('biometric_enabled') === 'true') {
-      setIsLocked(true)
-      router.push("/")
-    } else {
-      await signOut()
-      router.push("/")
-    }
+    await signOut()
   }
 
   if (authLoading) {

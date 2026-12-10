@@ -204,11 +204,20 @@ export default function Header({
                 <button
                   onClick={() => {
                     setUserMenuOpen(false)
+                    onNavigate("user-settings")
+                  }}
+                  className={`w-full text-left px-4 py-2 text-sm font-medium ${theme === 'light' ? 'hover:bg-gray-100 text-gray-700' : 'hover:bg-white/5 text-gray-300'}`}
+                >
+                  Account Settings
+                </button>
+                <button
+                  onClick={() => {
+                    setUserMenuOpen(false)
                     onNavigate("settings")
                   }}
                   className={`w-full text-left px-4 py-2 text-sm font-medium ${theme === 'light' ? 'hover:bg-gray-100 text-gray-700' : 'hover:bg-white/5 text-gray-300'}`}
                 >
-                  Settings & Account
+                  Hub Settings
                 </button>
                 <button
                   onClick={() => {
@@ -220,7 +229,10 @@ export default function Header({
                   <Lock className="h-4 w-4" /> Lock Vault
                 </button>
                 <button
-                  onClick={onLogout}
+                  onClick={() => {
+                    setUserMenuOpen(false)
+                    onLogout()
+                  }}
                   className={`w-full text-left px-4 py-2 text-sm font-bold text-red-500 hover:bg-red-500/10 transition-colors`}
                 >
                   Log Out

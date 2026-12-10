@@ -32,6 +32,7 @@ function defaultUserPrefs() {
     defaultTab: "vault",
     sectionOrder: [],
     hiddenSections: [],
+    recentVaultIds: [],
     webAppUrl: WEB_VAULT_URL,
   };
 }
@@ -52,8 +53,19 @@ function sanitizeUserPrefs(raw) {
   const hiddenSections = Array.isArray(raw.hiddenSections)
     ? Array.from(new Set(raw.hiddenSections.filter((x) => typeof x === "string")))
     : [];
+  const recentVaultIds = Array.isArray(raw.recentVaultIds)
+    ? Array.from(new Set(raw.recentVaultIds.filter((x) => typeof x === "string"))).slice(0, 5)
+    : [];
   const webAppUrl = sanitizeWebAppUrl(raw.webAppUrl);
-  return { tabOrder, defaultTab, sectionOrder, hiddenSections, webAppUrl };
+  return { tabOrder, defaultTab, sectionOrder, hiddenSections, recentVaultIds, webAppUrl };
+}
+
+async function recordRecentVaultId(userId, itemId) {
+  if (!userId || !itemId) return [];
+  const cur = await getUserPrefs(userId);
+  const nextIds = [itemId, ...cur.recentVaultIds.filter((x) => x !== itemId)].slice(0, 5);
+  await saveUserPrefs(userId, { recentVaultIds: nextIds });
+  return nextIds;
 }
 
 async function getUserPrefs(userId) {
@@ -507,7 +519,9 @@ async function handleGetLoginSecret({ id }) {
   if (error || !data) {
     return { ok: false, error: error?.message || "Record not found" };
   }
-  return { ok: true, item: data };
+  // Track the 5 most recently used Vault logins per user (IDs only, zero secrets)
+  const recentVaultIds = await recordRecentVaultId(state.access.userId, data.id);
+  return { ok: true, item: data, recentVaultIds };
 }
 
 // Lazy-loaded Vault tab index (light projection — NO passwords or notes!)
@@ -634,6 +648,7 @@ async function handleOpenWebApp({ path: rawPath, url: rawUrl } = {}) {
   }
 
   // If authenticated, request a single-use short-lived sign-in link from the web app server
+  let handoffError = null;
   if (state.status === "authenticated" && state.session?.access_token) {
     try {
       const resp = await fetch(`${baseUrl}/api/auth/extension-handoff`, {
@@ -650,13 +665,18 @@ async function handleOpenWebApp({ path: rawPath, url: rawUrl } = {}) {
           await chrome.tabs.create({ url: json.handoffUrl });
           return { ok: true, handoff: true };
         }
+      } else {
+        const errJson = await resp.json().catch(() => ({}));
+        handoffError = errJson?.error || `HTTP ${resp.status}`;
       }
-    } catch {}
+    } catch (e) {
+      handoffError = e?.message || "Could not reach web app server";
+    }
   }
 
   // Fallback: open the target SLH page directly
   await chrome.tabs.create({ url: `${baseUrl}${nextPath}` });
-  return { ok: true, handoff: false };
+  return { ok: true, handoff: false, handoffError };
 }
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {

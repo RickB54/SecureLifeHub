@@ -108,8 +108,12 @@ export async function POST(req: Request) {
 
     // Build handoff URL using the URL fragment (#) so the one-time token never hits server logs
     // or Referer headers, and is immediately stripped from browser history on load.
+    const fwdProto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim()
+    const fwdHost = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() || req.headers.get("host")?.trim()
     const reqUrl = new URL(req.url)
-    const baseOrigin = `${reqUrl.protocol}//${reqUrl.host}`
+    const proto = fwdProto || reqUrl.protocol.replace(":", "") || "https"
+    const host = fwdHost || reqUrl.host
+    const baseOrigin = `${proto}://${host}`
     const fragment = new URLSearchParams({
       token_hash: hashedToken,
       uid: fullUser.id,

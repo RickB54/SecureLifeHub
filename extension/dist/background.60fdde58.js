@@ -74,6 +74,7 @@ function $acf6ce898a345e0f$var$defaultUserPrefs() {
         defaultTab: "vault",
         sectionOrder: [],
         hiddenSections: [],
+        recentVaultIds: [],
         webAppUrl: (0, $PiK9O.WEB_VAULT_URL)
     };
 }
@@ -85,14 +86,28 @@ function $acf6ce898a345e0f$var$sanitizeUserPrefs(raw) {
     const defaultTab = $acf6ce898a345e0f$var$DEFAULT_TAB_ORDER.includes(raw.defaultTab) ? raw.defaultTab : tabOrder[0];
     const sectionOrder = Array.isArray(raw.sectionOrder) ? Array.from(new Set(raw.sectionOrder.filter((x)=>typeof x === "string"))) : [];
     const hiddenSections = Array.isArray(raw.hiddenSections) ? Array.from(new Set(raw.hiddenSections.filter((x)=>typeof x === "string"))) : [];
+    const recentVaultIds = Array.isArray(raw.recentVaultIds) ? Array.from(new Set(raw.recentVaultIds.filter((x)=>typeof x === "string"))).slice(0, 5) : [];
     const webAppUrl = $acf6ce898a345e0f$var$sanitizeWebAppUrl(raw.webAppUrl);
     return {
         tabOrder: tabOrder,
         defaultTab: defaultTab,
         sectionOrder: sectionOrder,
         hiddenSections: hiddenSections,
+        recentVaultIds: recentVaultIds,
         webAppUrl: webAppUrl
     };
+}
+async function $acf6ce898a345e0f$var$recordRecentVaultId(userId, itemId) {
+    if (!userId || !itemId) return [];
+    const cur = await $acf6ce898a345e0f$var$getUserPrefs(userId);
+    const nextIds = [
+        itemId,
+        ...cur.recentVaultIds.filter((x)=>x !== itemId)
+    ].slice(0, 5);
+    await $acf6ce898a345e0f$var$saveUserPrefs(userId, {
+        recentVaultIds: nextIds
+    });
+    return nextIds;
 }
 async function $acf6ce898a345e0f$var$getUserPrefs(userId) {
     if (!userId) return $acf6ce898a345e0f$var$defaultUserPrefs();
@@ -572,9 +587,12 @@ async function $acf6ce898a345e0f$var$handleGetLoginSecret({ id: id }) {
         ok: false,
         error: error?.message || "Record not found"
     };
+    // Track the 5 most recently used Vault logins per user (IDs only, zero secrets)
+    const recentVaultIds = await $acf6ce898a345e0f$var$recordRecentVaultId(state.access.userId, data.id);
     return {
         ok: true,
-        item: data
+        item: data,
+        recentVaultIds: recentVaultIds
     };
 }
 // Lazy-loaded Vault tab index (light projection — NO passwords or notes!)
@@ -706,6 +724,7 @@ async function $acf6ce898a345e0f$var$handleOpenWebApp({ path: rawPath, url: rawU
         error: "Unlock the extension first."
     };
     // If authenticated, request a single-use short-lived sign-in link from the web app server
+    let handoffError = null;
     if (state.status === "authenticated" && state.session?.access_token) try {
         const resp = await fetch(`${baseUrl}/api/auth/extension-handoff`, {
             method: "POST",
@@ -728,15 +747,21 @@ async function $acf6ce898a345e0f$var$handleOpenWebApp({ path: rawPath, url: rawU
                     handoff: true
                 };
             }
+        } else {
+            const errJson = await resp.json().catch(()=>({}));
+            handoffError = errJson?.error || `HTTP ${resp.status}`;
         }
-    } catch  {}
+    } catch (e) {
+        handoffError = e?.message || "Could not reach web app server";
+    }
     // Fallback: open the target SLH page directly
     await chrome.tabs.create({
         url: `${baseUrl}${nextPath}`
     });
     return {
         ok: true,
-        handoff: false
+        handoff: false,
+        handoffError: handoffError
     };
 }
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse)=>{

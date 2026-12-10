@@ -40,7 +40,8 @@ export default function ExtensionHandoffPage() {
       )
       return
     }
-    router.replace(params.next)
+    // Full navigation ensures AuthProvider initializes cleanly with the new persisted session
+    window.location.replace(params.next)
   }
 
   useEffect(() => {
@@ -76,7 +77,7 @@ export default function ExtensionHandoffPage() {
         if (existingUser) {
           if (existingUser.id === uid) {
             // Already signed in as the exact same user — reuse web session directly
-            router.replace(next)
+            window.location.replace(next)
             return
           }
           // Signed in as a DIFFERENT user — warn before switching!

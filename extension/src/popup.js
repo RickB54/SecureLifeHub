@@ -71,6 +71,66 @@ const cardDetail = document.getElementById("card-detail");
 signinVersion.textContent = APP_VERSION;
 headerVersion.textContent = APP_VERSION;
 
+// --- INSTANT QUICK TOOLTIPS ([data-tip]) ---
+const tooltipEl = document.getElementById("slh-tooltip");
+let tipHideTimer = null;
+
+function showQuickTip(target) {
+  const text = target?.getAttribute?.("data-tip");
+  if (!text || !tooltipEl) return;
+  if (tipHideTimer) clearTimeout(tipHideTimer);
+  tooltipEl.textContent = text;
+  tooltipEl.classList.add("show");
+  const rect = target.getBoundingClientRect();
+  const tw = tooltipEl.offsetWidth || 200;
+  const th = tooltipEl.offsetHeight || 36;
+  let left = rect.left + rect.width / 2 - tw / 2;
+  left = Math.max(8, Math.min(window.innerWidth - tw - 8, left));
+  let top = rect.bottom + 6;
+  if (top + th > window.innerHeight - 8) {
+    top = Math.max(8, rect.top - th - 6);
+  }
+  tooltipEl.style.left = `${Math.round(left)}px`;
+  tooltipEl.style.top = `${Math.round(top)}px`;
+}
+
+function hideQuickTip() {
+  if (!tooltipEl) return;
+  tooltipEl.classList.remove("show");
+}
+
+document.addEventListener("pointerover", (e) => {
+  const target = e.target?.closest?.("[data-tip]");
+  if (target) showQuickTip(target);
+});
+document.addEventListener("pointerout", (e) => {
+  const target = e.target?.closest?.("[data-tip]");
+  if (target) hideQuickTip();
+});
+document.addEventListener("focusin", (e) => {
+  const target = e.target?.closest?.("[data-tip]");
+  if (target) showQuickTip(target);
+});
+document.addEventListener("focusout", hideQuickTip);
+document.addEventListener("click", (e) => {
+  const badge = e.target?.closest?.(".tip-badge[data-tip]");
+  if (badge) {
+    e.stopPropagation();
+    showQuickTip(badge);
+    if (tipHideTimer) clearTimeout(tipHideTimer);
+    tipHideTimer = setTimeout(hideQuickTip, 4000);
+  } else {
+    hideQuickTip();
+  }
+});
+
+async function openWebAppPath(path) {
+  const resp = await sendBg({ type: "OPEN_WEB_APP", path });
+  if (resp?.handoffError) {
+    showToast(`Opened page (auto sign-in unavailable: ${resp.handoffError})`, true);
+  }
+}
+
 function sendBg(message) {
   return new Promise((resolve) => {
     chrome.runtime.sendMessage(message, (resp) => {
@@ -289,6 +349,12 @@ function setupAzStrip(stripEl, listEl, availableLetters) {
 }
 
 // --- DYNAMIC TABS NAV ---
+const TAB_TIPS = {
+  vault: "Browse & search saved passwords (Top 5 Recent + A–Z strip)",
+  cards: "Checkout-ready Financial Cards with expiry & 30s clipboard clear",
+  sections: "Jump straight into any Core App, Quick Tool, or Social Security section",
+};
+
 function renderTabsNav() {
   const prefs = getUserPrefs();
   mainTabsNav.innerHTML = "";
@@ -296,6 +362,7 @@ function renderTabsNav() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.dataset.tab = tabId;
+    btn.setAttribute("data-tip", TAB_TIPS[tabId] || "");
     btn.textContent = TAB_LABELS[tabId] || tabId;
     const isAct = tabId === activeTab;
     btn.style.cssText = `flex:1;padding:9px 6px;border:none;border-bottom:2px solid ${
@@ -423,7 +490,7 @@ unlockSignoutBtn.addEventListener("click", async () => {
 
 // --- HEADER ACTIONS ---
 document.getElementById("btn-open-app").addEventListener("click", () => {
-  sendBg({ type: "OPEN_WEB_APP", path: "/" });
+  openWebAppPath("/");
 });
 
 document.getElementById("btn-lock").addEventListener("click", async () => {
@@ -563,7 +630,34 @@ function renderVaultList() {
     for (const item of matching) vaultList.appendChild(createRow(item));
   }
 
-  // Group remaining logins by A-Z letter so the A-Z strip jumps cleanly to every letter
+  // Top 5 Most Recently Used Passwords (shown above A-Z list when not searching)
+  if (!q) {
+    const recentIds = Array.isArray(getUserPrefs().recentVaultIds) ? getUserPrefs().recentVaultIds : [];
+    const byId = new Map(filtered.map((item) => [item.id, item]));
+    const recentList = recentIds
+      .map((id) => byId.get(id))
+      .filter((item) => item && !matchingIds.has(item.id))
+      .slice(0, 5);
+
+    if (recentList.length > 0) {
+      const recHdr = document.createElement("div");
+      recHdr.style.cssText =
+        "display:flex;align-items:center;justify-content:space-between;padding:6px 4px 4px;";
+      recHdr.innerHTML = `
+        <span style="font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:0.08em;color:#fbbf24;">Recent (${recentList.length})</span>
+        <button type="button" id="vault-clear-recents" data-tip="Clear recent passwords list (does not delete any passwords)" style="background:none;border:none;color:#64748b;font-size:10px;font-weight:700;cursor:pointer;">Clear</button>
+      `;
+      recHdr.querySelector("#vault-clear-recents").addEventListener("click", async () => {
+        const r = await sendBg({ type: "SAVE_USER_PREFS", patch: { recentVaultIds: [] } });
+        if (r?.ok && authState) authState.userPrefs = r.userPrefs;
+        renderVaultList();
+      });
+      vaultList.appendChild(recHdr);
+      for (const item of recentList) vaultList.appendChild(createRow(item));
+    }
+  }
+
+  // Full A-Z list below Recents so the A-Z strip jumps cleanly to every letter
   const availableLetters = new Set();
   let lastLetter = null;
   for (const item of others) {
@@ -591,6 +685,9 @@ async function openVaultDetail(summary) {
   vaultDetail.innerHTML = `<div style="padding:20px;text-align:center;color:#94a3b8;font-size:12px;">Loading credentials...</div>`;
 
   const resp = await sendBg({ type: "GET_LOGIN_SECRET", id: summary.id });
+  if (resp?.ok && Array.isArray(resp.recentVaultIds) && authState?.userPrefs) {
+    authState.userPrefs = { ...authState.userPrefs, recentVaultIds: resp.recentVaultIds };
+  }
   if (!resp?.ok || !resp.item) {
     vaultDetail.innerHTML = `<div style="padding:12px;color:#fda4af;font-size:12px;">Could not load item. <button id="vd-back-err" style="margin-left:8px;color:#93c5fd;background:none;border:none;cursor:pointer;font-weight:700;">← Back</button></div>`;
     document.getElementById("vd-back-err")?.addEventListener("click", () => {
@@ -653,6 +750,7 @@ async function openVaultDetail(summary) {
     vaultDetail.classList.add("hidden");
     vaultSearchBar.classList.remove("hidden");
     vaultListWrap.classList.remove("hidden");
+    renderVaultList();
   });
 
   document.getElementById("vd-copy-user")?.addEventListener("click", () => copyPlain(item.username, "Username copied"));
@@ -1018,7 +1116,7 @@ function renderSectionsTab() {
         if (app.inExtensionTab) {
           switchTab(app.inExtensionTab);
         } else {
-          sendBg({ type: "OPEN_WEB_APP", path: buildSectionPath(app) });
+          openWebAppPath(buildSectionPath(app));
         }
       });
 
@@ -1058,7 +1156,7 @@ function renderSectionsTab() {
             if (ch.inExtensionTab) {
               switchTab(ch.inExtensionTab);
             } else {
-              sendBg({ type: "OPEN_WEB_APP", path: buildSectionPath(ch) });
+              openWebAppPath(buildSectionPath(ch));
             }
           });
           subContainer.appendChild(chBtn);
@@ -1080,7 +1178,7 @@ function renderSectionsTab() {
         extBtn.style.cssText =
           "padding:3px 7px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#93c5fd;font-size:11px;font-weight:700;cursor:pointer;";
         extBtn.addEventListener("click", () => {
-          sendBg({ type: "OPEN_WEB_APP", path: buildSectionPath(app) });
+          openWebAppPath(buildSectionPath(app));
         });
         rightControls.appendChild(extBtn);
       }

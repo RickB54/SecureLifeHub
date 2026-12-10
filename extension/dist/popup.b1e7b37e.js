@@ -387,6 +387,58 @@ const $e3ba92ab3b2980d6$var$cardsAzStrip = document.getElementById("cards-az-str
 const $e3ba92ab3b2980d6$var$cardDetail = document.getElementById("card-detail");
 $e3ba92ab3b2980d6$var$signinVersion.textContent = $e3ba92ab3b2980d6$var$APP_VERSION;
 $e3ba92ab3b2980d6$var$headerVersion.textContent = $e3ba92ab3b2980d6$var$APP_VERSION;
+// --- INSTANT QUICK TOOLTIPS ([data-tip]) ---
+const $e3ba92ab3b2980d6$var$tooltipEl = document.getElementById("slh-tooltip");
+let $e3ba92ab3b2980d6$var$tipHideTimer = null;
+function $e3ba92ab3b2980d6$var$showQuickTip(target) {
+    const text = target?.getAttribute?.("data-tip");
+    if (!text || !$e3ba92ab3b2980d6$var$tooltipEl) return;
+    if ($e3ba92ab3b2980d6$var$tipHideTimer) clearTimeout($e3ba92ab3b2980d6$var$tipHideTimer);
+    $e3ba92ab3b2980d6$var$tooltipEl.textContent = text;
+    $e3ba92ab3b2980d6$var$tooltipEl.classList.add("show");
+    const rect = target.getBoundingClientRect();
+    const tw = $e3ba92ab3b2980d6$var$tooltipEl.offsetWidth || 200;
+    const th = $e3ba92ab3b2980d6$var$tooltipEl.offsetHeight || 36;
+    let left = rect.left + rect.width / 2 - tw / 2;
+    left = Math.max(8, Math.min(window.innerWidth - tw - 8, left));
+    let top = rect.bottom + 6;
+    if (top + th > window.innerHeight - 8) top = Math.max(8, rect.top - th - 6);
+    $e3ba92ab3b2980d6$var$tooltipEl.style.left = `${Math.round(left)}px`;
+    $e3ba92ab3b2980d6$var$tooltipEl.style.top = `${Math.round(top)}px`;
+}
+function $e3ba92ab3b2980d6$var$hideQuickTip() {
+    if (!$e3ba92ab3b2980d6$var$tooltipEl) return;
+    $e3ba92ab3b2980d6$var$tooltipEl.classList.remove("show");
+}
+document.addEventListener("pointerover", (e)=>{
+    const target = e.target?.closest?.("[data-tip]");
+    if (target) $e3ba92ab3b2980d6$var$showQuickTip(target);
+});
+document.addEventListener("pointerout", (e)=>{
+    const target = e.target?.closest?.("[data-tip]");
+    if (target) $e3ba92ab3b2980d6$var$hideQuickTip();
+});
+document.addEventListener("focusin", (e)=>{
+    const target = e.target?.closest?.("[data-tip]");
+    if (target) $e3ba92ab3b2980d6$var$showQuickTip(target);
+});
+document.addEventListener("focusout", $e3ba92ab3b2980d6$var$hideQuickTip);
+document.addEventListener("click", (e)=>{
+    const badge = e.target?.closest?.(".tip-badge[data-tip]");
+    if (badge) {
+        e.stopPropagation();
+        $e3ba92ab3b2980d6$var$showQuickTip(badge);
+        if ($e3ba92ab3b2980d6$var$tipHideTimer) clearTimeout($e3ba92ab3b2980d6$var$tipHideTimer);
+        $e3ba92ab3b2980d6$var$tipHideTimer = setTimeout($e3ba92ab3b2980d6$var$hideQuickTip, 4000);
+    } else $e3ba92ab3b2980d6$var$hideQuickTip();
+});
+async function $e3ba92ab3b2980d6$var$openWebAppPath(path) {
+    const resp = await $e3ba92ab3b2980d6$var$sendBg({
+        type: "OPEN_WEB_APP",
+        path: path
+    });
+    if (resp?.handoffError) $e3ba92ab3b2980d6$var$showToast(`Opened page (auto sign-in unavailable: ${resp.handoffError})`, true);
+}
 function $e3ba92ab3b2980d6$var$sendBg(message) {
     return new Promise((resolve)=>{
         chrome.runtime.sendMessage(message, (resp)=>{
@@ -579,6 +631,11 @@ function $e3ba92ab3b2980d6$var$setupAzStrip(stripEl, listEl, availableLetters) {
     if (firstAvailable) setActive(firstAvailable);
 }
 // --- DYNAMIC TABS NAV ---
+const $e3ba92ab3b2980d6$var$TAB_TIPS = {
+    vault: "Browse & search saved passwords (Top 5 Recent + A\u2013Z strip)",
+    cards: "Checkout-ready Financial Cards with expiry & 30s clipboard clear",
+    sections: "Jump straight into any Core App, Quick Tool, or Social Security section"
+};
 function $e3ba92ab3b2980d6$var$renderTabsNav() {
     const prefs = $e3ba92ab3b2980d6$var$getUserPrefs();
     $e3ba92ab3b2980d6$var$mainTabsNav.innerHTML = "";
@@ -586,6 +643,7 @@ function $e3ba92ab3b2980d6$var$renderTabsNav() {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.dataset.tab = tabId;
+        btn.setAttribute("data-tip", $e3ba92ab3b2980d6$var$TAB_TIPS[tabId] || "");
         btn.textContent = $e3ba92ab3b2980d6$var$TAB_LABELS[tabId] || tabId;
         const isAct = tabId === $e3ba92ab3b2980d6$var$activeTab;
         btn.style.cssText = `flex:1;padding:9px 6px;border:none;border-bottom:2px solid ${isAct ? "#3b82f6" : "transparent"};background:transparent;color:${isAct ? "#60a5fa" : "#94a3b8"};font-size:11px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;cursor:pointer;`;
@@ -694,10 +752,7 @@ $e3ba92ab3b2980d6$var$unlockSignoutBtn.addEventListener("click", async ()=>{
 });
 // --- HEADER ACTIONS ---
 document.getElementById("btn-open-app").addEventListener("click", ()=>{
-    $e3ba92ab3b2980d6$var$sendBg({
-        type: "OPEN_WEB_APP",
-        path: "/"
-    });
+    $e3ba92ab3b2980d6$var$openWebAppPath("/");
 });
 document.getElementById("btn-lock").addEventListener("click", async ()=>{
     await $e3ba92ab3b2980d6$var$sendBg({
@@ -812,7 +867,36 @@ function $e3ba92ab3b2980d6$var$renderVaultList() {
         $e3ba92ab3b2980d6$var$vaultList.appendChild(hdr);
         for (const item of matching)$e3ba92ab3b2980d6$var$vaultList.appendChild(createRow(item));
     }
-    // Group remaining logins by A-Z letter so the A-Z strip jumps cleanly to every letter
+    // Top 5 Most Recently Used Passwords (shown above A-Z list when not searching)
+    if (!q) {
+        const recentIds = Array.isArray($e3ba92ab3b2980d6$var$getUserPrefs().recentVaultIds) ? $e3ba92ab3b2980d6$var$getUserPrefs().recentVaultIds : [];
+        const byId = new Map(filtered.map((item)=>[
+                item.id,
+                item
+            ]));
+        const recentList = recentIds.map((id)=>byId.get(id)).filter((item)=>item && !matchingIds.has(item.id)).slice(0, 5);
+        if (recentList.length > 0) {
+            const recHdr = document.createElement("div");
+            recHdr.style.cssText = "display:flex;align-items:center;justify-content:space-between;padding:6px 4px 4px;";
+            recHdr.innerHTML = `
+        <span style="font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:0.08em;color:#fbbf24;">Recent (${recentList.length})</span>
+        <button type="button" id="vault-clear-recents" data-tip="Clear recent passwords list (does not delete any passwords)" style="background:none;border:none;color:#64748b;font-size:10px;font-weight:700;cursor:pointer;">Clear</button>
+      `;
+            recHdr.querySelector("#vault-clear-recents").addEventListener("click", async ()=>{
+                const r = await $e3ba92ab3b2980d6$var$sendBg({
+                    type: "SAVE_USER_PREFS",
+                    patch: {
+                        recentVaultIds: []
+                    }
+                });
+                if (r?.ok && $e3ba92ab3b2980d6$var$authState) $e3ba92ab3b2980d6$var$authState.userPrefs = r.userPrefs;
+                $e3ba92ab3b2980d6$var$renderVaultList();
+            });
+            $e3ba92ab3b2980d6$var$vaultList.appendChild(recHdr);
+            for (const item of recentList)$e3ba92ab3b2980d6$var$vaultList.appendChild(createRow(item));
+        }
+    }
+    // Full A-Z list below Recents so the A-Z strip jumps cleanly to every letter
     const availableLetters = new Set();
     let lastLetter = null;
     for (const item of others){
@@ -839,6 +923,10 @@ async function $e3ba92ab3b2980d6$var$openVaultDetail(summary) {
         type: "GET_LOGIN_SECRET",
         id: summary.id
     });
+    if (resp?.ok && Array.isArray(resp.recentVaultIds) && $e3ba92ab3b2980d6$var$authState?.userPrefs) $e3ba92ab3b2980d6$var$authState.userPrefs = {
+        ...$e3ba92ab3b2980d6$var$authState.userPrefs,
+        recentVaultIds: resp.recentVaultIds
+    };
     if (!resp?.ok || !resp.item) {
         $e3ba92ab3b2980d6$var$vaultDetail.innerHTML = `<div style="padding:12px;color:#fda4af;font-size:12px;">Could not load item. <button id="vd-back-err" style="margin-left:8px;color:#93c5fd;background:none;border:none;cursor:pointer;font-weight:700;">\u{2190} Back</button></div>`;
         document.getElementById("vd-back-err")?.addEventListener("click", ()=>{
@@ -898,6 +986,7 @@ async function $e3ba92ab3b2980d6$var$openVaultDetail(summary) {
         $e3ba92ab3b2980d6$var$vaultDetail.classList.add("hidden");
         $e3ba92ab3b2980d6$var$vaultSearchBar.classList.remove("hidden");
         $e3ba92ab3b2980d6$var$vaultListWrap.classList.remove("hidden");
+        $e3ba92ab3b2980d6$var$renderVaultList();
     });
     document.getElementById("vd-copy-user")?.addEventListener("click", ()=>$e3ba92ab3b2980d6$var$copyPlain(item.username, "Username copied"));
     document.getElementById("vd-copy-pw")?.addEventListener("click", ()=>$e3ba92ab3b2980d6$var$copySensitive(item.password, "Password copied"));
@@ -1211,10 +1300,7 @@ function $e3ba92ab3b2980d6$var$renderSectionsTab() {
             openBtn.addEventListener("click", ()=>{
                 if (!parentAllowed) return;
                 if (app.inExtensionTab) $e3ba92ab3b2980d6$var$switchTab(app.inExtensionTab);
-                else $e3ba92ab3b2980d6$var$sendBg({
-                    type: "OPEN_WEB_APP",
-                    path: $e3ba92ab3b2980d6$var$buildSectionPath(app)
-                });
+                else $e3ba92ab3b2980d6$var$openWebAppPath($e3ba92ab3b2980d6$var$buildSectionPath(app));
             });
             const rightControls = document.createElement("div");
             rightControls.style.cssText = "display:flex;align-items:center;gap:4px;flex-shrink:0;";
@@ -1244,10 +1330,7 @@ function $e3ba92ab3b2980d6$var$renderSectionsTab() {
                     chBtn.addEventListener("mouseleave", ()=>chBtn.style.background = "transparent");
                     chBtn.addEventListener("click", ()=>{
                         if (ch.inExtensionTab) $e3ba92ab3b2980d6$var$switchTab(ch.inExtensionTab);
-                        else $e3ba92ab3b2980d6$var$sendBg({
-                            type: "OPEN_WEB_APP",
-                            path: $e3ba92ab3b2980d6$var$buildSectionPath(ch)
-                        });
+                        else $e3ba92ab3b2980d6$var$openWebAppPath($e3ba92ab3b2980d6$var$buildSectionPath(ch));
                     });
                     subContainer.appendChild(chBtn);
                 }
@@ -1265,10 +1348,7 @@ function $e3ba92ab3b2980d6$var$renderSectionsTab() {
                 extBtn.textContent = "\u2197";
                 extBtn.style.cssText = "padding:3px 7px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#93c5fd;font-size:11px;font-weight:700;cursor:pointer;";
                 extBtn.addEventListener("click", ()=>{
-                    $e3ba92ab3b2980d6$var$sendBg({
-                        type: "OPEN_WEB_APP",
-                        path: $e3ba92ab3b2980d6$var$buildSectionPath(app)
-                    });
+                    $e3ba92ab3b2980d6$var$openWebAppPath($e3ba92ab3b2980d6$var$buildSectionPath(app));
                 });
                 rightControls.appendChild(extBtn);
             }

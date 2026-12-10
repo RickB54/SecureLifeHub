@@ -72,9 +72,48 @@ html, body {
   color: #fff;
   background: #2563eb;
 }
+
+#slh-tooltip {
+  z-index: 9999;
+  color: #e2e8f0;
+  pointer-events: none;
+  opacity: 0;
+  background: #020617;
+  border: 1px solid #60a5fa8c;
+  border-radius: 8px;
+  max-width: 240px;
+  padding: 6px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  transition: opacity .1s;
+  position: fixed;
+  box-shadow: 0 8px 20px #000000a6;
+}
+
+#slh-tooltip.show {
+  opacity: 1;
+}
+
+.tip-badge {
+  color: #93c5fd;
+  cursor: help;
+  background: #3b82f62e;
+  border: 1px solid #60a5fa73;
+  border-radius: 999px;
+  flex-shrink: 0;
+  justify-content: center;
+  align-items: center;
+  width: 16px;
+  height: 16px;
+  font-size: 10px;
+  font-weight: 800;
+  display: inline-flex;
+}
 </style>
 </head>
 <body>
+  <div id="slh-tooltip" role="tooltip"></div>
   <!-- SIGN IN VIEW -->
   <div id="view-signin" class="hidden" style="background: radial-gradient(circle at top, #172554, #0b1120 65%); flex-direction: column; justify-content: center; height: 100%; padding: 28px; display: flex">
     <div style="text-align: center; margin-bottom: 22px">
@@ -146,9 +185,9 @@ html, body {
         </div>
       </div>
       <div style="flex-shrink: 0; align-items: center; gap: 6px; display: flex">
-        <button type="button" id="btn-open-app" title="Open SecureLifeHub Web App" style="color: #cbd5e1; cursor: pointer; background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 5px 8px; font-size: 11px; font-weight: 700">App ↗</button>
-        <button type="button" id="btn-lock" title="Lock Extension" style="color: #fbbf24; cursor: pointer; background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 5px 8px; font-size: 11px; font-weight: 700">🔒</button>
-        <button type="button" id="btn-settings" title="Extension Settings" style="color: #cbd5e1; cursor: pointer; background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 5px 8px; font-size: 11px; font-weight: 700">⚙️</button>
+        <button type="button" id="btn-open-app" data-tip="Open SecureLifeHub web app automatically signed in (one-time handoff)" style="color: #cbd5e1; cursor: pointer; background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 5px 8px; font-size: 11px; font-weight: 700">App ↗</button>
+        <button type="button" id="btn-lock" data-tip="Lock extension immediately (requires your SLH login password to unlock)" style="color: #fbbf24; cursor: pointer; background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 5px 8px; font-size: 11px; font-weight: 700">🔒</button>
+        <button type="button" id="btn-settings" data-tip="Reorder tabs &amp; sections, set Web App URL, Autofill toggle &amp; Install Help" style="color: #cbd5e1; cursor: pointer; background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 5px 8px; font-size: 11px; font-weight: 700">⚙️</button>
       </div>
     </header>
 
@@ -162,9 +201,10 @@ html, body {
     <main style="flex-direction: column; flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden">
       <!-- VAULT TAB -->
       <section id="panel-vault" style="flex-direction: column; flex: 1; min-height: 0; display: flex">
-        <div id="vault-search-bar" style="flex-shrink: 0; gap: 6px; padding: 10px 12px 6px; display: flex">
+        <div id="vault-search-bar" style="flex-shrink: 0; align-items: center; gap: 6px; padding: 10px 12px 6px; display: flex">
           <input id="vault-search" type="search" placeholder="Search logins, usernames, websites..." style="color: #fff; background: #0f172a; border: 1px solid #334155; border-radius: 9px; outline: none; flex: 1; padding: 8px 10px; font-size: 12px">
-          <button type="button" id="vault-refresh" title="Refresh Vault" style="color: #cbd5e1; cursor: pointer; background: #1e293b; border: 1px solid #334155; border-radius: 9px; padding: 0 10px; font-size: 12px">↻</button>
+          <span class="tip-badge" tabindex="0" data-tip="Top 5 recently used logins stay pinned at the top, followed by A–Z. Drag or tap the right # A–Z strip to jump fast.">?</span>
+          <button type="button" id="vault-refresh" data-tip="Refresh Vault list from SecureLifeHub" style="color: #cbd5e1; cursor: pointer; background: #1e293b; border: 1px solid #334155; border-radius: 9px; height: 33px; padding: 0 10px; font-size: 12px">↻</button>
         </div>
         <div id="vault-list-wrap" style="flex: 1; min-height: 0; display: flex; overflow: hidden">
           <div id="vault-list" class="scroll-area" style="flex: 1; padding: 6px 10px 12px 12px; overflow-y: auto"></div>
@@ -175,9 +215,10 @@ html, body {
 
       <!-- CARDS TAB -->
       <section id="panel-cards" class="hidden" style="flex-direction: column; flex: 1; min-height: 0; display: flex">
-        <div id="cards-search-bar" style="flex-shrink: 0; gap: 6px; padding: 10px 12px 6px; display: flex">
+        <div id="cards-search-bar" style="flex-shrink: 0; align-items: center; gap: 6px; padding: 10px 12px 6px; display: flex">
           <input id="cards-search" type="search" placeholder="Search financial cards..." style="color: #fff; background: #0f172a; border: 1px solid #334155; border-radius: 9px; outline: none; flex: 1; padding: 8px 10px; font-size: 12px">
-          <button type="button" id="cards-refresh" title="Refresh Cards" style="color: #cbd5e1; cursor: pointer; background: #1e293b; border: 1px solid #334155; border-radius: 9px; padding: 0 10px; font-size: 12px">↻</button>
+          <span class="tip-badge" tabindex="0" data-tip="Tap any card to open checkout order (Name, Number, Expiry, CVV, ZIP). Number &amp; CVV stay masked until Reveal (15s); copied text clears in 30s.">?</span>
+          <button type="button" id="cards-refresh" data-tip="Refresh Financial Cards list" style="color: #cbd5e1; cursor: pointer; background: #1e293b; border: 1px solid #334155; border-radius: 9px; height: 33px; padding: 0 10px; font-size: 12px">↻</button>
         </div>
         <div id="cards-list-wrap" style="flex: 1; min-height: 0; display: flex; overflow: hidden">
           <div id="cards-list" class="scroll-area" style="flex: 1; padding: 6px 10px 12px 12px; overflow-y: auto"></div>
