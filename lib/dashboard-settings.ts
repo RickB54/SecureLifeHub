@@ -42,6 +42,76 @@ export const ALL_DASHBOARD_TILE_IDS: readonly DashboardTileId[] = [
   ...NATIVE_TILE_IDS,
   ...EXTERNAL_TILE_IDS,
 ]
+
+/**
+ * Visible Dashboard tile groupings: Core Apps (top) & Quick Tools (bottom).
+ * Merged apps live inside their parent tile's "Menu" dropdown rather than as separate tiles.
+ */
+export const CORE_TILE_IDS = [
+  "passwords",
+  "type-budget",
+  "type-health-records",
+  "calendar",
+  "type-social-security",
+  "type-business",
+  "type-tasks",
+  "type-goals",
+  "secure-database",
+  "type-gdft",
+  "type-app-dev-journal",
+  "type-ag-tracker",
+  "type-sticky-notes",
+] as const
+
+export const QUICK_TOOL_TILE_IDS = [
+  "financial-cards",
+  "type-subscriptions",
+  "type-digital-life",
+  "type-diary",
+  "type-media",
+  "type-travel",
+] as const
+
+export type CoreTileId = (typeof CORE_TILE_IDS)[number]
+export type QuickToolTileId = (typeof QUICK_TOOL_TILE_IDS)[number]
+export type VisibleDashboardTileId = CoreTileId | QuickToolTileId
+
+export const VISIBLE_DASHBOARD_TILE_IDS: readonly VisibleDashboardTileId[] = [
+  ...CORE_TILE_IDS,
+  ...QUICK_TOOL_TILE_IDS,
+]
+
+/**
+ * Apps merged into a parent tile's Menu dropdown.
+ * Each merged app keeps its own route, page ID, and App Access Control permission ID.
+ */
+export const MERGED_APP_PARENT_MAP: Partial<Record<DashboardTileId, VisibleDashboardTileId>> = {
+  "type-clients": "type-business",
+  "type-habits": "type-goals",
+  "type-vehicles": "type-travel",
+  "type-secure-notes": "type-sticky-notes",
+  "security-audit": "passwords",
+  "type-bills": "type-budget",
+  "type-assets": "type-budget",
+}
+
+export const MERGED_CHILDREN_BY_PARENT: Partial<Record<VisibleDashboardTileId, DashboardTileId[]>> = {
+  "type-business": ["type-clients"],
+  "type-goals": ["type-habits"],
+  "type-travel": ["type-vehicles"],
+  "type-sticky-notes": ["type-secure-notes"],
+  passwords: ["security-audit"],
+  "type-budget": ["type-bills", "type-assets"],
+}
+
+export function isMergedDashboardApp(id: string): boolean {
+  return Boolean(MERGED_APP_PARENT_MAP[id as DashboardTileId])
+}
+
+export function getMergedAppParent(id: string): VisibleDashboardTileId | null {
+  return MERGED_APP_PARENT_MAP[id as DashboardTileId] ?? null
+}
+
 export const FAVORITES_LS_KEY = "hub_pinned_shortcuts"
 
 export const SENSITIVE_TILE_IDS = [
@@ -73,7 +143,7 @@ export const DASHBOARD_TILE_LABELS: Record<DashboardTileId, string> = {
   "security-audit": "Security Audit",
   calendar: "Calendar",
   "type-health-records": "Health",
-  "type-social-security": "Social Security",
+  "type-social-security": "Social Security & Medicare",
   "secure-database": "Database",
   "type-app-dev-journal": "App Dev Journal",
   "type-ag-tracker": "AG Account Tracker",
@@ -82,10 +152,18 @@ export const DASHBOARD_TILE_LABELS: Record<DashboardTileId, string> = {
 
 export interface DashboardSettings {
   version: number
+  /** Ordered list of visible tiles shown in the Core Apps section (top). */
+  coreOrder: VisibleDashboardTileId[]
+  /** Ordered list of visible tiles shown in the Quick Tools section (bottom). */
+  quickOrder: VisibleDashboardTileId[]
+  /** Legacy fields kept for backward compatibility. */
   nativeOrder: NativeTileId[]
   externalOrder: ExternalTileId[]
   hiddenTiles: string[]
   compactTiles: boolean
+  defaultCoreOpen: boolean
+  defaultQuickOpen: boolean
+  /** Legacy collapse flags kept in sync with defaultCoreOpen / defaultQuickOpen. */
   defaultNativeOpen: boolean
   defaultExternalOpen: boolean
   rememberCollapse: boolean
@@ -102,11 +180,15 @@ export const DASH_HIDE_ALL_LS_KEY = "slh_dash_hide_all_v1"
 
 export function getDefaultDashboardSettings(): DashboardSettings {
   return {
-    version: 1,
+    version: 2,
+    coreOrder: [...CORE_TILE_IDS],
+    quickOrder: [...QUICK_TOOL_TILE_IDS],
     nativeOrder: [...NATIVE_TILE_IDS],
     externalOrder: [...EXTERNAL_TILE_IDS],
     hiddenTiles: [],
     compactTiles: false,
+    defaultCoreOpen: true,
+    defaultQuickOpen: true,
     defaultNativeOpen: true,
     defaultExternalOpen: true,
     rememberCollapse: true,
@@ -120,6 +202,14 @@ export function getDefaultDashboardSettings(): DashboardSettings {
     favoritesStyle: "auto",
     includeSensitiveInRecents: false,
   }
+}
+
+function isSameArray(a: readonly string[] | undefined, b: readonly string[]): boolean {
+  if (!Array.isArray(a) || a.length !== b.length) return false
+  for (let i = 0; i < b.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
 }
 
 export function sanitizeDashboardSettings(raw: unknown): DashboardSettings {
@@ -146,6 +236,69 @@ export function sanitizeDashboardSettings(raw: unknown): DashboardSettings {
   }
 
   const allValid = new Set<string>([...NATIVE_TILE_IDS, ...EXTERNAL_TILE_IDS])
+  const visibleValid = new Set<string>(VISIBLE_DASHBOARD_TILE_IDS)
+
+  const nativeOrder = dedupeOrder(r.nativeOrder, NATIVE_TILE_IDS)
+  const externalOrder = dedupeOrder(r.externalOrder, EXTERNAL_TILE_IDS)
+
+  // Build coreOrder & quickOrder cleanly:
+  // - If user already has v2 coreOrder/quickOrder saved, preserve their exact placement & order.
+  // - Otherwise migrate from v1 nativeOrder/externalOrder, keeping custom order if they reordered.
+  let coreOrder: VisibleDashboardTileId[] = []
+  let quickOrder: VisibleDashboardTileId[] = []
+
+  const hasV2Orders =
+    (Array.isArray(r.coreOrder) && r.coreOrder.length > 0) ||
+    (Array.isArray(r.quickOrder) && r.quickOrder.length > 0)
+
+  if (hasV2Orders) {
+    const seen = new Set<string>()
+    if (Array.isArray(r.coreOrder)) {
+      for (const id of r.coreOrder) {
+        if (typeof id === "string" && visibleValid.has(id) && !seen.has(id)) {
+          seen.add(id)
+          coreOrder.push(id as VisibleDashboardTileId)
+        }
+      }
+    }
+    if (Array.isArray(r.quickOrder)) {
+      for (const id of r.quickOrder) {
+        if (typeof id === "string" && visibleValid.has(id) && !seen.has(id)) {
+          seen.add(id)
+          quickOrder.push(id as VisibleDashboardTileId)
+        }
+      }
+    }
+    // Append any newly added visible tiles to their default section
+    for (const id of CORE_TILE_IDS) {
+      if (!seen.has(id)) {
+        seen.add(id)
+        coreOrder.push(id)
+      }
+    }
+    for (const id of QUICK_TOOL_TILE_IDS) {
+      if (!seen.has(id)) {
+        seen.add(id)
+        quickOrder.push(id)
+      }
+    }
+  } else {
+    const hadCustomV1 =
+      (Array.isArray(r.nativeOrder) && !isSameArray(r.nativeOrder, NATIVE_TILE_IDS)) ||
+      (Array.isArray(r.externalOrder) && !isSameArray(r.externalOrder, EXTERNAL_TILE_IDS))
+
+    if (hadCustomV1) {
+      const rank = new Map<string, number>()
+      const combined = [...externalOrder, ...nativeOrder]
+      combined.forEach((id, idx) => rank.set(id, idx))
+      coreOrder = [...CORE_TILE_IDS].sort((a, b) => (rank.get(a) ?? 999) - (rank.get(b) ?? 999))
+      quickOrder = [...QUICK_TOOL_TILE_IDS].sort((a, b) => (rank.get(a) ?? 999) - (rank.get(b) ?? 999))
+    } else {
+      coreOrder = [...CORE_TILE_IDS]
+      quickOrder = [...QUICK_TOOL_TILE_IDS]
+    }
+  }
+
   const hiddenTiles = Array.isArray(r.hiddenTiles)
     ? r.hiddenTiles.filter((id) => typeof id === "string" && allValid.has(id))
     : []
@@ -161,14 +314,23 @@ export function sanitizeDashboardSettings(raw: unknown): DashboardSettings {
     ? Array.from(new Set(r.favorites.filter((id): id is string => typeof id === "string" && allValid.has(id))))
     : undefined
 
+  const defaultCoreOpen =
+    r.defaultCoreOpen !== undefined ? Boolean(r.defaultCoreOpen) : r.defaultNativeOpen !== false
+  const defaultQuickOpen =
+    r.defaultQuickOpen !== undefined ? Boolean(r.defaultQuickOpen) : r.defaultExternalOpen !== false
+
   return {
-    version: 1,
-    nativeOrder: dedupeOrder(r.nativeOrder, NATIVE_TILE_IDS),
-    externalOrder: dedupeOrder(r.externalOrder, EXTERNAL_TILE_IDS),
+    version: 2,
+    coreOrder,
+    quickOrder,
+    nativeOrder,
+    externalOrder,
     hiddenTiles,
     compactTiles: Boolean(r.compactTiles),
-    defaultNativeOpen: r.defaultNativeOpen !== false,
-    defaultExternalOpen: r.defaultExternalOpen !== false,
+    defaultCoreOpen,
+    defaultQuickOpen,
+    defaultNativeOpen: defaultCoreOpen,
+    defaultExternalOpen: defaultQuickOpen,
     rememberCollapse: r.rememberCollapse !== false,
     showAmounts: Boolean(r.showAmounts),
     sensitiveDetails: sens,
@@ -184,27 +346,37 @@ let loadedUser: string | null = null
 let timer: ReturnType<typeof setTimeout> | null = null
 const listeners = new Set<(s: DashboardSettings) => void>()
 
-function emit(s: DashboardSettings) {
+function scopedKey(base: string, userId?: string | null): string {
+  return userId ? `u:${userId}:${base}` : base
+}
+
+function emit(s: DashboardSettings, userId?: string | null) {
   cached = s
   if (typeof window !== "undefined") {
     try {
-      localStorage.setItem(LS_KEY, JSON.stringify(s))
+      const key = scopedKey(LS_KEY, userId || loadedUser)
+      localStorage.setItem(key, JSON.stringify(s))
       if (Array.isArray(s.favorites)) {
-        localStorage.setItem(FAVORITES_LS_KEY, JSON.stringify(s.favorites))
+        localStorage.setItem(scopedKey(FAVORITES_LS_KEY, userId || loadedUser), JSON.stringify(s.favorites))
       }
     } catch {}
   }
   listeners.forEach((fn) => fn(s))
 }
 
-export function getDashboardSettingsSync(): DashboardSettings {
-  if (cached) return cached
+export function getDashboardSettingsSync(userId?: string | null): DashboardSettings {
+  if (cached && (!userId || loadedUser === userId)) return cached
   if (typeof window !== "undefined") {
     try {
-      const raw = localStorage.getItem(LS_KEY)
+      const uid = userId || loadedUser
+      const raw =
+        (uid ? localStorage.getItem(scopedKey(LS_KEY, uid)) : null) ||
+        (!uid ? localStorage.getItem(LS_KEY) : null)
       const base = raw ? sanitizeDashboardSettings(JSON.parse(raw)) : getDefaultDashboardSettings()
       if (base.favorites === undefined) {
-        const rawFav = localStorage.getItem(FAVORITES_LS_KEY)
+        const rawFav =
+          (uid ? localStorage.getItem(scopedKey(FAVORITES_LS_KEY, uid)) : null) ||
+          (!uid ? localStorage.getItem(FAVORITES_LS_KEY) : null)
         if (rawFav) {
           const parsedFav = JSON.parse(rawFav)
           if (Array.isArray(parsedFav)) {
@@ -223,6 +395,7 @@ export function getDashboardSettingsSync(): DashboardSettings {
 async function loadOnce(userId?: string | null) {
   if (!userId || loadedUser === userId) return
   loadedUser = userId
+  cached = null
   try {
     const { data, error } = await supabase
       .from("app_settings")
@@ -230,7 +403,9 @@ async function loadOnce(userId?: string | null) {
       .eq("user_id", userId)
       .maybeSingle()
     if (!error && data?.settings_json?.dashboardSettings) {
-      emit(sanitizeDashboardSettings(data.settings_json.dashboardSettings))
+      emit(sanitizeDashboardSettings(data.settings_json.dashboardSettings), userId)
+    } else {
+      emit(getDashboardSettingsSync(userId), userId)
     }
   } catch {}
 }
@@ -239,8 +414,8 @@ export function updateDashboardSettings(
   updater: (prev: DashboardSettings) => DashboardSettings,
   userId?: string | null
 ) {
-  const next = sanitizeDashboardSettings(updater(getDashboardSettingsSync()))
-  emit(next)
+  const next = sanitizeDashboardSettings(updater(getDashboardSettingsSync(userId)))
+  emit(next, userId)
   if (!userId) return next
   if (timer) clearTimeout(timer)
   timer = setTimeout(async () => {
@@ -269,7 +444,7 @@ export function useDashboardSettings(userId?: string | null) {
   useEffect(() => {
     const fn = (s: DashboardSettings) => setSettings(s)
     listeners.add(fn)
-    setSettings(getDashboardSettingsSync())
+    setSettings(getDashboardSettingsSync(userId))
     loadOnce(userId)
     return () => {
       listeners.delete(fn)

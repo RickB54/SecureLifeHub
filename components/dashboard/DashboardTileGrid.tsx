@@ -59,9 +59,13 @@ import {
   DASH_HIDE_ALL_LS_KEY,
   DASH_SECTIONS_LS_KEY,
   DASHBOARD_TILE_LABELS,
+  MERGED_CHILDREN_BY_PARENT,
+  isMergedDashboardApp,
   useDashboardSettings,
   type DashboardTileId,
+  type VisibleDashboardTileId,
 } from "@/lib/dashboard-settings"
+import { getControlledAppIdForPage } from "@/lib/app-access-control"
 import { computeTileQuickView } from "@/lib/dashboard-quick-views"
 import { DashboardSettingsPanel } from "./DashboardSettingsPanel"
 
@@ -101,50 +105,44 @@ interface TileSubmenuItem {
   id: string
   label: string
   icon: React.ReactNode
+  isMergedApp?: boolean
 }
 
-const TILE_SUBMENU_ITEMS: Partial<Record<DashboardTileId, TileSubmenuItem[]>> = {
+const TILE_SUBMENU_ITEMS: Partial<Record<VisibleDashboardTileId, TileSubmenuItem[]>> = {
   passwords: [
     { id: "passwords", label: "Passwords", icon: <Key className="h-3.5 w-3.5 text-purple-400" /> },
     { id: "generate-password", label: "Generate Password", icon: <Wand2 className="h-3.5 w-3.5 text-amber-400" /> },
-    { id: "security-audit", label: "Security Audit", icon: <Shield className="h-3.5 w-3.5 text-rose-400" /> },
+    { id: "security-audit", label: "Security Audit", icon: <Shield className="h-3.5 w-3.5 text-rose-400" />, isMergedApp: true },
     { id: "favorites", label: "Favorites", icon: <Star className="h-3.5 w-3.5 text-amber-400" /> },
     { id: "trash", label: "Deleted", icon: <Trash className="h-3.5 w-3.5 text-slate-400" /> },
-    { id: "type-secure-notes", label: "Secure Notes", icon: <FileText className="h-3.5 w-3.5 text-purple-300" /> },
   ],
-  "financial-cards": [
-    { id: "type-payment-cards", label: "Payment Cards", icon: <CreditCard className="h-3.5 w-3.5 text-emerald-400" /> },
-    { id: "type-assets", label: "Asset Ledger", icon: <Box className="h-3.5 w-3.5 text-cyan-400" /> },
-    { id: "type-bills", label: "Smart Bill Tracker", icon: <CreditCard className="h-3.5 w-3.5 text-amber-400" /> },
+  "type-budget": [
     { id: "type-budget", label: "Budget Manager", icon: <PieChart className="h-3.5 w-3.5 text-emerald-400" /> },
-  ],
-  "type-vehicles": [
-    { id: "type-vehicles", label: "Vehicle Profiles", icon: <Car className="h-3.5 w-3.5 text-blue-400" /> },
-    { id: "type-vehicle-docs", label: "Registration & Docs", icon: <FileText className="h-3.5 w-3.5 text-sky-400" /> },
-    { id: "type-maintenance", label: "Maintenance Logs", icon: <Wrench className="h-3.5 w-3.5 text-amber-400" /> },
-    { id: "type-travel", label: "Travel Hub", icon: <Plane className="h-3.5 w-3.5 text-indigo-400" /> },
+    { id: "type-bills", label: "Smart Bills", icon: <CreditCard className="h-3.5 w-3.5 text-amber-400" />, isMergedApp: true },
+    { id: "type-assets", label: "Asset Ledger", icon: <Box className="h-3.5 w-3.5 text-cyan-400" />, isMergedApp: true },
   ],
   "type-business": [
     { id: "type-business", label: "Business Hub", icon: <Briefcase className="h-3.5 w-3.5 text-orange-400" /> },
-    { id: "type-clients", label: "Client Records", icon: <Users className="h-3.5 w-3.5 text-indigo-400" /> },
+    { id: "type-clients", label: "Clients", icon: <Users className="h-3.5 w-3.5 text-indigo-400" />, isMergedApp: true },
+  ],
+  "type-goals": [
+    { id: "type-goals", label: "Goals & Timeline", icon: <Target className="h-3.5 w-3.5 text-teal-400" /> },
+    { id: "type-habits", label: "Habit Stack", icon: <Activity className="h-3.5 w-3.5 text-emerald-400" />, isMergedApp: true },
+  ],
+  "type-sticky-notes": [
+    { id: "type-sticky-notes", label: "Sticky Notes", icon: <StickyNote className="h-3.5 w-3.5 text-amber-300" /> },
+    { id: "type-secure-notes", label: "Secure Notes", icon: <FileText className="h-3.5 w-3.5 text-purple-300" />, isMergedApp: true },
+  ],
+  "type-travel": [
+    { id: "type-travel", label: "Travel Hub", icon: <Plane className="h-3.5 w-3.5 text-indigo-400" /> },
+    { id: "type-vehicles", label: "Vehicles", icon: <Car className="h-3.5 w-3.5 text-blue-400" />, isMergedApp: true },
+    { id: "type-vehicle-docs", label: "Registration & Docs", icon: <FileText className="h-3.5 w-3.5 text-sky-400" /> },
+    { id: "type-maintenance", label: "Maintenance Logs", icon: <Wrench className="h-3.5 w-3.5 text-amber-400" /> },
   ],
   "type-digital-life": [
     { id: "type-digital-life", label: "Online Presence", icon: <Globe className="h-3.5 w-3.5 text-pink-400" /> },
     { id: "type-social", label: "Social Media", icon: <Smartphone className="h-3.5 w-3.5 text-violet-400" /> },
     { id: "type-social-audit", label: "Social Media Security Audit", icon: <Shield className="h-3.5 w-3.5 text-rose-400" /> },
-    { id: "type-diary", label: "My Diary", icon: <Book className="h-3.5 w-3.5 text-rose-300" /> },
-    { id: "type-subscriptions", label: "Subscription Manager", icon: <Zap className="h-3.5 w-3.5 text-amber-400" /> },
-    { id: "type-secure-notes", label: "Secure Notes", icon: <FileText className="h-3.5 w-3.5 text-purple-300" /> },
-    { id: "type-sticky-notes", label: "Sticky Notes", icon: <StickyNote className="h-3.5 w-3.5 text-amber-300" /> },
-  ],
-  "type-goals": [
-    { id: "type-goals", label: "Goals & Timeline", icon: <Target className="h-3.5 w-3.5 text-teal-400" /> },
-    { id: "type-habits", label: "Habit Stack Builder", icon: <Activity className="h-3.5 w-3.5 text-emerald-400" /> },
-    { id: "type-tasks", label: "Task Architect", icon: <CheckCircle2 className="h-3.5 w-3.5 text-blue-400" /> },
-  ],
-  "type-app-dev-journal": [
-    { id: "type-app-dev-journal", label: "App Dev Journal", icon: <BookOpen className="h-3.5 w-3.5 text-violet-400" /> },
-    { id: "type-ag-tracker", label: "AG Account Tracker", icon: <BarChart3 className="h-3.5 w-3.5 text-cyan-400" /> },
   ],
   "type-health-records": [
     { id: "type-health-records", label: "Health Hub", icon: <Hospital className="h-3.5 w-3.5 text-rose-400" /> },
@@ -165,7 +163,6 @@ const TILE_SUBMENU_ITEMS: Partial<Record<DashboardTileId, TileSubmenuItem[]>> = 
     { id: "type-health-portals", label: "Health Portals", icon: <Globe className="h-3.5 w-3.5 text-blue-400" /> },
     { id: "type-doctors", label: "My Doctors", icon: <Users className="h-3.5 w-3.5 text-cyan-400" /> },
     { id: "type-medical", label: "Health Insurance", icon: <Shield className="h-3.5 w-3.5 text-emerald-400" /> },
-    { id: "type-gdft", label: "Gym Day Fit Tracker", icon: <Dumbbell className="h-3.5 w-3.5 text-emerald-400" /> },
   ],
 }
 
@@ -190,17 +187,17 @@ export function DashboardTileGrid({
   dbCount,
   journalCount,
 }: DashboardTileGridProps) {
-  const { user } = useAuth()
+  const { user, getAppAccess } = useAuth()
   const { settings, updateSettings } = useDashboardSettings(user?.id)
 
   const [settingsModalOpen, setSettingsModalOpen] = useState(false)
   const [hideAllDetails, setHideAllDetails] = useState(false)
-  const [sectionsOpen, setSectionsOpen] = useState<{ native: boolean; external: boolean }>({
-    native: settings.defaultNativeOpen,
-    external: settings.defaultExternalOpen,
+  const [sectionsOpen, setSectionsOpen] = useState<{ core: boolean; quick: boolean }>({
+    core: settings.defaultCoreOpen,
+    quick: settings.defaultQuickOpen,
   })
   const [showHiddenTilesRow, setShowHiddenTilesRow] = useState(false)
-  const [openSubmenuTileId, setOpenSubmenuTileId] = useState<DashboardTileId | null>(null)
+  const [openSubmenuTileId, setOpenSubmenuTileId] = useState<VisibleDashboardTileId | null>(null)
   const [isNarrowScreen, setIsNarrowScreen] = useState(false)
   const [favBarWidth, setFavBarWidth] = useState(1024)
   const gridContainerRef = useRef<HTMLDivElement | null>(null)
@@ -249,19 +246,22 @@ export function DashboardTileGrid({
   // Hydrate per-device states after mount (no hydration mismatch)
   useEffect(() => {
     try {
-      setHideAllDetails(localStorage.getItem(DASH_HIDE_ALL_LS_KEY) === "true")
+      const uid = user?.id
+      const hideKey = uid ? `u:${uid}:${DASH_HIDE_ALL_LS_KEY}` : DASH_HIDE_ALL_LS_KEY
+      const secKey = uid ? `u:${uid}:${DASH_SECTIONS_LS_KEY}` : DASH_SECTIONS_LS_KEY
+      setHideAllDetails((localStorage.getItem(hideKey) ?? localStorage.getItem(DASH_HIDE_ALL_LS_KEY)) === "true")
       if (settings.rememberCollapse) {
-        const rawSec = localStorage.getItem(DASH_SECTIONS_LS_KEY)
+        const rawSec = localStorage.getItem(secKey) ?? localStorage.getItem(DASH_SECTIONS_LS_KEY)
         if (rawSec) {
           const parsed = JSON.parse(rawSec)
           setSectionsOpen({
-            native: parsed.native !== false,
-            external: parsed.external !== false,
+            core: parsed.core !== undefined ? parsed.core !== false : parsed.native !== false,
+            quick: parsed.quick !== undefined ? parsed.quick !== false : parsed.external !== false,
           })
         }
       }
     } catch {}
-  }, [settings.rememberCollapse])
+  }, [settings.rememberCollapse, user?.id])
 
   const favorites = useMemo(() => settings.favorites || [], [settings.favorites])
 
@@ -269,18 +269,20 @@ export function DashboardTileGrid({
     setHideAllDetails((prev) => {
       const next = !prev
       try {
-        localStorage.setItem(DASH_HIDE_ALL_LS_KEY, String(next))
+        const key = user?.id ? `u:${user.id}:${DASH_HIDE_ALL_LS_KEY}` : DASH_HIDE_ALL_LS_KEY
+        localStorage.setItem(key, String(next))
       } catch {}
       return next
     })
   }
 
-  const updateSections = (updater: (p: { native: boolean; external: boolean }) => { native: boolean; external: boolean }) => {
+  const updateSections = (updater: (p: { core: boolean; quick: boolean }) => { core: boolean; quick: boolean }) => {
     setSectionsOpen((prev) => {
       const next = updater(prev)
       if (settings.rememberCollapse) {
         try {
-          localStorage.setItem(DASH_SECTIONS_LS_KEY, JSON.stringify(next))
+          const key = user?.id ? `u:${user.id}:${DASH_SECTIONS_LS_KEY}` : DASH_SECTIONS_LS_KEY
+          localStorage.setItem(key, JSON.stringify(next))
         } catch {}
       }
       return next
@@ -296,31 +298,54 @@ export function DashboardTileGrid({
     })
   }
 
+  const canAccessItem = (itemId: string): boolean => {
+    const controlled = getControlledAppIdForPage(itemId)
+    if (!controlled) return true
+    return getAppAccess(controlled) !== "none"
+  }
+
+  const hasTileOrChildAccess = (id: VisibleDashboardTileId): boolean => {
+    if (canAccessItem(id)) return true
+    const children = MERGED_CHILDREN_BY_PARENT[id] || []
+    return children.some((childId) => canAccessItem(childId))
+  }
+
   const hiddenSet = useMemo(() => new Set(settings.hiddenTiles), [settings.hiddenTiles])
-  const visibleNative = useMemo(
-    () => settings.nativeOrder.filter((id) => !hiddenSet.has(id)),
-    [settings.nativeOrder, hiddenSet]
+  const visibleCore = useMemo(
+    () => settings.coreOrder.filter((id) => !hiddenSet.has(id) && hasTileOrChildAccess(id)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [settings.coreOrder, hiddenSet, getAppAccess]
   )
-  const visibleExternal = useMemo(
-    () => settings.externalOrder.filter((id) => !hiddenSet.has(id)),
-    [settings.externalOrder, hiddenSet]
+  const visibleQuick = useMemo(
+    () => settings.quickOrder.filter((id) => !hiddenSet.has(id) && hasTileOrChildAccess(id)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [settings.quickOrder, hiddenSet, getAppAccess]
   )
 
-  const allOpen = sectionsOpen.native && sectionsOpen.external
+  const allOpen =
+    (visibleCore.length === 0 || sectionsOpen.core) &&
+    (visibleQuick.length === 0 || sectionsOpen.quick)
 
-  // Memoize quick views for all visible tiles (zero extra Supabase queries)
+  // Memoize quick views for all visible tiles + merged children (zero extra Supabase queries)
   const quickViews = useMemo(() => {
     const map: Record<string, ReturnType<typeof computeTileQuickView>> = {}
     const extras = { calendarNext7, calendarCacheLoaded, dbCount, journalCount }
-    for (const id of [...visibleNative, ...visibleExternal]) {
+    const idsToCompute = new Set<DashboardTileId>([...visibleCore, ...visibleQuick])
+    for (const parentId of [...visibleCore, ...visibleQuick]) {
+      for (const childId of MERGED_CHILDREN_BY_PARENT[parentId] || []) {
+        idsToCompute.add(childId)
+      }
+    }
+    for (const id of idsToCompute) {
       map[id] = computeTileQuickView(id, records, settings, hideAllDetails, extras)
     }
     return map
-  }, [visibleNative, visibleExternal, records, settings, hideAllDetails, calendarNext7, calendarCacheLoaded, dbCount, journalCount])
+  }, [visibleCore, visibleQuick, records, settings, hideAllDetails, calendarNext7, calendarCacheLoaded, dbCount, journalCount])
 
   const favoriteTiles = useMemo(
-    () => favorites.filter((id): id is DashboardTileId => id in TILE_VISUALS),
-    [favorites]
+    () => favorites.filter((id): id is DashboardTileId => id in TILE_VISUALS && canAccessItem(id)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [favorites, getAppAccess]
   )
   // Smart Auto: compact 40px round icon-only chips on narrow screens (<640px) or when named chips would exceed 1 row
   const estimatedNamesWidth = useMemo(
@@ -336,18 +361,36 @@ export function DashboardTileGrid({
     (settings.favoritesStyle === "auto" && (isNarrowScreen || estimatedNamesWidth > Math.max(260, favBarWidth - 20)))
   const hiddenTilesList = useMemo(
     () =>
-      [...settings.nativeOrder, ...settings.externalOrder].filter((id) => hiddenSet.has(id)),
-    [settings.nativeOrder, settings.externalOrder, hiddenSet]
+      [...settings.coreOrder, ...settings.quickOrder].filter(
+        (id) => hiddenSet.has(id) && hasTileOrChildAccess(id)
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [settings.coreOrder, settings.quickOrder, hiddenSet, getAppAccess]
   )
 
-  const renderTile = (id: DashboardTileId) => {
+  const renderTile = (id: VisibleDashboardTileId) => {
     const vis = TILE_VISUALS[id]
     const qv = quickViews[id]
     const label = DASHBOARD_TILE_LABELS[id]
     const isLocked = Boolean(securitySettings?.[id]?.isLocked)
     const isFav = favorites.includes(id)
-    const subItems = TILE_SUBMENU_ITEMS[id]
+    const parentAllowed = canAccessItem(id)
+    const rawSubItems = TILE_SUBMENU_ITEMS[id] || []
+    const subItems = rawSubItems.filter((item) => canAccessItem(item.id))
     const isSubmenuOpen = openSubmenuTileId === id
+
+    const handleTileClick = () => {
+      if (parentAllowed) {
+        onOpenTile(id)
+        return
+      }
+      // User only has access to merged child(ren) under this tile
+      if (subItems.length === 1) {
+        onOpenTile(subItems[0].id)
+      } else if (subItems.length > 0) {
+        setOpenSubmenuTileId((cur) => (cur === id ? null : id))
+      }
+    }
 
     return (
       <div
@@ -355,11 +398,11 @@ export function DashboardTileGrid({
         data-tile-submenu={id}
         role="button"
         tabIndex={0}
-        onClick={() => onOpenTile(id)}
+        onClick={handleTileClick}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault()
-            onOpenTile(id)
+            handleTileClick()
           }
         }}
         className={`group relative ${isSubmenuOpen ? "z-30 border-blue-500/50" : "z-0"} rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-white/10 hover:border-blue-500/40 p-3.5 sm:p-4 flex flex-col justify-between gap-2.5 transition-all cursor-pointer select-none shadow-lg`}
@@ -440,10 +483,12 @@ export function DashboardTileGrid({
 
         {/* Bottom row: Large number left + optional submenu dropdown trigger + OPEN HUB right */}
         <div className="relative z-10 flex items-center justify-between gap-2 pt-1 border-t border-white/5">
-          <div className="text-2xl font-black tracking-tight text-white leading-none">{qv.bigNumber}</div>
+          <div className="text-2xl font-black tracking-tight text-white leading-none">
+            {parentAllowed ? qv.bigNumber : subItems.length}
+          </div>
           <div className="flex items-center gap-2 shrink-0">
-            {subItems && subItems.length > 0 && (
-              <HealthTooltip content={`Show ${label} sub-menu items`}>
+            {subItems.length > 0 && (
+              <HealthTooltip content={`Show ${label} menu items & merged apps`}>
                 <button
                   type="button"
                   onClick={(e) => {
@@ -452,7 +497,7 @@ export function DashboardTileGrid({
                   }}
                   aria-expanded={isSubmenuOpen}
                   aria-haspopup="menu"
-                  aria-label={`${label} sub-menu`}
+                  aria-label={`${label} menu`}
                   className={`px-2 py-1 rounded-lg border text-[10px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
                     isSubmenuOpen
                       ? "bg-blue-600/25 border-blue-400/50 text-blue-200"
@@ -465,17 +510,17 @@ export function DashboardTileGrid({
               </HealthTooltip>
             )}
             <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-blue-300 group-hover:text-blue-200">
-              OPEN HUB <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
+              {parentAllowed ? "OPEN HUB" : "OPEN MENU"} <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
             </span>
           </div>
         </div>
 
         {/* Floating dropdown menu (only mounts when opened; never disturbs box structure when closed) */}
-        {isSubmenuOpen && subItems && (
+        {isSubmenuOpen && subItems.length > 0 && (
           <div
             role="menu"
             onClick={(e) => e.stopPropagation()}
-            className="absolute left-2.5 right-2.5 top-full mt-1.5 z-40 rounded-xl bg-slate-950/98 border border-slate-700/90 shadow-2xl p-1.5 max-h-64 overflow-y-auto backdrop-blur-md space-y-0.5"
+            className="absolute left-2.5 right-2.5 top-full mt-1.5 z-40 rounded-xl bg-slate-950/98 border border-slate-700/90 shadow-2xl p-1.5 max-h-72 overflow-y-auto backdrop-blur-md space-y-0.5"
           >
             <div className="px-2 py-1 text-[9px] font-black uppercase tracking-widest text-slate-400 flex items-center justify-between border-b border-white/10 mb-1">
               <span>{label} Menu</span>
@@ -488,21 +533,48 @@ export function DashboardTileGrid({
                 <X className="h-3 w-3" />
               </button>
             </div>
-            {subItems.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setOpenSubmenuTileId(null)
-                  onOpenTile(item.id)
-                }}
-                className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-semibold text-slate-200 hover:text-white hover:bg-white/10 flex items-center gap-2 transition-colors cursor-pointer"
-              >
-                <span className="shrink-0">{item.icon}</span>
-                <span className="truncate">{item.label}</span>
-              </button>
-            ))}
+            {subItems.map((item) => {
+              const mergedCount = item.isMergedApp ? quickViews[item.id]?.bigNumber : undefined
+              const isItemFav = favorites.includes(item.id)
+              const canFav = isMergedDashboardApp(item.id)
+              return (
+                <div
+                  key={item.id}
+                  className="flex items-center gap-1 rounded-lg hover:bg-white/10 transition-colors"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOpenSubmenuTileId(null)
+                      onOpenTile(item.id)
+                    }}
+                    className="flex-1 min-w-0 px-2.5 py-2 text-left text-xs font-semibold text-slate-200 hover:text-white flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span className="shrink-0">{item.icon}</span>
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {mergedCount !== undefined && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-white/10 text-[10px] font-bold text-slate-300 shrink-0 tabular-nums">
+                        {mergedCount}
+                      </span>
+                    )}
+                  </button>
+                  {canFav && (
+                    <button
+                      type="button"
+                      onClick={(e) => toggleFavorite(item.id, e)}
+                      aria-label={isItemFav ? `Unpin ${item.label} from Favorites` : `Pin ${item.label} to Favorites`}
+                      title={isItemFav ? `Unpin ${item.label} from Favorites` : `Pin ${item.label} to Favorites`}
+                      className="p-1.5 mr-1 rounded-md hover:bg-white/10 shrink-0 cursor-pointer"
+                    >
+                      <Star className={`h-3.5 w-3.5 ${isItemFav ? "text-amber-400 fill-amber-400" : "text-slate-500 hover:text-slate-300"}`} />
+                    </button>
+                  )}
+                </div>
+              )
+            })}
           </div>
         )}
       </div>
@@ -536,7 +608,7 @@ export function DashboardTileGrid({
 
           <CollapseAllToggle
             allExpanded={allOpen}
-            onToggle={() => updateSections(() => ({ native: !allOpen, external: !allOpen }))}
+            onToggle={() => updateSections(() => ({ core: !allOpen, quick: !allOpen }))}
           />
 
           <HealthTooltip content="Dashboard Layout, Favorites order & Privacy Settings">
@@ -590,49 +662,57 @@ export function DashboardTileGrid({
         </div>
       </div>
 
-      {/* SECTION 1: NATIVE APPS */}
-      <section className="space-y-2.5">
-        <div className="flex items-center justify-between gap-2 px-1">
-          <button
-            type="button"
-            onClick={() => updateSections((p) => ({ ...p, native: !p.native }))}
-            className="min-h-[40px] flex items-center gap-2 text-left cursor-pointer"
-          >
-            {sectionsOpen.native ? <ChevronDown className="h-4 w-4 text-slate-400" /> : <ChevronRight className="h-4 w-4 text-slate-400" />}
-            <h3 className="text-sm font-black uppercase tracking-wider text-white">Native Apps</h3>
-            <span className="px-2 py-0.5 rounded-full bg-white/10 text-[11px] font-bold text-slate-300">
-              {visibleNative.length}
-            </span>
-          </button>
-        </div>
-        {sectionsOpen.native && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {visibleNative.map((id) => renderTile(id))}
+      {/* SECTION 1: CORE APPS (on top) */}
+      {visibleCore.length > 0 && (
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2 px-1">
+            <HealthTooltip content="Your primary apps. Related tools live inside each tile's Menu dropdown. Reorder or move apps between Core Apps and Quick Tools in Settings.">
+              <button
+                type="button"
+                onClick={() => updateSections((p) => ({ ...p, core: !p.core }))}
+                className="min-h-[40px] flex items-center gap-2 text-left cursor-pointer"
+              >
+                {sectionsOpen.core ? <ChevronDown className="h-4 w-4 text-slate-400" /> : <ChevronRight className="h-4 w-4 text-slate-400" />}
+                <h3 className="text-sm font-black uppercase tracking-wider text-white">Core Apps</h3>
+                <span className="px-2 py-0.5 rounded-full bg-blue-500/20 text-[11px] font-bold text-blue-300">
+                  {visibleCore.length}
+                </span>
+              </button>
+            </HealthTooltip>
           </div>
-        )}
-      </section>
+          {sectionsOpen.core && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {visibleCore.map((id) => renderTile(id))}
+            </div>
+          )}
+        </section>
+      )}
 
-      {/* SECTION 2: EXTERNAL APPS */}
-      <section className="space-y-2.5">
-        <div className="flex items-center justify-between gap-2 px-1">
-          <button
-            type="button"
-            onClick={() => updateSections((p) => ({ ...p, external: !p.external }))}
-            className="min-h-[40px] flex items-center gap-2 text-left cursor-pointer"
-          >
-            {sectionsOpen.external ? <ChevronDown className="h-4 w-4 text-slate-400" /> : <ChevronRight className="h-4 w-4 text-slate-400" />}
-            <h3 className="text-sm font-black uppercase tracking-wider text-white">External Apps</h3>
-            <span className="px-2 py-0.5 rounded-full bg-blue-500/20 text-[11px] font-bold text-blue-300">
-              {visibleExternal.length}
-            </span>
-          </button>
-        </div>
-        {sectionsOpen.external && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {visibleExternal.map((id) => renderTile(id))}
+      {/* SECTION 2: QUICK TOOLS (below Core Apps) */}
+      {visibleQuick.length > 0 && (
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2 px-1">
+            <HealthTooltip content="Everyday companion tools and utilities. Move any app between Quick Tools and Core Apps in Settings → Apps Order & Visibility.">
+              <button
+                type="button"
+                onClick={() => updateSections((p) => ({ ...p, quick: !p.quick }))}
+                className="min-h-[40px] flex items-center gap-2 text-left cursor-pointer"
+              >
+                {sectionsOpen.quick ? <ChevronDown className="h-4 w-4 text-slate-400" /> : <ChevronRight className="h-4 w-4 text-slate-400" />}
+                <h3 className="text-sm font-black uppercase tracking-wider text-white">Quick Tools</h3>
+                <span className="px-2 py-0.5 rounded-full bg-white/10 text-[11px] font-bold text-slate-300">
+                  {visibleQuick.length}
+                </span>
+              </button>
+            </HealthTooltip>
           </div>
-        )}
-      </section>
+          {sectionsOpen.quick && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {visibleQuick.map((id) => renderTile(id))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* HIDDEN TILES ROW (so no app is ever unreachable) */}
       {hiddenTilesList.length > 0 && (

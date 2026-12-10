@@ -21,6 +21,7 @@ import {
 import { CSS } from "@dnd-kit/utilities"
 import {
   ArrowDown,
+  ArrowLeftRight,
   ArrowUp,
   ChevronDown,
   ChevronRight,
@@ -38,13 +39,16 @@ import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import { ModuleIcon } from "@/components/module-icon"
 import {
   ALL_DASHBOARD_TILE_IDS,
+  CORE_TILE_IDS,
   DASHBOARD_TILE_LABELS,
-  EXTERNAL_TILE_IDS,
-  NATIVE_TILE_IDS,
+  MERGED_APP_PARENT_MAP,
+  MERGED_CHILDREN_BY_PARENT,
+  QUICK_TOOL_TILE_IDS,
   SENSITIVE_TILE_IDS,
   getDefaultDashboardSettings,
   useDashboardSettings,
   type DashboardTileId,
+  type VisibleDashboardTileId,
 } from "@/lib/dashboard-settings"
 
 const SETTINGS_SECTIONS_LS_KEY = "slh_dash_settings_sections_v1"
@@ -241,14 +245,22 @@ export function DashboardSettingsPanel({
 
   const availableToAdd = useMemo(() => {
     const q = addSearch.trim().toLowerCase()
-    const native = NATIVE_TILE_IDS.filter(
-      (id) => !favoriteSet.has(id) && (!q || DASHBOARD_TILE_LABELS[id].toLowerCase().includes(q))
-    )
-    const external = EXTERNAL_TILE_IDS.filter(
-      (id) => !favoriteSet.has(id) && (!q || DASHBOARD_TILE_LABELS[id].toLowerCase().includes(q))
-    )
-    return { native, external }
-  }, [favoriteSet, addSearch])
+    const coreSet = new Set<string>(settings.coreOrder)
+    const coreIds: DashboardTileId[] = []
+    const quickIds: DashboardTileId[] = []
+    for (const id of ALL_DASHBOARD_TILE_IDS) {
+      if (favoriteSet.has(id)) continue
+      if (q && !DASHBOARD_TILE_LABELS[id].toLowerCase().includes(q)) continue
+      const parent = MERGED_APP_PARENT_MAP[id]
+      const targetId = parent || id
+      if (coreSet.has(targetId) || (CORE_TILE_IDS as readonly string[]).includes(targetId)) {
+        coreIds.push(id)
+      } else {
+        quickIds.push(id)
+      }
+    }
+    return { core: coreIds, quick: quickIds }
+  }, [favoriteSet, addSearch, settings.coreOrder])
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -303,15 +315,24 @@ export function DashboardSettingsPanel({
     settings.favoritesStyle === "icons" ||
     (settings.favoritesStyle === "auto" && (isNarrowScreen || favoriteTiles.length > 5))
 
-  const moveTile = (kind: "nativeOrder" | "externalOrder", idx: number, dir: -1 | 1) => {
+  const moveTile = (kind: "coreOrder" | "quickOrder", idx: number, dir: -1 | 1) => {
     updateSettings((prev) => {
-      const list = [...prev[kind]] as any[]
+      const list = [...prev[kind]]
       const target = idx + dir
       if (target < 0 || target >= list.length) return prev
       const [moved] = list.splice(idx, 1)
       list.splice(target, 0, moved)
       return { ...prev, [kind]: list }
     })
+  }
+
+  const moveTileAcrossSection = (id: VisibleDashboardTileId, from: "coreOrder" | "quickOrder") => {
+    const to: "coreOrder" | "quickOrder" = from === "coreOrder" ? "quickOrder" : "coreOrder"
+    updateSettings((prev) => ({
+      ...prev,
+      [from]: prev[from].filter((x) => x !== id),
+      [to]: [...prev[to].filter((x) => x !== id), id],
+    }))
   }
 
   const toggleHidden = (id: DashboardTileId) => {
@@ -323,51 +344,85 @@ export function DashboardSettingsPanel({
     }))
   }
 
-  const renderTileList = (kind: "nativeOrder" | "externalOrder", title: string) => (
-    <div className="space-y-1.5">
-      <div className="text-xs font-black uppercase tracking-wider text-blue-300">{title}</div>
-      {settings[kind].map((id, idx) => {
-        const isHidden = hiddenSet.has(id)
-        return (
-          <div key={id} className="p-2 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 min-w-0 flex-1">
-              <ModuleIcon id={id} size={18} dimmed={isHidden} />
-              <span className={`truncate ${isHidden ? "line-through text-slate-500" : "font-semibold text-white"}`}>
-                {DASHBOARD_TILE_LABELS[id]}
-              </span>
-            </div>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                disabled={idx === 0}
-                onClick={() => moveTile(kind, idx, -1)}
-                className="h-8 w-8 rounded-lg bg-slate-800 disabled:opacity-30 flex items-center justify-center cursor-pointer"
-                aria-label={`Move ${DASHBOARD_TILE_LABELS[id]} up`}
-              >
-                <ArrowUp className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={idx === settings[kind].length - 1}
-                onClick={() => moveTile(kind, idx, 1)}
-                className="h-8 w-8 rounded-lg bg-slate-800 disabled:opacity-30 flex items-center justify-center cursor-pointer"
-                aria-label={`Move ${DASHBOARD_TILE_LABELS[id]} down`}
-              >
-                <ArrowDown className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => toggleHidden(id)}
-                className="h-8 px-2 rounded-lg bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
-              >
-                {isHidden ? <EyeOff className="h-3.5 w-3.5 text-amber-300" /> : <Eye className="h-3.5 w-3.5 text-slate-200" />}
-              </button>
-            </div>
-          </div>
-        )
-      })}
-    </div>
-  )
+  const renderTileList = (kind: "coreOrder" | "quickOrder", title: string) => {
+    const destLabel = kind === "coreOrder" ? "Quick Tools" : "Core Apps"
+    return (
+      <div className="space-y-1.5">
+        <div className="text-xs font-black uppercase tracking-wider text-blue-300 flex items-center justify-between">
+          <span>{title}</span>
+          <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-bold text-slate-300">
+            {settings[kind].length}
+          </span>
+        </div>
+        {settings[kind].length === 0 ? (
+          <p className="text-[11px] text-slate-500 italic p-2 rounded-xl bg-slate-950/60 border border-slate-800/60">
+            No apps in this section. Use the switch icon on any app to move it here.
+          </p>
+        ) : (
+          settings[kind].map((id, idx) => {
+            const isHidden = hiddenSet.has(id)
+            const mergedChildren = MERGED_CHILDREN_BY_PARENT[id] || []
+            return (
+              <div key={id} className="p-2 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <ModuleIcon id={id} size={18} dimmed={isHidden} />
+                  <div className="min-w-0">
+                    <div className={`truncate ${isHidden ? "line-through text-slate-500" : "font-semibold text-white"}`}>
+                      {DASHBOARD_TILE_LABELS[id]}
+                    </div>
+                    {mergedChildren.length > 0 && (
+                      <div className="text-[10px] text-slate-400 truncate">
+                        Menu: {mergedChildren.map((cid) => DASHBOARD_TILE_LABELS[cid]).join(", ")}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <HealthTooltip content={`Move ${DASHBOARD_TILE_LABELS[id]} to ${destLabel}`}>
+                    <button
+                      type="button"
+                      onClick={() => moveTileAcrossSection(id, kind)}
+                      className="h-8 px-2 rounded-lg bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-200 inline-flex items-center gap-1 text-[10px] font-semibold cursor-pointer"
+                      aria-label={`Move ${DASHBOARD_TILE_LABELS[id]} to ${destLabel}`}
+                    >
+                      <ArrowLeftRight className="h-3 w-3" />
+                      <span className="hidden sm:inline">{kind === "coreOrder" ? "Quick" : "Core"}</span>
+                    </button>
+                  </HealthTooltip>
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() => moveTile(kind, idx, -1)}
+                    className="h-8 w-8 rounded-lg bg-slate-800 disabled:opacity-30 flex items-center justify-center cursor-pointer"
+                    aria-label={`Move ${DASHBOARD_TILE_LABELS[id]} up`}
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === settings[kind].length - 1}
+                    onClick={() => moveTile(kind, idx, 1)}
+                    className="h-8 w-8 rounded-lg bg-slate-800 disabled:opacity-30 flex items-center justify-center cursor-pointer"
+                    aria-label={`Move ${DASHBOARD_TILE_LABELS[id]} down`}
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleHidden(id)}
+                    className="h-8 px-2 rounded-lg bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                    aria-label={isHidden ? `Show ${DASHBOARD_TILE_LABELS[id]}` : `Hide ${DASHBOARD_TILE_LABELS[id]}`}
+                  >
+                    {isHidden ? <EyeOff className="h-3.5 w-3.5 text-amber-300" /> : <Eye className="h-3.5 w-3.5 text-slate-200" />}
+                  </button>
+                </div>
+              </div>
+            )
+          })
+        )}
+      </div>
+    )
+  }
 
   const renderSectionHeader = (
     id: SettingsSectionId,
@@ -490,7 +545,7 @@ export function DashboardSettingsPanel({
                 </HealthTooltip>
               </div>
               <div className="flex items-center gap-1.5 flex-wrap">
-                <HealthTooltip content="Pick any Native or External app to add to Favorites">
+                <HealthTooltip content="Pick any Core App, Quick Tool, or Menu sub-app to add to Favorites">
                   <button
                     type="button"
                     onClick={() => setAddPickerOpen((v) => !v)}
@@ -545,17 +600,17 @@ export function DashboardSettingsPanel({
                   </button>
                 </div>
 
-                {availableToAdd.native.length === 0 && availableToAdd.external.length === 0 ? (
+                {availableToAdd.core.length === 0 && availableToAdd.quick.length === 0 ? (
                   <p className="text-[11px] text-slate-500 py-1">
                     {addSearch ? "No matching unstarred apps." : "All apps are already in Favorites."}
                   </p>
                 ) : (
                   <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
-                    {availableToAdd.native.length > 0 && (
+                    {availableToAdd.core.length > 0 && (
                       <div className="space-y-1">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Native Apps</div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-blue-300">Core Apps</div>
                         <div className="flex flex-wrap gap-1.5">
-                          {availableToAdd.native.map((id) => (
+                          {availableToAdd.core.map((id) => (
                             <button
                               key={`add-${id}`}
                               type="button"
@@ -569,11 +624,11 @@ export function DashboardSettingsPanel({
                         </div>
                       </div>
                     )}
-                    {availableToAdd.external.length > 0 && (
+                    {availableToAdd.quick.length > 0 && (
                       <div className="space-y-1">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-blue-300">External Apps</div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Quick Tools</div>
                         <div className="flex flex-wrap gap-1.5">
-                          {availableToAdd.external.map((id) => (
+                          {availableToAdd.quick.map((id) => (
                             <button
                               key={`add-${id}`}
                               type="button"
@@ -643,20 +698,20 @@ export function DashboardSettingsPanel({
               />
             </label>
             <label className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 cursor-pointer">
-              <span className="font-semibold text-white">Native Apps section open by default</span>
+              <span className="font-semibold text-white">Core Apps section open by default</span>
               <input
                 type="checkbox"
-                checked={settings.defaultNativeOpen}
-                onChange={(e) => updateSettings((p) => ({ ...p, defaultNativeOpen: e.target.checked }))}
+                checked={settings.defaultCoreOpen}
+                onChange={(e) => updateSettings((p) => ({ ...p, defaultCoreOpen: e.target.checked, defaultNativeOpen: e.target.checked }))}
                 className="h-4 w-4 accent-blue-500"
               />
             </label>
             <label className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 cursor-pointer">
-              <span className="font-semibold text-white">External Apps section open by default</span>
+              <span className="font-semibold text-white">Quick Tools section open by default</span>
               <input
                 type="checkbox"
-                checked={settings.defaultExternalOpen}
-                onChange={(e) => updateSettings((p) => ({ ...p, defaultExternalOpen: e.target.checked }))}
+                checked={settings.defaultQuickOpen}
+                onChange={(e) => updateSettings((p) => ({ ...p, defaultQuickOpen: e.target.checked, defaultExternalOpen: e.target.checked }))}
                 className="h-4 w-4 accent-blue-500"
               />
             </label>
@@ -721,8 +776,8 @@ export function DashboardSettingsPanel({
         {openSections.apps && (
           <div className="p-3 border-t border-white/10 space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {renderTileList("nativeOrder", "Native Apps (Global Header)")}
-              {renderTileList("externalOrder", "External Apps (Standalone Header)")}
+              {renderTileList("coreOrder", "Core Apps (Top)")}
+              {renderTileList("quickOrder", "Quick Tools (Bottom)")}
             </div>
             <button
               type="button"

@@ -915,14 +915,17 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
   },
   {
     id: "dashboard-overview",
-    title: "Dashboard, Native & External Apps",
-    subtitle: "Collapsible Native & External app sections, Favorites bar, quick views, privacy, and unified Back/Exit",
+    title: "Dashboard: Core Apps, Quick Tools & Menus",
+    subtitle: "Collapsible Core Apps & Quick Tools sections, tile Menu dropdowns, Favorites bar, quick views, and privacy",
     badgeColor: "indigo",
     keywords: [
       "dashboard",
       "tiles",
-      "native",
-      "external",
+      "core apps",
+      "quick tools",
+      "menu",
+      "dropdown",
+      "merged",
       "back",
       "exit",
       "privacy",
@@ -931,12 +934,12 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
     ],
     steps: [
       {
-        heading: "Favorites Bar, Recents Log & Collapsible Sections",
-        body: "The Dashboard starts with a reorderable top Favorites bar (drag-and-drop or tap Edit order; auto switches to icon-only when favorites exceed 2 rows, configurable in Settings > Dashboard) followed by two collapsible sections: Native Apps and External Apps (including GDFT, Calendar, Health, Social Security, Database, App Dev Journal, and AG Account Tracker). The global SLH hamburger and slide-out menu appear ONLY on the Dashboard; inside native apps, tap Back or the SLH logo to return to the Dashboard. Recents Log starts collapsed, groups activity into Today / Yesterday / Earlier, excludes sensitive apps by default, and Clear resets only the recents view without deleting any records.",
+        heading: "Core Apps, Quick Tools & Tile Menu Dropdowns",
+        body: "The Dashboard starts with your reorderable Favorites bar, followed by two collapsible sections: Core Apps on top (Vault, Budget Manager, Health, Calendar, Social Security & Medicare, Business, Task Architect, Goals, Database, Gym Day Fit Tracker, App Dev Journal, AG Account Tracker, Sticky Notes) and Quick Tools below (Financial Cards, Subscriptions, Social, Diary, Media, Travel). Related apps live inside their parent tile's Menu dropdown with live counts and star buttons: Security Audit inside Vault, Smart Bills & Asset Ledger inside Budget Manager, Clients inside Business, Habit Stack inside Goals, Secure Notes inside Sticky Notes, and Vehicles inside Travel. You can move any app between Core Apps and Quick Tools in Settings > Apps Order & Visibility.",
       },
       {
-        heading: "Quick-View Tiles & Privacy Defaults",
-        body: "Each tile displays a live quick view computed strictly from already-loaded data or per-device cached summaries (zero extra network queries). By default, dollar amounts, balances, and sensitive tile details (Vault, Financial Cards, Social Security, Health) stay hidden — toggle Hide Details on the Dashboard bar or customize tiles, compact mode, and privacy in Settings > Dashboard Layout & Privacy.",
+        heading: "Quick-View Tiles, Favorites, Recents & Privacy Defaults",
+        body: "Each tile displays a live quick view computed strictly from already-loaded data or per-device cached summaries (zero extra network queries). The Vault tile uses the same active-record count rule as Vault > All records. By default, dollar amounts and sensitive tile details (Vault, Financial Cards, Social Security, Health) stay hidden — toggle Hide Details on the Dashboard bar or customize tiles, compact mode, and privacy in Settings > Dashboard Layout & Privacy.",
       },
     ],
   },

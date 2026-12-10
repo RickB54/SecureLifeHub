@@ -52,6 +52,7 @@ import DeleteConfirmationModal from "./delete-confirmation-modal"
 import AutoFill from "./auto-fill"
 import ViewPictureModal from "./modals/view-picture-modal"
 import { toast } from "sonner"
+import { isVaultLoginRecord } from "@/lib/vault-count"
 import { MOCKED_PASSWORDS } from "../lib/mock-data"
 import MockDataBanner from "./ui/mock-data-banner"
 
@@ -603,24 +604,8 @@ export default function Passwords({
   // Get all folders
   const folders = records.filter((record) => record.type === "folder")
 
-  // Get records based on configuration (strictly passwords/logins only, memoized so reference is stable)
-  const displayedRecords = useMemo(() => records.filter((r: any) => {
-    // 1. Strictly MUST be a password or login type.
-    const allowedTypes = ["password", "login"];
-    if (!allowedTypes.includes(r.type)) return false;
-
-    // 3. Robust exclusion for Medications/Health Records
-    const cat = r.category?.toLowerCase()
-    const specificNames = ["Hydroxyzine", "Prednisone", "Loratadine", "Famotidine"];
-    const isSpecificMed = specificNames.some(name => r.title?.includes(name));
-    const isMed = cat === "medications" ||
-      cat === "health records" ||
-      r.type === "medication" ||
-      r.item_metadata?.notes === "Imported Prescription" ||
-      isSpecificMed;
-
-    return !isMed
-  }), [records])
+  // Get records based on configuration (strictly passwords/logins only, shared with Dashboard Vault count)
+  const displayedRecords = useMemo(() => records.filter(isVaultLoginRecord), [records])
 
   // Handle adding an attachment
   const handleAddAttachment = async (recordId: string, file: File) => {

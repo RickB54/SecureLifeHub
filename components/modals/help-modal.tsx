@@ -861,8 +861,9 @@ const HELP_PAGES: HelpPage[] = [
                     Customize how your Secure Life Hub Dashboard is organized, which apps appear in your Favorites bar, how tiles display on desktop and phone, and which sensitive tiles stay masked until revealed.
                 </p>
                 <div className="p-4 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-xs text-gray-300 space-y-1.5">
-                    <div>• <strong>Per-user sync:</strong> Your Dashboard layout, favorites, and privacy defaults are saved under your own account and never shared with other users.</div>
-                    <div>• <strong>Expand / Collapse all:</strong> Use the top toggle to open or collapse all Settings sections at once; your state is remembered per device.</div>
+                    <div>• <strong>Two sections:</strong> The Dashboard is organized into <strong>Core Apps</strong> (on top) and <strong>Quick Tools</strong> (below), with related apps nested inside their parent tile&apos;s <strong>Menu</strong> dropdown.</div>
+                    <div>• <strong>Per-user sync:</strong> Your Dashboard layout, section placement, favorites, and privacy defaults are saved under your own account and never shared with other users.</div>
+                    <div>• <strong>Expand / Collapse all:</strong> Use the top toggle to open or collapse both sections at once; your state is remembered per device.</div>
                 </div>
             </div>
         )
@@ -878,7 +879,7 @@ const HELP_PAGES: HelpPage[] = [
                 </p>
                 <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-xs text-gray-300 space-y-1.5">
                     <div>• <strong>Drag or tap arrows:</strong> Reorder Favorites using the drag handle or Up/Down buttons.</div>
-                    <div>• <strong>Add or remove:</strong> Use the search box below the Favorites list to add any Native or External app, or tap × to unpin one.</div>
+                    <div>• <strong>Add or remove:</strong> Use the search box below the Favorites list to add any Core App, Quick Tool, or Menu sub-app, or star/unstar directly from any tile or its Menu dropdown.</div>
                     <div>• <strong>Icon-only vs Full pills:</strong> Choose Auto, Always Icons, or Always Full Pills to match your screen size.</div>
                 </div>
             </div>
@@ -895,7 +896,7 @@ const HELP_PAGES: HelpPage[] = [
                 </p>
                 <div className="p-4 rounded-2xl bg-purple-500/10 border border-purple-500/20 text-xs text-gray-300 space-y-1.5">
                     <div>• <strong>Compact mode:</strong> Tighter spacing so more tiles fit without scrolling.</div>
-                    <div>• <strong>Section defaults:</strong> Choose whether Native Apps, External Apps, and Quick Views start expanded or collapsed.</div>
+                    <div>• <strong>Section defaults:</strong> Choose whether Core Apps and Quick Tools start expanded or collapsed.</div>
                     <div>• <strong>Tooltips:</strong> Turn hover tooltips on or off across the hub.</div>
                 </div>
             </div>
@@ -924,9 +925,11 @@ const HELP_PAGES: HelpPage[] = [
         content: (
             <div className="space-y-4">
                 <p className="text-gray-300 leading-relaxed">
-                    Reorder or hide tiles within Native Apps and External Apps on your Dashboard.
+                    Reorder, move, or hide tiles between Core Apps (top) and Quick Tools (bottom) on your Dashboard.
                 </p>
                 <div className="p-4 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 text-xs text-gray-300 space-y-1.5">
+                    <div>• <strong>Move between sections:</strong> Tap the switch button on any app to move it between Core Apps and Quick Tools (saved per user).</div>
+                    <div>• <strong>Merged Menu apps:</strong> Clients (Business), Habit Stack (Goals), Vehicles (Travel), Secure Notes (Sticky Notes), Security Audit (Vault), and Smart Bills &amp; Asset Ledger (Budget Manager) live inside their parent tile&apos;s Menu dropdown with live counts.</div>
                     <div>• <strong>Hide without deleting:</strong> Tapping the eye icon hides a tile from your Dashboard without deleting any data inside that app.</div>
                     <div>• <strong>Reorder:</strong> Use the Up/Down arrows to put your daily apps at the top.</div>
                 </div>

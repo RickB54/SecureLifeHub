@@ -4,6 +4,7 @@ import { readDashboardAppSummary } from "./external-app-settings"
 import type { DashboardSettings, DashboardTileId } from "./dashboard-settings"
 import { computeAppealDeadline, daysUntilDate, formatUsDate } from "./social-security-types"
 import { isAppointmentUpcoming } from "./health-appointments"
+import { countActiveVaultRecords, countArchivedVaultRecords } from "./vault-count"
 
 export interface TileQuickView {
   badge: string
@@ -193,17 +194,21 @@ export function computeTileQuickView(
     }
   }
 
-  // ==================== NATIVE APPS ====================
+  // ==================== CORE / QUICK TOOLS ====================
   if (tileId === "passwords") {
-    const vault = all.filter((r) => r.type === "password" || r.type === "note" || r.category === "Passwords")
-    const pw = vault.filter((r) => r.type === "password").length
-    const notes = vault.filter((r) => r.type === "note").length
+    const activeCount = countActiveVaultRecords(all)
+    const archivedCount = countArchivedVaultRecords(all)
     return {
-      badge: `${vault.length} ITEMS`,
+      badge: `${activeCount} RECORDS`,
       sectionLabel: "CREDENTIALS",
       subheading: "COUNTS ONLY (NO SECRETS)",
-      bigNumber: vault.length,
-      lines: detailsAllowed ? [`${pw} login(s) · ${notes} secure note(s)`, "Never displays secrets on dashboard"] : [`${vault.length} protected item(s)`, "Details hidden"],
+      bigNumber: activeCount,
+      lines: detailsAllowed
+        ? [
+            archivedCount > 0 ? `${activeCount} active login(s) · ${archivedCount} archived` : `${activeCount} active login(s)`,
+            "Never displays secrets on dashboard",
+          ]
+        : [`${activeCount} protected item(s)`, "Details hidden"],
       emptyText: "No vault items",
     }
   }
@@ -363,7 +368,13 @@ export function computeTileQuickView(
   }
 
   if (tileId === "type-secure-notes") {
-    const notes = all.filter((r) => r.type === "note" || r.type === "secure-note")
+    const notes = all.filter(
+      (r) =>
+        (r.type === "note" || r.type === "secure-note") &&
+        r.category !== "Social Security" &&
+        !r.item_metadata?.ssKind &&
+        r.category !== "Subscriptions"
+    )
     return {
       badge: `${notes.length} NOTES`,
       sectionLabel: "SECURE VAULT",

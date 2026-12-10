@@ -21,6 +21,7 @@ import { toast } from "sonner"
 import { useRouter } from "next/navigation"
 import { DashboardTileGrid } from "./dashboard/DashboardTileGrid"
 import { DASH_HIDE_ALL_LS_KEY, useDashboardSettings } from "@/lib/dashboard-settings"
+import { countActiveVaultRecords } from "@/lib/vault-count"
 import { readRecentPageVisits, RECENT_VISITS_EVENT, type RecentPageVisit } from "@/lib/recent-visits"
 import { useAuth } from "@/components/auth-provider"
 import { getSharedCalendarCache, setSharedCalendarCache } from "@/lib/calendar-section-config"
@@ -223,7 +224,7 @@ export default function Dashboard({
   const knowledgeCount = baseRecords.filter((r: any) => r.category === "Knowledge Vault").length
   const travelCount = baseRecords.filter((r: any) => r.category === "Travel").length
   const goalsCount = baseRecords.filter((r: any) => r.category === "Goals" || r.type === "goal" || r.item_metadata?.is_goal).length
-  const vaultCount = baseRecords.filter((r: any) => r.type === "password" || r.category === "Logins").length
+  const vaultCount = countActiveVaultRecords(baseRecords)
 
   const totalAssetValue = baseRecords
     .filter((r: any) => (r.category === "Assets" || r.type === "asset") && r.item_metadata?.value)
@@ -233,7 +234,7 @@ export default function Dashboard({
   const securityScore = Math.max(0, 100 - (weakPasswords * 5))
   const subCount = baseRecords.filter((r: any) => r.category === "Subscriptions" || r.type === "subscription").length
   const mediaCount = baseRecords.filter((r: any) => r.category === "Secure Media" || r.type === "media").length
-  const passCount = baseRecords.filter((r: any) => r.type === "password" || r.type === "login").length
+  const passCount = countActiveVaultRecords(baseRecords)
   const favoriteCount = baseRecords.filter((r: any) => r.is_favorite).length
 
   // Subscriptions Financials

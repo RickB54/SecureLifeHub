@@ -3,10 +3,12 @@
 import { supabase } from "@/lib/supabase"
 import { isPrimaryOwnerEmail } from "@/lib/user-storage"
 import {
+  CORE_TILE_IDS,
   DASHBOARD_TILE_LABELS,
-  EXTERNAL_TILE_IDS,
-  NATIVE_TILE_IDS,
+  MERGED_CHILDREN_BY_PARENT,
+  QUICK_TOOL_TILE_IDS,
   type DashboardTileId,
+  type VisibleDashboardTileId,
 } from "@/lib/dashboard-settings"
 
 export type AppAccessLevel = "none" | "view" | "full"
@@ -16,8 +18,9 @@ export type ControlledAppId = DashboardTileId | "google-calendar-connection" | "
 export interface ControlledAppDef {
   id: ControlledAppId
   label: string
-  group: "Native Apps" | "External Apps" | "Integrations"
+  group: "Core Apps" | "Quick Tools" | "Integrations"
   defaultLevel: AppAccessLevel
+  parentId?: VisibleDashboardTileId
 }
 
 /**
@@ -57,24 +60,40 @@ export function getDefaultAppAccess(appId: string): AppAccessLevel {
   return DEFAULT_ALLOWED_APP_IDS.has(normalizeControlledAppId(appId)) ? "full" : "none"
 }
 
+function buildGroupedApps(
+  parentIds: readonly VisibleDashboardTileId[],
+  group: "Core Apps" | "Quick Tools"
+): ControlledAppDef[] {
+  const out: ControlledAppDef[] = []
+  for (const id of parentIds) {
+    out.push({
+      id,
+      label: id === "type-social-security" ? "Social Security & Medicare" : DASHBOARD_TILE_LABELS[id] || id,
+      group,
+      defaultLevel: (DEFAULT_ALLOWED_APP_IDS.has(id) ? "full" : "none") as AppAccessLevel,
+    })
+    const children = MERGED_CHILDREN_BY_PARENT[id] || []
+    for (const childId of children) {
+      out.push({
+        id: childId,
+        label: DASHBOARD_TILE_LABELS[childId] || childId,
+        group,
+        defaultLevel: (DEFAULT_ALLOWED_APP_IDS.has(childId) ? "full" : "none") as AppAccessLevel,
+        parentId: id,
+      })
+    }
+  }
+  return out
+}
+
 /**
- * Built directly from the Dashboard tile registry (18 Native + 8 External = 26 apps).
- * Any future app added to NATIVE_TILE_IDS or EXTERNAL_TILE_IDS appears here automatically
+ * Built directly from the Dashboard tile registry (Core Apps + merged sub-apps, Quick Tools + merged sub-apps = 26 apps).
+ * Any future app added to CORE_TILE_IDS or QUICK_TOOL_TILE_IDS appears here automatically
  * and defaults to "none" until explicitly added to DEFAULT_ALLOWED_APP_IDS or granted per user.
  */
 export const SLH_CONTROLLED_APPS: ControlledAppDef[] = [
-  ...NATIVE_TILE_IDS.map((id) => ({
-    id,
-    label: DASHBOARD_TILE_LABELS[id] || id,
-    group: "Native Apps" as const,
-    defaultLevel: (DEFAULT_ALLOWED_APP_IDS.has(id) ? "full" : "none") as AppAccessLevel,
-  })),
-  ...EXTERNAL_TILE_IDS.map((id) => ({
-    id,
-    label: id === "type-social-security" ? "Social Security & Medicare" : DASHBOARD_TILE_LABELS[id] || id,
-    group: "External Apps" as const,
-    defaultLevel: (DEFAULT_ALLOWED_APP_IDS.has(id) ? "full" : "none") as AppAccessLevel,
-  })),
+  ...buildGroupedApps(CORE_TILE_IDS, "Core Apps"),
+  ...buildGroupedApps(QUICK_TOOL_TILE_IDS, "Quick Tools"),
   {
     id: "google-calendar-connection",
     label: "Google Calendar connection",

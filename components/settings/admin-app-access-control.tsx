@@ -23,6 +23,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/components/auth-provider"
+import { DASHBOARD_TILE_LABELS } from "@/lib/dashboard-settings"
 import {
   SLH_CONTROLLED_APPS,
   DEFAULT_ALLOWED_APP_IDS,
@@ -101,12 +102,12 @@ export function AdminAppAccessControl({ isOpen }: { isOpen: boolean }) {
   // Disable/enable busy flag
   const [togglingDisable, setTogglingDisable] = useState(false)
 
-  const nativeApps = useMemo(
-    () => SLH_CONTROLLED_APPS.filter((a) => a.group === "Native Apps"),
+  const coreApps = useMemo(
+    () => SLH_CONTROLLED_APPS.filter((a) => a.group === "Core Apps"),
     []
   )
-  const externalApps = useMemo(
-    () => SLH_CONTROLLED_APPS.filter((a) => a.group === "External Apps"),
+  const quickTools = useMemo(
+    () => SLH_CONTROLLED_APPS.filter((a) => a.group === "Quick Tools"),
     []
   )
   const integrationApps = useMemo(
@@ -322,14 +323,26 @@ export function AdminAppAccessControl({ isOpen }: { isOpen: boolean }) {
     const hasOverride = app.id in currentPerms
     const effectiveLevel: AppAccessLevel = hasOverride ? currentPerms[app.id] : app.defaultLevel
     const busy = savingKey === `${selectedUser.id}:${app.id}`
+    const isNested = Boolean(app.parentId)
+    const parentLabel = app.parentId ? DASHBOARD_TILE_LABELS[app.parentId] : null
     return (
       <div
         key={app.id}
-        className="p-2.5 rounded-xl bg-white/[0.03] border border-white/5 flex flex-wrap items-center justify-between gap-2"
+        className={`p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
+          isNested
+            ? "ml-5 bg-white/[0.02] border-white/5 border-l-2 border-l-blue-500/40"
+            : "bg-white/[0.03] border-white/5"
+        }`}
       >
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 flex-wrap">
+            {isNested && <span className="text-[11px] text-blue-300/80 font-mono">↳</span>}
             <span className="font-bold text-white truncate">{app.label}</span>
+            {isNested && parentLabel && (
+              <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-white/10">
+                in {parentLabel} Menu
+              </span>
+            )}
             {hasOverride ? (
               <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30 font-bold uppercase">
                 Override
@@ -852,20 +865,20 @@ export function AdminAppAccessControl({ isOpen }: { isOpen: boolean }) {
                   )}
                 </div>
 
-                {/* All 26 Apps Grouped as Native Apps (18) & External Apps (8) */}
+                {/* All 26 Apps Grouped as Core Apps (with nested menu apps) & Quick Tools (with nested menu apps) */}
                 <div className="space-y-4 max-h-[440px] overflow-y-auto pr-1">
                   <div className="space-y-1.5">
                     <div className="text-[10px] font-black uppercase tracking-wider text-blue-300 px-1">
-                      Native Apps ({nativeApps.length})
+                      Core Apps ({coreApps.length})
                     </div>
-                    {nativeApps.map(renderAppRow)}
+                    {coreApps.map(renderAppRow)}
                   </div>
 
                   <div className="space-y-1.5 pt-2 border-t border-white/10">
                     <div className="text-[10px] font-black uppercase tracking-wider text-emerald-300 px-1">
-                      External Apps ({externalApps.length})
+                      Quick Tools ({quickTools.length})
                     </div>
-                    {externalApps.map(renderAppRow)}
+                    {quickTools.map(renderAppRow)}
                   </div>
 
                   {integrationApps.length > 0 && (

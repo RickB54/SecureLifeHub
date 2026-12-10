@@ -51,8 +51,8 @@ export default function ExportData({ records, theme, bulkAddItems, deleteItem }:
     })
   }, [isAdmin, getAppAccess])
 
-  const nativeApps = useMemo(() => accessibleApps.filter((a) => a.group === "Native Apps"), [accessibleApps])
-  const externalApps = useMemo(() => accessibleApps.filter((a) => a.group === "External Apps"), [accessibleApps])
+  const coreApps = useMemo(() => accessibleApps.filter((a) => a.group === "Core Apps"), [accessibleApps])
+  const quickTools = useMemo(() => accessibleApps.filter((a) => a.group === "Quick Tools"), [accessibleApps])
   const allAccessibleIds = useMemo<string[]>(() => accessibleApps.map((a) => a.id), [accessibleApps])
 
   const [selectedIds, setSelectedIds] = useState<string[]>([])
@@ -533,27 +533,27 @@ export default function ExportData({ records, theme, bulkAddItems, deleteItem }:
         </div>
       )}
 
-      {/* Checklist of All Accessible Apps (Grouped Native & External) */}
+      {/* Checklist of All Accessible Apps (Grouped Core Apps & Quick Tools) */}
       {isExpanded && (
         <div className="space-y-4 pt-1 max-h-[460px] overflow-y-auto pr-1 custom-scrollbar">
-          {nativeApps.length > 0 && (
+          {coreApps.length > 0 && (
             <div className="rounded-2xl border border-white/10 bg-black/25 p-3 space-y-2">
               <div className="text-[10px] font-black uppercase tracking-widest text-blue-300 border-b border-white/10 pb-1.5">
-                Native Apps ({nativeApps.length})
+                Core Apps ({coreApps.length})
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                {nativeApps.map(renderAppRow)}
+                {coreApps.map(renderAppRow)}
               </div>
             </div>
           )}
 
-          {externalApps.length > 0 && (
+          {quickTools.length > 0 && (
             <div className="rounded-2xl border border-white/10 bg-black/25 p-3 space-y-2">
               <div className="text-[10px] font-black uppercase tracking-widest text-emerald-300 border-b border-white/10 pb-1.5">
-                External Apps ({externalApps.length})
+                Quick Tools ({quickTools.length})
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                {externalApps.map(renderAppRow)}
+                {quickTools.map(renderAppRow)}
               </div>
             </div>
           )}
