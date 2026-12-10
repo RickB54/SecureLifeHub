@@ -272,13 +272,22 @@ function normalizeStoredTime(rawTime: unknown, fallbackIso?: string): string {
   return ""
 }
 
+function dateIsoFromTimestamp(iso?: string): string {
+  if (!iso) return ""
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return ""
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+}
+
 export function parseCorrespondenceRecord(rec: any): CorrespondenceEntry {
   const m = rec?.item_metadata || {}
-  const resolvedTime = normalizeStoredTime(m.time, m.createdAtMeta || rec.created_at)
+  const fallbackIso = m.createdAtMeta || rec.created_at
+  const resolvedTime = normalizeStoredTime(m.time, fallbackIso)
+  const resolvedDate = String(m.date || dateIsoFromTimestamp(fallbackIso) || "")
   return {
     id: String(rec.id),
     subject: String(rec.title || m.subject || "Correspondence"),
-    date: String(m.date || getLocalTodayIso()),
+    date: resolvedDate,
     time: resolvedTime,
     direction: m.direction === "inbound" ? "inbound" : "outbound",
     method: (CORRESPONDENCE_METHODS.includes(m.method) ? m.method : "Phone call") as CorrespondenceMethod,
