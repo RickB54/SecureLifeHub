@@ -15,6 +15,9 @@ const nextConfig = {
     unoptimized: true,
   },
   allowedDevOrigins: ['192.168.1.244'],
+  outputFileTracingIncludes: {
+    '/api/extension/download': ['./private-assets/**/*'],
+  },
   experimental: {
     webpackBuildWorker: true,
     parallelServerBuildTraces: true,

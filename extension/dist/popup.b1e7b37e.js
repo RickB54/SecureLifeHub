@@ -1375,9 +1375,30 @@ async function $e3ba92ab3b2980d6$var$renderSettings() {
     </div>
 
     <div style="padding:11px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;font-size:11px;color:#94a3b8;line-height:1.5;">
-      <div><strong style="color:#e2e8f0;">Version:</strong> ${$e3ba92ab3b2980d6$var$APP_VERSION}</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
+        <div><strong style="color:#e2e8f0;">Version:</strong> ${$e3ba92ab3b2980d6$var$APP_VERSION}</div>
+        <button type="button" id="set-install-help-btn" title="Step-by-step install and update instructions"
+          style="padding:3px 8px;border-radius:999px;border:1px solid rgba(96,165,250,0.45);background:rgba(59,130,246,0.16);color:#93c5fd;font-size:10px;font-weight:800;cursor:pointer;">? Install &amp; Update Help</button>
+      </div>
       <div><strong style="color:#e2e8f0;">Auto-Lock:</strong> ${$e3ba92ab3b2980d6$var$authState?.autoLockMinutes > 0 ? `${$e3ba92ab3b2980d6$var$authState.autoLockMinutes} min (from SLH Settings)` : "Disabled"}</div>
       <div><strong style="color:#e2e8f0;">Storage:</strong> Auth in session memory only; layout prefs per user</div>
+      <div id="set-install-help-box" class="hidden" style="margin-top:8px;padding:9px;border-radius:9px;background:#020617;border:1px solid #334155;color:#cbd5e1;font-size:11px;line-height:1.5;">
+        <div style="font-weight:800;color:#93c5fd;margin-bottom:4px;">Install on Chrome (First Time)</div>
+        <ol style="margin:0 0 8px 16px;padding:0;">
+          <li>Unzip <strong>SLH-Extension-v${$e3ba92ab3b2980d6$var$escapeHtml($e3ba92ab3b2980d6$var$manifest.version)}.zip</strong> to a permanent folder.</li>
+          <li>Open <strong>chrome://extensions</strong> in Chrome.</li>
+          <li>Turn ON <strong>Developer mode</strong> (top-right).</li>
+          <li>Click <strong>Load unpacked</strong> and pick the unzipped folder.</li>
+          <li>Click the puzzle icon \u{1F9E9} in Chrome&apos;s toolbar and <strong>Pin</strong> SecureLifeHub.</li>
+          <li>Click the pinned icon and sign in with your SLH email and login password.</li>
+        </ol>
+        <div style="font-weight:800;color:#34d399;margin-bottom:4px;">Update Later</div>
+        <ol style="margin:0 0 0 16px;padding:0;">
+          <li>Download &amp; unzip the new version, replacing the files in that same folder.</li>
+          <li>Open <strong>chrome://extensions</strong> and click <strong>Reload (\u{21BB})</strong> on SecureLifeHub.</li>
+          <li>Confirm the new version number appears in the popup header.</li>
+        </ol>
+      </div>
     </div>
 
     <button type="button" id="set-signout"
@@ -1551,6 +1572,9 @@ async function $e3ba92ab3b2980d6$var$renderSettings() {
         });
         ignoredListEl.appendChild(row);
     }
+    document.getElementById("set-install-help-btn")?.addEventListener("click", ()=>{
+        document.getElementById("set-install-help-box")?.classList.toggle("hidden");
+    });
     document.getElementById("set-signout").addEventListener("click", async ()=>{
         await $e3ba92ab3b2980d6$var$sendBg({
             type: "SIGN_OUT"

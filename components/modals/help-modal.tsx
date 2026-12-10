@@ -937,6 +937,40 @@ const HELP_PAGES: HelpPage[] = [
         )
     },
     {
+        id: "chrome-extension",
+        title: "Chrome Extension: install, update, sign in, autofill",
+        icon: Globe,
+        content: (
+            <div className="space-y-4">
+                <p className="text-gray-300 leading-relaxed">
+                    Use the SecureLifeHub Chrome Extension (v2.1.0) on any computer to sign in directly, view your Vault &amp; Financial Cards (checkout-ready), jump to any Core App or Quick Tool without signing in twice, and click-to-fill logins.
+                </p>
+                <div className="p-4 rounded-2xl bg-blue-500/10 border border-blue-500/25 text-xs text-gray-300 space-y-1.5">
+                    <div className="font-bold text-blue-300">First-Time Install (Chrome)</div>
+                    <div>1. Click <strong>Download Extension</strong> in <strong>Settings → Chrome Extension</strong> (requires sign-in) and unzip <code>SLH-Extension-v2.1.0.zip</code> to a permanent folder.</div>
+                    <div>2. Open <code>chrome://extensions</code> in Chrome.</div>
+                    <div>3. Turn ON <strong>Developer mode</strong> (top-right toggle).</div>
+                    <div>4. Click <strong>Load unpacked</strong> and choose the unzipped <code>SLH-Extension-v2.1.0</code> folder.</div>
+                    <div>5. Click the puzzle icon (🧩) in Chrome&apos;s toolbar and <strong>Pin</strong> SecureLifeHub.</div>
+                    <div>6. Click the pinned SLH icon and sign in with your SLH email and login password (session stays in memory only and clears when Chrome closes).</div>
+                </div>
+                <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-gray-300 space-y-1.5">
+                    <div className="font-bold text-emerald-300">Updating Later</div>
+                    <div>1. Download the new zip from Settings → Chrome Extension and unzip it, replacing the files in your extension folder.</div>
+                    <div>2. Open <code>chrome://extensions</code> and click the <strong>Reload (↻)</strong> button on SecureLifeHub.</div>
+                    <div>3. Open the popup and confirm the new version number appears in the top header.</div>
+                </div>
+                <div className="p-4 rounded-2xl bg-purple-500/10 border border-purple-500/25 text-xs text-gray-300 space-y-1.5">
+                    <div className="font-bold text-purple-300">Sign-In, Autofill &amp; Security</div>
+                    <div>• <strong>Click-only autofill:</strong> A small SLH icon appears inside login fields (Shadow DOM isolated). Clicking it fetches only logins matching the current domain and fills without auto-submitting.</div>
+                    <div>• <strong>Never show on this site:</strong> Use the link in the autofill popover or Extension Settings to hide the icon on specific sites.</div>
+                    <div>• <strong>No second sign-in:</strong> Clicking a section in the extension creates a single-use, short-lived handoff link to open the web app already signed in.</div>
+                    <div>• <strong>Auto-Lock &amp; Clipboard:</strong> Respects your SLH Auto-Lock timeout; copied passwords/cards clear from the clipboard after 30 seconds.</div>
+                </div>
+            </div>
+        )
+    },
+    {
         id: "settings-app-access-control",
         title: "App Access Control (Admin)",
         icon: Shield,

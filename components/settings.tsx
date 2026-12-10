@@ -117,6 +117,7 @@ type MainSettingsSectionId =
   | "security"
   | "automation"
   | "appearance"
+  | "chromeExtension"
   | "moduleAccess"
   | "adminAppAccess"
   | "dataManagement"
@@ -312,12 +313,50 @@ export default function Settings({
   const [customTimerValue, setCustomTimerValue] = useState("")
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({})
 
+  const [downloadingExtension, setDownloadingExtension] = useState(false)
+
+  const handleDownloadExtension = async () => {
+    setDownloadingExtension(true)
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session?.access_token) {
+        toast.error("Please sign in to download the Chrome Extension.")
+        return
+      }
+      const resp = await fetch("/api/extension/download", {
+        method: "GET",
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      })
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}))
+        toast.error(err?.error || "Could not download extension package.")
+        return
+      }
+      const blob = await resp.blob()
+      const version = resp.headers.get("X-Extension-Version") || "2.1.0"
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement("a")
+      a.href = url
+      a.download = `SLH-Extension-v${version}.zip`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+      toast.success(`Downloaded SLH-Extension-v${version}.zip`)
+    } catch {
+      toast.error("Download failed. Check your connection and try again.")
+    } finally {
+      setDownloadingExtension(false)
+    }
+  }
+
   // Collapsible state for all main Settings sections (synced with main Collapse all / Expand all toggle)
   const [openMainSections, setOpenMainSections] = useState<Record<MainSettingsSectionId, boolean>>({
     account: false,
     security: false,
     automation: false,
     appearance: false,
+    chromeExtension: false,
     moduleAccess: false,
     adminAppAccess: false,
     dataManagement: false,
@@ -339,6 +378,7 @@ export default function Settings({
             security: Boolean(parsed.security ?? prev.security),
             automation: Boolean(parsed.automation ?? prev.automation),
             appearance: Boolean(parsed.appearance ?? prev.appearance),
+            chromeExtension: Boolean(parsed.chromeExtension ?? prev.chromeExtension),
             moduleAccess: Boolean(parsed.moduleAccess ?? prev.moduleAccess),
             adminAppAccess: Boolean(parsed.adminAppAccess ?? prev.adminAppAccess),
             dataManagement: Boolean(parsed.dataManagement ?? prev.dataManagement),
@@ -367,6 +407,7 @@ export default function Settings({
       security: expand,
       automation: expand,
       appearance: expand,
+      chromeExtension: expand,
       moduleAccess: expand,
       adminAppAccess: expand,
       dataManagement: expand,
@@ -1478,6 +1519,50 @@ export default function Settings({
             </div>
           </div>
         </SettingsCard>
+        {/* Chrome Extension Section */}
+        <SettingsCard
+          title="Chrome Extension"
+          icon={Globe}
+          color="blue"
+          theme={theme}
+          onOpenHelp={onOpenHelp}
+          helpId="chrome-extension"
+          isOpen={openMainSections.chromeExtension}
+          onToggle={() => toggleMainSection("chromeExtension")}
+          badge="v2.1.0"
+        >
+          <div className="space-y-4">
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Install the SecureLifeHub Chrome Extension on any desktop computer for click-to-fill logins, checkout-ready Financial Cards, A–Z Vault browsing, and one-click sign-in handoff.
+            </p>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={downloadingExtension}
+                onClick={handleDownloadExtension}
+                className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-black uppercase tracking-wider inline-flex items-center gap-2 cursor-pointer shadow-lg shadow-blue-600/20"
+              >
+                <Download className="h-4 w-4" />
+                {downloadingExtension ? "Preparing ZIP..." : "Download Extension (ZIP)"}
+              </button>
+              {onOpenHelp && (
+                <button
+                  type="button"
+                  onClick={() => onOpenHelp("chrome-extension")}
+                  className="px-3.5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <HelpCircle className="h-4 w-4 text-blue-400" />
+                  Install &amp; Update Guide
+                </button>
+              )}
+            </div>
+            <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10 text-[11px] text-slate-400 space-y-1">
+              <div>• <strong className="text-slate-200">Authenticated download only:</strong> Served through an authenticated server route — never exposed as a public file, and contains zero secrets or service keys.</div>
+              <div>• <strong className="text-slate-200">Quick steps:</strong> Unzip → open <code>chrome://extensions</code> → turn ON Developer mode → <strong>Load unpacked</strong> → pick the folder → Pin &amp; sign in.</div>
+            </div>
+          </div>
+        </SettingsCard>
+
         {/* Admin-Only: App Access Control */}
         {isAdmin && (
           <SettingsCard

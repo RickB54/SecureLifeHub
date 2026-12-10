@@ -3,6 +3,8 @@
 import { useState, useRef, useEffect, useMemo } from "react"
 import { useRouter } from "next/navigation"
 import { VaultDesktopWorkspace } from "./vault/VaultDesktopWorkspace"
+import { MobileQuickFillModal } from "./vault/MobileQuickFillModal"
+import { HealthTooltip } from "./health-ui/health-tooltip"
 import { VaultDetailsLoader, hasCompleteVaultDetails } from "@/lib/vault-details-loader"
 import {
   Plus,
@@ -37,6 +39,8 @@ import {
   FileText,
   Maximize,
   Minimize,
+  Zap,
+  HelpCircle,
 } from "lucide-react"
 import {
   Accordion,
@@ -162,7 +166,9 @@ export default function Passwords({
   const [activePasswordPopup, setActivePasswordPopup] = useState<string | null>(null)
 
   // Per-user, cross-device demo mode (blank slate by default; only shown when enabled in Settings)
-  const { user } = useAuth()
+  const { user, isAdmin, getAppAccess } = useAuth()
+  const hasVaultAccess = isAdmin || getAppAccess("passwords") !== "none"
+  const [quickFillOpen, setQuickFillOpen] = useState(false)
   const { check: checkDemoMode, dismiss: dismissDemoMode } = useDemoMode(user?.id)
   const realVaultCount = records.filter(isVaultLoginRecord).length
   const { showDemo: showMockData, isForced: isForcedMock } = checkDemoMode("passwords", realVaultCount)
@@ -2434,6 +2440,29 @@ export default function Passwords({
         />
       )}
 
+      {/* Phone-friendly Quick Fill bar (Android Chrome & iPhone Safari, respects Vault access) */}
+      {hasVaultAccess && (
+        <div className="flex lg:hidden items-center justify-between gap-2 mb-2.5 p-2 rounded-2xl bg-blue-500/10 border border-blue-500/25">
+          <button
+            type="button"
+            onClick={() => setQuickFillOpen(true)}
+            className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-black uppercase tracking-wider inline-flex items-center justify-center gap-2 shadow-md shadow-blue-600/20 cursor-pointer"
+          >
+            <Zap className="h-4 w-4" />
+            <span>Quick Fill (Mobile)</span>
+          </button>
+          <HealthTooltip content="Phone-friendly Quick Fill for Android Chrome & iPhone Safari: search your Vault, tap a login, then tap big buttons to Copy Username, Copy Password (masked, 15s Reveal, 30s clipboard clear), and Open Site. Loads only the item you tap.">
+            <button
+              type="button"
+              aria-label="Explain Mobile Quick Fill"
+              className="h-11 w-11 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-blue-300 flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <HelpCircle className="h-4 w-4" />
+            </button>
+          </HealthTooltip>
+        </div>
+      )}
+
       {/* DESKTOP 3-PANE VAULT WORKSPACE (1024px+ / lg:) */}
       <VaultDesktopWorkspace
         passwords={passwords}
@@ -2491,6 +2520,14 @@ export default function Passwords({
       {/* Unified VaultDesktopWorkspace renders responsively on desktop, tablet, and phone */}
 
       {/* MODALS */}
+      {hasVaultAccess && (
+        <MobileQuickFillModal
+          open={quickFillOpen}
+          onClose={() => setQuickFillOpen(false)}
+          records={displayedRecords}
+          fetchItemDetails={fetchItemDetails}
+        />
+      )}
       {addPasswordModalOpen && (
         <AddPasswordModal
           onClose={() => setAddPasswordModalOpen(false)}
