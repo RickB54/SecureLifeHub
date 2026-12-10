@@ -150,11 +150,79 @@ export interface SSColaReconciliation {
   savedAt: string
 }
 
+export type SSPaymentType =
+  | "Monthly benefit"
+  | "COLA adjustment"
+  | "Back pay"
+  | "Medicare premium deduction"
+  | "Other"
+
+export type SSWhereItWentType = "Paid out" | "Kept" | "Owed to me" | "I owe"
+
+export interface SSWhereItWentLine {
+  id: string
+  recipient: string
+  purpose: string
+  amount: number
+  date: string
+  type: SSWhereItWentType
+  note?: string
+  settled?: boolean
+  settledDate?: string
+  linkedBankTxId?: string
+}
+
+export interface SSUsualSplitLine {
+  id: string
+  recipient: string
+  purpose: string
+  amount: number
+  type: SSWhereItWentType
+  note?: string
+}
+
 export interface SSDepositEntry {
   date: string
   amount: number
+  paymentType?: SSPaymentType
   expectedAmount?: number
   note: string
+  whereItWent?: SSWhereItWentLine[]
+  bankTxId?: string
+  bankAccountLabel?: string
+  bankRuleId?: string
+}
+
+/**
+ * Validates an ISO date (YYYY-MM-DD) or datetime (YYYY-MM-DDTHH:mm) string.
+ * Rejects 2-digit or out-of-range years such as 0026-12-07.
+ */
+export function validateIsoDateField(val: string | null | undefined, label = "Date"): string | null {
+  if (!val || !val.trim()) return null // optional unless required by caller
+  const datePart = val.trim().slice(0, 10)
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(datePart)
+  if (!m) return `${label} must be a valid date (YYYY-MM-DD).`
+  const year = Number(m[1])
+  const month = Number(m[2])
+  const day = Number(m[3])
+  if (year < 1900 || year > 2100) {
+    return `${label} has an invalid year (${m[1]}). Please enter a 4-digit year between 1900 and 2100.`
+  }
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    return `${label} is not a valid calendar date.`
+  }
+  return null
+}
+
+/** Extracts the first dialable US phone number for tel: links. */
+export function extractDialablePhone(raw?: string | null): string | null {
+  if (!raw) return null
+  const match = raw.match(/(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/)
+  if (!match) return null
+  const digits = match[0].replace(/\D/g, "")
+  if (digits.length === 10) return `+1${digits}`
+  if (digits.length === 11 && digits.startsWith("1")) return `+${digits}`
+  return digits
 }
 
 export interface SSKeyFigure {
@@ -343,7 +411,7 @@ export interface SSContactRecord {
 export interface SSLinkRecord {
   title: string
   url: string
-  category: "Social Security (SSA)" | "Medicare & CMS" | "Taxes (IRS)" | "Massachusetts" | "Custom"
+  category: "Social Security (SSA)" | "Medicare & CMS" | "Taxes (IRS)" | "Massachusetts" | "Banking & Direct Deposit" | "Custom"
   notes: string
   verifiedOn: string
 }

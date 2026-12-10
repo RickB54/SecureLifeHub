@@ -23,6 +23,28 @@ import { ContactsPage, CorrespondencePage, LinksPage } from "./ContactsAndCommsP
 import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
 import { HelpCenterPage, InfoCardsPage } from "./HelpAndInfoPages"
 import { NotesPage, SocialSecurityDashboard, TasksPage } from "./DashboardAndToolsPages"
+import { SSHelpTooltip } from "./SSHelpTooltip"
+
+const PAGE_HELP_TIPS: Record<SSPageId, { title: string; content: string; example?: string }> = {
+  dashboard: { title: "Today Overview", content: "Your Social Security & Medicare home screen showing upcoming deadlines, open correspondence follow-ups, and quick links.", example: "Check here first for any upcoming Medicare or SSA action dates." },
+  "benefit-summary": { title: "Benefit Summary", content: "Store your claiming status, monthly gross/net amounts, deductions, and yearly SSA-1099 / statement checklist.", example: "Record your monthly gross and Medicare deductions so the COLA Tracker can reconcile notices." },
+  "change-ledger": { title: "Change Ledger", content: "Track every time your benefit amount changes (COLA, Medicare Part B, tax withholding, or recomputation) and why.", example: "When a payment changes in Deposit Log, click 'Add to Ledger' to record the reason." },
+  "cola-tracker": { title: "COLA Tracker", content: "Compare your prior benefit and annual COLA % against your SSA notice to reconcile gross vs. net amounts.", example: "Choose whether the notice shows Gross or Net to see the exact breakdown." },
+  "deposit-log": { title: "Deposit Log & Where It Went", content: "Log each Social Security payment, track where the money went after arrival, save a Usual Split, and track running Balances.", example: "Add 'Owed to me' or 'I owe' lines to track who owes whom in the Balances tab." },
+  "key-figures": { title: "Key Figures", content: "Quick reference for current Social Security & Medicare yearly figures (Part B premium, COLA %, earnings limits).", example: "Add custom figures for your own records." },
+  "medicare-decision": { title: "Medicare & Part B Refusal", content: "Track your Medicare card, employer coverage proof, and the step-by-step Part B refusal checklist with linked documents.", example: "Link your proof of mailing or CMS-1763 from Paperwork to each checklist step." },
+  forms: { title: "Forms", content: "Track official SSA and CMS forms (CMS-1763, CMS-40B, CMS-L564), dates signed, submission methods, and outcomes.", example: "Record tracking numbers and attach copies in Paperwork." },
+  notices: { title: "Notices", content: "Log official SSA or Medicare letters, printed/received dates, and appeal or response deadlines.", example: "Mark a notice 'Action needed' so it appears on your Today screen." },
+  documents: { title: "Paperwork Vault", content: "Upload PDFs or scan phone photos into a private encrypted bucket. Files load only when you open them.", example: "Click '+ Add document' to upload or scan multiple pages into one PDF." },
+  correspondence: { title: "Correspondence Log", content: "Log every phone call, letter, fax, or office visit with confirmation numbers and optional follow-up dates.", example: "Use quick templates like '+ Called SSA' to log a call in seconds." },
+  contacts: { title: "Contacts", content: "Official SSA, Medicare, and SHINE numbers plus your own local SSA office, fax numbers, and HR contacts. Tap any phone number to call.", example: "Tap 'Add my local office' on the placeholder card to save your office details." },
+  links: { title: "Websites & Links", content: "Direct links to official SSA, Medicare, IRS, Massachusetts, and DCU banking portals. Stores no passwords.", example: "Click 'DCU Online Banking' to open DCU in a new tab." },
+  "help-center": { title: "Help Center", content: "Plain-language walkthroughs for Social Security, Medicare Part B refusal, COLA reconciliation, and appeals." },
+  "info-cards": { title: "Info Cards", content: "Quick reference cards explaining key rules and timelines." },
+  tasks: { title: "Tasks", content: "Track your Social Security & Medicare to-dos with due dates and checklists." },
+  notes: { title: "Notes", content: "Private free-form notes for your Social Security and Medicare planning (kept separate from Vault Secure Notes)." },
+  settings: { title: "Social Security Settings", content: "Choose your startup tab, reminder lead times, and collapsible section defaults." },
+}
 
 export interface SocialSecurityAppProps {
   records: any[]
@@ -222,6 +244,20 @@ export default function SocialSecurityApp({
           setHasUnsavedChanges(false)
         }}
       >
+        {activePageId !== "help-center" && PAGE_HELP_TIPS[activePageId] && (
+          <div className="max-w-4xl mx-auto mb-3 flex items-center justify-end">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900/90 border border-slate-800 text-[11px] text-slate-300">
+              <span>Section help</span>
+              <SSHelpTooltip
+                title={PAGE_HELP_TIPS[activePageId].title}
+                content={PAGE_HELP_TIPS[activePageId].content}
+                example={PAGE_HELP_TIPS[activePageId].example}
+                helpTopicId={PAGE_TO_HELP_TOPIC[activePageId]}
+                onOpenHelpTopic={openHelpTopic}
+              />
+            </div>
+          </div>
+        )}
         {activePageId === "settings" ? (
           <SocialSecuritySettingsView
             userId={user?.id}

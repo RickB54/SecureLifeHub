@@ -16,6 +16,8 @@ import {
 import { toast } from "sonner"
 import { CollapseAllToggle } from "@/components/health-ui/collapse-all-toggle"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
+import { DepositLogEnhanced } from "./DepositLogEnhanced"
+import { SSHelpTooltip } from "./SSHelpTooltip"
 import { useDevicePref } from "@/lib/ss-ui-prefs"
 import {
   formatIsoDate,
@@ -731,201 +733,14 @@ export function ColaTrackerPage({
 }
 
 // ==================== B4: DEPOSIT LOG ====================
-export function DepositLogPage({
-  ssRecords,
-  addItem,
-  updateItem,
-  deleteItem,
-  onPrefillLedger,
-}: {
+export function DepositLogPage(props: {
   ssRecords: any[]
   addItem: (item: any) => Promise<any>
   updateItem: (id: string, updates: any) => Promise<any>
   deleteItem: (id: string) => Promise<any>
   onPrefillLedger: (prefill: Partial<SSLedgerEntry>) => void
 }) {
-  const rawDeposits = useMemo(
-    () =>
-      ssRecords
-        .filter((r) => r?.item_metadata?.ssKind === "deposit")
-        .map((r) => ({ id: r.id as string, data: r.item_metadata.deposit as SSDepositEntry })),
-    [ssRecords]
-  )
-
-  const [search, setSearch] = useState("")
-  const [sortBy, setSortBy] = useDevicePref<"date_desc" | "date_asc" | "amount_desc" | "amount_asc" | "variance">("slh_ss_dep_sort_v1", "date_desc")
-  const [date, setDate] = useState(() => formatIsoDate(new Date()))
-  const [amount, setAmount] = useState("")
-  const [expectedAmount, setExpectedAmount] = useState("")
-  const [note, setNote] = useState("")
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [showMissingChecklist, setShowMissingChecklist] = useState(false)
-
-  const deposits = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    const filtered = rawDeposits.filter((d) => {
-      if (!q) return true
-      return `${d.data.date} ${d.data.amount} ${d.data.note || ""}`.toLowerCase().includes(q)
-    })
-    return [...filtered].sort((a, b) => {
-      if (sortBy === "date_desc") return (b.data.date || "").localeCompare(a.data.date || "")
-      if (sortBy === "date_asc") return (a.data.date || "").localeCompare(b.data.date || "")
-      if (sortBy === "amount_desc") return (b.data.amount || 0) - (a.data.amount || 0)
-      if (sortBy === "amount_asc") return (a.data.amount || 0) - (b.data.amount || 0)
-      if (sortBy === "variance") {
-        const va = a.data.expectedAmount !== undefined ? Math.abs(a.data.amount - a.data.expectedAmount) : 0
-        const vb = b.data.expectedAmount !== undefined ? Math.abs(b.data.amount - b.data.expectedAmount) : 0
-        return vb - va
-      }
-      return 0
-    })
-  }, [rawDeposits, search, sortBy])
-
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!amount) return
-    const dep: SSDepositEntry = {
-      date,
-      amount: Number(amount),
-      expectedAmount: expectedAmount !== "" ? Number(expectedAmount) : undefined,
-      note: note.trim(),
-    }
-    const payload = {
-      type: "social-security",
-      category: "Social Security",
-      title: `Deposit ${date} ($${amount})`,
-      item_metadata: { ssKind: "deposit", deposit: dep },
-    }
-    if (editingId) {
-      await updateItem(editingId, payload)
-      setEditingId(null)
-      toast.success("Deposit updated")
-    } else {
-      await addItem(payload)
-      toast.success("Deposit logged")
-    }
-    setAmount("")
-    setExpectedAmount("")
-    setNote("")
-  }
-
-  return (
-    <div className="max-w-4xl mx-auto space-y-4 pb-10">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-base sm:text-lg font-black text-white">Deposit Log</h1>
-          <p className="text-xs text-slate-400">Record monthly deposits, compare expected vs actual, and spot changes over $1.</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setShowMissingChecklist((v) => !v)}
-          className="min-h-[40px] px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-200 text-xs font-bold cursor-pointer"
-        >
-          Payment not received?
-        </button>
-      </div>
-
-      {showMissingChecklist && (
-        <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-100 space-y-1.5">
-          <div className="font-bold text-amber-200">Verified SSA Guidance — Missing or Late Payment Checklist:</div>
-          <div>1. Check your bank or financial institution first (banks sometimes have posting delays).</div>
-          <div>2. Allow <strong>three additional mailing/business days</strong> after your scheduled payment date before contacting SSA.</div>
-          <div>3. Check your <strong>my Social Security</strong> account for any notices or direct-deposit alerts.</div>
-          <div>4. If still missing, call SSA at <strong>1-800-772-1213</strong> (TTY 1-800-325-0778) or contact your local SSA office.</div>
-        </div>
-      )}
-
-      <form onSubmit={handleSave} className="p-4 rounded-2xl bg-slate-900 border border-slate-800 grid grid-cols-1 sm:grid-cols-5 gap-2 text-xs">
-        <input type="date" required value={date} onChange={(e) => setDate(e.target.value)} className="h-10 px-3 rounded-xl bg-slate-950 border border-slate-700 text-white" />
-        <input type="number" step="0.01" required placeholder="Actual received ($)" value={amount} onChange={(e) => setAmount(e.target.value)} className="h-10 px-3 rounded-xl bg-slate-950 border border-slate-700 text-white" />
-        <input type="number" step="0.01" placeholder="Expected ($ opt.)" value={expectedAmount} onChange={(e) => setExpectedAmount(e.target.value)} className="h-10 px-3 rounded-xl bg-slate-950 border border-slate-700 text-white" />
-        <input type="text" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} className="h-10 px-3 rounded-xl bg-slate-950 border border-slate-700 text-white" />
-        <button type="submit" className="h-10 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer">
-          <Plus className="h-4 w-4" /> {editingId ? "Update" : "Log Deposit"}
-        </button>
-      </form>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative flex-1 min-w-[180px]">
-          <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search deposits..." className="w-full h-9 pl-9 pr-3 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white" />
-        </div>
-        <select aria-label="Sort deposits" value={sortBy} onChange={(e) => setSortBy(e.target.value as any)} className="h-9 px-3 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
-          <option value="date_desc">Date: Newest first</option>
-          <option value="date_asc">Date: Oldest first</option>
-          <option value="amount_desc">Amount: Highest first</option>
-          <option value="amount_asc">Amount: Lowest first</option>
-          <option value="variance">Expected vs Actual diff</option>
-        </select>
-      </div>
-
-      <div className="space-y-2">
-        {deposits.map((dep, idx) => {
-          const prev = deposits[idx + 1]
-          const diff = prev ? dep.data.amount - prev.data.amount : 0
-          const changed = prev && Math.abs(diff) > 1
-          const expDiff = dep.data.expectedAmount !== undefined ? dep.data.amount - dep.data.expectedAmount : null
-          return (
-            <div key={dep.id} className="p-3 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <span className="text-xs font-black text-white">${dep.data.amount.toFixed(2)}</span>
-                  <span className="text-xs text-slate-400 ml-2">{formatUsDate(dep.data.date)}</span>
-                  {expDiff !== null && (
-                    <span className={`ml-2 text-[10px] px-1.5 py-0.5 rounded font-bold ${Math.abs(expDiff) > 1 ? "bg-amber-500/20 text-amber-200" : "bg-emerald-500/20 text-emerald-300"}`}>
-                      vs Expected ${dep.data.expectedAmount?.toFixed(2)} ({expDiff >= 0 ? "+" : ""}${expDiff.toFixed(2)})
-                    </span>
-                  )}
-                  {dep.data.note && <div className="text-[11px] text-slate-400">{dep.data.note}</div>}
-                </div>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingId(dep.id)
-                      setDate(dep.data.date)
-                      setAmount(String(dep.data.amount))
-                      setExpectedAmount(dep.data.expectedAmount !== undefined ? String(dep.data.expectedAmount) : "")
-                      setNote(dep.data.note || "")
-                    }}
-                    className="p-1.5 text-slate-300 hover:text-white cursor-pointer"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </button>
-                  <button type="button" onClick={() => deleteItem(dep.id)} className="p-1.5 text-rose-400 hover:text-rose-300 cursor-pointer">
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-              {changed && (
-                <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
-                  <span>
-                    Your payment changed by {diff > 0 ? "+" : ""}${diff.toFixed(2)}. Add it to the ledger?
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onPrefillLedger({
-                        effectiveDate: dep.data.date,
-                        netBefore: prev.data.amount,
-                        netAfter: dep.data.amount,
-                        grossBefore: prev.data.amount,
-                        grossAfter: dep.data.amount,
-                        reason: `Detected from Deposit Log (${diff > 0 ? "+" : ""}$${diff.toFixed(2)})`,
-                      })
-                    }
-                    className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold cursor-pointer"
-                  >
-                    Add to Ledger
-                  </button>
-                </div>
-              )}
-            </div>
-          )
-        })}
-      </div>
-    </div>
-  )
+  return <DepositLogEnhanced {...props} />
 }
 
 // ==================== B5: KEY FIGURES ====================

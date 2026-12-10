@@ -1,16 +1,21 @@
 "use client"
 
-import React, { useState, useMemo } from "react"
+import React, { useState, useMemo, useRef } from "react"
 import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
   Filter,
   Key,
+  MapPin,
   Pencil,
   Phone,
   Plus,
+  Printer,
   RotateCcw,
   Search,
   Star,
@@ -21,14 +26,18 @@ import { toast } from "sonner"
 import { CollapseAllToggle } from "@/components/health-ui/collapse-all-toggle"
 import { SmartSelect } from "@/components/health-ui/smart-select"
 import { useDevicePref } from "@/lib/ss-ui-prefs"
+import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
 import {
+  extractDialablePhone,
   formatIsoDate,
   formatUsDate,
+  validateIsoDateField,
   type SSContactRecord,
   type SSCorrespondenceEntry,
   type SSLinkRecord,
 } from "@/lib/social-security-types"
 import { SSSensitiveDisplay, SSSensitiveInput } from "./SSSensitiveField"
+import { SSHelpTooltip } from "./SSHelpTooltip"
 
 const VERIFIED_CONTACTS: SSContactRecord[] = [
   {
@@ -96,6 +105,7 @@ const VERIFIED_LINKS: SSLinkRecord[] = [
   { title: "MassHealth", url: "https://www.mass.gov/masshealth", category: "Massachusetts", notes: "Massachusetts Medicaid & CHIP", verifiedOn: "2026-12-03" },
   { title: "Prescription Advantage (MA)", url: "https://www.prescriptionadvantagema.org", category: "Massachusetts", notes: "Massachusetts state pharmacy assistance program", verifiedOn: "2026-12-03" },
   { title: "MA Executive Office of Aging & Independence (EOEA)", url: "https://www.mass.gov/orgs/executive-office-of-aging-independence", category: "Massachusetts", notes: "Formerly Executive Office of Elder Affairs", verifiedOn: "2026-12-03" },
+  { title: "DCU Online Banking", url: "https://www.dcu.org", category: "Banking & Direct Deposit", notes: "Opens in a new tab — stores no login information", verifiedOn: "2026-12-09" },
 ]
 
 // ==================== C4: CORRESPONDENCE LOG ====================
@@ -200,6 +210,16 @@ export function CorrespondencePage({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
+    const dtErr = validateIsoDateField(form.dateTime, "Contact date")
+    if (dtErr) {
+      toast.error(dtErr)
+      return
+    }
+    const fuErr = validateIsoDateField(form.followUpDate, "Follow-up date")
+    if (fuErr) {
+      toast.error(fuErr)
+      return
+    }
     const payload = {
       type: "social-security",
       category: "Social Security",
@@ -227,7 +247,14 @@ export function CorrespondencePage({
     <div className="max-w-4xl mx-auto space-y-4 pb-10">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-base sm:text-lg font-black text-white">Correspondence Log</h1>
+          <h1 className="text-base sm:text-lg font-black text-white flex items-center gap-1.5">
+            <span>Correspondence Log</span>
+            <SSHelpTooltip
+              title="Correspondence Log"
+              content="Keep a timestamped record of every call, letter, fax, or office visit with SSA, Medicare, or HR, including confirmation numbers and follow-up dates."
+              example="Click '+ Called SSA' to log a phone call and set a 2-week follow-up reminder."
+            />
+          </h1>
           <p className="text-xs text-slate-400">Your Social Security &amp; Medicare calls, mail, faxes, and follow-ups (separate from Health).</p>
         </div>
         <div className="flex items-center gap-1.5">
@@ -385,16 +412,28 @@ export function CorrespondencePage({
               <button type="button" onClick={() => setModalOpen(false)} className="text-slate-400 hover:text-white cursor-pointer"><X className="h-4 w-4" /></button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input type="datetime-local" value={form.dateTime} onChange={(e) => setForm({ ...form, dateTime: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
-              <select value={form.agency} onChange={(e) => setForm({ ...form, agency: e.target.value as any })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white">
-                {["SSA", "Medicare/CMS", "SHINE/MassHealth", "Employer HR", "Insurance company", "IRS/Tax", "Other"].map((a) => <option key={a} value={a}>{a}</option>)}
-              </select>
-              <select value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value as any })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white">
-                {["Phone", "Letter/mail", "Fax", "In person", "Online portal", "Email"].map((m) => <option key={m} value={m}>{m}</option>)}
-              </select>
-              <select value={form.followUpStatus} onChange={(e) => setForm({ ...form, followUpStatus: e.target.value as any })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white">
-                {["Open", "Waiting on them", "Done"].map((s) => <option key={s} value={s}>{s}</option>)}
-              </select>
+              <label className="space-y-1">
+                <span className="text-[10px] font-bold uppercase text-slate-400">Date &amp; Time</span>
+                <input type="datetime-local" min="1900-01-01T00:00" max="2100-12-31T23:59" value={form.dateTime} onChange={(e) => setForm({ ...form, dateTime: e.target.value })} className="w-full h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] font-bold uppercase text-slate-400">Agency</span>
+                <select value={form.agency} onChange={(e) => setForm({ ...form, agency: e.target.value as any })} className="w-full h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white">
+                  {["SSA", "Medicare/CMS", "SHINE/MassHealth", "Employer HR", "Insurance company", "IRS/Tax", "Other"].map((a) => <option key={a} value={a}>{a}</option>)}
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] font-bold uppercase text-slate-400">Method</span>
+                <select value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value as any })} className="w-full h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white">
+                  {["Phone", "Letter/mail", "Fax", "In person", "Online portal", "Email"].map((m) => <option key={m} value={m}>{m}</option>)}
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] font-bold uppercase text-slate-400">Follow-up Status</span>
+                <select value={form.followUpStatus} onChange={(e) => setForm({ ...form, followUpStatus: e.target.value as any })} className="w-full h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white">
+                  {["Open", "Waiting on them", "Done"].map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
+              </label>
             </div>
             <input type="text" required placeholder="Subject" value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} className="w-full h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
             <textarea rows={2} placeholder="Summary of call / letter / outcome" value={form.summary} onChange={(e) => setForm({ ...form, summary: e.target.value })} className="w-full p-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
@@ -402,7 +441,16 @@ export function CorrespondencePage({
               <input type="text" placeholder="Person name" value={form.personName} onChange={(e) => setForm({ ...form, personName: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
               <SSSensitiveInput value={form.referenceNumber} onChange={(v) => setForm({ ...form, referenceNumber: v })} placeholder="Reference / Confirmation # (masked)" label="Reference number" />
               <SSSensitiveInput value={form.trackingNumber} onChange={(v) => setForm({ ...form, trackingNumber: v })} placeholder="Tracking # (masked)" label="Tracking number" />
-              <input type="date" value={form.followUpDate} onChange={(e) => setForm({ ...form, followUpDate: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
+              <label className="space-y-1">
+                <span className="text-[10px] font-bold uppercase text-slate-400 flex items-center gap-1">
+                  Follow-up Date (optional)
+                  <SSHelpTooltip
+                    title="Follow-up Date"
+                    content="Leave blank if no follow-up is needed, or enter a 4-digit year date (YYYY-MM-DD) to track when to check back."
+                  />
+                </span>
+                <input type="date" min="1900-01-01" max="2100-12-31" value={form.followUpDate} onChange={(e) => setForm({ ...form, followUpDate: e.target.value })} className="w-full h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
+              </label>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setModalOpen(false)} className="min-h-[40px] px-4 rounded-xl bg-slate-800 text-slate-300 font-bold cursor-pointer">Cancel</button>
@@ -427,6 +475,8 @@ const CONTACT_CATEGORY_DEFAULTS = [
   "Custom",
 ]
 
+const HIDDEN_CONTACTS_LS_KEY = "slh_ss_hidden_default_contacts_v1"
+
 export function ContactsPage({
   ssRecords,
   addItem,
@@ -438,6 +488,7 @@ export function ContactsPage({
   updateItem?: (id: string, updates: any) => Promise<any>
   deleteItem: (id: string) => Promise<any>
 }) {
+  const formRef = useRef<HTMLFormElement>(null)
   const saved = useMemo(
     () =>
       ssRecords
@@ -447,14 +498,59 @@ export function ContactsPage({
   )
   const [search, setSearch] = useState("")
   const [sortBy, setSortBy] = useDevicePref<"name" | "organization" | "last_contacted" | "type">("slh_ss_contacts_sort_v1", "name")
-  const [allExpanded, setAllExpanded] = useDevicePref<boolean>("slh_ss_contacts_exp_v1", true)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>({})
+  const [showHiddenDefaults, setShowHiddenDefaults] = useState(false)
+  const [hiddenDefaults, setHiddenDefaults] = useState<string[]>(() => {
+    try {
+      const raw = getActiveLocalItem(HIDDEN_CONTACTS_LS_KEY)
+      return raw ? JSON.parse(raw) : []
+    } catch {
+      return []
+    }
+  })
+
+  const toggleHideDefault = (seedId: string) => {
+    setHiddenDefaults((prev) => {
+      const next = prev.includes(seedId) ? prev.filter((x) => x !== seedId) : [...prev, seedId]
+      setActiveLocalItem(HIDDEN_CONTACTS_LS_KEY, JSON.stringify(next))
+      return next
+    })
+  }
+
+  const hasSavedLocalOffice = useMemo(
+    () =>
+      saved.some(
+        (s) =>
+          s.data.category === "SSA local office" ||
+          (s.data.name || "").toLowerCase().includes("local ssa")
+      ),
+    [saved]
+  )
 
   const combined = useMemo(() => {
-    const all = [...saved, ...VERIFIED_CONTACTS.map((c, i) => ({ id: `seed-c-${i}`, data: c }))]
+    const defaultSeeds = VERIFIED_CONTACTS.map((c, i) => ({
+      id: `seed-c-${i}`,
+      isLocalOfficePlaceholder: c.category === "SSA local office",
+      data: c,
+    })).filter((seed) => {
+      // Automatically replace placeholder card once user saves their own local office
+      if (seed.isLocalOfficePlaceholder && hasSavedLocalOffice) return false
+      if (!showHiddenDefaults && hiddenDefaults.includes(seed.id)) return false
+      return true
+    })
+
+    const all = [
+      ...saved.map((s) => ({ ...s, isLocalOfficePlaceholder: false })),
+      ...defaultSeeds,
+    ]
     const q = search.trim().toLowerCase()
     const filtered = q
-      ? all.filter(({ data }) => `${data.name} ${data.organization || ""} ${data.category} ${data.phone} ${data.notes}`.toLowerCase().includes(q))
+      ? all.filter(({ data }) =>
+          `${data.name} ${data.organization || ""} ${data.category} ${data.phone} ${data.fax} ${data.address} ${data.notes}`
+            .toLowerCase()
+            .includes(q)
+        )
       : all
     return [...filtered].sort((a, b) => {
       if (sortBy === "name") return (a.data.name || "").localeCompare(b.data.name || "")
@@ -463,7 +559,7 @@ export function ContactsPage({
       if (sortBy === "type") return (a.data.category || "").localeCompare(b.data.category || "")
       return 0
     })
-  }, [saved, search, sortBy])
+  }, [saved, search, sortBy, hasSavedLocalOffice, hiddenDefaults, showHiddenDefaults])
 
   const [newC, setNewC] = useState<SSContactRecord>({
     name: "",
@@ -478,14 +574,56 @@ export function ContactsPage({
     notes: "",
   })
 
+  const copyText = async (label: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      toast.success(`${label} copied`)
+    } catch {
+      toast.error(`Could not copy ${label.toLowerCase()}`)
+    }
+  }
+
+  const startLocalOfficePrefill = () => {
+    setEditingId(null)
+    setNewC({
+      name: "My Local SSA Office",
+      organization: "Social Security Administration",
+      lastContacted: "",
+      category: "SSA local office",
+      phone: "",
+      fax: "",
+      address: "",
+      hours: "",
+      website: "https://www.ssa.gov/locator/",
+      notes: "",
+    })
+    formRef.current?.scrollIntoView({ behavior: "smooth", block: "center" })
+  }
+
   return (
     <div className="max-w-4xl mx-auto space-y-4 pb-10">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-base sm:text-lg font-black text-white">Contacts</h1>
-          <p className="text-xs text-slate-400">Official SSA, SHINE/MassOptions, and MassHealth numbers (verify before use) plus your local office &amp; HR.</p>
+          <h1 className="text-base sm:text-lg font-black text-white flex items-center gap-1.5">
+            <span>Contacts</span>
+            <SSHelpTooltip
+              title="Social Security Contacts"
+              content="Keep official SSA, Medicare, and SHINE numbers alongside your own local SSA office, fax numbers, and HR contacts. Tap any phone number to dial or click Copy."
+              example="Tap 'Add my local office' on the placeholder card to save your local office phone, fax, and address."
+            />
+          </h1>
+          <p className="text-xs text-slate-400">Official defaults plus your own local SSA office, fax numbers, and HR contacts.</p>
         </div>
-        <CollapseAllToggle allExpanded={allExpanded} onToggle={() => setAllExpanded((v) => !v)} />
+        {hiddenDefaults.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setShowHiddenDefaults((v) => !v)}
+            className="h-9 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            {showHiddenDefaults ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            {showHiddenDefaults ? "Hide hidden defaults" : `Show hidden defaults (${hiddenDefaults.length})`}
+          </button>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -502,63 +640,203 @@ export function ContactsPage({
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-        {combined.map(({ id, data }) => (
-          <div key={id} className="p-3.5 rounded-2xl bg-slate-900 border border-slate-800 space-y-1.5 text-xs">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="font-black text-white">{data.name}</div>
-                <div className="text-[11px] text-blue-300">
-                  {data.category}{data.organization ? ` • ${data.organization}` : ""}
+        {combined.map(({ id, data, isLocalOfficePlaceholder }) => {
+          const isSeed = id.startsWith("seed-")
+          const isHidden = hiddenDefaults.includes(id)
+          const dialable = extractDialablePhone(data.phone)
+          const noteIsLong = (data.notes || "").length > 120
+          const noteExpanded = Boolean(expandedNotes[id])
+
+          if (isLocalOfficePlaceholder) {
+            return (
+              <div key={id} className="p-3.5 rounded-2xl bg-slate-900/80 border border-dashed border-blue-500/40 space-y-2 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="font-black text-white">Local SSA Office</div>
+                    <div className="text-[10px] text-blue-300 font-semibold">Placeholder — save your local office details</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleHideDefault(id)}
+                    title="Hide placeholder"
+                    className="text-[10px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+                  >
+                    {isHidden ? "Unhide" : "Hide"}
+                  </button>
                 </div>
+                <p className="text-[11px] text-slate-300">
+                  Look up your nearest office at{" "}
+                  <a href="https://www.ssa.gov/locator/" target="_blank" rel="noreferrer" className="text-blue-400 underline">
+                    ssa.gov/locator
+                  </a>
+                  , then save its phone, fax, and address here.
+                </p>
+                <button
+                  type="button"
+                  onClick={startLocalOfficePrefill}
+                  className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add my local office
+                </button>
               </div>
-              {!id.startsWith("seed-") && (
-                <div className="flex items-center gap-1">
-                  {updateItem && (
+            )
+          }
+
+          return (
+            <div key={id} className={`p-3.5 rounded-2xl bg-slate-900 border space-y-2 text-xs ${isHidden ? "border-slate-700/50 opacity-65" : "border-slate-800"}`}>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-black text-white break-words">{data.name}</span>
+                    {isSeed && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-200 border border-blue-500/30 font-bold uppercase">
+                        Official default
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-blue-300">
+                    {data.category}{data.organization ? ` • ${data.organization}` : ""}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  {isSeed ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        setEditingId(id)
-                        setNewC({ ...data })
-                      }}
-                      className="text-slate-300 hover:text-white cursor-pointer"
+                      onClick={() => toggleHideDefault(id)}
+                      className="text-[10px] px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
                     >
-                      <Pencil className="h-3.5 w-3.5" />
+                      {isHidden ? "Unhide" : "Hide"}
                     </button>
+                  ) : (
+                    <>
+                      {updateItem && (
+                        <button
+                          type="button"
+                          title="Edit contact"
+                          onClick={() => {
+                            setEditingId(id)
+                            setNewC({ ...data })
+                            formRef.current?.scrollIntoView({ behavior: "smooth", block: "center" })
+                          }}
+                          className="p-1 text-slate-300 hover:text-white cursor-pointer"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        title="Delete contact"
+                        onClick={() => {
+                          if (window.confirm(`Delete contact "${data.name}"?`)) deleteItem(id)
+                        }}
+                        className="p-1 text-rose-400 hover:text-rose-300 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </>
                   )}
-                  <button type="button" onClick={() => deleteItem(id)} className="text-rose-400 cursor-pointer"><Trash2 className="h-3.5 w-3.5" /></button>
                 </div>
-              )}
-            </div>
-            {allExpanded && (
-              <>
+              </div>
+
+              {/* All details shown directly on the card */}
+              <div className="space-y-1.5">
                 {data.phone && (
-                  <div className="text-emerald-300 font-bold flex items-center gap-1.5">
-                    <Phone className="h-3.5 w-3.5" /> {data.phone}
+                  <div className="flex items-center justify-between gap-2 bg-slate-950/60 px-2.5 py-1.5 rounded-lg border border-slate-800/80">
+                    {dialable ? (
+                      <a href={`tel:${dialable}`} className="text-emerald-300 hover:text-emerald-200 font-bold inline-flex items-center gap-1.5 break-words">
+                        <Phone className="h-3.5 w-3.5 shrink-0" /> {data.phone}
+                      </a>
+                    ) : (
+                      <span className="text-emerald-300 font-bold inline-flex items-center gap-1.5 break-words">
+                        <Phone className="h-3.5 w-3.5 shrink-0" /> {data.phone}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => copyText("Phone", data.phone)}
+                      title="Copy phone"
+                      className="text-slate-400 hover:text-white p-1 rounded hover:bg-white/10 cursor-pointer shrink-0"
+                    >
+                      <Copy className="h-3 w-3" />
+                    </button>
                   </div>
                 )}
-                {data.fax && <div className="text-slate-300">Fax: {data.fax}</div>}
-                {data.address && <div className="text-slate-300">{data.address}</div>}
+
+                {data.fax && (
+                  <div className="flex items-center justify-between gap-2 bg-slate-950/60 px-2.5 py-1.5 rounded-lg border border-slate-800/80">
+                    <span className="text-slate-200 inline-flex items-center gap-1.5 break-words">
+                      <Printer className="h-3.5 w-3.5 text-slate-400 shrink-0" /> Fax: {data.fax}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => copyText("Fax", data.fax)}
+                      title="Copy fax"
+                      className="text-slate-400 hover:text-white p-1 rounded hover:bg-white/10 cursor-pointer shrink-0"
+                    >
+                      <Copy className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
+
+                {data.address && (
+                  <div className="flex items-start justify-between gap-2 text-slate-300">
+                    <span className="inline-flex items-start gap-1.5 break-words">
+                      <MapPin className="h-3.5 w-3.5 text-slate-400 shrink-0 mt-0.5" /> {data.address}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => copyText("Address", data.address)}
+                      title="Copy address"
+                      className="text-slate-400 hover:text-white p-1 rounded hover:bg-white/10 cursor-pointer shrink-0"
+                    >
+                      <Copy className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
+
+                {data.hours && <div className="text-[11px] text-slate-400">Hours: {data.hours}</div>}
                 {data.lastContacted && <div className="text-[11px] text-amber-200">Last contacted: {formatUsDate(data.lastContacted)}</div>}
-                {data.notes && <div className="text-[11px] text-slate-400">{data.notes}</div>}
-                <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500 pt-1">
-                  {data.verifiedOn && <span>Verified: {formatUsDate(data.verifiedOn)} (verify before use)</span>}
+
+                {data.notes && (
+                  <div className="text-[11px] text-slate-300 break-words">
+                    {noteIsLong && !noteExpanded ? `${data.notes.slice(0, 120)}…` : data.notes}
+                    {noteIsLong && (
+                      <button
+                        type="button"
+                        onClick={() => setExpandedNotes((prev) => ({ ...prev, [id]: !prev[id] }))}
+                        className="ml-1.5 text-blue-400 hover:underline font-semibold cursor-pointer"
+                      >
+                        {noteExpanded ? "Collapse" : "Expand"}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2.5 text-[10px] text-slate-400 pt-1 border-t border-slate-800/80">
+                  {data.verifiedOn && <span>Verified: {formatUsDate(data.verifiedOn)}</span>}
                   {data.website && (
-                    <a href={data.website} target="_blank" rel="noreferrer" className="text-blue-400 underline inline-flex items-center gap-0.5">
+                    <a href={data.website} target="_blank" rel="noreferrer" className="text-blue-400 hover:underline inline-flex items-center gap-0.5">
                       Website <ExternalLink className="h-3 w-3" />
                     </a>
                   )}
                 </div>
-              </>
-            )}
-          </div>
-        ))}
+              </div>
+            </div>
+          )
+        })}
       </div>
 
       <form
+        ref={formRef}
         onSubmit={async (e) => {
           e.preventDefault()
           if (!newC.name.trim()) {
             toast.error("Please enter a contact name.")
+            return
+          }
+          const dateErr = validateIsoDateField(newC.lastContacted, "Last contacted date")
+          if (dateErr) {
+            toast.error(dateErr)
             return
           }
           const payload = {
@@ -583,24 +861,43 @@ export function ContactsPage({
             toast.error(err?.message || "Failed to save contact. Your form values were kept.")
           }
         }}
-        className="p-4 rounded-2xl bg-slate-900 border border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs"
+        className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-2.5 text-xs"
       >
-        <input type="text" required placeholder="Contact name (e.g. Local SSA Office)" value={newC.name} onChange={(e) => setNewC({ ...newC, name: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
-        <input type="text" placeholder="Organization" value={newC.organization || ""} onChange={(e) => setNewC({ ...newC, organization: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
-        <SmartSelect
-          fieldKey="ss_contact_category"
-          value={newC.category}
-          onChange={(v) => setNewC({ ...newC, category: v })}
-          defaults={CONTACT_CATEGORY_DEFAULTS}
-          compact
-        />
-        <input type="text" placeholder="Phone" value={newC.phone} onChange={(e) => setNewC({ ...newC, phone: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
-        <input type="text" placeholder="Fax" value={newC.fax} onChange={(e) => setNewC({ ...newC, fax: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
-        <input type="date" title="Last contacted" value={newC.lastContacted || ""} onChange={(e) => setNewC({ ...newC, lastContacted: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
-        <input type="text" placeholder="Address" value={newC.address} onChange={(e) => setNewC({ ...newC, address: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white sm:col-span-2" />
-        <button type="submit" className="h-9 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold inline-flex items-center justify-center gap-1 cursor-pointer">
-          <Plus className="h-3.5 w-3.5" /> {editingId ? "Update Contact" : "Add Contact"}
-        </button>
+        <div className="flex items-center justify-between">
+          <div className="font-bold text-white">{editingId ? "Edit Contact" : "Add New Contact"}</div>
+          {editingId && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingId(null)
+                setNewC({ name: "", organization: "", lastContacted: "", category: "Custom", phone: "", fax: "", address: "", hours: "", website: "", notes: "" })
+              }}
+              className="text-slate-400 hover:text-white text-[11px] cursor-pointer"
+            >
+              Cancel edit
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <input type="text" required placeholder="Contact name (e.g. Local SSA Office)" value={newC.name} onChange={(e) => setNewC({ ...newC, name: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
+          <input type="text" placeholder="Organization" value={newC.organization || ""} onChange={(e) => setNewC({ ...newC, organization: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
+          <SmartSelect
+            fieldKey="ss_contact_category"
+            value={newC.category}
+            onChange={(v) => setNewC({ ...newC, category: v })}
+            defaults={CONTACT_CATEGORY_DEFAULTS}
+            compact
+          />
+          <input type="text" placeholder="Phone (e.g. 555-0100)" value={newC.phone} onChange={(e) => setNewC({ ...newC, phone: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
+          <input type="text" placeholder="Fax (e.g. 555-0199)" value={newC.fax} onChange={(e) => setNewC({ ...newC, fax: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
+          <input type="date" min="1900-01-01" max="2100-12-31" title="Last contacted" value={newC.lastContacted || ""} onChange={(e) => setNewC({ ...newC, lastContacted: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
+          <input type="text" placeholder="Address" value={newC.address} onChange={(e) => setNewC({ ...newC, address: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white sm:col-span-2" />
+          <input type="url" placeholder="Website (https://...)" value={newC.website} onChange={(e) => setNewC({ ...newC, website: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white" />
+          <input type="text" placeholder="Notes (optional)" value={newC.notes} onChange={(e) => setNewC({ ...newC, notes: e.target.value })} className="h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white sm:col-span-2" />
+          <button type="submit" className="h-9 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold inline-flex items-center justify-center gap-1 cursor-pointer">
+            <Plus className="h-3.5 w-3.5" /> {editingId ? "Update Contact" : "Add Contact"}
+          </button>
+        </div>
       </form>
     </div>
   )
