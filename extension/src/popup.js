@@ -869,7 +869,9 @@ async function openVaultDetail(summary) {
   });
 
   document.getElementById("vd-launch")?.addEventListener("click", () => {
-    const url = /^https?:\/\//i.test(item.website) ? item.website : `https://${item.website}`;
+    const firstSite = String(item.website || "").split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)[0] || "";
+    if (!firstSite) return;
+    const url = /^https?:\/\//i.test(firstSite) ? firstSite : `https://${firstSite}`;
     sendBg({ type: "OPEN_WEB_APP", url });
   });
 
@@ -1433,28 +1435,18 @@ async function renderSettings() {
       <div><strong style="color:#e2e8f0;">Auto-Lock:</strong> ${lockAfter > 0 ? `${lockAfter} min idle` : "Never while browser is open"}${lockOnComp ? " • locks on computer lock" : ""}</div>
       <div><strong style="color:#e2e8f0;">Storage:</strong> Session &amp; lock state in chrome.storage.session only; non-secret prefs per user</div>
       <div id="set-install-help-box" class="hidden" style="margin-top:8px;padding:9px;border-radius:9px;background:#020617;border:1px solid #334155;color:#cbd5e1;font-size:11px;line-height:1.5;">
-        <div style="font-weight:800;color:#93c5fd;margin-bottom:4px;">Install on Chrome (First Time)</div>
+        <div style="font-weight:800;color:#93c5fd;margin-bottom:4px;">Quick Summary (Install &amp; Update)</div>
         <ol style="margin:0 0 8px 16px;padding:0;">
           <li>Unzip <strong>SLH-Extension-v${escapeHtml(manifest.version)}.zip</strong> to a permanent folder.</li>
-          <li>Open <strong>chrome://extensions</strong> in Chrome.</li>
-          <li>Turn ON <strong>Developer mode</strong> (top-right).</li>
-          <li>Click <strong>Load unpacked</strong> and pick the unzipped folder.</li>
-          <li>Click the puzzle icon 🧩 in Chrome&apos;s toolbar and <strong>Pin</strong> SecureLifeHub.</li>
-          <li>Click the pinned icon and sign in with your SLH email and login password.</li>
+          <li>Open <strong>chrome://extensions</strong>, turn ON <strong>Developer mode</strong>, click <strong>Load unpacked</strong>, and pick the folder (or replace files &amp; click <strong>Reload ↻</strong> to update).</li>
+          <li>Pin SecureLifeHub and sign in with your SLH email &amp; login password.</li>
         </ol>
-        <div style="font-weight:800;color:#34d399;margin-bottom:4px;">Update Later</div>
-        <ol style="margin:0 0 8px 16px;padding:0;">
-          <li>Download &amp; unzip the new version, replacing the files in that same folder.</li>
-          <li>Open <strong>chrome://extensions</strong> and click <strong>Reload (↻)</strong> on SecureLifeHub.</li>
-          <li>Confirm the new version number appears in the popup header.</li>
-        </ol>
-        <div style="font-weight:800;color:#fcd34d;margin-bottom:4px;">Production vs Local Dev: what it does and when to use each</div>
-        <p style="margin:0 0 5px;">This setting picks which SecureLifeHub website opens when you click <strong>App ↗</strong> or any section in the extension. Your account and saved vault data stay the same either way.</p>
-        <ul style="margin:0 0 0 16px;padding:0;">
-          <li><strong>Production (Netlify)</strong> — Use this for normal everyday browsing and on any computer where you aren&apos;t running a local server.</li>
-          <li><strong>Local Dev (localhost:3005)</strong> — Use this only while running the local development server on your own computer to test changes. If the dev server is stopped, links won&apos;t load until you switch back to Production.</li>
-          <li><strong>Custom address</strong> — Use only if you host SecureLifeHub at another domain.</li>
-        </ul>
+        <div style="font-weight:800;color:#fcd34d;margin-bottom:3px;">Production vs Local Dev</div>
+        <p style="margin:0 0 8px;">Use <strong>Production (Netlify)</strong> for everyday browsing. Use <strong>Local Dev (localhost:3005)</strong> only while running <code>npm run dev</code> on this PC. Both share your same Supabase database.</p>
+        <button type="button" id="set-open-full-guide"
+          style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid rgba(96,165,250,0.45);background:rgba(37,99,235,0.22);color:#bfdbfe;font-size:11px;font-weight:800;cursor:pointer;">
+          Open Full Chrome Extension Guide ↗
+        </button>
       </div>
     </div>
 
@@ -1619,6 +1611,10 @@ async function renderSettings() {
 
   document.getElementById("set-install-help-btn")?.addEventListener("click", () => {
     document.getElementById("set-install-help-box")?.classList.toggle("hidden");
+  });
+
+  document.getElementById("set-open-full-guide")?.addEventListener("click", () => {
+    openWebAppPath("/?help=chrome-extension");
   });
 
   document.getElementById("set-signout").addEventListener("click", async () => {

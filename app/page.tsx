@@ -304,6 +304,21 @@ function HomeContent() {
     return () => window.removeEventListener('slh_open_help', handleOpenHelp)
   }, [])
 
+  // Deep-link Help modal via ?help=<topicId> (e.g., from Chrome Extension "Full guide" button)
+  useEffect(() => {
+    if (authLoading || isLocked || !user) return
+    const helpParam = searchParams.get("help")
+    if (!helpParam) return
+    setHelpInitialPage(helpParam)
+    setHelpOpen(true)
+    if (typeof window !== "undefined") {
+      const cleanParams = new URLSearchParams(window.location.search)
+      cleanParams.delete("help")
+      const newQuery = cleanParams.toString()
+      window.history.replaceState({}, "", `/${newQuery ? "?" + newQuery : ""}`)
+    }
+  }, [authLoading, isLocked, user, searchParams])
+
   // 2. CONSOLIDATED STARTUP & NAVIGATION EFFECT
   useEffect(() => {
     if (authLoading) return

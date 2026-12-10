@@ -187,7 +187,8 @@ export const EXTRA_HELP_ALIASES: Record<string, string> = {
   "database-actions": "secure-database",
   "data-insights": "secure-database",
   "reporting-engine": "reporting-engine-details",
-  "extension-guide": "extension-guide",
+  "extension-guide": "chrome-extension",
+  "chrome-extension": "chrome-extension",
 }
 
 export function resolveHelpTarget(pageId?: string | null): { pageId: string; subSectionId: string | null } | null {

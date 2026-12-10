@@ -6,6 +6,7 @@ import Logo from "../logo"
 import { HEALTH_HUB_GUIDE_INTRO, HEALTH_HUB_HELP_SECTIONS } from "@/lib/helpContent"
 import { resolveHelpTarget, MODULE_HELP_SECTIONS, EXTRA_HELP_ALIASES } from "@/lib/module-registry"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
+import { ChromeExtensionGuide } from "./chrome-extension-guide"
 
 function HealthHubHelpGuide({ initialSectionId }: { initialSectionId?: string | null }) {
     const [searchQuery, setSearchQuery] = useState("")
@@ -584,6 +585,12 @@ const HELP_PAGES: HelpPage[] = [
         )
     },
     {
+        id: "chrome-extension",
+        title: "Chrome Extension Guide",
+        icon: Globe,
+        content: <ChromeExtensionGuide />
+    },
+    {
         id: "health",
         title: "Health Hub Guide",
         icon: Heart,
@@ -932,48 +939,6 @@ const HELP_PAGES: HelpPage[] = [
                     <div>• <strong>Merged &amp; shortcut Menu apps:</strong> Financial Cards (shortcut) &amp; Security Audit live in Vault&apos;s Menu, Clients in Business, Habit Stack in Goals, Vehicles in Travel, Secure Notes in Sticky Notes, Smart Bills &amp; Asset Ledger in Budget Manager, and all Social Security &amp; Medicare sections (Today, My Benefits, Deposit Log, Medicare, Paperwork, Contacts &amp; Links, Help, Tools) in Social Security&apos;s Menu.</div>
                     <div>• <strong>Hide without deleting:</strong> Tapping the eye icon hides a tile from your Dashboard without deleting any data inside that app.</div>
                     <div>• <strong>Reorder:</strong> Use the Up/Down arrows to put your daily apps at the top.</div>
-                </div>
-            </div>
-        )
-    },
-    {
-        id: "chrome-extension",
-        title: "Chrome Extension: install, update, sign in, autofill",
-        icon: Globe,
-        content: (
-            <div className="space-y-4">
-                <p className="text-gray-300 leading-relaxed">
-                    Use the SecureLifeHub Chrome Extension (v2.3.0) on any computer to sign in directly, view your Vault &amp; Financial Cards (checkout-ready), jump to any Core App or Quick Tool without signing in twice, and click-to-fill logins.
-                </p>
-                <div className="p-4 rounded-2xl bg-blue-500/10 border border-blue-500/25 text-xs text-gray-300 space-y-1.5">
-                    <div className="font-bold text-blue-300">First-Time Install (Chrome)</div>
-                    <div>1. Click <strong>Download Extension</strong> in <strong>Settings → Chrome Extension</strong> (requires sign-in) and unzip <code>SLH-Extension-v2.3.0.zip</code> to a permanent folder.</div>
-                    <div>2. Open <code>chrome://extensions</code> in Chrome.</div>
-                    <div>3. Turn ON <strong>Developer mode</strong> (top-right toggle).</div>
-                    <div>4. Click <strong>Load unpacked</strong> and choose the unzipped <code>SLH-Extension-v2.3.0</code> folder.</div>
-                    <div>5. Click the puzzle icon (🧩) in Chrome&apos;s toolbar and <strong>Pin</strong> SecureLifeHub.</div>
-                    <div>6. Click the pinned SLH icon and sign in with your SLH email and login password (session stays in <code>chrome.storage.session</code> only and clears when Chrome closes).</div>
-                </div>
-                <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-gray-300 space-y-1.5">
-                    <div className="font-bold text-emerald-300">Updating Later</div>
-                    <div>1. Download the new zip from Settings → Chrome Extension and unzip it, replacing the files in your extension folder.</div>
-                    <div>2. Open <code>chrome://extensions</code> and click the <strong>Reload (↻)</strong> button on SecureLifeHub.</div>
-                    <div>3. Open the popup and confirm the new version number (<strong>v2.3.0</strong>) appears in the top header.</div>
-                </div>
-                <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-xs text-gray-300 space-y-1.5">
-                    <div className="font-bold text-amber-300">Production vs Local Dev: what it does and when to use each</div>
-                    <div>This setting in Extension Settings (and the badge in the popup header) chooses which SecureLifeHub website opens when you click <strong>App ↗</strong> or any section in the extension. Your account and saved vault data stay the same either way.</div>
-                    <div>• <strong>Production (Netlify)</strong> (<code>https://securelifehub.netlify.app</code>) — Use this for normal everyday browsing and on any computer where you are not running a local dev server.</div>
-                    <div>• <strong>Local Dev (localhost:3005)</strong> (<code>http://localhost:3005</code>) — Use this only while actively running the local development server on your own machine to test changes. If the dev server is stopped, links won&apos;t load until you switch back to Production.</div>
-                    <div>• <strong>Custom address</strong> — Use only if you host SecureLifeHub at a different domain.</div>
-                </div>
-                <div className="p-4 rounded-2xl bg-purple-500/10 border border-purple-500/25 text-xs text-gray-300 space-y-1.5">
-                    <div className="font-bold text-purple-300">Sign-In, Autofill, Locking &amp; Security</div>
-                    <div>• <strong>Click-only autofill &amp; Search Vault:</strong> A small SLH icon appears inside login fields (Shadow DOM isolated). Clicking it matches logins by registrable domain (including subdomains and multiple saved URLs). If nothing matches, use <strong>Search my vault</strong> right in the popover (with a domain-mismatch warning before filling).</div>
-                    <div>• <strong>Unlock from the login page:</strong> If the extension is locked, clicking <strong>Unlock SecureLifeHub</strong> opens a small trusted SLH window (never inside the website&apos;s page) and returns you to the login field with matching logins ready automatically.</div>
-                    <div>• <strong>Extension Lock Settings:</strong> Lock state lives in <code>chrome.storage.session</code>, so Chrome background restarts never lock you. Configure <strong>Lock after</strong> (Never while open, 5, 15, 30, or 60 min) and <strong>Lock when my computer locks</strong> in Extension Settings.</div>
-                    <div>• <strong>Remember my login:</strong> Saves only your email address on the device (never your password) and can be cleared anytime with <strong>Not you? Forget this device</strong>.</div>
-                    <div>• <strong>No second sign-in &amp; Clipboard:</strong> Clicking a section creates a single-use, short-lived handoff link to open the web app already signed in. Copied passwords and card fields clear from the clipboard after 30 seconds.</div>
                 </div>
             </div>
         )
@@ -1484,62 +1449,6 @@ const HELP_PAGES: HelpPage[] = [
                 </div>
             </div>
         )
-    },
-    {
-        id: "extension-guide",
-        title: "Browser Extension Install Guide",
-        icon: Globe,
-        content: (
-            <div className="space-y-4 text-sm leading-relaxed">
-                <p className="text-gray-300">How to install the SecureLifeHub Chrome Extension on any of your devices.</p>
-                
-                <div className="p-4 border border-white/5 bg-blue-500/5 rounded-xl">
-                    <h5 className="font-bold text-blue-400 mb-1">1. Get the Extension File</h5>
-                    <p className="text-xs text-gray-400 mb-2">Placing the file on your Google Drive is the absolute best way to do this!</p>
-                    <ul className="list-disc pl-5 text-xs text-gray-400 space-y-1">
-                        <li>Locate <strong>SecureLifeHub_Extension.zip</strong> in your main project folder.</li>
-                        <li>Upload this zip file to your Google Drive.</li>
-                        <li>On any new device, open Google Drive and download the ZIP file.</li>
-                        <li><strong>Extract/Unzip</strong> the file into a folder.</li>
-                    </ul>
-                </div>
-
-                <div className="p-4 border border-white/5 bg-purple-500/5 rounded-xl">
-                    <h5 className="font-bold text-purple-400 mb-1">2. Install on another PC / Laptop</h5>
-                    <ul className="list-decimal pl-5 text-xs text-gray-400 space-y-1 mt-2">
-                        <li>Open Google Chrome.</li>
-                        <li>Type <code className="bg-black/30 px-1 rounded text-white font-mono">chrome://extensions/</code> into the address bar.</li>
-                        <li>Turn <strong>ON</strong> the switch for <strong>Developer mode</strong> (top right).</li>
-                        <li>Click the <strong>Load unpacked</strong> button (top left).</li>
-                        <li>Select the folder you extracted from the zip file.</li>
-                    </ul>
-                </div>
-
-                <div className="p-4 border border-white/5 bg-emerald-500/5 rounded-xl">
-                    <h5 className="font-bold text-emerald-400 mb-1">3. Install on Mobile (Phone)</h5>
-                    <p className="text-[10px] text-gray-400 mb-2 font-bold uppercase tracking-widest text-emerald-500/70">Standard Mobile Chrome does not support extensions</p>
-                    <div className="space-y-3">
-                        <div>
-                            <span className="text-white text-xs font-bold">For Android Users:</span>
-                            <ul className="list-disc pl-5 text-xs text-gray-400 space-y-1 mt-1">
-                                <li>Install <strong>Kiwi Browser</strong> from the Play Store.</li>
-                                <li>Open Kiwi Browser, tap menu (three dots) → Extensions.</li>
-                                <li>Turn on Developer mode and tap <strong>+(from .zip/.crx/.user.js)</strong> or Load unpacked.</li>
-                                <li>Select your extracted folder or zip file.</li>
-                            </ul>
-                        </div>
-                        <div>
-                            <span className="text-white text-xs font-bold">For iPhone Users:</span>
-                            <ul className="list-disc pl-5 text-xs text-gray-400 space-y-1 mt-1">
-                                <li>Install <strong>Orion Browser</strong> from the App Store.</li>
-                                <li>Open Orion Browser, tap menu (three dots) → Extensions.</li>
-                                <li>Select Install from File (Load Unpacked) and pick the extracted folder.</li>
-                            </ul>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        )
     }
 ]
 
@@ -1678,7 +1587,7 @@ export default function HelpModal({ isOpen, onClose, theme, initialPageId }: { i
                             Back to Article
                         </button>
                         <div className="text-[10px] text-gray-600 text-center font-bold tracking-widest uppercase">
-                            Manual v1.3.2 • SecureLifeHub
+                            Manual v2.3.0 • SecureLifeHub
                         </div>
                     </div>
                 </div>
@@ -1745,6 +1654,38 @@ export default function HelpModal({ isOpen, onClose, theme, initialPageId }: { i
                                 </div>
                             ) : currentPage.id === "health" ? (
                                 <HealthHubHelpGuide initialSectionId={activeSubSectionId} />
+                            ) : currentPage.id === "passwords" ? (
+                                <div className="space-y-4">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const extIdx = HELP_PAGES.findIndex((p) => p.id === "chrome-extension")
+                                            if (extIdx !== -1) {
+                                                setShowTocLanding(false)
+                                                setActiveSubSectionId(null)
+                                                setCurrentPageIndex(extIdx)
+                                            }
+                                        }}
+                                        className="w-full text-left p-4 rounded-2xl bg-gradient-to-r from-blue-600/20 to-cyan-500/15 hover:from-blue-600/30 hover:to-cyan-500/25 border border-blue-400/40 flex items-center justify-between gap-3 transition-all cursor-pointer group"
+                                    >
+                                        <div className="flex items-center gap-3 min-w-0">
+                                            <div className="p-2.5 rounded-xl bg-blue-500/20 text-blue-300 shrink-0">
+                                                <Globe className="h-5 w-5" />
+                                            </div>
+                                            <div className="min-w-0">
+                                                <div className="text-sm font-black text-white flex items-center gap-2 flex-wrap">
+                                                    <span>Chrome Extension Guide →</span>
+                                                    <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-blue-500/25 text-blue-200 border border-blue-400/30">v2.3.0</span>
+                                                </div>
+                                                <p className="text-xs text-gray-300 mt-0.5">
+                                                    Install, update, Production vs Local Dev, autofill, locking, Cards checkout, troubleshooting &amp; phone Quick Fill.
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <ChevronRight className="h-5 w-5 text-blue-300 group-hover:translate-x-0.5 transition-transform shrink-0" />
+                                    </button>
+                                    {currentPage.content}
+                                </div>
                             ) : (
                                 currentPage.content
                             )}
