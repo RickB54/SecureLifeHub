@@ -22,6 +22,7 @@ export const NATIVE_TILE_IDS = [
   "type-bills",
   "type-assets",
   "security-audit",
+  "contacts",
 ] as const
 
 export const EXTERNAL_TILE_IDS = [
@@ -70,6 +71,7 @@ export const QUICK_TOOL_TILE_IDS = [
   "type-diary",
   "type-media",
   "type-travel",
+  "contacts",
 ] as const
 
 export type CoreTileId = (typeof CORE_TILE_IDS)[number]
@@ -148,6 +150,7 @@ export const DASHBOARD_TILE_LABELS: Record<DashboardTileId, string> = {
   "type-app-dev-journal": "App Dev Journal",
   "type-ag-tracker": "AG Account Tracker",
   "type-gdft": "Gym Day Fit Tracker",
+  contacts: "Contacts",
 }
 
 export interface DashboardSettings {

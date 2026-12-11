@@ -191,6 +191,34 @@ export const HELP_MAP: Record<string, string> = {
 
 const HELP_PAGES: HelpPage[] = [
     {
+        id: "contacts",
+        title: "Contacts",
+        icon: User,
+        content: (
+            <div className="space-y-5">
+                <p className="text-base text-gray-300 leading-relaxed">
+                    Contacts is your private, per-user address book under Quick Tools. Every contact belongs strictly to your account — no Google API or external sync is used.
+                </p>
+                <div className="p-4 rounded-xl bg-cyan-500/10 border border-cyan-500/20 space-y-2">
+                    <h4 className="font-bold text-cyan-300 text-xs uppercase tracking-wider">Key Features</h4>
+                    <ul className="list-disc pl-5 text-xs text-gray-300 space-y-1">
+                        <li><strong>Personal &amp; Business contacts:</strong> Store names, phonetic names, company, job title, department, compressed photo thumbnails (~5 KB), multiple phones, emails, addresses, websites, birthdays (with or without a year), other dates, relationships, custom fields, categories, favorites, and multi-line notes.</li>
+                        <li><strong>Full-field search &amp; sorting:</strong> Search across every field and sort all contacts by first name, last name, company, category, date added, or last updated. Filter by type, category, or favorites.</li>
+                        <li><strong>Quick actions:</strong> Tap to call, text (SMS), email, open an address in maps, or print a single contact or your current list.</li>
+                        <li><strong>Categories &amp; Bulk actions:</strong> Create, rename, or delete categories (deleting a category never deletes contacts). Select multiple contacts to categorize, favorite, export, or move to Trash.</li>
+                        <li><strong>Duplicates &amp; 30-Day Trash:</strong> Scan for duplicates and preview each merge before confirming; extra copies move to Trash for 30 days instead of permanent deletion.</li>
+                    </ul>
+                </div>
+                <div className="p-4 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                    <h4 className="font-bold text-white text-xs uppercase tracking-wider">Import, Export &amp; Undo</h4>
+                    <p className="text-xs text-gray-300 leading-relaxed">
+                        Import <strong>Google CSV</strong> (labels become categories and starred rows become favorites), <strong>Outlook CSV</strong>, <strong>vCard (.vcf)</strong>, or <strong>SLH JSON</strong>. Every import shows a preview with duplicate choices (Skip, Merge, Add) and preserves unknown columns as custom fields. You can undo any import — including partly failed imports — with a warning if any merged contact was edited afterward. Export all, filtered, or selected contacts to Google CSV, vCard, or JSON (preserving every field, category, yearless birthday, and photo).
+                    </p>
+                </div>
+            </div>
+        ),
+    },
+    {
         id: "sticky-notes",
         title: "Sticky Notes",
         icon: StickyNote,

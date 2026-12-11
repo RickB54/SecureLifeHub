@@ -64,6 +64,7 @@ import AppDevJournalShell from "@/components/app-dev-journal/AppDevJournalShell"
 import { HealthAppShell } from "@/components/health-ui/health-app-shell"
 import { isHealthAppPage, rememberSlhReturnPage } from "@/lib/health-route-map"
 import DoctorVisitHub from "@/components/doctor-visit-hub/DoctorVisitHub"
+import ContactsApp from "@/components/contacts/ContactsApp"
 import { Minimize } from "lucide-react"
 
 function HomeContent() {
@@ -839,6 +840,16 @@ function HomeContent() {
       // Travel
       case "type-travel":
         return <Travel {...commonProps} />
+
+      // Contacts (Quick Tool)
+      case "contacts":
+        return (
+          <ContactsApp
+            onBack={handleBack}
+            onOpenHelp={commonProps.onOpenHelp}
+            setActivePage={handleNavigate}
+          />
+        )
       // type-passports is already handled below, keep it simple for now or override it.
       // If I want the Travel Hub to handle passports, I should move the router case up or remove the below one.
       // For now, I will let type-passports go to the specific list view as keys, unless the user clicks "Travel Hub".

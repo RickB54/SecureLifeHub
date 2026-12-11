@@ -110,6 +110,8 @@ export function resolveStickySourceContext(
       return { source_app: "Dashboard", source_screen: null, source_route: route, source_record_id: recordId }
     case "calendar":
       return { source_app: "Calendar", source_screen: null, source_route: route, source_record_id: recordId }
+    case "contacts":
+      return { source_app: "Contacts", source_screen: null, source_route: route, source_record_id: recordId }
 
     // Vault & merged Vault sub-pages
     case "passwords":

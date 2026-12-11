@@ -1,0 +1,1199 @@
+import { supabase } from "./supabase"
+import {
+  buildDisplayName,
+  buildSearchText,
+  mergeBirthdayNoYearIntoOtherDates,
+  mergeContactDrafts,
+  normalizeDigits,
+  normalizeEmail,
+  type ContactCategory,
+  type ContactDraft,
+  type ContactFull,
+  type ContactImportBatchSummary,
+  type ContactListItem,
+  type ContactSortBy,
+  type ContactType,
+  type LabeledValue,
+} from "./contacts-types"
+import type { ImportFormat } from "./contacts-io"
+
+// Explicit column projections — NEVER select * (low Supabase egress)
+export const LIGHT_CONTACT_COLS = [
+  "id",
+  "user_id",
+  "contact_type",
+  "display_name",
+  "first_name",
+  "last_name",
+  "company",
+  "job_title",
+  "primary_phone",
+  "primary_email",
+  "photo_thumb",
+  "is_favorite",
+  "category_ids",
+  "deleted_at",
+  "import_batch_id",
+  "created_at",
+  "updated_at",
+].join(",")
+
+export const FULL_CONTACT_COLS = [
+  LIGHT_CONTACT_COLS,
+  "prefix",
+  "middle_name",
+  "suffix",
+  "phonetic_first",
+  "phonetic_middle",
+  "phonetic_last",
+  "nickname",
+  "file_as",
+  "department",
+  "phones",
+  "emails",
+  "addresses",
+  "websites",
+  "birthday",
+  "other_dates",
+  "relationships",
+  "custom_fields",
+  "notes",
+].join(",")
+
+// NEVER includes merged_snapshots — only fetched when inspecting/undoing a specific batch
+const BATCH_SUMMARY_COLS =
+  "id,source_format,file_name,added_count,merged_count,skipped_count,undone_at,created_at"
+
+// In-memory session caches scoped by userId
+const detailCache = new Map<string, ContactFull>()
+const photoCache = new Map<string, string | null>()
+const categoriesCache = new Map<string, ContactCategory[]>()
+
+export function clearContactsCaches(userId?: string) {
+  if (!userId) {
+    detailCache.clear()
+    photoCache.clear()
+    categoriesCache.clear()
+    return
+  }
+  categoriesCache.delete(userId)
+  const prefix = `${userId}:`
+  for (const k of Array.from(detailCache.keys())) {
+    if (k.startsWith(prefix)) detailCache.delete(k)
+  }
+  for (const k of Array.from(photoCache.keys())) {
+    if (k.startsWith(prefix)) photoCache.delete(k)
+  }
+}
+
+export function getCachedContactPhoto(userId: string, contactId: string): string | null | undefined {
+  return photoCache.get(`${userId}:${contactId}`)
+}
+
+function cachePhotosFromList(userId: string, items: ContactListItem[]) {
+  for (const item of items) {
+    photoCache.set(`${userId}:${item.id}`, item.photo_thumb ?? null)
+  }
+}
+
+function buildPayloadFromDraft(
+  userId: string,
+  draft: ContactDraft,
+  categoryMap: Map<string, string>,
+  importBatchId?: string | null
+) {
+  const phones = (draft.phones || []).filter((p) => p && String(p.value || "").trim())
+  const emails = (draft.emails || []).filter((e) => e && String(e.value || "").trim())
+  const addresses = (draft.addresses || []).filter(
+    (a) => a && (a.street || a.street2 || a.city || a.state || a.postalCode || a.country)
+  )
+  const websites = (draft.websites || []).filter((w) => w && String(w.value || "").trim())
+  const relationships = (draft.relationships || []).filter((r) => r && String(r.value || "").trim())
+  const custom_fields = (draft.custom_fields || []).filter((c) => c && (c.label || c.value))
+  const other_dates = mergeBirthdayNoYearIntoOtherDates(
+    draft.other_dates,
+    draft.birthday ? null : draft.birthday_no_year
+  )
+  const catIds = Array.from(new Set((draft.category_ids || []).filter(Boolean)))
+  const catNames = catIds.map((id) => categoryMap.get(id) || "").filter(Boolean)
+
+  const display_name = buildDisplayName(draft)
+  const search_text = buildSearchText(
+    {
+      ...draft,
+      phones,
+      emails,
+      addresses,
+      websites,
+      other_dates,
+      relationships,
+      custom_fields,
+    },
+    catNames
+  )
+
+  const payload: Record<string, unknown> = {
+    user_id: userId,
+    contact_type: draft.contact_type === "business" ? "business" : "personal",
+    display_name,
+    prefix: draft.prefix?.trim() || null,
+    first_name: draft.first_name?.trim() || null,
+    middle_name: draft.middle_name?.trim() || null,
+    last_name: draft.last_name?.trim() || null,
+    suffix: draft.suffix?.trim() || null,
+    phonetic_first: draft.phonetic_first?.trim() || null,
+    phonetic_middle: draft.phonetic_middle?.trim() || null,
+    phonetic_last: draft.phonetic_last?.trim() || null,
+    nickname: draft.nickname?.trim() || null,
+    file_as: draft.file_as?.trim() || null,
+    company: draft.company?.trim() || null,
+    job_title: draft.job_title?.trim() || null,
+    department: draft.department?.trim() || null,
+    photo_thumb: draft.photo_thumb || null,
+    primary_phone: phones[0]?.value?.trim() || null,
+    primary_email: emails[0]?.value?.trim() || null,
+    phones,
+    emails,
+    addresses,
+    websites,
+    birthday: draft.birthday && /^\d{4}-\d{2}-\d{2}$/.test(draft.birthday) ? draft.birthday : null,
+    other_dates,
+    relationships,
+    custom_fields,
+    notes: draft.notes ? String(draft.notes) : null,
+    category_ids: catIds,
+    is_favorite: Boolean(draft.is_favorite),
+    search_text,
+    updated_at: new Date().toISOString(),
+  }
+
+  if (importBatchId !== undefined) {
+    payload.import_batch_id = importBatchId
+  }
+  return payload
+}
+
+// --- CATEGORIES ---
+
+export async function listCategories(userId: string, force = false): Promise<ContactCategory[]> {
+  if (!force && categoriesCache.has(userId)) {
+    return categoriesCache.get(userId)!
+  }
+  const { data, error } = await supabase
+    .from("contact_categories")
+    .select("id,user_id,name,color,created_at,updated_at")
+    .eq("user_id", userId)
+    .order("name", { ascending: true })
+
+  if (error) throw new Error(error.message)
+  const list = (data || []) as ContactCategory[]
+  categoriesCache.set(userId, list)
+  return list
+}
+
+export async function createCategory(userId: string, name: string, color?: string | null): Promise<ContactCategory> {
+  const clean = name.trim()
+  if (!clean) throw new Error("Category name is required.")
+  const { data, error } = await supabase
+    .from("contact_categories")
+    .insert({ user_id: userId, name: clean, color: color || null })
+    .select("id,user_id,name,color,created_at,updated_at")
+    .single()
+
+  if (error) throw new Error(error.message)
+  categoriesCache.delete(userId)
+  return data as ContactCategory
+}
+
+export async function renameCategory(userId: string, categoryId: string, newName: string): Promise<ContactCategory> {
+  const clean = newName.trim()
+  if (!clean) throw new Error("Category name is required.")
+  const { data, error } = await supabase
+    .from("contact_categories")
+    .update({ name: clean, updated_at: new Date().toISOString() })
+    .eq("user_id", userId)
+    .eq("id", categoryId)
+    .select("id,user_id,name,color,created_at,updated_at")
+    .single()
+
+  if (error) throw new Error(error.message)
+  categoriesCache.delete(userId)
+  return data as ContactCategory
+}
+
+/**
+ * Deletes a category WITHOUT deleting any contacts.
+ * Strips the category UUID from every contact's category_ids first.
+ */
+export async function deleteCategory(userId: string, categoryId: string): Promise<void> {
+  const { data: affected, error: fetchErr } = await supabase
+    .from("contacts")
+    .select("id,category_ids")
+    .eq("user_id", userId)
+    .contains("category_ids", [categoryId])
+
+  if (fetchErr) throw new Error(fetchErr.message)
+
+  for (const row of affected || []) {
+    const nextIds = (Array.isArray(row.category_ids) ? row.category_ids : []).filter(
+      (id: string) => id !== categoryId
+    )
+    const { error: updErr } = await supabase
+      .from("contacts")
+      .update({ category_ids: nextIds, updated_at: new Date().toISOString() })
+      .eq("user_id", userId)
+      .eq("id", row.id)
+    if (updErr) throw new Error(updErr.message)
+    detailCache.delete(`${userId}:${row.id}`)
+  }
+
+  const { error: delErr } = await supabase
+    .from("contact_categories")
+    .delete()
+    .eq("user_id", userId)
+    .eq("id", categoryId)
+
+  if (delErr) throw new Error(delErr.message)
+  categoriesCache.delete(userId)
+}
+
+// --- PAGINATED LIST, SEARCH & SORT ACROSS ALL CONTACTS ---
+
+export interface ListContactsOptions {
+  page: number
+  pageSize?: number
+  search?: string
+  sortBy: ContactSortBy
+  sortDir: "asc" | "desc"
+  typeFilter?: "all" | ContactType
+  categoryId?: "all" | "uncategorized" | string
+  favoritesOnly?: boolean
+  trashOnly?: boolean
+  categories?: ContactCategory[]
+}
+
+export interface ListContactsResult {
+  items: ContactListItem[]
+  totalCount: number
+  page: number
+  pageSize: number
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function applyListFilters(query: any, userId: string, opts: ListContactsOptions) {
+  let q = query.eq("user_id", userId)
+  if (opts.trashOnly) {
+    q = q.not("deleted_at", "is", null)
+  } else {
+    q = q.is("deleted_at", null)
+  }
+
+  if (opts.typeFilter && opts.typeFilter !== "all") {
+    q = q.eq("contact_type", opts.typeFilter)
+  }
+  if (opts.favoritesOnly) {
+    q = q.eq("is_favorite", true)
+  }
+  if (opts.categoryId && opts.categoryId !== "all") {
+    if (opts.categoryId === "uncategorized") {
+      q = q.eq("category_ids", "{}")
+    } else {
+      q = q.contains("category_ids", [opts.categoryId])
+    }
+  }
+  const term = (opts.search || "").trim().toLowerCase()
+  if (term) {
+    // Escape % and _ so user searches stay literal
+    const safe = term.replace(/[%_]/g, "\\$&")
+    q = q.ilike("search_text", `%${safe}%`)
+  }
+  return q
+}
+
+export async function listContactsPage(
+  userId: string,
+  opts: ListContactsOptions
+): Promise<ListContactsResult> {
+  const pageSize = opts.pageSize ?? 50
+  const page = Math.max(1, opts.page)
+  const from = (page - 1) * pageSize
+  const to = from + pageSize - 1
+  const ascending = opts.sortDir === "asc"
+
+  // Category sort across ALL matching contacts (no schema change):
+  // Fetch only tiny (id, category_ids, display_name) rows, sort across the full set,
+  // then fetch LIGHT_CONTACT_COLS for just the 50 IDs on this page.
+  if (opts.sortBy === "category") {
+    const cats = opts.categories ?? (await listCategories(userId))
+    const catNameById = new Map(cats.map((c) => [c.id, c.name.toLowerCase()]))
+
+    const indexRows: { id: string; category_ids: string[]; display_name: string }[] = []
+    let offset = 0
+    const chunkSize = 1000
+    while (true) {
+      let q = applyListFilters(
+        supabase.from("contacts").select("id,category_ids,display_name"),
+        userId,
+        opts
+      )
+      q = q.range(offset, offset + chunkSize - 1)
+      const { data, error } = await q
+      if (error) throw new Error(error.message)
+      const rows = (data || []) as { id: string; category_ids: string[]; display_name: string }[]
+      indexRows.push(...rows)
+      if (rows.length < chunkSize) break
+      offset += chunkSize
+    }
+
+    const getPrimaryCatKey = (ids: string[]) => {
+      const names = (ids || [])
+        .map((id) => catNameById.get(id))
+        .filter((n): n is string => Boolean(n))
+        .sort()
+      return names[0] || "\uffff" // uncategorized sorts last in asc
+    }
+
+    indexRows.sort((a, b) => {
+      const ca = getPrimaryCatKey(a.category_ids)
+      const cb = getPrimaryCatKey(b.category_ids)
+      const cmp = ca.localeCompare(cb)
+      if (cmp !== 0) return ascending ? cmp : -cmp
+      return (a.display_name || "").localeCompare(b.display_name || "")
+    })
+
+    const totalCount = indexRows.length
+    const pageIds = indexRows.slice(from, to + 1).map((r) => r.id)
+    if (pageIds.length === 0) {
+      return { items: [], totalCount, page, pageSize }
+    }
+
+    const { data, error } = await supabase
+      .from("contacts")
+      .select(LIGHT_CONTACT_COLS)
+      .eq("user_id", userId)
+      .in("id", pageIds)
+
+    if (error) throw new Error(error.message)
+    const byId = new Map(((data || []) as unknown as ContactListItem[]).map((r) => [r.id, r]))
+    const ordered = pageIds
+      .map((id) => byId.get(id))
+      .filter((r): r is ContactListItem => Boolean(r))
+    cachePhotosFromList(userId, ordered)
+    return { items: ordered, totalCount, page, pageSize }
+  }
+
+  // Standard Postgres-ordered pagination across ALL matching contacts
+  let query = applyListFilters(
+    supabase.from("contacts").select(LIGHT_CONTACT_COLS, { count: "exact" }),
+    userId,
+    opts
+  )
+
+  if (opts.sortBy === "first_name") {
+    query = query
+      .order("first_name", { ascending, nullsFirst: false })
+      .order("display_name", { ascending })
+  } else if (opts.sortBy === "last_name") {
+    query = query
+      .order("last_name", { ascending, nullsFirst: false })
+      .order("first_name", { ascending, nullsFirst: false })
+      .order("display_name", { ascending })
+  } else if (opts.sortBy === "company") {
+    query = query
+      .order("company", { ascending, nullsFirst: false })
+      .order("display_name", { ascending })
+  } else if (opts.sortBy === "created_at") {
+    query = query.order("created_at", { ascending })
+  } else {
+    query = query.order("updated_at", { ascending })
+  }
+
+  const { data, count, error } = await query.range(from, to)
+  if (error) throw new Error(error.message)
+  const items = (data || []) as unknown as ContactListItem[]
+  cachePhotosFromList(userId, items)
+  return {
+    items,
+    totalCount: count ?? items.length,
+    page,
+    pageSize,
+  }
+}
+
+export async function getTrashCount(userId: string): Promise<number> {
+  const { count, error } = await supabase
+    .from("contacts")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .not("deleted_at", "is", null)
+  if (error) return 0
+  return count ?? 0
+}
+
+// --- SINGLE CONTACT CRUD (ON-DEMAND FULL DETAILS + SESSION CACHE) ---
+
+export async function getContactDetail(
+  userId: string,
+  contactId: string,
+  force = false
+): Promise<ContactFull | null> {
+  const key = `${userId}:${contactId}`
+  if (!force && detailCache.has(key)) {
+    return detailCache.get(key)!
+  }
+  const { data, error } = await supabase
+    .from("contacts")
+    .select(FULL_CONTACT_COLS)
+    .eq("user_id", userId)
+    .eq("id", contactId)
+    .single()
+
+  if (error) {
+    if (error.code === "PGRST116") return null
+    throw new Error(error.message)
+  }
+  const full = data as unknown as ContactFull
+  detailCache.set(key, full)
+  photoCache.set(key, full.photo_thumb ?? null)
+  return full
+}
+
+export async function createContact(
+  userId: string,
+  draft: ContactDraft,
+  categories?: ContactCategory[]
+): Promise<ContactFull> {
+  const cats = categories ?? (await listCategories(userId))
+  const catMap = new Map(cats.map((c) => [c.id, c.name]))
+  const payload = buildPayloadFromDraft(userId, draft, catMap)
+
+  const { data, error } = await supabase
+    .from("contacts")
+    .insert(payload)
+    .select(FULL_CONTACT_COLS)
+    .single()
+
+  if (error) throw new Error(error.message)
+  const full = data as unknown as ContactFull
+  detailCache.set(`${userId}:${full.id}`, full)
+  photoCache.set(`${userId}:${full.id}`, full.photo_thumb ?? null)
+  return full
+}
+
+export async function updateContact(
+  userId: string,
+  contactId: string,
+  draft: ContactDraft,
+  categories?: ContactCategory[]
+): Promise<ContactFull> {
+  const cats = categories ?? (await listCategories(userId))
+  const catMap = new Map(cats.map((c) => [c.id, c.name]))
+  const payload = buildPayloadFromDraft(userId, draft, catMap)
+
+  const { data, error } = await supabase
+    .from("contacts")
+    .update(payload)
+    .eq("user_id", userId)
+    .eq("id", contactId)
+    .select(FULL_CONTACT_COLS)
+    .single()
+
+  if (error) throw new Error(error.message)
+  const full = data as unknown as ContactFull
+  detailCache.set(`${userId}:${full.id}`, full)
+  photoCache.set(`${userId}:${full.id}`, full.photo_thumb ?? null)
+  return full
+}
+
+export async function toggleFavorite(
+  userId: string,
+  contactId: string,
+  isFavorite: boolean
+): Promise<void> {
+  const { error } = await supabase
+    .from("contacts")
+    .update({ is_favorite: isFavorite, updated_at: new Date().toISOString() })
+    .eq("user_id", userId)
+    .eq("id", contactId)
+
+  if (error) throw new Error(error.message)
+  const cached = detailCache.get(`${userId}:${contactId}`)
+  if (cached) cached.is_favorite = isFavorite
+}
+
+// --- BULK ACTIONS & TRASH (30-DAY RETENTION) ---
+
+export async function bulkFavorite(
+  userId: string,
+  contactIds: string[],
+  isFavorite: boolean
+): Promise<void> {
+  if (contactIds.length === 0) return
+  const { error } = await supabase
+    .from("contacts")
+    .update({ is_favorite: isFavorite, updated_at: new Date().toISOString() })
+    .eq("user_id", userId)
+    .in("id", contactIds)
+  if (error) throw new Error(error.message)
+  for (const id of contactIds) detailCache.delete(`${userId}:${id}`)
+}
+
+export async function bulkCategorize(
+  userId: string,
+  contactIds: string[],
+  categoryId: string,
+  mode: "add" | "remove"
+): Promise<void> {
+  if (contactIds.length === 0) return
+  const { data, error } = await supabase
+    .from("contacts")
+    .select("id,category_ids")
+    .eq("user_id", userId)
+    .in("id", contactIds)
+  if (error) throw new Error(error.message)
+
+  for (const row of data || []) {
+    const current = Array.isArray(row.category_ids) ? (row.category_ids as string[]) : []
+    const next =
+      mode === "add"
+        ? Array.from(new Set([...current, categoryId]))
+        : current.filter((c) => c !== categoryId)
+    const { error: uErr } = await supabase
+      .from("contacts")
+      .update({ category_ids: next, updated_at: new Date().toISOString() })
+      .eq("user_id", userId)
+      .eq("id", row.id)
+    if (uErr) throw new Error(uErr.message)
+    detailCache.delete(`${userId}:${row.id}`)
+  }
+}
+
+export async function softDeleteContacts(userId: string, contactIds: string[]): Promise<void> {
+  if (contactIds.length === 0) return
+  const now = new Date().toISOString()
+  const { error } = await supabase
+    .from("contacts")
+    .update({ deleted_at: now, updated_at: now })
+    .eq("user_id", userId)
+    .in("id", contactIds)
+  if (error) throw new Error(error.message)
+  for (const id of contactIds) detailCache.delete(`${userId}:${id}`)
+}
+
+export async function restoreContacts(userId: string, contactIds: string[]): Promise<void> {
+  if (contactIds.length === 0) return
+  const { error } = await supabase
+    .from("contacts")
+    .update({ deleted_at: null, updated_at: new Date().toISOString() })
+    .eq("user_id", userId)
+    .in("id", contactIds)
+  if (error) throw new Error(error.message)
+  for (const id of contactIds) detailCache.delete(`${userId}:${id}`)
+}
+
+export async function permanentDeleteContacts(userId: string, contactIds: string[]): Promise<void> {
+  if (contactIds.length === 0) return
+  const { error } = await supabase
+    .from("contacts")
+    .delete()
+    .eq("user_id", userId)
+    .in("id", contactIds)
+  if (error) throw new Error(error.message)
+  for (const id of contactIds) {
+    detailCache.delete(`${userId}:${id}`)
+    photoCache.delete(`${userId}:${id}`)
+  }
+}
+
+export async function pruneExpiredTrash(userId: string): Promise<number> {
+  const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
+  const { data, error } = await supabase
+    .from("contacts")
+    .delete()
+    .eq("user_id", userId)
+    .lt("deleted_at", cutoff)
+    .select("id")
+  if (error) return 0
+  return (data || []).length
+}
+
+export async function emptyTrash(userId: string): Promise<void> {
+  const { error } = await supabase
+    .from("contacts")
+    .delete()
+    .eq("user_id", userId)
+    .not("deleted_at", "is", null)
+  if (error) throw new Error(error.message)
+  clearContactsCaches(userId)
+}
+
+// --- DUPLICATE FINDER & MERGE (MOVES EXTRA COPY TO TRASH, NEVER PERMANENT DELETE) ---
+
+export interface DuplicateGroup {
+  key: string
+  reason: string
+  contacts: ContactListItem[]
+}
+
+export async function findDuplicateGroups(userId: string): Promise<DuplicateGroup[]> {
+  const rows: ContactListItem[] = []
+  let offset = 0
+  const chunkSize = 1000
+  while (true) {
+    const { data, error } = await supabase
+      .from("contacts")
+      .select(LIGHT_CONTACT_COLS)
+      .eq("user_id", userId)
+      .is("deleted_at", null)
+      .range(offset, offset + chunkSize - 1)
+    if (error) throw new Error(error.message)
+    const batch = (data || []) as unknown as ContactListItem[]
+    rows.push(...batch)
+    if (batch.length < chunkSize) break
+    offset += chunkSize
+  }
+
+  const buckets = new Map<string, { reason: string; items: ContactListItem[] }>()
+  const addBucket = (key: string, reason: string, item: ContactListItem) => {
+    const existing = buckets.get(key)
+    if (existing) {
+      if (!existing.items.some((x) => x.id === item.id)) existing.items.push(item)
+    } else {
+      buckets.set(key, { reason, items: [item] })
+    }
+  }
+
+  for (const r of rows) {
+    const email = normalizeEmail(r.primary_email)
+    if (email) addBucket(`email:${email}`, `Same email (${email})`, r)
+
+    const phoneDigits = normalizeDigits(r.primary_phone)
+    if (phoneDigits.length >= 7) {
+      addBucket(`phone:${phoneDigits.slice(-10)}`, `Same phone (${r.primary_phone})`, r)
+    }
+
+    const nameKey = (r.display_name || "").trim().toLowerCase()
+    if (nameKey && nameKey !== "unnamed contact" && nameKey !== "unnamed business") {
+      addBucket(`name:${nameKey}`, `Same name (${r.display_name})`, r)
+    }
+  }
+
+  // Deduplicate overlapping groups by exact sorted member ID set
+  const seenSets = new Set<string>()
+  const groups: DuplicateGroup[] = []
+  for (const [key, b] of buckets.entries()) {
+    if (b.items.length < 2) continue
+    const sig = b.items
+      .map((i) => i.id)
+      .sort()
+      .join(",")
+    if (seenSets.has(sig)) continue
+    seenSets.add(sig)
+    groups.push({ key, reason: b.reason, contacts: b.items })
+  }
+  return groups
+}
+
+/**
+ * Merges a duplicate group: updates `keepId` with the user-reviewed `mergedDraft`,
+ * and moves `duplicateIds` to Trash (deleted_at = now()) — NEVER permanently deletes them.
+ */
+export async function mergeDuplicateGroup(
+  userId: string,
+  keepId: string,
+  duplicateIds: string[],
+  mergedDraft: ContactDraft,
+  categories?: ContactCategory[]
+): Promise<ContactFull> {
+  const updated = await updateContact(userId, keepId, mergedDraft, categories)
+  const toTrash = duplicateIds.filter((id) => id !== keepId)
+  if (toTrash.length > 0) {
+    await softDeleteContacts(userId, toTrash)
+  }
+  return updated
+}
+
+// --- IMPORT PREVIEW MATCHING, BATCH EXECUTION & RESILIENT UNDO ---
+
+export interface ImportDuplicateMatch {
+  existingId: string
+  existingName: string
+  reason: string
+}
+
+export async function findDuplicateMatchesForImport(
+  userId: string,
+  drafts: ContactDraft[]
+): Promise<Map<number, ImportDuplicateMatch>> {
+  const existingRows: {
+    id: string
+    display_name: string
+    company: string | null
+    primary_phone: string | null
+    primary_email: string | null
+    phones: LabeledValue[]
+    emails: LabeledValue[]
+  }[] = []
+
+  let offset = 0
+  const chunkSize = 1000
+  while (true) {
+    const { data, error } = await supabase
+      .from("contacts")
+      .select("id,display_name,company,primary_phone,primary_email,phones,emails")
+      .eq("user_id", userId)
+      .is("deleted_at", null)
+      .range(offset, offset + chunkSize - 1)
+    if (error) throw new Error(error.message)
+    const batch = (data || []) as typeof existingRows
+    existingRows.push(...batch)
+    if (batch.length < chunkSize) break
+    offset += chunkSize
+  }
+
+  const byEmail = new Map<string, { id: string; display_name: string }>()
+  const byPhone = new Map<string, { id: string; display_name: string }>()
+  const byName = new Map<string, { id: string; display_name: string }>()
+
+  for (const r of existingRows) {
+    const info = { id: r.id, display_name: r.display_name }
+    const allEmails = [r.primary_email, ...(r.emails || []).map((e) => e.value)]
+    for (const em of allEmails) {
+      const n = normalizeEmail(em)
+      if (n && !byEmail.has(n)) byEmail.set(n, info)
+    }
+    const allPhones = [r.primary_phone, ...(r.phones || []).map((p) => p.value)]
+    for (const ph of allPhones) {
+      const d = normalizeDigits(ph)
+      if (d.length >= 7) {
+        const k = d.slice(-10)
+        if (!byPhone.has(k)) byPhone.set(k, info)
+      }
+    }
+    const nameKey = `${(r.display_name || "").trim().toLowerCase()}|${(r.company || "").trim().toLowerCase()}`
+    if (r.display_name?.trim() && !byName.has(nameKey)) byName.set(nameKey, info)
+  }
+
+  const matches = new Map<number, ImportDuplicateMatch>()
+  drafts.forEach((d, idx) => {
+    for (const e of d.emails || []) {
+      const n = normalizeEmail(e.value)
+      if (n && byEmail.has(n)) {
+        const m = byEmail.get(n)!
+        matches.set(idx, { existingId: m.id, existingName: m.display_name, reason: `Email ${n}` })
+        return
+      }
+    }
+    for (const p of d.phones || []) {
+      const digits = normalizeDigits(p.value)
+      if (digits.length >= 7 && byPhone.has(digits.slice(-10))) {
+        const m = byPhone.get(digits.slice(-10))!
+        matches.set(idx, { existingId: m.id, existingName: m.display_name, reason: `Phone ${p.value}` })
+        return
+      }
+    }
+    const dn = buildDisplayName(d)
+    const nk = `${dn.trim().toLowerCase()}|${(d.company || "").trim().toLowerCase()}`
+    if (byName.has(nk)) {
+      const m = byName.get(nk)!
+      matches.set(idx, { existingId: m.id, existingName: m.display_name, reason: `Name ${dn}` })
+    }
+  })
+
+  return matches
+}
+
+export type DuplicateResolution = "skip" | "merge" | "add"
+
+export interface MergedSnapshot {
+  id: string
+  display_name: string
+  mergedAt: string
+  previousRow: Record<string, unknown>
+}
+
+export interface ExecuteImportResult {
+  batchId: string
+  added: number
+  merged: number
+  skipped: number
+  failed: number
+  errors: string[]
+}
+
+/**
+ * Executes an import batch. Creates the batch row UPFRONT and updates counts + snapshots
+ * in a `finally` block so even a partly failed import can be cleanly undone.
+ */
+export async function executeImportBatch(
+  userId: string,
+  params: {
+    format: ImportFormat
+    fileName: string
+    drafts: ContactDraft[]
+    duplicateMatches: Map<number, ImportDuplicateMatch>
+    resolutions: Map<number, DuplicateResolution>
+  }
+): Promise<ExecuteImportResult> {
+  // 1. Ensure all category_names exist as ContactCategory rows
+  let categories = await listCategories(userId, true)
+  const catByLowerName = new Map(categories.map((c) => [c.name.trim().toLowerCase(), c]))
+  const neededNames = new Set<string>()
+  for (const d of params.drafts) {
+    for (const name of d.category_names || []) {
+      const clean = name.trim()
+      if (clean && !catByLowerName.has(clean.toLowerCase())) {
+        neededNames.add(clean)
+      }
+    }
+  }
+  for (const name of neededNames) {
+    try {
+      const created = await createCategory(userId, name)
+      categories.push(created)
+      catByLowerName.set(created.name.trim().toLowerCase(), created)
+    } catch {
+      // Ignore individual category creation collision
+    }
+  }
+  const catNameMap = new Map(categories.map((c) => [c.id, c.name]))
+
+  // 2. Create batch record UPFRONT so partial failures are still undoable
+  const { data: batchRow, error: batchErr } = await supabase
+    .from("contact_import_batches")
+    .insert({
+      user_id: userId,
+      source_format: params.format,
+      file_name: params.fileName || null,
+      added_count: 0,
+      merged_count: 0,
+      skipped_count: 0,
+      merged_snapshots: [],
+    })
+    .select("id")
+    .single()
+
+  if (batchErr || !batchRow) throw new Error(batchErr?.message || "Failed to start import batch")
+  const batchId = batchRow.id as string
+
+  let added = 0
+  let merged = 0
+  let skipped = 0
+  let failed = 0
+  const errors: string[] = []
+  const mergedSnapshots: MergedSnapshot[] = []
+  const toInsert: Record<string, unknown>[] = []
+
+  try {
+    for (let i = 0; i < params.drafts.length; i++) {
+      const rawDraft = params.drafts[i]
+      // Map category_names -> category_ids
+      const mappedCatIds = Array.from(
+        new Set([
+          ...(rawDraft.category_ids || []),
+          ...(rawDraft.category_names || [])
+            .map((n) => catByLowerName.get(n.trim().toLowerCase())?.id)
+            .filter((id): id is string => Boolean(id)),
+        ])
+      )
+      const draft: ContactDraft = { ...rawDraft, category_ids: mappedCatIds }
+
+      const dup = params.duplicateMatches.get(i)
+      const action: DuplicateResolution = dup ? params.resolutions.get(i) || "skip" : "add"
+
+      if (action === "skip") {
+        skipped++
+        continue
+      }
+
+      if (action === "merge" && dup) {
+        try {
+          const existing = await getContactDetail(userId, dup.existingId, true)
+          if (!existing) {
+            toInsert.push(buildPayloadFromDraft(userId, draft, catNameMap, batchId))
+            continue
+          }
+          const mergedDraft = mergeContactDrafts(existing, draft)
+          const mergedPayload = buildPayloadFromDraft(userId, mergedDraft, catNameMap)
+          const mergedAt = new Date().toISOString()
+          mergedPayload.updated_at = mergedAt
+
+          const { error: uErr } = await supabase
+            .from("contacts")
+            .update(mergedPayload)
+            .eq("user_id", userId)
+            .eq("id", existing.id)
+
+          if (uErr) {
+            failed++
+            errors.push(`Row ${i + 1} (${existing.display_name}): ${uErr.message}`)
+          } else {
+            merged++
+            mergedSnapshots.push({
+              id: existing.id,
+              display_name: existing.display_name,
+              mergedAt,
+              previousRow: { ...existing },
+            })
+            detailCache.delete(`${userId}:${existing.id}`)
+          }
+        } catch (err: unknown) {
+          failed++
+          errors.push(`Row ${i + 1}: ${err instanceof Error ? err.message : "Merge error"}`)
+        }
+        continue
+      }
+
+      toInsert.push(buildPayloadFromDraft(userId, draft, catNameMap, batchId))
+    }
+
+    // Batch inserts in chunks of 50
+    const CHUNK = 50
+    for (let i = 0; i < toInsert.length; i += CHUNK) {
+      const slice = toInsert.slice(i, i + CHUNK)
+      const { error: insErr } = await supabase.from("contacts").insert(slice)
+      if (insErr) {
+        // Fallback: try row-by-row for this chunk so valid rows still succeed
+        for (const row of slice) {
+          const { error: singleErr } = await supabase.from("contacts").insert(row)
+          if (singleErr) {
+            failed++
+            errors.push(`"${String(row.display_name || "Contact")}": ${singleErr.message}`)
+          } else {
+            added++
+          }
+        }
+      } else {
+        added += slice.length
+      }
+    }
+  } finally {
+    // Always record whatever succeeded so even partly failed imports can be undone
+    await supabase
+      .from("contact_import_batches")
+      .update({
+        added_count: added,
+        merged_count: merged,
+        skipped_count: skipped,
+        merged_snapshots: mergedSnapshots,
+      })
+      .eq("user_id", userId)
+      .eq("id", batchId)
+  }
+
+  clearContactsCaches(userId)
+  return { batchId, added, merged, skipped, failed, errors }
+}
+
+/**
+ * Lists recent import batches WITHOUT fetching merged_snapshots (keeps egress tiny).
+ */
+export async function listImportBatches(userId: string): Promise<ContactImportBatchSummary[]> {
+  const { data, error } = await supabase
+    .from("contact_import_batches")
+    .select(BATCH_SUMMARY_COLS)
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(25)
+
+  if (error) throw new Error(error.message)
+  return (data || []) as ContactImportBatchSummary[]
+}
+
+export interface UndoInspection {
+  batchId: string
+  addedCount: number
+  mergedCount: number
+  editedAfterImport: { id: string; display_name: string; updated_at: string }[]
+}
+
+/**
+ * Fetches merged_snapshots for ONE batch only and detects whether any merged contacts
+ * were manually edited after the import, so the UI can warn the user before overwriting them.
+ */
+export async function inspectUndoImport(userId: string, batchId: string): Promise<UndoInspection> {
+  const { data: batch, error } = await supabase
+    .from("contact_import_batches")
+    .select("id,added_count,merged_count,merged_snapshots")
+    .eq("user_id", userId)
+    .eq("id", batchId)
+    .single()
+
+  if (error || !batch) throw new Error(error?.message || "Import batch not found.")
+
+  const snapshots = (Array.isArray(batch.merged_snapshots)
+    ? batch.merged_snapshots
+    : []) as MergedSnapshot[]
+
+  const editedAfterImport: { id: string; display_name: string; updated_at: string }[] = []
+  if (snapshots.length > 0) {
+    const ids = snapshots.map((s) => s.id)
+    const { data: currentRows } = await supabase
+      .from("contacts")
+      .select("id,display_name,updated_at")
+      .eq("user_id", userId)
+      .in("id", ids)
+
+    const currentById = new Map(
+      (currentRows || []).map((r: { id: string; display_name: string; updated_at: string }) => [
+        r.id,
+        r,
+      ])
+    )
+
+    for (const snap of snapshots) {
+      const cur = currentById.get(snap.id)
+      if (!cur) continue
+      const curMs = new Date(cur.updated_at).getTime()
+      const mergedMs = new Date(snap.mergedAt).getTime()
+      // Allow 2s clock skew tolerance
+      if (!Number.isNaN(curMs) && !Number.isNaN(mergedMs) && curMs > mergedMs + 2000) {
+        editedAfterImport.push({
+          id: cur.id,
+          display_name: cur.display_name,
+          updated_at: cur.updated_at,
+        })
+      }
+    }
+  }
+
+  return {
+    batchId,
+    addedCount: Number(batch.added_count || 0),
+    mergedCount: snapshots.length,
+    editedAfterImport,
+  }
+}
+
+export async function undoImportBatch(
+  userId: string,
+  batchId: string,
+  options: { overwriteEdited: boolean }
+): Promise<{ deletedAdded: number; restoredMerged: number; skippedEdited: number }> {
+  const { data: batch, error } = await supabase
+    .from("contact_import_batches")
+    .select("id,merged_snapshots,undone_at")
+    .eq("user_id", userId)
+    .eq("id", batchId)
+    .single()
+
+  if (error || !batch) throw new Error(error?.message || "Import batch not found.")
+  if (batch.undone_at) throw new Error("This import has already been undone.")
+
+  // 1. Delete newly added contacts from this batch
+  const { data: deletedRows, error: delErr } = await supabase
+    .from("contacts")
+    .delete()
+    .eq("user_id", userId)
+    .eq("import_batch_id", batchId)
+    .select("id")
+  if (delErr) throw new Error(delErr.message)
+  const deletedAdded = (deletedRows || []).length
+
+  // 2. Restore merged contacts from pre-merge snapshots
+  const snapshots = (Array.isArray(batch.merged_snapshots)
+    ? batch.merged_snapshots
+    : []) as MergedSnapshot[]
+
+  let restoredMerged = 0
+  let skippedEdited = 0
+
+  if (snapshots.length > 0) {
+    const ids = snapshots.map((s) => s.id)
+    const { data: currentRows } = await supabase
+      .from("contacts")
+      .select("id,updated_at")
+      .eq("user_id", userId)
+      .in("id", ids)
+    const curUpdatedById = new Map(
+      (currentRows || []).map((r: { id: string; updated_at: string }) => [r.id, r.updated_at])
+    )
+
+    for (const snap of snapshots) {
+      const curUpd = curUpdatedById.get(snap.id)
+      if (!curUpd) continue
+      const isEdited =
+        new Date(curUpd).getTime() > new Date(snap.mergedAt).getTime() + 2000
+      if (isEdited && !options.overwriteEdited) {
+        skippedEdited++
+        continue
+      }
+      const prev = { ...snap.previousRow }
+      delete prev.id
+      delete prev.user_id
+      delete prev.created_at
+      prev.updated_at = new Date().toISOString()
+
+      const { error: rErr } = await supabase
+        .from("contacts")
+        .update(prev)
+        .eq("user_id", userId)
+        .eq("id", snap.id)
+      if (!rErr) restoredMerged++
+    }
+  }
+
+  // 3. Mark batch as undone
+  const { error: markErr } = await supabase
+    .from("contact_import_batches")
+    .update({ undone_at: new Date().toISOString() })
+    .eq("user_id", userId)
+    .eq("id", batchId)
+  if (markErr) throw new Error(markErr.message)
+
+  clearContactsCaches(userId)
+  return { deletedAdded, restoredMerged, skippedEdited }
+}
+
+// --- ON-DEMAND EXPORT FETCH ---
+
+export async function fetchContactsForExport(
+  userId: string,
+  params: {
+    scope: "all" | "filtered" | "selected"
+    selectedIds?: string[]
+    filterOpts?: Omit<ListContactsOptions, "page" | "pageSize">
+  }
+): Promise<ContactFull[]> {
+  if (params.scope === "selected") {
+    const ids = params.selectedIds || []
+    if (ids.length === 0) return []
+    const out: ContactFull[] = []
+    for (let i = 0; i < ids.length; i += 100) {
+      const slice = ids.slice(i, i + 100)
+      const { data, error } = await supabase
+        .from("contacts")
+        .select(FULL_CONTACT_COLS)
+        .eq("user_id", userId)
+        .in("id", slice)
+      if (error) throw new Error(error.message)
+      out.push(...((data || []) as unknown as ContactFull[]))
+    }
+    return out
+  }
+
+  const out: ContactFull[] = []
+  let offset = 0
+  const chunk = 500
+  while (true) {
+    let query = supabase.from("contacts").select(FULL_CONTACT_COLS)
+    if (params.scope === "filtered" && params.filterOpts) {
+      query = applyListFilters(query, userId, {
+        ...params.filterOpts,
+        page: 1,
+        pageSize: chunk,
+      })
+    } else {
+      query = query.eq("user_id", userId).is("deleted_at", null)
+    }
+    const { data, error } = await query
+      .order("display_name", { ascending: true })
+      .range(offset, offset + chunk - 1)
+    if (error) throw new Error(error.message)
+    const rows = (data || []) as unknown as ContactFull[]
+    out.push(...rows)
+    if (rows.length < chunk) break
+    offset += chunk
+  }
+  return out
+}

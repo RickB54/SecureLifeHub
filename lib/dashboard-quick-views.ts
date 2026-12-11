@@ -439,6 +439,17 @@ export function computeTileQuickView(
     }
   }
 
+  if (tileId === "contacts") {
+    return {
+      badge: "DIRECTORY",
+      sectionLabel: "PEOPLE & BUSINESSES",
+      subheading: "PRIVATE ADDRESS BOOK",
+      bigNumber: 0,
+      lines: ["Import Google/Outlook CSV, vCard, JSON", "Search, categories, duplicates & Trash"],
+      emptyText: "Open Contacts",
+    }
+  }
+
   if (tileId === "security-audit") {
     const pw = all.filter((r) => r.type === "password")
     return {
