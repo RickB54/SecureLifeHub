@@ -42,6 +42,7 @@ interface NotesState {
   sections: Section[];
   notebooks: Notebook[];
   lastFetchedAt: number;
+  lastUserId: string | null;
   // Per-section sync state (keyed by section id)
   sectionSyncStates: Record<string, SectionSyncState>;
   refresh: (force?: boolean) => Promise<void>;
@@ -84,6 +85,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
   sections: [],
   notebooks: [],
   lastFetchedAt: 0,
+  lastUserId: null,
   sectionSyncStates: loadSyncStatesFromStorage(),
 
   loadSectionSyncStates: () => {
@@ -102,15 +104,17 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     const state = get();
     const now = Date.now();
 
-    // Session cache check: if within 10m TTL and already loaded, skip re-querying 3 tables
-    if (!force && state.lastFetchedAt && (now - state.lastFetchedAt) < CACHE_TTL_MS) {
-      console.log("⚡ [StickyNotes Store] Using cached session notes (TTL: 10m)");
-      return;
-    }
-
     try {
       const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
+      if (!user) {
+        set({ notes: [], sections: [], notebooks: [], lastFetchedAt: 0, lastUserId: null });
+        return;
+      }
+
+      // Session cache check: only reuse cache if same user AND within 10m TTL
+      if (!force && state.lastUserId === user.id && state.lastFetchedAt && (now - state.lastFetchedAt) < CACHE_TTL_MS) {
+        return;
+      }
 
       const [notebooksRes, sectionsRes, notesRes] = await Promise.all([
         supabase
@@ -139,6 +143,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         sections: sectionsRes.data || [],
         notes: notesRes.data || [],
         lastFetchedAt: Date.now(),
+        lastUserId: user.id,
       });
     } catch (error) {
       console.error("Error refreshing notes store:", error);

@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useNotesStore, Note, Section, Notebook } from "@/store/notes";
+import { useAuth } from "@/components/auth-provider";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   DndContext,
@@ -551,6 +552,7 @@ const getAnimClass = (enabled: boolean, style: string, neonBurst = false) => {
 };
 
 export default function StickyNotes({ setActivePage }: { setActivePage: (page: string) => void }) {
+  const { user } = useAuth();
   const notesStore = useNotesStore();
   
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -705,8 +707,8 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
         setEditingNote({ ...editingNote, tags: newTags });
         setLabelSearchText("");
         toast({ title: `New Category "${trimmed}" created` });
-      } catch (err) {
-        toast({ title: "Failed to create Category", variant: "destructive" });
+      } catch (err: any) {
+        toast({ title: "Failed to create Category", description: err?.message || "Please try again.", variant: "destructive" });
       }
       return;
     }
@@ -737,18 +739,24 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
       }
       setLabelSearchText("");
       toast({ title: `Submenu "${trimmed}" created` });
-    } catch (err) {
-      toast({ title: "Failed to create submenu", variant: "destructive" });
+    } catch (err: any) {
+      toast({ title: "Failed to create submenu", description: err?.message || "Please try again.", variant: "destructive" });
     }
   };
 
-  const handleToggleLabel = async (id: string, type: 'section' | 'notebook' = 'section') => {
+  const handleToggleLabel = async (id: string, type: 'section' | 'notebook' | 'tag' = 'section') => {
     if (!editingNote) return;
     
     let newTags = [...(editingNote.tags || [])];
     let newSectionId = editingNote.section_id;
 
-    if (type === 'notebook') {
+    if (type === 'tag') {
+      if (newTags.includes(id)) {
+        newTags = newTags.filter(t => t !== id);
+      } else {
+        newTags.push(id);
+      }
+    } else if (type === 'notebook') {
       const rootSec = notesStore.sections.find(s => s.notebook_id === id && (s.name === notesStore.notebooks.find(n=>n.id===id)?.name || s.name.toLowerCase() === 'general'));
       const hasNotebookTag = newTags.includes(`__notebook:${id}`);
       const hasRootSection = rootSec ? (newSectionId === rootSec.id || newTags.includes(`__section:${rootSec.id}`)) : false;
@@ -918,10 +926,12 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
   };
 
 
-  // Fetch data on mount
+  // Fetch data on mount and whenever signed-in user changes
   useEffect(() => {
-    notesStore.refresh();
-  }, []);
+    if (user?.id) {
+      notesStore.refresh();
+    }
+  }, [user?.id]);
 
 
 
@@ -985,7 +995,13 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
       if (pinnedFilter === 'pinned' && !n.is_pinned) return false;
       if (pinnedFilter === 'unpinned' && n.is_pinned) return false;
       if (prefs.isolate && !n.tags?.includes('__sticky-notes__')) return false;
-      if (searchQuery && !n.title.toLowerCase().includes(searchQuery.toLowerCase()) && !n.content?.toLowerCase().includes(searchQuery.toLowerCase())) return false;
+      if (searchQuery) {
+        const q = searchQuery.toLowerCase();
+        const matchesTitle = (n.title || "").toLowerCase().includes(q);
+        const matchesContent = (n.content || "").toLowerCase().includes(q);
+        const matchesTag = (n.tags || []).some(t => !t.startsWith('__') && t.toLowerCase().includes(q));
+        if (!matchesTitle && !matchesContent && !matchesTag) return false;
+      }
       if (selectedSection) {
         return n.section_id === selectedSection || n.tags?.includes(`__section:${selectedSection}`);
       }
@@ -1026,13 +1042,11 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
           if (d.getFullYear() !== now.getFullYear() - 1) return false;
         } else if (dateFilter === "custom-range") {
           if (dateFilterStart) {
-            const startD = new Date(dateFilterStart);
-            startD.setHours(0,0,0,0);
+            const startD = new Date(dateFilterStart + "T00:00:00");
             if (d < startD) return false;
           }
           if (dateFilterEnd) {
-            const endD = new Date(dateFilterEnd);
-            endD.setHours(23,59,59,999);
+            const endD = new Date(dateFilterEnd + "T23:59:59.999");
             if (d > endD) return false;
           }
         }
@@ -1043,6 +1057,12 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
 
     if (sortBy !== "manual") {
       filtered = [...filtered].sort((a, b) => {
+        if (sortBy === "title-asc") {
+          return (a.title || "").localeCompare(b.title || "", undefined, { sensitivity: "base", numeric: true });
+        }
+        if (sortBy === "title-desc") {
+          return (b.title || "").localeCompare(a.title || "", undefined, { sensitivity: "base", numeric: true });
+        }
         const d1 = new Date(sortBy.startsWith("created") ? (a.created_at || 0) : (a.updated_at || a.created_at || 0)).getTime();
         const d2 = new Date(sortBy.startsWith("created") ? (b.created_at || 0) : (b.updated_at || b.created_at || 0)).getTime();
         return sortBy.endsWith("asc") ? d1 - d2 : d2 - d1;
@@ -1196,7 +1216,7 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
   const handleSync = async () => {
     setIsSyncing(true);
     try {
-      await notesStore.refresh();
+      await notesStore.refresh(true);
       toast({ title: "Corkboard Synced!" });
     } catch (e) {
       toast({ title: "Sync failed. Try again.", variant: "destructive" });
@@ -1810,6 +1830,8 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
               <option value="updated-desc">Recent</option>
               <option value="created-desc">Newest</option>
               <option value="created-asc">Oldest</option>
+              <option value="title-asc">A → Z</option>
+              <option value="title-desc">Z → A</option>
             </select>
 
             {/* View Mode Toggle Button */}
@@ -1924,6 +1946,22 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
                 </div>
               </button>
               
+              {excludedNotebooks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExcludedNotebooks([]);
+                    setExcludedSections([]);
+                    localStorage.removeItem('sticky_notes_excluded_notebooks');
+                    localStorage.removeItem('sticky_notes_excluded_sections');
+                    toast({ title: "Showing all hidden categories" });
+                  }}
+                  className="w-full px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/10 border border-amber-500/30 text-amber-300 hover:bg-amber-500/20 text-left cursor-pointer"
+                >
+                  {excludedNotebooks.length} categor{excludedNotebooks.length === 1 ? 'y' : 'ies'} hidden — Show all
+                </button>
+              )}
+
               {notesStore.notebooks.filter(nb => !excludedNotebooks.includes(nb.id)).map(nb => {
                 const nbNotes = visibleNotes.filter(n => {
                   if (prefs.isolate && !n.tags?.includes('__sticky-notes__')) return false;
@@ -3339,7 +3377,7 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
 
               <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
                 {(() => {
-                  const list: { type: 'section' | 'notebook', id: string, name: string }[] = [];
+                  const list: { type: 'section' | 'notebook' | 'tag', id: string, name: string }[] = [];
                   notesStore.notebooks.forEach(nb => {
                     list.push({ type: 'notebook', id: nb.id, name: nb.name });
                   });
@@ -3349,15 +3387,38 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
                     if (nb && (sec.name === nb.name || sec.name.toLowerCase() === 'general')) return;
                     list.push({ type: 'section', id: sec.id, name: getFullSectionName(notesStore, sec.id) });
                   });
+                  // Also include all plain text tags from this note and other notes so users can pick or toggle them!
+                  const plainTagSet = new Set<string>();
+                  (editingNote.tags || []).forEach(t => {
+                    if (t && !t.startsWith('__')) plainTagSet.add(t);
+                  });
+                  notesStore.notes.forEach(n => {
+                    (n.tags || []).forEach(t => {
+                      if (t && !t.startsWith('__')) plainTagSet.add(t);
+                    });
+                  });
+                  plainTagSet.forEach(tag => {
+                    list.push({ type: 'tag', id: tag, name: `#${tag}` });
+                  });
                   
                   const filtered = list.filter(item => !labelSearchText || item.name.toLowerCase().includes(labelSearchText.toLowerCase()));
                   filtered.sort((a, b) => a.name.localeCompare(b.name));
                   
-                  if (filtered.length === 0) return <p className="text-xs text-zinc-500 italic py-2">No labels found</p>;
+                  if (filtered.length === 0) {
+                    return (
+                      <p className="text-xs text-zinc-400 italic py-2">
+                        {labelSearchText.trim()
+                          ? `No matching labels — click "Add" above to create "${labelSearchText.trim()}".`
+                          : 'No labels yet — type a name above and click "Add" to create a Category Folder or text tag.'}
+                      </p>
+                    );
+                  }
                   
                   return filtered.map(item => {
                     let isChecked = false;
-                    if (item.type === 'section') {
+                    if (item.type === 'tag') {
+                      isChecked = !!editingNote.tags?.includes(item.id);
+                    } else if (item.type === 'section') {
                       isChecked = editingNote.section_id === item.id || !!editingNote.tags?.includes(`__section:${item.id}`);
                     } else {
                       isChecked = !!editingNote.tags?.includes(`__notebook:${item.id}`);

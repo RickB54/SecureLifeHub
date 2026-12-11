@@ -16,6 +16,7 @@ import { resetHealthStoreCache } from "@/lib/health-store"
 import { resetPlanningStoreCache } from "@/lib/goals-store"
 import { clearSharedCalendarCache } from "@/lib/calendar-section-config"
 import { resetVitalsProfileCache } from "@/lib/vitalsProfile"
+import { useNotesStore } from "@/store/notes"
 import { ForcePasswordChangeScreen } from "@/components/security/force-password-change-screen"
 
 interface AuthContextType {
@@ -75,6 +76,7 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
             resetPlanningStoreCache()
             clearSharedCalendarCache()
             resetVitalsProfileCache()
+            useNotesStore.setState({ notes: [], sections: [], notebooks: [], lastFetchedAt: 0, lastUserId: null })
             setAccessSnapshot(null)
             return
         }
