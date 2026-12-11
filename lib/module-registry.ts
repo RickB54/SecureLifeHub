@@ -32,7 +32,6 @@ export const MODULES_WITH_MOCK_DATA = new Set<string>([
   "passwords",
   "type-health-records",
   "type-goals",
-  "type-tasks",
   "type-subscriptions",
   "type-budget",
   "type-payment-cards",

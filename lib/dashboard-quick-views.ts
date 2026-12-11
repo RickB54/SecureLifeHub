@@ -405,19 +405,6 @@ export function computeTileQuickView(
     }
   }
 
-  if (tileId === "type-tasks") {
-    const tasks = all.filter((r) => r.type === "architect-task")
-    const open = tasks.filter((t) => !t.item_metadata?.completed)
-    return {
-      badge: `${open.length} OPEN`,
-      sectionLabel: "EXECUTION",
-      subheading: "ACTIVE TASKS",
-      bigNumber: open.length,
-      lines: hideAllDetails ? ["Details hidden"] : open.slice(0, 3).map((t) => t.title || "Task"),
-      emptyText: "No open tasks",
-    }
-  }
-
   if (tileId === "type-habits") {
     const habits = all.filter((r) => r.type === "habit" || r.category === "Habits")
     return {

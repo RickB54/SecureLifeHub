@@ -227,7 +227,7 @@ export function resolveStickySourceContext(
     case "type-clients":
       return { source_app: "Business", source_screen: "Clients", source_route: route, source_record_id: recordId }
     case "type-tasks":
-      return { source_app: "Task Architect", source_screen: null, source_route: route, source_record_id: recordId }
+      return { source_app: "ToDo", source_screen: null, source_route: route, source_record_id: recordId }
     case "type-goals":
       return { source_app: "Goals", source_screen: null, source_route: route, source_record_id: recordId }
     case "type-habits":

@@ -50,7 +50,6 @@ import MaintenanceLogs from "@/components/maintenance-logs"
 import Subscriptions from "@/components/subscriptions"
 import EnergyMood from "@/components/energy-mood"
 import SmartBills from "@/components/smart-bills"
-import TaskArchitect from "@/components/task-architect"
 import { sidebarSections } from "@/lib/sidebar-config"
 import HelpModal from "@/components/modals/help-modal"
 import SecureNotes from "@/components/secure-notes"
@@ -877,7 +876,13 @@ function HomeContent() {
       case "type-habits":
         return <Goals {...commonProps} initialTab="habits" />
       case "type-tasks":
-        return <TaskArchitect {...commonProps} />
+        return (
+          <TodoApp
+            onBack={handleBack}
+            onOpenHelp={commonProps.onOpenHelp}
+            setActivePage={handleNavigate}
+          />
+        )
 
       case "type-ssh-keys":
         return <Passwords {...commonProps} initialCategoryFilter="SSH Keys" />

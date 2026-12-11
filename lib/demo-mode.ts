@@ -8,7 +8,6 @@ export const DEMO_MODE_APPS = [
   { id: "type-health-records", label: "Health Hub" },
   { id: "type-subscriptions", label: "Subscriptions" },
   { id: "type-goals", label: "Goals" },
-  { id: "type-tasks", label: "Task Architect" },
   { id: "passwords", label: "Password Vault" },
 ] as const
 
@@ -26,7 +25,6 @@ const LEGACY_DISMISSED_KEYS: Partial<Record<DemoModeAppId, string>> = {
   "type-health-records": "health_mock_dismissed",
   "type-subscriptions": "subs_mock_dismissed",
   "type-goals": "goals_mock_dismissed",
-  "type-tasks": "tasks_mock_dismissed",
   passwords: "passwords_mock_dismissed",
 }
 
