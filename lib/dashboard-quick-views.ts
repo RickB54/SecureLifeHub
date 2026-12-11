@@ -43,6 +43,7 @@ export function computeTileQuickView(
     calendarCacheLoaded?: boolean
     dbCount?: number
     journalCount?: number
+    contactsCount?: number
   }
 ): TileQuickView {
   const all = records || []
@@ -440,12 +441,16 @@ export function computeTileQuickView(
   }
 
   if (tileId === "contacts") {
+    const cCount = extras?.contactsCount ?? 0
     return {
-      badge: "DIRECTORY",
+      badge: `${cCount} CONTACTS`,
       sectionLabel: "PEOPLE & BUSINESSES",
       subheading: "PRIVATE ADDRESS BOOK",
-      bigNumber: 0,
-      lines: ["Import Google/Outlook CSV, vCard, JSON", "Search, categories, duplicates & Trash"],
+      bigNumber: cCount,
+      lines: [
+        cCount > 0 ? `${cCount} active contact${cCount === 1 ? "" : "s"} (excludes Trash)` : "No contacts added yet",
+        "Import Google/Outlook CSV, vCard, JSON",
+      ],
       emptyText: "Open Contacts",
     }
   }

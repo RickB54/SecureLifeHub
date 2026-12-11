@@ -199,6 +199,7 @@ interface DashboardTileGridProps {
   calendarCacheLoaded?: boolean
   dbCount?: number
   journalCount?: number
+  contactsCount?: number
 }
 
 export function DashboardTileGrid({
@@ -210,6 +211,7 @@ export function DashboardTileGrid({
   calendarCacheLoaded,
   dbCount,
   journalCount,
+  contactsCount,
 }: DashboardTileGridProps) {
   const { user, getAppAccess } = useAuth()
   const { settings, updateSettings } = useDashboardSettings(user?.id)
@@ -375,7 +377,7 @@ export function DashboardTileGrid({
   // Memoize quick views for all visible tiles + merged children + linked submenu apps (zero extra Supabase queries)
   const quickViews = useMemo(() => {
     const map: Record<string, ReturnType<typeof computeTileQuickView>> = {}
-    const extras = { calendarNext7, calendarCacheLoaded, dbCount, journalCount }
+    const extras = { calendarNext7, calendarCacheLoaded, dbCount, journalCount, contactsCount }
     const idsToCompute = new Set<DashboardTileId>([...visibleCore, ...visibleQuick, "financial-cards"])
     for (const parentId of [...visibleCore, ...visibleQuick]) {
       for (const childId of MERGED_CHILDREN_BY_PARENT[parentId] || []) {
@@ -386,7 +388,7 @@ export function DashboardTileGrid({
       map[id] = computeTileQuickView(id, records, settings, hideAllDetails, extras)
     }
     return map
-  }, [visibleCore, visibleQuick, records, settings, hideAllDetails, calendarNext7, calendarCacheLoaded, dbCount, journalCount])
+  }, [visibleCore, visibleQuick, records, settings, hideAllDetails, calendarNext7, calendarCacheLoaded, dbCount, journalCount, contactsCount])
 
   const favoriteTiles = useMemo(
     () => favorites.filter((id): id is DashboardTileId => id in TILE_VISUALS && canAccessItem(id)),

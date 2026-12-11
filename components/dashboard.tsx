@@ -25,6 +25,7 @@ import { countActiveVaultRecords } from "@/lib/vault-count"
 import { readRecentPageVisits, RECENT_VISITS_EVENT, type RecentPageVisit } from "@/lib/recent-visits"
 import { useAuth } from "@/components/auth-provider"
 import { getSharedCalendarCache, setSharedCalendarCache } from "@/lib/calendar-section-config"
+import { CONTACTS_COUNT_CHANGED_EVENT, getActiveContactsCount } from "@/lib/contacts-service"
 import type { GoogleCalendarEventItem } from "@/lib/google-calendar"
 import AddPasswordModal from "./modals/add-password-modal"
 import AddFolderModal from "./modals/add-folder-modal"
@@ -86,11 +87,12 @@ export default function Dashboard({
   const [enabledPulseIds, setEnabledPulseIds] = useState<string[]>(['security', 'assets', 'goals'])
   const [dbCount, setDbCount] = useState(0)
   const [journalCount, setJournalCount] = useState(0)
+  const [contactsCount, setContactsCount] = useState(0)
   const [viewMode, setViewMode] = useState<'grid' | 'wheel'>('grid')
   const [localScores, setLocalScores] = useState<Record<string, number>>({})
   const [configOpen, setConfigOpen] = useState(false)
   const router = useRouter()
-  const { session } = useAuth()
+  const { session, user } = useAuth()
   // Calendar cache: read ONLY from already-loaded shared cache (NO auto fetch on dashboard load)
   const [calendarCacheLoaded, setCalendarCacheLoaded] = useState(false)
   const [cachedCalEvents, setCachedCalEvents] = useState<GoogleCalendarEventItem[]>([])
@@ -103,6 +105,30 @@ export default function Dashboard({
       setCalendarCacheLoaded(true)
     }
   }, [])
+
+  // Contacts count: lightweight count-only HEAD query (cached per session, refreshed on Contacts mutations)
+  useEffect(() => {
+    const uid = user?.id
+    if (!uid) {
+      setContactsCount(0)
+      return
+    }
+    let cancelled = false
+    const refreshCount = (force = false) => {
+      getActiveContactsCount(uid, force)
+        .then((n) => {
+          if (!cancelled) setContactsCount(n)
+        })
+        .catch(() => {})
+    }
+    refreshCount(false)
+    const onChanged = () => refreshCount(true)
+    window.addEventListener(CONTACTS_COUNT_CHANGED_EVENT, onChanged)
+    return () => {
+      cancelled = true
+      window.removeEventListener(CONTACTS_COUNT_CHANGED_EVENT, onChanged)
+    }
+  }, [user?.id])
 
   const next7DaysEvents = useMemo(() => {
     if (!calendarCacheLoaded) return []
@@ -392,6 +418,7 @@ export default function Dashboard({
         calendarCacheLoaded={calendarCacheLoaded}
         dbCount={dbCount}
         journalCount={journalCount}
+        contactsCount={contactsCount}
       />
 
       {/* Recents Log (collapsible, collapsed by default, 2-tap Clear confirm) */}

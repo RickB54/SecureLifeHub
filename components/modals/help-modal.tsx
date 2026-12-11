@@ -199,21 +199,35 @@ const HELP_PAGES: HelpPage[] = [
                 <p className="text-base text-gray-300 leading-relaxed">
                     Contacts is your private, per-user address book under Quick Tools. Every contact belongs strictly to your account — no Google API or external sync is used.
                 </p>
+
                 <div className="p-4 rounded-xl bg-cyan-500/10 border border-cyan-500/20 space-y-2">
                     <h4 className="font-bold text-cyan-300 text-xs uppercase tracking-wider">Key Features</h4>
                     <ul className="list-disc pl-5 text-xs text-gray-300 space-y-1">
-                        <li><strong>Personal &amp; Business contacts:</strong> Store names, phonetic names, company, job title, department, compressed photo thumbnails (~5 KB), multiple phones, emails, addresses, websites, birthdays (with or without a year), other dates, relationships, custom fields, categories, favorites, and multi-line notes.</li>
-                        <li><strong>Full-field search &amp; sorting:</strong> Search across every field and sort all contacts by first name, last name, company, category, date added, or last updated. Filter by type, category, or favorites.</li>
-                        <li><strong>Quick actions:</strong> Tap to call, text (SMS), email, open an address in maps, or print a single contact or your current list.</li>
-                        <li><strong>Categories &amp; Bulk actions:</strong> Create, rename, or delete categories (deleting a category never deletes contacts). Select multiple contacts to categorize, favorite, export, or move to Trash.</li>
-                        <li><strong>Duplicates &amp; 30-Day Trash:</strong> Scan for duplicates and preview each merge before confirming; extra copies move to Trash for 30 days instead of permanent deletion.</li>
+                        <li><strong>Views &amp; Navigation:</strong> Switch between <strong>Cards</strong>, <strong>Compact</strong>, and <strong>Table</strong> views (your choice is remembered). The search, filter, sort, and view bar stays pinned at the top while scrolling. On name or company sorts, tap or drag the right-edge <strong>A–Z bar</strong> to jump across all pages.</li>
+                        <li><strong>Search, Sort &amp; Filters:</strong> Search every field across all contacts. Sort by first name (A–Z / Z–A), last name (A–Z / Z–A), company, category, recently added, recently updated, or oldest. Filter by type, category, favorites, has phone/email/address/birthday, or uncategorized, and reset anytime with <strong>Clear filters</strong>.</li>
+                        <li><strong>Quick Actions &amp; Details:</strong> Tap to call, text (SMS), email, open an address in maps, or print a single contact or your current list. Supports birthdays with or without a year, compressed ~5 KB thumbnails, custom fields, and multi-line notes.</li>
+                        <li><strong>Categories, Duplicates &amp; 30-Day Trash:</strong> Deleting a category never deletes contacts. <strong>Duplicates</strong> previews every merge before confirming and moves extra copies to <strong>Trash</strong> for 30 days.</li>
                     </ul>
                 </div>
-                <div className="p-4 rounded-xl bg-white/5 border border-white/10 space-y-2">
-                    <h4 className="font-bold text-white text-xs uppercase tracking-wider">Import, Export &amp; Undo</h4>
-                    <p className="text-xs text-gray-300 leading-relaxed">
-                        Import <strong>Google CSV</strong> (labels become categories and starred rows become favorites), <strong>Outlook CSV</strong>, <strong>vCard (.vcf)</strong>, or <strong>SLH JSON</strong>. Every import shows a preview with duplicate choices (Skip, Merge, Add) and preserves unknown columns as custom fields. You can undo any import — including partly failed imports — with a warning if any merged contact was edited afterward. Export all, filtered, or selected contacts to Google CSV, vCard, or JSON (preserving every field, category, yearless birthday, and photo).
-                    </p>
+
+                <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 space-y-3">
+                    <h4 className="font-bold text-emerald-300 text-xs uppercase tracking-wider">Step 1: Export from Google Contacts (or Gmail)</h4>
+                    <ol className="list-decimal pl-5 text-xs text-gray-300 space-y-1.5">
+                        <li><strong>Open Google Contacts:</strong> Go to <span className="text-cyan-300">contacts.google.com</span> — or from <strong>Gmail</strong>, click the <strong>Google Apps</strong> grid icon (9 dots, top-right) and choose <strong>Contacts</strong>.</li>
+                        <li><strong>Choose what to export:</strong> For all contacts, leave everything unselected and click <strong>Export</strong> in the left menu. For specific contacts, check their boxes, click <strong>More actions (⋮)</strong> at the top, then click <strong>Export</strong>. For one label, open that label in the left sidebar and click <strong>Export</strong>.</li>
+                        <li><strong>Pick a format:</strong> Choose <strong>Google CSV</strong> (recommended — keeps Google labels as SLH categories and starred contacts as favorites). As an alternative, choose <strong>vCard (for iOS Contacts / .vcf)</strong>.</li>
+                        <li>Click <strong>Export</strong> to save the file to your computer&apos;s Downloads folder.</li>
+                    </ol>
+                </div>
+
+                <div className="p-4 rounded-xl bg-white/5 border border-white/10 space-y-3">
+                    <h4 className="font-bold text-white text-xs uppercase tracking-wider">Step 2: Import into SLH (Preview, Duplicates &amp; Undo)</h4>
+                    <ol className="list-decimal pl-5 text-xs text-gray-300 space-y-1.5">
+                        <li>In Contacts, click <strong>Import / Export</strong> → <strong>Import</strong> → <strong>Choose file</strong>, and pick your downloaded <code>.csv</code>, <code>.vcf</code>, or <code>.json</code> file.</li>
+                        <li><strong>Review the preview:</strong> Check the detected format, any row errors, and any unmapped columns (SLH keeps unknown columns as custom fields instead of dropping them).</li>
+                        <li><strong>Handle duplicates:</strong> If any rows match an existing contact by email, phone, or name, choose <strong>Skip all</strong>, <strong>Merge all</strong>, or <strong>Add all</strong> — or override individual rows with each row&apos;s dropdown.</li>
+                        <li>Click <strong>Import</strong> to finish. To reverse an import later (including a partly failed import), open <strong>Import / Export → Import → Recent Imports</strong> and click <strong>Undo</strong>. If you edited a merged contact after importing, SLH warns you so you can choose <strong>Undo &amp; keep my edits</strong> or <strong>Undo &amp; overwrite my edits</strong>.</li>
+                    </ol>
                 </div>
             </div>
         ),

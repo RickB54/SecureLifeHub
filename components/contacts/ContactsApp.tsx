@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useState, useEffect, useCallback, useMemo } from "react"
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import {
   ArrowLeft,
   LayoutDashboard,
@@ -22,16 +22,20 @@ import {
   RotateCcw,
   ChevronLeft,
   ChevronRight,
-  ArrowUpDown,
   X,
   Building2,
   User,
   CheckSquare,
   Square,
   Cake,
+  LayoutGrid,
+  List,
+  Table2,
+  FilterX,
 } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/components/auth-provider"
+import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
 import {
   bulkCategorize,
   bulkFavorite,
@@ -51,6 +55,7 @@ import {
   softDeleteContacts,
   toggleFavorite,
   updateContact,
+  type AZJumpIndex,
 } from "@/lib/contacts-service"
 import {
   formatAddressOneLine,
@@ -73,7 +78,35 @@ interface ContactsAppProps {
   setActivePage?: (page: string) => void
 }
 
+type ContactViewMode = "cards" | "compact" | "table"
+
+type SortPresetKey =
+  | "first_asc"
+  | "first_desc"
+  | "last_asc"
+  | "last_desc"
+  | "company_asc"
+  | "category_asc"
+  | "newest"
+  | "updated"
+  | "oldest"
+
+const SORT_PRESETS: Record<SortPresetKey, { label: string; sortBy: ContactSortBy; sortDir: "asc" | "desc" }> = {
+  first_asc: { label: "First name (A–Z)", sortBy: "first_name", sortDir: "asc" },
+  first_desc: { label: "First name (Z–A)", sortBy: "first_name", sortDir: "desc" },
+  last_asc: { label: "Last name (A–Z)", sortBy: "last_name", sortDir: "asc" },
+  last_desc: { label: "Last name (Z–A)", sortBy: "last_name", sortDir: "desc" },
+  company_asc: { label: "Company (A–Z)", sortBy: "company", sortDir: "asc" },
+  category_asc: { label: "Category (A–Z)", sortBy: "category", sortDir: "asc" },
+  newest: { label: "Recently added", sortBy: "created_at", sortDir: "desc" },
+  updated: { label: "Recently updated", sortBy: "updated_at", sortDir: "desc" },
+  oldest: { label: "Oldest", sortBy: "created_at", sortDir: "asc" },
+}
+
+const VIEW_MODE_STORAGE_KEY = "slh_contacts_view_mode_v1"
 const PAGE_SIZE = 50
+const ALPHABET_ASC = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("")]
+const ALPHABET_DESC = [..."ZYXWVUTSRQPONMLKJIHGFEDCBA".split(""), "#"]
 
 function initialsOf(name?: string | null): string {
   const parts = String(name || "")
@@ -85,7 +118,7 @@ function initialsOf(name?: string | null): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
 }
 
-function mapsUrlFor(addr: ReturnType<typeof formatAddressOneLine>): string {
+function mapsUrlFor(addr: string): string {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`
 }
 
@@ -93,9 +126,13 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
   const { user } = useAuth()
   const userId = user?.id || ""
 
+  // View mode (remembered per user, read in useEffect)
+  const [viewMode, setViewMode] = useState<ContactViewMode>("compact")
+
   // List & filter state
   const [items, setItems] = useState<ContactListItem[]>([])
   const [totalCount, setTotalCount] = useState(0)
+  const [azIndex, setAzIndex] = useState<AZJumpIndex | undefined>(undefined)
   const [trashCount, setTrashCount] = useState(0)
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
@@ -103,11 +140,14 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
 
   const [searchInput, setSearchInput] = useState("")
   const [searchDebounced, setSearchDebounced] = useState("")
-  const [sortBy, setSortBy] = useState<ContactSortBy>("first_name")
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc")
+  const [sortPreset, setSortPreset] = useState<SortPresetKey>("first_asc")
   const [typeFilter, setTypeFilter] = useState<"all" | ContactType>("all")
   const [categoryFilter, setCategoryFilter] = useState<string>("all")
   const [favoritesOnly, setFavoritesOnly] = useState(false)
+  const [hasPhone, setHasPhone] = useState(false)
+  const [hasEmail, setHasEmail] = useState(false)
+  const [hasAddress, setHasAddress] = useState(false)
+  const [hasBirthday, setHasBirthday] = useState(false)
   const [trashView, setTrashView] = useState(false)
 
   // Selection & modals
@@ -128,8 +168,37 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
   const [renamingCatId, setRenamingCatId] = useState<string | null>(null)
   const [renamingCatText, setRenamingCatText] = useState("")
 
-  // Print target: either the single open contact or the current page list
+  // Print target
   const [printMode, setPrintMode] = useState<"list" | "single">("list")
+
+  // A–Z bar state (Vault-style tap + pointer drag + bubble)
+  const [isDraggingAZ, setIsDraggingAZ] = useState(false)
+  const [activeAZLetter, setActiveAZLetter] = useState<string | null>(null)
+  const isDraggingAZRef = useRef(false)
+  const activeAZLetterRef = useRef<string | null>(null)
+  const azBubbleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const azSidebarRef = useRef<HTMLDivElement>(null)
+  const pendingScrollContactIdRef = useRef<string | null>(null)
+
+  const { sortBy, sortDir } = SORT_PRESETS[sortPreset]
+  const showAZBar =
+    !activeContact &&
+    totalCount > 0 &&
+    (sortBy === "first_name" || sortBy === "last_name" || sortBy === "company")
+  const alphabet = sortDir === "desc" ? ALPHABET_DESC : ALPHABET_ASC
+
+  // Load persisted viewMode in useEffect (hydration-safe)
+  useEffect(() => {
+    const saved = getActiveLocalItem(VIEW_MODE_STORAGE_KEY)
+    if (saved === "cards" || saved === "compact" || saved === "table") {
+      setViewMode(saved)
+    }
+  }, [userId])
+
+  const changeViewMode = (next: ContactViewMode) => {
+    setViewMode(next)
+    setActiveLocalItem(VIEW_MODE_STORAGE_KEY, next)
+  }
 
   // Debounce search
   useEffect(() => {
@@ -151,6 +220,30 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
     () => new Map(categories.map((c) => [c.id, c])),
     [categories]
   )
+
+  const hasActiveFilters = Boolean(
+    searchInput.trim() ||
+      typeFilter !== "all" ||
+      categoryFilter !== "all" ||
+      favoritesOnly ||
+      hasPhone ||
+      hasEmail ||
+      hasAddress ||
+      hasBirthday
+  )
+
+  const clearAllFilters = () => {
+    setSearchInput("")
+    setSearchDebounced("")
+    setTypeFilter("all")
+    setCategoryFilter("all")
+    setFavoritesOnly(false)
+    setHasPhone(false)
+    setHasEmail(false)
+    setHasAddress(false)
+    setHasBirthday(false)
+    setPage(1)
+  }
 
   const loadCategoriesAndTrash = useCallback(async () => {
     if (!userId) return
@@ -179,11 +272,16 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
         typeFilter,
         categoryId: categoryFilter,
         favoritesOnly,
+        hasPhone,
+        hasEmail,
+        hasAddress,
+        hasBirthday,
         trashOnly: trashView,
         categories,
       })
       setItems(res.items)
       setTotalCount(res.totalCount)
+      setAzIndex(res.azIndex)
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to load contacts")
     } finally {
@@ -198,6 +296,10 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
     typeFilter,
     categoryFilter,
     favoritesOnly,
+    hasPhone,
+    hasEmail,
+    hasAddress,
+    hasBirthday,
     trashView,
     categories,
   ])
@@ -209,6 +311,19 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
   useEffect(() => {
     loadList()
   }, [loadList])
+
+  // After cross-page A–Z jump loads, scroll straight to the target contact
+  useEffect(() => {
+    const targetId = pendingScrollContactIdRef.current
+    if (!targetId || loading) return
+    const el = document.getElementById(`contact-row-${targetId}`)
+    if (el) {
+      pendingScrollContactIdRef.current = null
+      requestAnimationFrame(() => {
+        el.scrollIntoView({ behavior: isDraggingAZRef.current ? "auto" : "smooth", block: "center" })
+      })
+    }
+  }, [items, loading, page])
 
   // Prune >30d expired Trash when opening Trash view
   useEffect(() => {
@@ -222,6 +337,73 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
     })
   }, [userId, trashView, loadList, loadCategoriesAndTrash])
 
+  // --- A–Z BAR HANDLERS (Vault pattern, across ALL pages) ---
+  const availableAZSet = useMemo(
+    () => new Set(azIndex?.availableLetters || []),
+    [azIndex]
+  )
+
+  const jumpToAZLetter = (letter: string, instant = false) => {
+    const target = azIndex?.letterToPage[letter]
+    if (!target) return
+
+    activeAZLetterRef.current = letter
+    setActiveAZLetter(letter)
+    if (azBubbleTimerRef.current) {
+      clearTimeout(azBubbleTimerRef.current)
+      azBubbleTimerRef.current = null
+    }
+    if (!isDraggingAZRef.current) {
+      azBubbleTimerRef.current = setTimeout(() => {
+        activeAZLetterRef.current = null
+        setActiveAZLetter(null)
+      }, 750)
+    }
+
+    if (target.page !== page) {
+      pendingScrollContactIdRef.current = target.firstId
+      setPage(target.page)
+    } else {
+      const el = document.getElementById(`contact-row-${target.firstId}`)
+      if (el) {
+        el.scrollIntoView({ behavior: instant ? "auto" : "smooth", block: "center" })
+      }
+    }
+  }
+
+  const resolveAZLetterFromPoint = (clientX: number, clientY: number): string | null => {
+    if (typeof document !== "undefined") {
+      const hit = document.elementFromPoint(clientX, clientY) as HTMLElement | null
+      const attr = hit?.closest<HTMLElement>("[data-az-letter]")?.dataset?.azLetter
+      if (attr) return attr
+    }
+    const container = azSidebarRef.current
+    if (!container) return null
+    const rect = container.getBoundingClientRect()
+    const pct = Math.max(0, Math.min(0.999, (clientY - rect.top) / Math.max(1, rect.height)))
+    const idx = Math.floor(pct * alphabet.length)
+    return alphabet[Math.min(idx, alphabet.length - 1)] || null
+  }
+
+  const handleAZPointerSelect = (clientX: number, clientY: number, instant: boolean) => {
+    const letter = resolveAZLetterFromPoint(clientX, clientY)
+    if (!letter || !availableAZSet.has(letter)) return
+    if (letter !== activeAZLetterRef.current || !instant) {
+      jumpToAZLetter(letter, instant)
+    }
+  }
+
+  const endAZDrag = () => {
+    isDraggingAZRef.current = false
+    setIsDraggingAZ(false)
+    if (azBubbleTimerRef.current) clearTimeout(azBubbleTimerRef.current)
+    azBubbleTimerRef.current = setTimeout(() => {
+      activeAZLetterRef.current = null
+      setActiveAZLetter(null)
+    }, 350)
+  }
+
+  // --- CRUD & ACTIONS ---
   const openContactDetail = async (id: string) => {
     if (!userId) return
     setLoadingDetail(true)
@@ -398,7 +580,11 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
       {/* Screen UI (hidden when printing) */}
-      <div className="mx-auto max-w-6xl px-3 py-4 sm:px-6 sm:py-6 print:hidden">
+      <div
+        className={`mx-auto max-w-6xl px-3 py-4 pb-24 sm:px-6 sm:py-6 print:hidden ${
+          showAZBar ? "pr-11 sm:pr-14" : ""
+        }`}
+      >
         {/* Top Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
           <div className="flex items-center gap-2">
@@ -521,37 +707,107 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
           </div>
         )}
 
-        {/* Search, Sort & Filters */}
-        <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
-          <div className="relative flex-1 min-w-[220px]">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search all fields (name, phone, email, company, address, notes, custom fields)..."
-              className="w-full rounded-xl border border-slate-800 bg-slate-900 py-2 pl-9 pr-8 text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
-            />
-            {searchInput && (
-              <button
-                type="button"
-                onClick={() => setSearchInput("")}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+        {/* STICKY Search, Sort, Filters & View Switcher Bar (Vault-style, desktop + phone) */}
+        <div className="sticky top-0 z-30 -mx-3 mt-3 border-b border-slate-800/80 bg-slate-950/95 px-3 py-3 backdrop-blur-md sm:-mx-6 sm:px-6">
+          {/* Row 1: Search + Sort + View Mode Switcher */}
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search all fields (name, phone, email, company, address, notes)..."
+                className="w-full rounded-xl border border-slate-800 bg-slate-900 py-2 pl-9 pr-8 text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={() => setSearchInput("")}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                  aria-label="Clear search"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {/* 9 Sort options */}
+              <select
+                value={sortPreset}
+                onChange={(e) => {
+                  setSortPreset(e.target.value as SortPresetKey)
+                  setPage(1)
+                }}
+                className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-2 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none"
+                aria-label="Sort contacts"
               >
-                <X className="h-4 w-4" />
-              </button>
-            )}
+                {(Object.keys(SORT_PRESETS) as SortPresetKey[]).map((key) => (
+                  <option key={key} value={key} className="bg-slate-900">
+                    Sort: {SORT_PRESETS[key].label}
+                  </option>
+                ))}
+              </select>
+
+              {/* Vault-style 3-way View Switcher: Cards / Compact / Table */}
+              <div
+                className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-0.5"
+                role="group"
+                aria-label="View mode"
+              >
+                <button
+                  type="button"
+                  onClick={() => changeViewMode("cards")}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                    viewMode === "cards"
+                      ? "bg-cyan-600 text-white"
+                      : "text-slate-400 hover:text-white"
+                  }`}
+                  title="Card view"
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Cards</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => changeViewMode("compact")}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                    viewMode === "compact"
+                      ? "bg-cyan-600 text-white"
+                      : "text-slate-400 hover:text-white"
+                  }`}
+                  title="Compact list view"
+                >
+                  <List className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Compact</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => changeViewMode("table")}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                    viewMode === "table"
+                      ? "bg-cyan-600 text-white"
+                      : "text-slate-400 hover:text-white"
+                  }`}
+                  title="Table view"
+                >
+                  <Table2 className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Table</span>
+                </button>
+              </div>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Type filter */}
+          {/* Row 2: Filters (Type, Category, Favorites, Has phone/email/address/birthday, Uncategorized, Clear) */}
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <select
               value={typeFilter}
               onChange={(e) => {
                 setTypeFilter(e.target.value as "all" | ContactType)
                 setPage(1)
               }}
-              className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-2 text-xs text-slate-200"
+              className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-200"
               aria-label="Filter by type"
             >
               <option value="all">All types</option>
@@ -559,14 +815,13 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
               <option value="business">Business</option>
             </select>
 
-            {/* Category filter */}
             <select
               value={categoryFilter}
               onChange={(e) => {
                 setCategoryFilter(e.target.value)
                 setPage(1)
               }}
-              className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-2 text-xs text-slate-200"
+              className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-200"
               aria-label="Filter by category"
             >
               <option value="all">All categories</option>
@@ -578,65 +833,106 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
               ))}
             </select>
 
-            {/* Favorites filter */}
             <button
               type="button"
               onClick={() => {
                 setFavoritesOnly((f) => !f)
                 setPage(1)
               }}
-              className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
                 favoritesOnly
                   ? "border-amber-500/50 bg-amber-500/20 text-amber-300"
                   : "border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800"
               }`}
             >
-              <Star className={`h-3.5 w-3.5 ${favoritesOnly ? "fill-amber-400 text-amber-400" : ""}`} />
+              <Star className={`h-3 w-3 ${favoritesOnly ? "fill-amber-400 text-amber-400" : ""}`} />
               Favorites
             </button>
 
-            {/* Sort */}
-            <div className="inline-flex items-center rounded-xl border border-slate-800 bg-slate-900">
-              <select
-                value={sortBy}
-                onChange={(e) => {
-                  setSortBy(e.target.value as ContactSortBy)
-                  setPage(1)
-                }}
-                className="bg-transparent px-2.5 py-2 text-xs text-slate-200 focus:outline-none"
-                aria-label="Sort contacts"
-              >
-                <option value="first_name" className="bg-slate-900">
-                  Sort: First name
-                </option>
-                <option value="last_name" className="bg-slate-900">
-                  Sort: Last name
-                </option>
-                <option value="company" className="bg-slate-900">
-                  Sort: Company
-                </option>
-                <option value="category" className="bg-slate-900">
-                  Sort: Category
-                </option>
-                <option value="created_at" className="bg-slate-900">
-                  Sort: Date added
-                </option>
-                <option value="updated_at" className="bg-slate-900">
-                  Sort: Last updated
-                </option>
-              </select>
+            <button
+              type="button"
+              onClick={() => {
+                setHasPhone((v) => !v)
+                setPage(1)
+              }}
+              className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                hasPhone
+                  ? "border-cyan-500/60 bg-cyan-500/20 text-cyan-200"
+                  : "border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800"
+              }`}
+            >
+              Has phone
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setHasEmail((v) => !v)
+                setPage(1)
+              }}
+              className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                hasEmail
+                  ? "border-cyan-500/60 bg-cyan-500/20 text-cyan-200"
+                  : "border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800"
+              }`}
+            >
+              Has email
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setHasAddress((v) => !v)
+                setPage(1)
+              }}
+              className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                hasAddress
+                  ? "border-cyan-500/60 bg-cyan-500/20 text-cyan-200"
+                  : "border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800"
+              }`}
+            >
+              Has address
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setHasBirthday((v) => !v)
+                setPage(1)
+              }}
+              className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                hasBirthday
+                  ? "border-cyan-500/60 bg-cyan-500/20 text-cyan-200"
+                  : "border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800"
+              }`}
+            >
+              Has birthday
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setCategoryFilter((cur) => (cur === "uncategorized" ? "all" : "uncategorized"))
+                setPage(1)
+              }}
+              className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                categoryFilter === "uncategorized"
+                  ? "border-cyan-500/60 bg-cyan-500/20 text-cyan-200"
+                  : "border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800"
+              }`}
+            >
+              Uncategorized
+            </button>
+
+            {hasActiveFilters && (
               <button
                 type="button"
-                onClick={() => {
-                  setSortDir((d) => (d === "asc" ? "desc" : "asc"))
-                  setPage(1)
-                }}
-                className="border-l border-slate-800 px-2 py-2 text-slate-400 hover:text-white"
-                title={sortDir === "asc" ? "Ascending" : "Descending"}
+                onClick={clearAllFilters}
+                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-xs font-medium text-rose-200 hover:bg-rose-500/25"
               >
-                <ArrowUpDown className="h-3.5 w-3.5" />
+                <FilterX className="h-3 w-3" /> Clear filters
               </button>
-            </div>
+            )}
           </div>
         </div>
 
@@ -738,7 +1034,7 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
 
         {/* Main Content: List + Detail Panel */}
         <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
-          {/* Contact List */}
+          {/* Contact List / Cards / Table */}
           <div className={activeContact ? "lg:col-span-7" : "lg:col-span-12"}>
             <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70">
               {/* List Header */}
@@ -765,28 +1061,272 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
               {loading ? (
                 <div className="py-12 text-center text-sm text-slate-400">Loading contacts...</div>
               ) : items.length === 0 ? (
-                <div className="flex flex-col items-center gap-2 py-12 text-center px-4">
+                <div className="flex flex-col items-center gap-2 px-4 py-12 text-center">
                   <User className="h-9 w-9 text-slate-600" />
                   <p className="text-sm font-medium text-slate-300">
                     {trashView
                       ? "Trash is empty"
-                      : searchDebounced || typeFilter !== "all" || categoryFilter !== "all" || favoritesOnly
+                      : hasActiveFilters
                       ? "No contacts match your filters"
                       : "No contacts yet"}
                   </p>
-                  {!trashView && !searchDebounced && (
+                  {!trashView && !hasActiveFilters && (
                     <p className="text-xs text-slate-500">
                       Add a contact manually or import from Google CSV, Outlook CSV, vCard (.vcf), or JSON.
                     </p>
                   )}
                 </div>
+              ) : viewMode === "cards" ? (
+                /* CARDS VIEW */
+                <div className="grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 xl:grid-cols-3">
+                  {items.map((c) => {
+                    const checked = selectedIds.has(c.id)
+                    const isOpen = activeContact?.id === c.id
+                    return (
+                      <div
+                        id={`contact-row-${c.id}`}
+                        key={c.id}
+                        onClick={() => openContactDetail(c.id)}
+                        className={`flex cursor-pointer flex-col justify-between gap-2.5 rounded-xl border p-3.5 transition hover:border-slate-600 hover:bg-slate-800/70 ${
+                          isOpen
+                            ? "border-cyan-500/60 bg-cyan-950/25"
+                            : "border-slate-800 bg-slate-950/60"
+                        }`}
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <button
+                                type="button"
+                                onClick={(e) => toggleSelect(c.id, e)}
+                                className="shrink-0 text-slate-400 hover:text-white"
+                                aria-label={`Select ${c.display_name}`}
+                              >
+                                {checked ? (
+                                  <CheckSquare className="h-4 w-4 text-cyan-400" />
+                                ) : (
+                                  <Square className="h-4 w-4" />
+                                )}
+                              </button>
+                              {c.photo_thumb ? (
+                                <img
+                                  src={c.photo_thumb}
+                                  alt=""
+                                  className="h-10 w-10 shrink-0 rounded-full border border-slate-700 object-cover"
+                                />
+                              ) : (
+                                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-700 bg-slate-800 text-xs font-semibold text-cyan-300">
+                                  {initialsOf(c.display_name)}
+                                </div>
+                              )}
+                            </div>
+                            {!trashView && (
+                              <button
+                                type="button"
+                                onClick={(e) => handleToggleFav(c, e)}
+                                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800"
+                                title="Toggle favorite"
+                              >
+                                <Star
+                                  className={`h-4 w-4 ${
+                                    c.is_favorite ? "fill-amber-400 text-amber-400" : ""
+                                  }`}
+                                />
+                              </button>
+                            )}
+                          </div>
+
+                          <div>
+                            <div className="break-words text-sm font-semibold text-white">
+                              {c.display_name}
+                            </div>
+                            {c.company && c.company !== c.display_name && (
+                              <div className="mt-0.5 flex items-center gap-1 text-xs text-slate-400">
+                                <Building2 className="h-3 w-3 shrink-0" />
+                                <span className="break-words">{c.company}</span>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="space-y-0.5 text-xs text-slate-300">
+                            {c.primary_phone && <div className="break-all">{c.primary_phone}</div>}
+                            {c.primary_email && (
+                              <div className="break-all text-slate-400">{c.primary_email}</div>
+                            )}
+                          </div>
+
+                          {c.category_ids.length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {c.category_ids.slice(0, 4).map((cid) => {
+                                const cat = categoryMap.get(cid)
+                                return cat ? (
+                                  <span
+                                    key={cid}
+                                    className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300"
+                                  >
+                                    {cat.name}
+                                  </span>
+                                ) : null
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {!trashView && (c.primary_phone || c.primary_email) && (
+                          <div className="flex items-center gap-2 border-t border-slate-800/80 pt-2 text-[11px]">
+                            {c.primary_phone && (
+                              <a
+                                href={`tel:${c.primary_phone}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-1 text-emerald-300 hover:bg-emerald-500/25"
+                              >
+                                <Phone className="h-3 w-3" /> Call
+                              </a>
+                            )}
+                            {c.primary_email && (
+                              <a
+                                href={`mailto:${c.primary_email}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-1 rounded-md bg-sky-500/15 px-2 py-1 text-sky-300 hover:bg-sky-500/25"
+                              >
+                                <Mail className="h-3 w-3" /> Email
+                              </a>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : viewMode === "table" ? (
+                /* TABLE VIEW */
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-800 bg-slate-950/60 text-slate-400">
+                      <tr>
+                        <th className="w-8 px-3 py-2.5"></th>
+                        <th className="px-3 py-2.5 font-semibold">Name</th>
+                        <th className="hidden px-3 py-2.5 font-semibold md:table-cell">Company</th>
+                        <th className="px-3 py-2.5 font-semibold">Phone</th>
+                        <th className="hidden px-3 py-2.5 font-semibold sm:table-cell">Email</th>
+                        <th className="hidden px-3 py-2.5 font-semibold lg:table-cell">Categories</th>
+                        <th className="w-16 px-3 py-2.5 text-right font-semibold"></th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/80">
+                      {items.map((c) => {
+                        const checked = selectedIds.has(c.id)
+                        const isOpen = activeContact?.id === c.id
+                        return (
+                          <tr
+                            id={`contact-row-${c.id}`}
+                            key={c.id}
+                            onClick={() => openContactDetail(c.id)}
+                            className={`cursor-pointer transition hover:bg-slate-800/60 ${
+                              isOpen ? "bg-cyan-950/30" : ""
+                            }`}
+                          >
+                            <td className="px-3 py-2">
+                              <button
+                                type="button"
+                                onClick={(e) => toggleSelect(c.id, e)}
+                                className="text-slate-400 hover:text-white"
+                                aria-label={`Select ${c.display_name}`}
+                              >
+                                {checked ? (
+                                  <CheckSquare className="h-4 w-4 text-cyan-400" />
+                                ) : (
+                                  <Square className="h-4 w-4" />
+                                )}
+                              </button>
+                            </td>
+                            <td className="px-3 py-2 font-semibold text-white">
+                              <div className="flex items-center gap-2">
+                                {c.photo_thumb ? (
+                                  <img
+                                    src={c.photo_thumb}
+                                    alt=""
+                                    className="h-6 w-6 shrink-0 rounded-full object-cover"
+                                  />
+                                ) : null}
+                                <span className="break-words">{c.display_name}</span>
+                              </div>
+                            </td>
+                            <td className="hidden px-3 py-2 text-slate-300 md:table-cell">
+                              {c.company || "—"}
+                            </td>
+                            <td className="px-3 py-2 text-slate-200">
+                              {c.primary_phone ? (
+                                <a
+                                  href={`tel:${c.primary_phone}`}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="hover:text-cyan-300 hover:underline"
+                                >
+                                  {c.primary_phone}
+                                </a>
+                              ) : (
+                                "—"
+                              )}
+                            </td>
+                            <td className="hidden px-3 py-2 text-slate-300 sm:table-cell">
+                              {c.primary_email ? (
+                                <a
+                                  href={`mailto:${c.primary_email}`}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="hover:text-cyan-300 hover:underline"
+                                >
+                                  {c.primary_email}
+                                </a>
+                              ) : (
+                                "—"
+                              )}
+                            </td>
+                            <td className="hidden px-3 py-2 lg:table-cell">
+                              <div className="flex flex-wrap gap-1">
+                                {c.category_ids.slice(0, 3).map((cid) => {
+                                  const cat = categoryMap.get(cid)
+                                  return cat ? (
+                                    <span
+                                      key={cid}
+                                      className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300"
+                                    >
+                                      {cat.name}
+                                    </span>
+                                  ) : null
+                                })}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2 text-right">
+                              {!trashView && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleToggleFav(c, e)}
+                                  className="rounded p-1 text-slate-400 hover:bg-slate-800"
+                                  title="Toggle favorite"
+                                >
+                                  <Star
+                                    className={`h-3.5 w-3.5 ${
+                                      c.is_favorite ? "fill-amber-400 text-amber-400" : ""
+                                    }`}
+                                  />
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               ) : (
+                /* COMPACT LIST VIEW */
                 <div className="divide-y divide-slate-800/80">
                   {items.map((c) => {
                     const checked = selectedIds.has(c.id)
                     const isOpen = activeContact?.id === c.id
                     return (
                       <div
+                        id={`contact-row-${c.id}`}
                         key={c.id}
                         onClick={() => openContactDetail(c.id)}
                         className={`flex cursor-pointer items-center gap-3 px-3 py-2.5 transition hover:bg-slate-800/60 ${
@@ -806,23 +1346,21 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
                           )}
                         </button>
 
-                        {/* Avatar */}
                         {c.photo_thumb ? (
                           <img
                             src={c.photo_thumb}
                             alt=""
-                            className="h-10 w-10 shrink-0 rounded-full border border-slate-700 object-cover"
+                            className="h-9 w-9 shrink-0 rounded-full border border-slate-700 object-cover"
                           />
                         ) : (
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-700 bg-slate-800 text-xs font-semibold text-cyan-300">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-700 bg-slate-800 text-xs font-semibold text-cyan-300">
                             {initialsOf(c.display_name)}
                           </div>
                         )}
 
-                        {/* Name, Company, Contact Info */}
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
-                            <span className="truncate text-sm font-semibold text-white">
+                            <span className="break-words text-sm font-semibold text-white">
                               {c.display_name}
                             </span>
                             {c.contact_type === "business" && (
@@ -854,7 +1392,6 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
                           )}
                         </div>
 
-                        {/* Quick actions */}
                         <div className="flex shrink-0 items-center gap-1">
                           {c.primary_phone && !trashView && (
                             <a
@@ -927,12 +1464,11 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
           {/* Contact Detail Drawer / Card */}
           {(activeContact || loadingDetail) && (
             <div className="lg:col-span-5">
-              <div className="sticky top-4 rounded-2xl border border-slate-800 bg-slate-900 p-4 shadow-xl">
+              <div className="sticky top-28 rounded-2xl border border-slate-800 bg-slate-900 p-4 shadow-xl">
                 {loadingDetail && !activeContact ? (
                   <div className="py-12 text-center text-sm text-slate-400">Loading details...</div>
                 ) : activeContact ? (
                   <div className="space-y-4">
-                    {/* Detail Header */}
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-3 min-w-0">
                         {activeContact.photo_thumb ? (
@@ -947,7 +1483,7 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
                           </div>
                         )}
                         <div className="min-w-0">
-                          <h2 className="truncate text-lg font-bold text-white">
+                          <h2 className="break-words text-lg font-bold text-white">
                             {activeContact.display_name}
                           </h2>
                           {(activeContact.job_title || activeContact.company) && (
@@ -1286,6 +1822,69 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
         </div>
       </div>
 
+      {/* Vault-style Right-Edge A–Z Jump Bar (all contacts, follows first/last/company sort, reverses for Z–A) */}
+      {showAZBar && (
+        <>
+          <div
+            ref={azSidebarRef}
+            data-az-ruler="true"
+            aria-label="A–Z jump bar"
+            style={{ touchAction: "none" }}
+            className={`fixed right-0 top-24 bottom-6 z-[110] flex w-9 select-none touch-none flex-col items-center justify-center transition-colors duration-200 print:hidden ${
+              isDraggingAZ ? "bg-black/60 backdrop-blur-md" : "bg-transparent"
+            }`}
+            onPointerDown={(e) => {
+              e.preventDefault()
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId)
+              } catch {}
+              isDraggingAZRef.current = true
+              setIsDraggingAZ(true)
+              handleAZPointerSelect(e.clientX, e.clientY, false)
+            }}
+            onPointerMove={(e) => {
+              if (!isDraggingAZRef.current) return
+              e.preventDefault()
+              handleAZPointerSelect(e.clientX, e.clientY, true)
+            }}
+            onPointerUp={endAZDrag}
+            onPointerCancel={endAZDrag}
+          >
+            <div className="flex h-full w-full flex-col items-center justify-between py-2">
+              {alphabet.map((letter) => {
+                const hasItems = availableAZSet.has(letter)
+                const isActive = activeAZLetter === letter
+                return (
+                  <div
+                    key={letter}
+                    data-az-letter={letter}
+                    aria-disabled={!hasItems}
+                    className={`flex w-full flex-1 items-center justify-center text-[10px] font-black transition-transform ${
+                      isActive
+                        ? "scale-125 text-cyan-400"
+                        : hasItems
+                        ? "cursor-pointer text-slate-300 hover:text-cyan-300"
+                        : "cursor-default text-slate-700 opacity-35"
+                    }`}
+                  >
+                    {letter}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+
+          {activeAZLetter && (
+            <div
+              data-scroll-top-ignore="true"
+              className="pointer-events-none fixed left-1/2 top-1/2 z-[120] flex h-20 w-20 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-2xl border border-cyan-500/40 bg-slate-900/90 text-4xl font-black text-cyan-300 shadow-2xl backdrop-blur-md print:hidden"
+            >
+              {activeAZLetter}
+            </div>
+          )}
+        </>
+      )}
+
       {/* Categories Manager Modal */}
       {catsOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 print:hidden">
@@ -1418,6 +2017,10 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
           typeFilter,
           categoryId: categoryFilter,
           favoritesOnly,
+          hasPhone,
+          hasEmail,
+          hasAddress,
+          hasBirthday,
           trashOnly: trashView,
           categories,
         }}

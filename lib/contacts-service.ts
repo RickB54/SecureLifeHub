@@ -64,19 +64,54 @@ export const FULL_CONTACT_COLS = [
 const BATCH_SUMMARY_COLS =
   "id,source_format,file_name,added_count,merged_count,skipped_count,undone_at,created_at"
 
+export const CONTACTS_COUNT_CHANGED_EVENT = "slh:contacts-count-changed"
+
+export function notifyContactsCountChanged() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(CONTACTS_COUNT_CHANGED_EVENT))
+  }
+}
+
+interface SortIndexRow {
+  id: string
+  display_name: string
+  first_name: string | null
+  last_name: string | null
+  company: string | null
+  category_ids: string[]
+}
+
 // In-memory session caches scoped by userId
 const detailCache = new Map<string, ContactFull>()
 const photoCache = new Map<string, string | null>()
 const categoriesCache = new Map<string, ContactCategory[]>()
+const sortIndexCache = new Map<string, SortIndexRow[]>()
+const activeCountCache = new Map<string, number>()
+
+export function invalidateContactsListCaches(userId?: string) {
+  if (!userId) {
+    sortIndexCache.clear()
+    activeCountCache.clear()
+    return
+  }
+  activeCountCache.delete(userId)
+  const prefix = `${userId}:`
+  for (const k of Array.from(sortIndexCache.keys())) {
+    if (k.startsWith(prefix)) sortIndexCache.delete(k)
+  }
+}
 
 export function clearContactsCaches(userId?: string) {
   if (!userId) {
     detailCache.clear()
     photoCache.clear()
     categoriesCache.clear()
+    sortIndexCache.clear()
+    activeCountCache.clear()
     return
   }
   categoriesCache.delete(userId)
+  activeCountCache.delete(userId)
   const prefix = `${userId}:`
   for (const k of Array.from(detailCache.keys())) {
     if (k.startsWith(prefix)) detailCache.delete(k)
@@ -84,6 +119,68 @@ export function clearContactsCaches(userId?: string) {
   for (const k of Array.from(photoCache.keys())) {
     if (k.startsWith(prefix)) photoCache.delete(k)
   }
+  for (const k of Array.from(sortIndexCache.keys())) {
+    if (k.startsWith(prefix)) sortIndexCache.delete(k)
+  }
+}
+
+/**
+ * Lightweight count-only HEAD query for active (non-trashed) contacts.
+ * Zero row egress; cached per user session and refreshed on mutations.
+ */
+export async function getActiveContactsCount(userId: string, force = false): Promise<number> {
+  if (!userId) return 0
+  if (!force && activeCountCache.has(userId)) {
+    return activeCountCache.get(userId)!
+  }
+  const { count, error } = await supabase
+    .from("contacts")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .is("deleted_at", null)
+  if (error) return activeCountCache.get(userId) ?? 0
+  const n = count ?? 0
+  activeCountCache.set(userId, n)
+  return n
+}
+
+const STARTS_WITH_LETTER = /^[a-zA-Z\u00C0-\u024F]/
+
+/**
+ * Computes the effective alphabetical sort key for a contact without altering stored data.
+ * Fixes imported rows where first_name contains digits/symbols (e.g. phone number in First Name
+ * while Prefix/Display Name starts with a letter like "Effrin Melendez (Reyes)").
+ */
+export function getEffectiveContactSortKey(
+  row: { display_name?: string | null; first_name?: string | null; last_name?: string | null; company?: string | null },
+  sortBy: "first_name" | "last_name" | "company"
+): string {
+  const dn = (row.display_name || "").trim()
+  const fn = (row.first_name || "").trim()
+  const ln = (row.last_name || "").trim()
+  const co = (row.company || "").trim()
+
+  if (sortBy === "first_name") {
+    if (fn && STARTS_WITH_LETTER.test(fn)) return fn
+    if (dn && STARTS_WITH_LETTER.test(dn)) return dn
+    return fn || dn
+  }
+  if (sortBy === "last_name") {
+    if (ln && STARTS_WITH_LETTER.test(ln)) return ln
+    if (ln) return ln
+    if (fn && STARTS_WITH_LETTER.test(fn)) return fn
+    if (dn && STARTS_WITH_LETTER.test(dn)) return dn
+    return fn || dn
+  }
+  // company: contacts with a company sort by company; blank company falls back cleanly
+  return co
+}
+
+export function getAZLetterFromKey(raw: string): string {
+  const s = raw.trim()
+  if (!s) return "#"
+  const base = s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").charAt(0).toUpperCase()
+  return base >= "A" && base <= "Z" ? base : "#"
 }
 
 export function getCachedContactPhoto(userId: string, contactId: string): string | null | undefined {
@@ -255,6 +352,7 @@ export async function deleteCategory(userId: string, categoryId: string): Promis
 
   if (delErr) throw new Error(delErr.message)
   categoriesCache.delete(userId)
+  invalidateContactsListCaches(userId)
 }
 
 // --- PAGINATED LIST, SEARCH & SORT ACROSS ALL CONTACTS ---
@@ -268,8 +366,17 @@ export interface ListContactsOptions {
   typeFilter?: "all" | ContactType
   categoryId?: "all" | "uncategorized" | string
   favoritesOnly?: boolean
+  hasPhone?: boolean
+  hasEmail?: boolean
+  hasAddress?: boolean
+  hasBirthday?: boolean
   trashOnly?: boolean
   categories?: ContactCategory[]
+}
+
+export interface AZJumpIndex {
+  availableLetters: string[]
+  letterToPage: Record<string, { page: number; firstId: string }>
 }
 
 export interface ListContactsResult {
@@ -277,6 +384,22 @@ export interface ListContactsResult {
   totalCount: number
   page: number
   pageSize: number
+  azIndex?: AZJumpIndex
+}
+
+function buildFilterCacheKey(userId: string, opts: ListContactsOptions): string {
+  return [
+    userId,
+    opts.trashOnly ? "trash" : "active",
+    opts.typeFilter || "all",
+    opts.categoryId || "all",
+    opts.favoritesOnly ? "fav" : "",
+    opts.hasPhone ? "ph" : "",
+    opts.hasEmail ? "em" : "",
+    opts.hasAddress ? "ad" : "",
+    opts.hasBirthday ? "bd" : "",
+    (opts.search || "").trim().toLowerCase(),
+  ].join("|")
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -294,6 +417,18 @@ function applyListFilters(query: any, userId: string, opts: ListContactsOptions)
   if (opts.favoritesOnly) {
     q = q.eq("is_favorite", true)
   }
+  if (opts.hasPhone) {
+    q = q.not("primary_phone", "is", null)
+  }
+  if (opts.hasEmail) {
+    q = q.not("primary_email", "is", null)
+  }
+  if (opts.hasAddress) {
+    q = q.neq("addresses", "[]")
+  }
+  if (opts.hasBirthday) {
+    q = q.or('birthday.not.is.null,other_dates.cs.[{"label":"__birthday_no_year__"}]')
+  }
   if (opts.categoryId && opts.categoryId !== "all") {
     if (opts.categoryId === "uncategorized") {
       q = q.eq("category_ids", "{}")
@@ -310,6 +445,32 @@ function applyListFilters(query: any, userId: string, opts: ListContactsOptions)
   return q
 }
 
+async function getCachedSortIndex(userId: string, opts: ListContactsOptions): Promise<SortIndexRow[]> {
+  const key = buildFilterCacheKey(userId, opts)
+  const cached = sortIndexCache.get(key)
+  if (cached) return cached
+
+  const rows: SortIndexRow[] = []
+  let offset = 0
+  const chunkSize = 1000
+  while (true) {
+    let q = applyListFilters(
+      supabase.from("contacts").select("id,display_name,first_name,last_name,company,category_ids"),
+      userId,
+      opts
+    )
+    q = q.range(offset, offset + chunkSize - 1)
+    const { data, error } = await q
+    if (error) throw new Error(error.message)
+    const batch = (data || []) as SortIndexRow[]
+    rows.push(...batch)
+    if (batch.length < chunkSize) break
+    offset += chunkSize
+  }
+  sortIndexCache.set(key, rows)
+  return rows
+}
+
 export async function listContactsPage(
   userId: string,
   opts: ListContactsOptions
@@ -320,51 +481,83 @@ export async function listContactsPage(
   const to = from + pageSize - 1
   const ascending = opts.sortDir === "asc"
 
-  // Category sort across ALL matching contacts (no schema change):
-  // Fetch only tiny (id, category_ids, display_name) rows, sort across the full set,
-  // then fetch LIGHT_CONTACT_COLS for just the 50 IDs on this page.
-  if (opts.sortBy === "category") {
-    const cats = opts.categories ?? (await listCategories(userId))
-    const catNameById = new Map(cats.map((c) => [c.id, c.name.toLowerCase()]))
+  // Indexed sorts (first_name, last_name, company, category):
+  // Uses lightweight 6-column cached index for accurate case-insensitive sorting across ALL
+  // contacts (fixing digit-in-first_name rows like "Effrin") AND powering the full-dataset A-Z bar.
+  if (
+    opts.sortBy === "first_name" ||
+    opts.sortBy === "last_name" ||
+    opts.sortBy === "company" ||
+    opts.sortBy === "category"
+  ) {
+    const rawRows = await getCachedSortIndex(userId, opts)
+    const sorted = [...rawRows]
 
-    const indexRows: { id: string; category_ids: string[]; display_name: string }[] = []
-    let offset = 0
-    const chunkSize = 1000
-    while (true) {
-      let q = applyListFilters(
-        supabase.from("contacts").select("id,category_ids,display_name"),
-        userId,
-        opts
-      )
-      q = q.range(offset, offset + chunkSize - 1)
-      const { data, error } = await q
-      if (error) throw new Error(error.message)
-      const rows = (data || []) as { id: string; category_ids: string[]; display_name: string }[]
-      indexRows.push(...rows)
-      if (rows.length < chunkSize) break
-      offset += chunkSize
+    if (opts.sortBy === "category") {
+      const cats = opts.categories ?? (await listCategories(userId))
+      const catNameById = new Map(cats.map((c) => [c.id, c.name.toLowerCase()]))
+      const getPrimaryCatKey = (ids: string[]) => {
+        const names = (ids || [])
+          .map((id) => catNameById.get(id))
+          .filter((n): n is string => Boolean(n))
+          .sort()
+        return names[0] || "\uffff"
+      }
+      sorted.sort((a, b) => {
+        const ca = getPrimaryCatKey(a.category_ids)
+        const cb = getPrimaryCatKey(b.category_ids)
+        const cmp = ca.localeCompare(cb, undefined, { sensitivity: "base" })
+        if (cmp !== 0) return ascending ? cmp : -cmp
+        return (a.display_name || "").localeCompare(b.display_name || "", undefined, {
+          sensitivity: "base",
+        })
+      })
+    } else {
+      const sortMode = opts.sortBy
+      sorted.sort((a, b) => {
+        const ka = getEffectiveContactSortKey(a, sortMode)
+        const kb = getEffectiveContactSortKey(b, sortMode)
+        // Always push completely blank keys to the bottom (especially for Company sort)
+        if (!ka && !kb) {
+          return (a.display_name || "").localeCompare(b.display_name || "", undefined, {
+            sensitivity: "base",
+          })
+        }
+        if (!ka) return 1
+        if (!kb) return -1
+        const cmp = ka.localeCompare(kb, undefined, { sensitivity: "base" })
+        if (cmp !== 0) return ascending ? cmp : -cmp
+        return (a.display_name || "").localeCompare(b.display_name || "", undefined, {
+          sensitivity: "base",
+        })
+      })
     }
 
-    const getPrimaryCatKey = (ids: string[]) => {
-      const names = (ids || [])
-        .map((id) => catNameById.get(id))
-        .filter((n): n is string => Boolean(n))
-        .sort()
-      return names[0] || "\uffff" // uncategorized sorts last in asc
+    // Build A-Z jump index for first_name, last_name, company sorts (hidden on category)
+    let azIndex: AZJumpIndex | undefined
+    if (opts.sortBy !== "category") {
+      const letterToPage: Record<string, { page: number; firstId: string }> = {}
+      const sortMode = opts.sortBy
+      sorted.forEach((row, idx) => {
+        const key = getEffectiveContactSortKey(row, sortMode)
+        const letter = getAZLetterFromKey(key)
+        if (!letterToPage[letter]) {
+          letterToPage[letter] = {
+            page: Math.floor(idx / pageSize) + 1,
+            firstId: row.id,
+          }
+        }
+      })
+      azIndex = {
+        availableLetters: Object.keys(letterToPage),
+        letterToPage,
+      }
     }
 
-    indexRows.sort((a, b) => {
-      const ca = getPrimaryCatKey(a.category_ids)
-      const cb = getPrimaryCatKey(b.category_ids)
-      const cmp = ca.localeCompare(cb)
-      if (cmp !== 0) return ascending ? cmp : -cmp
-      return (a.display_name || "").localeCompare(b.display_name || "")
-    })
-
-    const totalCount = indexRows.length
-    const pageIds = indexRows.slice(from, to + 1).map((r) => r.id)
+    const totalCount = sorted.length
+    const pageIds = sorted.slice(from, to + 1).map((r) => r.id)
     if (pageIds.length === 0) {
-      return { items: [], totalCount, page, pageSize }
+      return { items: [], totalCount, page, pageSize, azIndex }
     }
 
     const { data, error } = await supabase
@@ -379,30 +572,17 @@ export async function listContactsPage(
       .map((id) => byId.get(id))
       .filter((r): r is ContactListItem => Boolean(r))
     cachePhotosFromList(userId, ordered)
-    return { items: ordered, totalCount, page, pageSize }
+    return { items: ordered, totalCount, page, pageSize, azIndex }
   }
 
-  // Standard Postgres-ordered pagination across ALL matching contacts
+  // Date sorts (created_at, updated_at) — direct Postgres pagination
   let query = applyListFilters(
     supabase.from("contacts").select(LIGHT_CONTACT_COLS, { count: "exact" }),
     userId,
     opts
   )
 
-  if (opts.sortBy === "first_name") {
-    query = query
-      .order("first_name", { ascending, nullsFirst: false })
-      .order("display_name", { ascending })
-  } else if (opts.sortBy === "last_name") {
-    query = query
-      .order("last_name", { ascending, nullsFirst: false })
-      .order("first_name", { ascending, nullsFirst: false })
-      .order("display_name", { ascending })
-  } else if (opts.sortBy === "company") {
-    query = query
-      .order("company", { ascending, nullsFirst: false })
-      .order("display_name", { ascending })
-  } else if (opts.sortBy === "created_at") {
+  if (opts.sortBy === "created_at") {
     query = query.order("created_at", { ascending })
   } else {
     query = query.order("updated_at", { ascending })
@@ -477,6 +657,8 @@ export async function createContact(
   const full = data as unknown as ContactFull
   detailCache.set(`${userId}:${full.id}`, full)
   photoCache.set(`${userId}:${full.id}`, full.photo_thumb ?? null)
+  invalidateContactsListCaches(userId)
+  notifyContactsCountChanged()
   return full
 }
 
@@ -502,6 +684,7 @@ export async function updateContact(
   const full = data as unknown as ContactFull
   detailCache.set(`${userId}:${full.id}`, full)
   photoCache.set(`${userId}:${full.id}`, full.photo_thumb ?? null)
+  invalidateContactsListCaches(userId)
   return full
 }
 
@@ -519,6 +702,7 @@ export async function toggleFavorite(
   if (error) throw new Error(error.message)
   const cached = detailCache.get(`${userId}:${contactId}`)
   if (cached) cached.is_favorite = isFavorite
+  invalidateContactsListCaches(userId)
 }
 
 // --- BULK ACTIONS & TRASH (30-DAY RETENTION) ---
@@ -536,6 +720,7 @@ export async function bulkFavorite(
     .in("id", contactIds)
   if (error) throw new Error(error.message)
   for (const id of contactIds) detailCache.delete(`${userId}:${id}`)
+  invalidateContactsListCaches(userId)
 }
 
 export async function bulkCategorize(
@@ -566,6 +751,7 @@ export async function bulkCategorize(
     if (uErr) throw new Error(uErr.message)
     detailCache.delete(`${userId}:${row.id}`)
   }
+  invalidateContactsListCaches(userId)
 }
 
 export async function softDeleteContacts(userId: string, contactIds: string[]): Promise<void> {
@@ -578,6 +764,8 @@ export async function softDeleteContacts(userId: string, contactIds: string[]): 
     .in("id", contactIds)
   if (error) throw new Error(error.message)
   for (const id of contactIds) detailCache.delete(`${userId}:${id}`)
+  invalidateContactsListCaches(userId)
+  notifyContactsCountChanged()
 }
 
 export async function restoreContacts(userId: string, contactIds: string[]): Promise<void> {
@@ -589,6 +777,8 @@ export async function restoreContacts(userId: string, contactIds: string[]): Pro
     .in("id", contactIds)
   if (error) throw new Error(error.message)
   for (const id of contactIds) detailCache.delete(`${userId}:${id}`)
+  invalidateContactsListCaches(userId)
+  notifyContactsCountChanged()
 }
 
 export async function permanentDeleteContacts(userId: string, contactIds: string[]): Promise<void> {
@@ -603,6 +793,8 @@ export async function permanentDeleteContacts(userId: string, contactIds: string
     detailCache.delete(`${userId}:${id}`)
     photoCache.delete(`${userId}:${id}`)
   }
+  invalidateContactsListCaches(userId)
+  notifyContactsCountChanged()
 }
 
 export async function pruneExpiredTrash(userId: string): Promise<number> {
@@ -614,7 +806,9 @@ export async function pruneExpiredTrash(userId: string): Promise<number> {
     .lt("deleted_at", cutoff)
     .select("id")
   if (error) return 0
-  return (data || []).length
+  const n = (data || []).length
+  if (n > 0) invalidateContactsListCaches(userId)
+  return n
 }
 
 export async function emptyTrash(userId: string): Promise<void> {
@@ -625,6 +819,7 @@ export async function emptyTrash(userId: string): Promise<void> {
     .not("deleted_at", "is", null)
   if (error) throw new Error(error.message)
   clearContactsCaches(userId)
+  notifyContactsCountChanged()
 }
 
 // --- DUPLICATE FINDER & MERGE (MOVES EXTRA COPY TO TRASH, NEVER PERMANENT DELETE) ---
@@ -982,6 +1177,7 @@ export async function executeImportBatch(
   }
 
   clearContactsCaches(userId)
+  notifyContactsCountChanged()
   return { batchId, added, merged, skipped, failed, errors }
 }
 
@@ -1142,6 +1338,7 @@ export async function undoImportBatch(
   if (markErr) throw new Error(markErr.message)
 
   clearContactsCaches(userId)
+  notifyContactsCountChanged()
   return { deletedAdded, restoredMerged, skippedEdited }
 }
 
