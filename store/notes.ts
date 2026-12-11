@@ -115,15 +115,18 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       const [notebooksRes, sectionsRes, notesRes] = await Promise.all([
         supabase
           .from("sticky_notebooks")
-          .select("*")
+          .select("id, name, user_id, created_at")
+          .eq("user_id", user.id)
           .order("created_at", { ascending: true }),
         supabase
           .from("sticky_sections")
-          .select("*")
+          .select("id, notebook_id, name, user_id, created_at")
+          .eq("user_id", user.id)
           .order("created_at", { ascending: true }),
         supabase
           .from("sticky_notes")
-          .select("*")
+          .select("id, user_id, section_id, title, content, tags, is_pinned, is_locked, versions, created_at, updated_at")
+          .eq("user_id", user.id)
           .order("created_at", { ascending: true }),
       ]);
 
@@ -149,11 +152,11 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     const { data, error } = await supabase
       .from("sticky_notebooks")
       .insert({ name, user_id: user.id })
-      .select()
+      .select("id, name, user_id, created_at")
       .single();
 
     if (error) throw error;
-    await get().refresh(true);
+    set((s) => ({ notebooks: [...s.notebooks, data] }));
     return data;
   },
 
@@ -164,7 +167,10 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       .eq("id", id);
 
     if (error) throw error;
-    await get().refresh();
+    set((s) => ({
+      notebooks: s.notebooks.filter((nb) => nb.id !== id),
+      sections: s.sections.filter((sec) => sec.notebook_id !== id),
+    }));
   },
 
   updateNotebook: async (id: string, name: string) => {
@@ -174,7 +180,9 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       .eq("id", id);
 
     if (error) throw error;
-    await get().refresh();
+    set((s) => ({
+      notebooks: s.notebooks.map((nb) => (nb.id === id ? { ...nb, name } : nb)),
+    }));
   },
 
   createSection: async (notebookId: string, name: string) => {
@@ -184,11 +192,11 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     const { data, error } = await supabase
       .from("sticky_sections")
       .insert({ notebook_id: notebookId, name, user_id: user.id })
-      .select()
+      .select("id, notebook_id, name, user_id, created_at")
       .single();
 
     if (error) throw error;
-    await get().refresh();
+    set((s) => ({ sections: [...s.sections, data] }));
     return data;
   },
 
@@ -198,7 +206,9 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       .update({ notebook_id: newNotebookId })
       .eq("id", id);
     if (error) throw error;
-    await get().refresh();
+    set((s) => ({
+      sections: s.sections.map((sec) => (sec.id === id ? { ...sec, notebook_id: newNotebookId } : sec)),
+    }));
   },
 
   deleteSection: async (id: string) => {
@@ -212,8 +222,10 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     const current = get().sectionSyncStates;
     const { [id]: _, ...rest } = current;
     saveSyncStatesToStorage(rest);
-    set({ sectionSyncStates: rest });
-    await get().refresh();
+    set((s) => ({
+      sectionSyncStates: rest,
+      sections: s.sections.filter((sec) => sec.id !== id),
+    }));
   },
 
   updateSection: async (id: string, name: string) => {
@@ -223,7 +235,9 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       .eq("id", id);
 
     if (error) throw error;
-    await get().refresh();
+    set((s) => ({
+      sections: s.sections.map((sec) => (sec.id === id ? { ...sec, name } : sec)),
+    }));
   },
 
   createNote: async (sectionId: string | null, title: string, content: string, tags: string[] = []) => {
@@ -239,22 +253,26 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         tags,
         user_id: user.id,
       })
-      .select()
+      .select("id, user_id, section_id, title, content, tags, is_pinned, is_locked, versions, created_at, updated_at")
       .single();
 
     if (error) throw error;
-    await get().refresh();
+    set((s) => ({ notes: [...s.notes, data as Note] }));
     return data.id;
   },
 
   updateNote: async (id: string, updates: Partial<Note>) => {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("sticky_notes")
       .update(updates)
-      .eq("id", id);
+      .eq("id", id)
+      .select("id, user_id, section_id, title, content, tags, is_pinned, is_locked, versions, created_at, updated_at")
+      .single();
 
     if (error) throw error;
-    await get().refresh();
+    set((s) => ({
+      notes: s.notes.map((n) => (n.id === id ? ({ ...n, ...updates, ...(data || {}) } as Note) : n)),
+    }));
   },
 
   deleteNote: async (id: string) => {
@@ -264,6 +282,6 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       .eq("id", id);
 
     if (error) throw error;
-    await get().refresh();
+    set((s) => ({ notes: s.notes.filter((n) => n.id !== id) }));
   },
 }));

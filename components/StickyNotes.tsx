@@ -1273,48 +1273,57 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
       }
 
       const sectionId = editingNote.section_id || null;
-      if (editingNote.id === 'new') {
-        const finalTags = editingNote.tags || [];
-        if (!finalTags.includes('__sticky-notes__')) finalTags.push('__sticky-notes__');
-        const newId = await notesStore.createNote(sectionId, editingNote.title, editingNote.content, finalTags);
-        if (editingNote.is_pinned) {
-          await notesStore.updateNote(newId, { is_pinned: true });
-          setLocalNoteOrder(prev => {
-            const base = prev.length > 0 ? [...prev] : notesStore.notes.map(n => n.id);
-            return [newId, ...base.filter(id => id !== newId)];
-          });
-        }
-        toast({ title: "Note Created" });
-      } else {
-        // Only write to DB if something actually changed to avoid bumping updated_at
-        const snap = originalNoteSnapshot;
-        const changed = !snap ||
-          snap.title !== editingNote.title ||
-          snap.content !== editingNote.content ||
-          snap.section_id !== editingNote.section_id ||
-          JSON.stringify(snap.tags) !== JSON.stringify(editingNote.tags);
-        if (changed) {
-          await notesStore.updateNote(editingNote.id, {
-            section_id: sectionId,
-            title: editingNote.title,
-            content: editingNote.content,
-            tags: editingNote.tags
-          });
-          toast({ title: "Note Updated" });
+      try {
+        if (editingNote.id === 'new') {
+          const finalTags = [...(editingNote.tags || [])];
+          if (!finalTags.includes('__sticky-notes__')) finalTags.push('__sticky-notes__');
+          const newId = await notesStore.createNote(sectionId, editingNote.title, editingNote.content, finalTags);
+          if (editingNote.is_pinned) {
+            await notesStore.updateNote(newId, { is_pinned: true });
+            setLocalNoteOrder(prev => {
+              const base = prev.length > 0 ? [...prev] : notesStore.notes.map(n => n.id);
+              return [newId, ...base.filter(id => id !== newId)];
+            });
+          }
+          toast({ title: "Note Created" });
         } else {
-          toast({ title: "No changes" });
-        }
+          // Only write to DB if something actually changed to avoid bumping updated_at
+          const snap = originalNoteSnapshot;
+          const changed = !snap ||
+            snap.title !== editingNote.title ||
+            snap.content !== editingNote.content ||
+            snap.section_id !== editingNote.section_id ||
+            JSON.stringify(snap.tags) !== JSON.stringify(editingNote.tags);
+          if (changed) {
+            await notesStore.updateNote(editingNote.id, {
+              section_id: sectionId,
+              title: editingNote.title,
+              content: editingNote.content,
+              tags: editingNote.tags
+            });
+            toast({ title: "Note Updated" });
+          } else {
+            toast({ title: "No changes" });
+          }
 
-        if (editingNote.is_pinned) {
-          setLocalNoteOrder(prev => {
-            const base = prev.length > 0 ? [...prev] : notesStore.notes.map(n => n.id);
-            return [editingNote.id, ...base.filter(id => id !== editingNote.id)];
-          });
+          if (editingNote.is_pinned) {
+            setLocalNoteOrder(prev => {
+              const base = prev.length > 0 ? [...prev] : notesStore.notes.map(n => n.id);
+              return [editingNote.id, ...base.filter(id => id !== editingNote.id)];
+            });
+          }
         }
+        setIsNoteModalOpen(false);
+        setEditingNote(null);
+        setOriginalNoteSnapshot(null);
+      } catch (err: any) {
+        console.error("Failed to save sticky note:", err);
+        toast({
+          title: "Could not save note",
+          description: err?.message || "Please try again.",
+          variant: "destructive",
+        });
       }
-      setIsNoteModalOpen(false);
-      setEditingNote(null);
-      setOriginalNoteSnapshot(null);
     }
   };
 
