@@ -297,6 +297,21 @@ export function useSecureDatabase() {
     if (!user || !updatedDb.id) return
     
     try {
+        const prevDb = databases.find((d) => d.id === updatedDb.id)
+        const prevRecordIds = new Set((prevDb?.records || []).map((r) => r.id).filter(Boolean))
+        const nextRecordIds = new Set((updatedDb.records || []).map((r) => r.id).filter(Boolean))
+        const removedRecordIds = Array.from(prevRecordIds).filter((id) => !nextRecordIds.has(id))
+
+        if (removedRecordIds.length > 0) {
+          const { error: delRecErr } = await supabase
+            .from("database_records")
+            .delete()
+            .eq("user_id", user.id)
+            .eq("database_id", updatedDb.id)
+            .in("id", removedRecordIds)
+          if (delRecErr) throw delRecErr
+        }
+
         const { error } = await supabase
             .from("secure_databases")
             .update({
@@ -307,13 +322,21 @@ export function useSecureDatabase() {
                 todo_settings: updatedDb.todoSettings,
                 order_index: updatedDb.orderIndex
             })
+            .eq("user_id", user.id)
             .eq("id", updatedDb.id)
 
         if (error) throw error
         
-        setDatabases(current => 
-            current.map(db => db.id === updatedDb.id ? updatedDb : db)
-        )
+        setDatabases(current => {
+            const next = current.map(db => db.id === updatedDb.id ? updatedDb : db)
+            cachedDatabases = next
+            lastDatabaseFetchTime = Date.now()
+            return next
+        })
+        if (removedRecordIds.length > 0) {
+          dbRecordCountCache.delete(user.id)
+          notifyDatabaseCountChanged()
+        }
         toast.success("Synchronized: " + updatedDb.title)
     } catch (error: any) {
         toast.error("Update failed: " + error.message)
