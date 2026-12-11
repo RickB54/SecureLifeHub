@@ -21,8 +21,13 @@ import {
   AlertTriangle,
   AlertCircle,
   Shield,
+  CheckCircle2,
   X,
 } from "lucide-react"
+import {
+  listDueTodosForCalendar,
+} from "@/lib/todo-service"
+import type { TodoItem } from "@/lib/todo-types"
 import { useAuth } from "@/components/auth-provider"
 import { supabase } from "@/lib/supabase"
 import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
@@ -34,6 +39,7 @@ import {
   CalendarAppSettings,
   CalendarSectionKey,
   DEFAULT_CALENDAR_SETTINGS,
+  SlhCalendarItem,
   UnifiedCalendarEvent,
   clearSharedCalendarCache,
   extractSlhItemsForSection,
@@ -586,11 +592,50 @@ export default function CentralCalendarPage({
     toast.success("Google Calendar disconnected.")
   }
 
-  // Merge Google events + SLH items + Search filter
-  const slhItems = useMemo(
-    () => extractSlhItemsForSection(combinedRecords, activeSection),
-    [combinedRecords, activeSection]
-  )
+  // Due ToDo tasks (lightweight query, no Google sync changes)
+  const [dueTodos, setDueTodos] = useState<TodoItem[]>([])
+  useEffect(() => {
+    const uid = user?.id
+    if (!uid) {
+      setDueTodos([])
+      return
+    }
+    let cancelled = false
+    listDueTodosForCalendar(uid)
+      .then((list) => {
+        if (!cancelled) setDueTodos(list)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [user?.id])
+
+  // Merge Google events + SLH items + Due ToDo tasks + Search filter
+  const slhItems = useMemo(() => {
+    const base = extractSlhItemsForSection(combinedRecords, activeSection)
+    if (activeSection !== null && activeSection !== "tasks") return base
+    const todoSlh: SlhCalendarItem[] = dueTodos
+      .filter((t) => Boolean(t.due_date))
+      .map((t) => ({
+        id: `todo:${t.id}`,
+        title: `${t.status === "completed" ? "✓ " : "☐ "}${t.title}`,
+        date: t.due_time ? `${t.due_date}T${t.due_time}:00` : String(t.due_date),
+        allDay: !t.due_time,
+        section: "tasks",
+        subtitle: t.priority !== "none" ? `Priority: ${t.priority}` : "ToDo task",
+        colorOverride:
+          t.status === "completed"
+            ? "#64748b"
+            : t.priority === "high"
+            ? "#f43f5e"
+            : t.priority === "medium"
+            ? "#f59e0b"
+            : "#10b981",
+        calendarNameOverride: "ToDo",
+      }))
+    return [...base, ...todoSlh]
+  }, [combinedRecords, activeSection, dueTodos])
   const slhAppointments = useMemo(
     () => extractSlhItemsForSection(combinedRecords, "health").filter((i) => i.isAppointment),
     [combinedRecords]
@@ -1134,6 +1179,17 @@ export default function CentralCalendarPage({
                 className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-white focus:outline-none focus:border-blue-500"
               />
             </div>
+
+            <HealthTooltip content="Open ToDo tasks">
+              <button
+                type="button"
+                onClick={() => router.push("/?page=todo")}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-xs font-bold text-emerald-300 cursor-pointer"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Tasks</span>
+              </button>
+            </HealthTooltip>
 
             <HealthTooltip content="Add a new Google Calendar event">
               <button

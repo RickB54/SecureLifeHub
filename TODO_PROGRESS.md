@@ -7,10 +7,10 @@
 
 ## Stage Checklist
 - [x] **Stage 1 (Done & Pushed — `3b4979d`):** SQL migration, core ToDo app, Quick Tools tile + Dashboard open-task count.
-- [x] **Stage 2 (Done & Pushed):** Tags, search, sort, filters, drag reorder, bulk actions, recurring tasks, in-app/browser reminders.
-- [ ] **Stage 3 (In Progress):** Calendar due tasks by date + Tasks shortcut (no Google sync changes), Sticky Notes "From ToDo", Help guide.
-- [ ] **Stage 4 (Pending):** Remove Task Architect UI and links (do NOT delete data; report counts).
-- [ ] **Stage 5 (Pending):** Diagnose Database dashboard card showing 1 record after delete (check orphaned records + stale cache; ask before deleting any data).
+- [x] **Stage 2 (Done & Pushed — `0d95c65`):** Tags, search, sort, filters, drag reorder, bulk actions, recurring tasks, in-app/browser reminders.
+- [x] **Stage 3 (Done & Pushed):** Calendar due tasks by date + Tasks shortcut (no Google sync changes), Sticky Notes "From ToDo", Help guide.
+- [ ] **Stage 4 (In Progress):** Remove Task Architect UI and links (do NOT delete data; report counts: 0 rows across all users).
+- [ ] **Stage 5 (Pending):** Diagnose Database dashboard card showing 1 record after delete (root cause found: `updateDatabase` never deletes removed rows from `database_records`; ask before deleting leftover row).
 
 ## Next Action
-Wire Stage 3 (Calendar due tasks + Tasks shortcut, Sticky Notes "From ToDo", Help guide), build, commit & push.
+Complete Stage 4 (remove Task Architect UI/links, redirect `type-tasks` to `TodoApp`), build, commit & push.

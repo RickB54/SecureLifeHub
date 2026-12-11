@@ -43,7 +43,7 @@ export const CALENDAR_SECTIONS: CalendarSectionDef[] = [
   { key: "bills", label: "Bills", pageName: "Smart Bill Tracker", description: "Bill due dates & payment cards" },
   { key: "budget", label: "Budget", pageName: "Budget Manager", description: "Paydays & budget check-ins" },
   { key: "goals", label: "Goals", pageName: "Goals & Timeline", description: "Milestones, goals & habits" },
-  { key: "tasks", label: "Tasks", pageName: "Task Architect", description: "Task deadlines & focus blocks" },
+  { key: "tasks", label: "Tasks", pageName: "ToDo", description: "Task deadlines & due dates" },
   { key: "subscriptions", label: "Subscriptions", pageName: "Subscription Manager", description: "Renewal dates & billing cycles" },
   { key: "business", label: "Business", pageName: "Business Hub", description: "Client meetings & project deadlines" },
   { key: "travel", label: "Travel", pageName: "Travel Hub", description: "Flights, hotels & trip itineraries" },

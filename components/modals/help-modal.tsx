@@ -191,6 +191,35 @@ export const HELP_MAP: Record<string, string> = {
 
 const HELP_PAGES: HelpPage[] = [
     {
+        id: "todo",
+        title: "ToDo",
+        icon: CheckCircle2,
+        content: (
+            <div className="space-y-5">
+                <p className="text-base text-gray-300 leading-relaxed">
+                    ToDo is your private task manager under Quick Tools. Organize tasks into custom lists and tags, set due dates, reminders, and recurring schedules, and see due tasks right inside the SLH Calendar.
+                </p>
+                <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 space-y-2">
+                    <h4 className="font-bold text-emerald-300 text-xs uppercase tracking-wider">Views, Lists &amp; Quick Add</h4>
+                    <ul className="list-disc pl-5 text-xs text-gray-300 space-y-1">
+                        <li><strong>Smart Views:</strong> Switch between <strong>Today</strong> (due today + overdue), <strong>Upcoming</strong>, <strong>Overdue</strong>, <strong>All Open</strong>, <strong>Starred</strong>, <strong>Completed</strong>, and <strong>Trash</strong> (30-day restore).</li>
+                        <li><strong>Quick Add:</strong> Type a task at the top of any view, optionally pick a due date and priority, and press <strong>Enter</strong>. Click any task to add notes, due time, subtasks, tags, recurrence, or a reminder.</li>
+                        <li><strong>Lists &amp; Tags:</strong> Create, rename, or delete lists and tags anytime. Deleting a list moves its tasks to <strong>Inbox</strong> (never deletes tasks); deleting a tag removes only the tag.</li>
+                    </ul>
+                </div>
+                <div className="p-4 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                    <h4 className="font-bold text-white text-xs uppercase tracking-wider">Power Features &amp; Integrations</h4>
+                    <ul className="list-disc pl-5 text-xs text-gray-300 space-y-1">
+                        <li><strong>Search, Sort &amp; Filters:</strong> Search titles, notes, subtasks, and tags instantly. Sort manually (drag <code>⋮⋮</code> handles to reorder), by due date, priority, title, or recently added. Filter by priority, tag, due date, or recurring.</li>
+                        <li><strong>Bulk Actions &amp; Undo:</strong> Select multiple tasks to complete, star, move to a list, or move to Trash. Completing or deleting a task shows an <strong>Undo</strong> button in the toast.</li>
+                        <li><strong>Recurring &amp; Reminders:</strong> Completing a recurring task automatically schedules the next due date with unchecked subtasks. Click <strong>Enable Reminders</strong> to allow browser notifications alongside in-app reminder toasts.</li>
+                        <li><strong>Calendar &amp; Sticky Notes:</strong> Tasks with due dates appear automatically on the SLH <strong>Calendar</strong> (with a <strong>Tasks</strong> shortcut button). Sticky Notes created while in ToDo are filed under <strong>From ToDo</strong>.</li>
+                    </ul>
+                </div>
+            </div>
+        ),
+    },
+    {
         id: "contacts",
         title: "Contacts",
         icon: User,
