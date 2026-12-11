@@ -44,7 +44,9 @@ import {
   createContact,
   deleteCategory,
   emptyTrash,
+  getAZLetterFromKey,
   getContactDetail,
+  getEffectiveContactSortKey,
   getTrashCount,
   listCategories,
   listContactsPage,
@@ -178,7 +180,8 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
   const activeAZLetterRef = useRef<string | null>(null)
   const azBubbleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const azSidebarRef = useRef<HTMLDivElement>(null)
-  const pendingScrollContactIdRef = useRef<string | null>(null)
+  const stickyHeaderRef = useRef<HTMLDivElement>(null)
+  const pendingScrollTargetRef = useRef<{ id: string; letter: string } | null>(null)
 
   const { sortBy, sortDir } = SORT_PRESETS[sortPreset]
   const showAZBar =
@@ -312,18 +315,80 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
     loadList()
   }, [loadList])
 
-  // After cross-page A–Z jump loads, scroll straight to the target contact
+  // Find the real scrollable ancestor (same strategy as Vault's findVaultScrollContainer)
+  const findContactsScrollContainer = useCallback((element?: HTMLElement | null): HTMLElement | null => {
+    if (typeof document === "undefined") return null
+    let cur = element?.parentElement || null
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      const style = window.getComputedStyle(cur)
+      const overflowY = style.overflowY
+      if ((overflowY === "auto" || overflowY === "scroll") && cur.scrollHeight > cur.clientHeight + 4) {
+        return cur
+      }
+      cur = cur.parentElement
+    }
+    const candidates: Array<HTMLElement | null> = [
+      document.getElementById("main-scroll-container"),
+      document.querySelector("main") as HTMLElement | null,
+    ]
+    for (const c of candidates) {
+      if (c && c.scrollHeight > c.clientHeight + 4 && (!element || c.contains(element))) {
+        return c
+      }
+    }
+    return null
+  }, [])
+
+  // Scroll so the letter header row (or first contact) lands directly below the sticky header
+  const scrollToContactAnchor = useCallback(
+    (targetId: string, letter: string, instant: boolean) => {
+      const element =
+        document.getElementById(`contacts-letter-group-${letter}`) ||
+        document.getElementById(`contact-row-${targetId}`)
+      if (!element) return
+
+      const headerHeight = stickyHeaderRef.current
+        ? Math.ceil(stickyHeaderRef.current.getBoundingClientRect().height)
+        : 0
+      const gap = 4
+      const container = findContactsScrollContainer(element)
+
+      if (container) {
+        const containerRect = container.getBoundingClientRect()
+        const elementRect = element.getBoundingClientRect()
+        const targetTop = elementRect.top - containerRect.top + container.scrollTop - headerHeight - gap
+        container.scrollTo({
+          top: Math.max(0, targetTop),
+          behavior: instant ? "auto" : "smooth",
+        })
+      } else {
+        const elementRect = element.getBoundingClientRect()
+        const targetTop = elementRect.top + window.scrollY - headerHeight - gap
+        window.scrollTo({
+          top: Math.max(0, targetTop),
+          behavior: instant ? "auto" : "smooth",
+        })
+      }
+    },
+    [findContactsScrollContainer]
+  )
+
+  // After cross-page A–Z jump loads, scroll straight to the target letter/contact below sticky header
   useEffect(() => {
-    const targetId = pendingScrollContactIdRef.current
-    if (!targetId || loading) return
-    const el = document.getElementById(`contact-row-${targetId}`)
-    if (el) {
-      pendingScrollContactIdRef.current = null
+    const target = pendingScrollTargetRef.current
+    if (!target || loading) return
+    const exists =
+      document.getElementById(`contacts-letter-group-${target.letter}`) ||
+      document.getElementById(`contact-row-${target.id}`)
+    if (exists) {
+      pendingScrollTargetRef.current = null
       requestAnimationFrame(() => {
-        el.scrollIntoView({ behavior: isDraggingAZRef.current ? "auto" : "smooth", block: "center" })
+        requestAnimationFrame(() => {
+          scrollToContactAnchor(target.id, target.letter, isDraggingAZRef.current)
+        })
       })
     }
-  }, [items, loading, page])
+  }, [items, loading, page, scrollToContactAnchor])
 
   // Prune >30d expired Trash when opening Trash view
   useEffect(() => {
@@ -361,13 +426,10 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
     }
 
     if (target.page !== page) {
-      pendingScrollContactIdRef.current = target.firstId
+      pendingScrollTargetRef.current = { id: target.firstId, letter }
       setPage(target.page)
     } else {
-      const el = document.getElementById(`contact-row-${target.firstId}`)
-      if (el) {
-        el.scrollIntoView({ behavior: instant ? "auto" : "smooth", block: "center" })
-      }
+      requestAnimationFrame(() => scrollToContactAnchor(target.firstId, letter, instant))
     }
   }
 
@@ -581,8 +643,8 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
     <div className="min-h-screen bg-slate-950 text-slate-100">
       {/* Screen UI (hidden when printing) */}
       <div
-        className={`mx-auto max-w-6xl px-3 py-4 pb-24 sm:px-6 sm:py-6 print:hidden ${
-          showAZBar ? "pr-11 sm:pr-14" : ""
+        className={`mx-auto max-w-6xl px-3 py-4 sm:px-6 sm:py-6 print:hidden ${
+          showAZBar ? "pr-11 sm:pr-14 pb-[75vh]" : "pb-24"
         }`}
       >
         {/* Top Bar */}
@@ -708,7 +770,10 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
         )}
 
         {/* STICKY Search, Sort, Filters & View Switcher Bar (Vault-style, desktop + phone) */}
-        <div className="sticky top-0 z-30 -mx-3 mt-3 border-b border-slate-800/80 bg-slate-950/95 px-3 py-3 backdrop-blur-md sm:-mx-6 sm:px-6">
+        <div
+          ref={stickyHeaderRef}
+          className="sticky top-0 z-30 -mx-3 mt-3 border-b border-slate-800/80 bg-slate-950/95 px-3 py-3 backdrop-blur-md sm:-mx-6 sm:px-6"
+        >
           {/* Row 1: Search + Sort + View Mode Switcher */}
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <div className="relative flex-1 min-w-[200px]">
@@ -1079,20 +1144,40 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
               ) : viewMode === "cards" ? (
                 /* CARDS VIEW */
                 <div className="grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 xl:grid-cols-3">
-                  {items.map((c) => {
+                  {items.map((c, idx) => {
                     const checked = selectedIds.has(c.id)
                     const isOpen = activeContact?.id === c.id
+                    const azMode =
+                      sortBy === "first_name" || sortBy === "last_name" || sortBy === "company"
+                        ? sortBy
+                        : null
+                    const curLetter = azMode
+                      ? getAZLetterFromKey(getEffectiveContactSortKey(c, azMode))
+                      : null
+                    const prevLetter =
+                      azMode && idx > 0
+                        ? getAZLetterFromKey(getEffectiveContactSortKey(items[idx - 1], azMode))
+                        : null
+                    const showLetterHeader = Boolean(showAZBar && curLetter && curLetter !== prevLetter)
                     return (
-                      <div
-                        id={`contact-row-${c.id}`}
-                        key={c.id}
-                        onClick={() => openContactDetail(c.id)}
-                        className={`flex cursor-pointer flex-col justify-between gap-2.5 rounded-xl border p-3.5 transition hover:border-slate-600 hover:bg-slate-800/70 ${
-                          isOpen
-                            ? "border-cyan-500/60 bg-cyan-950/25"
-                            : "border-slate-800 bg-slate-950/60"
-                        }`}
-                      >
+                      <React.Fragment key={c.id}>
+                        {showLetterHeader && curLetter && (
+                          <div
+                            id={`contacts-letter-group-${curLetter}`}
+                            className="col-span-full flex items-center gap-2 border-b border-slate-800/90 bg-slate-900/80 px-2 py-1 text-xs font-black tracking-wider text-cyan-300"
+                          >
+                            <span>{curLetter}</span>
+                          </div>
+                        )}
+                        <div
+                          id={`contact-row-${c.id}`}
+                          onClick={() => openContactDetail(c.id)}
+                          className={`flex cursor-pointer flex-col justify-between gap-2.5 rounded-xl border p-3.5 transition hover:border-slate-600 hover:bg-slate-800/70 ${
+                            isOpen
+                              ? "border-cyan-500/60 bg-cyan-950/25"
+                              : "border-slate-800 bg-slate-950/60"
+                          }`}
+                        >
                         <div className="space-y-2">
                           <div className="flex items-start justify-between gap-2">
                             <div className="flex items-center gap-2.5 min-w-0">
@@ -1194,7 +1279,8 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
                             )}
                           </div>
                         )}
-                      </div>
+                        </div>
+                      </React.Fragment>
                     )
                   })}
                 </div>
@@ -1214,18 +1300,43 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/80">
-                      {items.map((c) => {
+                      {items.map((c, idx) => {
                         const checked = selectedIds.has(c.id)
                         const isOpen = activeContact?.id === c.id
+                        const azMode =
+                          sortBy === "first_name" || sortBy === "last_name" || sortBy === "company"
+                            ? sortBy
+                            : null
+                        const curLetter = azMode
+                          ? getAZLetterFromKey(getEffectiveContactSortKey(c, azMode))
+                          : null
+                        const prevLetter =
+                          azMode && idx > 0
+                            ? getAZLetterFromKey(getEffectiveContactSortKey(items[idx - 1], azMode))
+                            : null
+                        const showLetterHeader = Boolean(showAZBar && curLetter && curLetter !== prevLetter)
                         return (
-                          <tr
-                            id={`contact-row-${c.id}`}
-                            key={c.id}
-                            onClick={() => openContactDetail(c.id)}
-                            className={`cursor-pointer transition hover:bg-slate-800/60 ${
-                              isOpen ? "bg-cyan-950/30" : ""
-                            }`}
-                          >
+                          <React.Fragment key={c.id}>
+                            {showLetterHeader && curLetter && (
+                              <tr
+                                id={`contacts-letter-group-${curLetter}`}
+                                className="bg-slate-950/90"
+                              >
+                                <td
+                                  colSpan={7}
+                                  className="px-3 py-1.5 text-xs font-black tracking-wider text-cyan-300"
+                                >
+                                  {curLetter}
+                                </td>
+                              </tr>
+                            )}
+                            <tr
+                              id={`contact-row-${c.id}`}
+                              onClick={() => openContactDetail(c.id)}
+                              className={`cursor-pointer transition hover:bg-slate-800/60 ${
+                                isOpen ? "bg-cyan-950/30" : ""
+                              }`}
+                            >
                             <td className="px-3 py-2">
                               <button
                                 type="button"
@@ -1312,7 +1423,8 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
                                 </button>
                               )}
                             </td>
-                          </tr>
+                            </tr>
+                          </React.Fragment>
                         )
                       })}
                     </tbody>
@@ -1321,18 +1433,38 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
               ) : (
                 /* COMPACT LIST VIEW */
                 <div className="divide-y divide-slate-800/80">
-                  {items.map((c) => {
+                  {items.map((c, idx) => {
                     const checked = selectedIds.has(c.id)
                     const isOpen = activeContact?.id === c.id
+                    const azMode =
+                      sortBy === "first_name" || sortBy === "last_name" || sortBy === "company"
+                        ? sortBy
+                        : null
+                    const curLetter = azMode
+                      ? getAZLetterFromKey(getEffectiveContactSortKey(c, azMode))
+                      : null
+                    const prevLetter =
+                      azMode && idx > 0
+                        ? getAZLetterFromKey(getEffectiveContactSortKey(items[idx - 1], azMode))
+                        : null
+                    const showLetterHeader = Boolean(showAZBar && curLetter && curLetter !== prevLetter)
                     return (
-                      <div
-                        id={`contact-row-${c.id}`}
-                        key={c.id}
-                        onClick={() => openContactDetail(c.id)}
-                        className={`flex cursor-pointer items-center gap-3 px-3 py-2.5 transition hover:bg-slate-800/60 ${
-                          isOpen ? "bg-cyan-950/30 ring-1 ring-inset ring-cyan-500/40" : ""
-                        }`}
-                      >
+                      <React.Fragment key={c.id}>
+                        {showLetterHeader && curLetter && (
+                          <div
+                            id={`contacts-letter-group-${curLetter}`}
+                            className="bg-slate-950/90 px-3 py-1.5 text-xs font-black tracking-wider text-cyan-300"
+                          >
+                            {curLetter}
+                          </div>
+                        )}
+                        <div
+                          id={`contact-row-${c.id}`}
+                          onClick={() => openContactDetail(c.id)}
+                          className={`flex cursor-pointer items-center gap-3 px-3 py-2.5 transition hover:bg-slate-800/60 ${
+                            isOpen ? "bg-cyan-950/30 ring-1 ring-inset ring-cyan-500/40" : ""
+                          }`}
+                        >
                         <button
                           type="button"
                           onClick={(e) => toggleSelect(c.id, e)}
@@ -1428,7 +1560,8 @@ export default function ContactsApp({ onBack, onOpenHelp, setActivePage }: Conta
                             </button>
                           )}
                         </div>
-                      </div>
+                        </div>
+                      </React.Fragment>
                     )
                   })}
                 </div>
