@@ -26,6 +26,9 @@ import { readRecentPageVisits, RECENT_VISITS_EVENT, type RecentPageVisit } from 
 import { useAuth } from "@/components/auth-provider"
 import { getSharedCalendarCache, setSharedCalendarCache } from "@/lib/calendar-section-config"
 import { CONTACTS_COUNT_CHANGED_EVENT, getActiveContactsCount } from "@/lib/contacts-service"
+import { DATABASE_COUNT_CHANGED_EVENT, getDatabaseRecordCount } from "@/hooks/use-secure-database"
+import { getActiveLocalItem } from "@/lib/user-storage"
+import { readDashboardAppSummary } from "@/lib/external-app-settings"
 import type { GoogleCalendarEventItem } from "@/lib/google-calendar"
 import AddPasswordModal from "./modals/add-password-modal"
 import AddFolderModal from "./modals/add-folder-modal"
@@ -130,6 +133,30 @@ export default function Dashboard({
     }
   }, [user?.id])
 
+  // Database user-record count: count-only HEAD query on database_records (zero row egress, cached per session)
+  useEffect(() => {
+    const uid = user?.id
+    if (!uid) {
+      setDbCount(0)
+      return
+    }
+    let cancelled = false
+    const refreshDbCount = (force = false) => {
+      getDatabaseRecordCount(uid, force)
+        .then((n) => {
+          if (!cancelled) setDbCount(n)
+        })
+        .catch(() => {})
+    }
+    refreshDbCount(false)
+    const onChanged = () => refreshDbCount(true)
+    window.addEventListener(DATABASE_COUNT_CHANGED_EVENT, onChanged)
+    return () => {
+      cancelled = true
+      window.removeEventListener(DATABASE_COUNT_CHANGED_EVENT, onChanged)
+    }
+  }, [user?.id])
+
   const next7DaysEvents = useMemo(() => {
     if (!calendarCacheLoaded) return []
     const now = Date.now()
@@ -190,21 +217,21 @@ export default function Dashboard({
     if (saved) {
       try { enEnabledPulseIds(JSON.parse(saved)) } catch (e) {}
     }
-    const savedDbs = localStorage.getItem('slh_custom_databases')
-    if (savedDbs) {
-      try {
-        const parsed = JSON.parse(savedDbs)
-        setDbCount(Array.isArray(parsed) ? parsed.length : 0)
-      } catch (e) {}
-    }
-    const savedProjects = localStorage.getItem('projects')
+    // App Dev Journal project count: read user-scoped projects first, fallback to cached summary
+    let jCount = 0
+    const savedProjects = getActiveLocalItem('projects')
     if (savedProjects) {
       try {
         const parsed = JSON.parse(savedProjects)
-        setJournalCount(Array.isArray(parsed) ? parsed.length : 0)
+        if (Array.isArray(parsed)) jCount = parsed.length
       } catch (e) {}
     }
-  }, [])
+    if (jCount === 0) {
+      const summary = readDashboardAppSummary('app-dev-journal')
+      if (summary && typeof summary.count === 'number') jCount = summary.count
+    }
+    setJournalCount(jCount)
+  }, [user?.id])
 
   function enEnabledPulseIds(val: string[]) { setEnabledPulseIds(val) }
 

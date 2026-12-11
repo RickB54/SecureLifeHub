@@ -14,12 +14,46 @@ let cachedUserId: string | null = null
 let cachedDatabases: Database[] | null = null
 let cachedReports: { [dbTitle: string]: any[] } | null = null
 let lastDatabaseFetchTime = 0
+const dbRecordCountCache = new Map<string, number>()
+const inFlightSeedByUser = new Map<string, Promise<Database[]>>()
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const DB_DEFAULTS_SEEDED_KEY = "slh_db_defaults_seeded"
+const SECURE_DB_COLS = "id,user_id,title,fields,color,display_settings,todo_settings,order_index,created_at,updated_at"
+const DB_RECORD_COLS = "id,user_id,database_id,values,images,is_favorite,is_archived,created_at,updated_at"
+
+export const DATABASE_COUNT_CHANGED_EVENT = "slh:database-count-changed"
+
+export function notifyDatabaseCountChanged() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(DATABASE_COUNT_CHANGED_EVENT))
+  }
+}
+
+/**
+ * Count-only HEAD query for user-created database records (zero row egress, cached per session).
+ */
+export async function getDatabaseRecordCount(userId: string, force = false): Promise<number> {
+  if (!userId) return 0
+  if (!force && dbRecordCountCache.has(userId)) {
+    return dbRecordCountCache.get(userId)!
+  }
+  const { count, error } = await supabase
+    .from("database_records")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+  if (error) return dbRecordCountCache.get(userId) ?? 0
+  const n = count ?? 0
+  dbRecordCountCache.set(userId, n)
+  return n
+}
 
 export function resetSecureDatabaseCache() {
   cachedUserId = null
   cachedDatabases = null
   cachedReports = null
   lastDatabaseFetchTime = 0
+  dbRecordCountCache.clear()
 }
 
 if (typeof window !== "undefined") {
@@ -61,10 +95,10 @@ export function useSecureDatabase() {
 
     setLoading(true)
     try {
-      // 1. Try to fetch from Supabase
+      // 1. Try to fetch from Supabase (explicit columns, no select *)
       const { data: dbData, error: dbError } = await supabase
         .from("secure_databases")
-        .select("*")
+        .select(SECURE_DB_COLS)
         .eq("user_id", user.id)
         .order("order_index", { ascending: true })
 
@@ -127,16 +161,70 @@ export function useSecureDatabase() {
               finalDbs = migratedDatabases.sort((a,b) => (a.orderIndex || 0) - (b.orderIndex || 0))
               setDatabases(finalDbs)
               removeActiveLocalItem("slh_custom_databases")
+              setActiveLocalItem(DB_DEFAULTS_SEEDED_KEY, "1")
+              supabase.auth.updateUser({ data: { [DB_DEFAULTS_SEEDED_KEY]: true } }).catch(() => {})
           } else {
-              // New users start with no databases; templates remain available via "Add from template"
-              finalDbs = []
-              setDatabases([])
+              // Seed the 16 built-in default templates ONCE for brand-new users (0 records),
+              // guarded across devices by user_metadata + an in-flight lock to prevent duplicate inserts.
+              const alreadySeeded =
+                Boolean(user.user_metadata?.[DB_DEFAULTS_SEEDED_KEY]) ||
+                (typeof window !== "undefined" && getActiveLocalItem(DB_DEFAULTS_SEEDED_KEY) === "1")
+
+              if (!alreadySeeded) {
+                let seedPromise = inFlightSeedByUser.get(user.id)
+                if (!seedPromise) {
+                  seedPromise = (async () => {
+                    // Re-check cloud inside the single-flight lock so concurrent tabs/StrictMode never double-insert
+                    const { data: recheck } = await supabase
+                      .from("secure_databases")
+                      .select(SECURE_DB_COLS)
+                      .eq("user_id", user.id)
+                      .order("order_index", { ascending: true })
+                    if (recheck && recheck.length > 0) {
+                      return recheck.map((db) => ({ ...db, records: [] })) as unknown as Database[]
+                    }
+                    const payload = defaultTemplates.map((tpl, idx) => ({
+                      user_id: user.id,
+                      title: tpl.title,
+                      fields: tpl.fields,
+                      color: tpl.color,
+                      display_settings: (tpl as any).displaySettings ?? null,
+                      todo_settings: (tpl as any).todoSettings ?? null,
+                      order_index: idx,
+                    }))
+                    const { data: seeded, error: seedErr } = await supabase
+                      .from("secure_databases")
+                      .insert(payload)
+                      .select(SECURE_DB_COLS)
+                    if (seedErr) throw seedErr
+                    setActiveLocalItem(DB_DEFAULTS_SEEDED_KEY, "1")
+                    await supabase.auth.updateUser({ data: { [DB_DEFAULTS_SEEDED_KEY]: true } }).catch(() => {})
+                    return (seeded || []).map((db) => ({ ...db, records: [] })) as unknown as Database[]
+                  })()
+                  inFlightSeedByUser.set(user.id, seedPromise)
+                }
+                try {
+                  finalDbs = await seedPromise
+                } finally {
+                  inFlightSeedByUser.delete(user.id)
+                }
+                setDatabases(finalDbs)
+              } else {
+                // User already received defaults previously and intentionally deleted them — keep empty
+                finalDbs = []
+                setDatabases([])
+              }
           }
       } else {
-          // 3. Load from Supabase (standard path)
+          // Mark defaults as already seeded on server metadata so deleting later never re-seeds on any device
+          if (!user.user_metadata?.[DB_DEFAULTS_SEEDED_KEY]) {
+            setActiveLocalItem(DB_DEFAULTS_SEEDED_KEY, "1")
+            supabase.auth.updateUser({ data: { [DB_DEFAULTS_SEEDED_KEY]: true } }).catch(() => {})
+          }
+          // 3. Load from Supabase (standard path, explicit columns)
           const { data: recordData, error: recordError } = await supabase
               .from("database_records")
-              .select("*")
+              .select(DB_RECORD_COLS)
               .eq("user_id", user.id)
 
           if (recordError && recordError.code !== "42P01") throw recordError
@@ -144,7 +232,7 @@ export function useSecureDatabase() {
           const fullDatabases = dbData.map(db => ({
               ...db,
               records: (recordData || []).filter(r => r.database_id === db.id)
-          }))
+          })) as unknown as Database[]
 
           // LOAD: Deduplicate by title to ensure a clean UI matrix
           const uniqueDatabases = fullDatabases.reduce((acc: Database[], current: Database) => {
@@ -153,7 +241,7 @@ export function useSecureDatabase() {
               else return acc;
           }, [] as Database[]);
               
-          finalDbs = uniqueDatabases as Database[]
+          finalDbs = uniqueDatabases
           setDatabases(finalDbs)
       }
 
@@ -301,12 +389,18 @@ export function useSecureDatabase() {
 
           if (error) throw error
           
-          setDatabases(current => current.map(db => {
-              if (db.id === dbId) {
-                  return { ...db, records: [...db.records, data as Record] }
-              }
-              return db
-          }))
+          setDatabases(current => {
+              const next = current.map(db => {
+                  if (db.id === dbId) {
+                      return { ...db, records: [...db.records, data as Record] }
+                  }
+                  return db
+              })
+              cachedDatabases = next
+              return next
+          })
+          dbRecordCountCache.delete(user.id)
+          notifyDatabaseCountChanged()
           return data
       } catch (error: any) {
           toast.error("Record injection failed: " + error.message)
@@ -359,49 +453,84 @@ export function useSecureDatabase() {
 
   const deleteDatabases = async (idsOrTitles: string[]) => {
     if (!user) {
-        // Local only deletion
         setDatabases(current => {
-            const updated = current.filter(db => !idsOrTitles.includes(db.id || db.title))
-            localStorage.setItem("slh_custom_databases", JSON.stringify(updated))
+            const updated = current.filter(db => !idsOrTitles.includes(db.id || db.title) && !idsOrTitles.includes(db.title))
+            setActiveLocalItem("slh_custom_databases", JSON.stringify(updated))
             return updated
         })
         toast.info("Local architectures purged")
         return true
     }
-    
+
     try {
-        // Partition into UUIDs and Titles
-        const ids = idsOrTitles.filter(item => item.includes('-') || item.length > 20) // Simple UUID check
-        const titles = idsOrTitles.filter(item => !ids.includes(item))
-
-        if (ids.length > 0) {
-            const { error: idError } = await supabase
-                .from("secure_databases")
-                .delete()
-                .in("id", ids)
-            if (idError) throw idError
+        // Resolve UUIDs properly (never misclassify long/hyphenated titles as UUIDs)
+        const uuidSet = new Set<string>()
+        const titleSet = new Set<string>()
+        for (const token of idsOrTitles) {
+          if (UUID_REGEX.test(token)) {
+            uuidSet.add(token)
+          } else {
+            titleSet.add(token)
+            const matched = databases.find((db) => db.title === token)
+            if (matched?.id && UUID_REGEX.test(matched.id)) uuidSet.add(matched.id)
+          }
         }
 
-        if (titles.length > 0) {
-            const { error: titleError } = await supabase
-                .from("secure_databases")
-                .delete()
-                .in("title", titles)
-                .eq("user_id", user.id)
-            if (titleError) throw titleError
+        // Also look up any matching cloud IDs by title so duplicate titles are fully removed
+        if (titleSet.size > 0) {
+          const { data: byTitle } = await supabase
+            .from("secure_databases")
+            .select("id")
+            .eq("user_id", user.id)
+            .in("title", Array.from(titleSet))
+          for (const row of byTitle || []) {
+            if (row.id) uuidSet.add(row.id)
+          }
         }
-        
+
+        const resolvedIds = Array.from(uuidSet)
+        if (resolvedIds.length > 0) {
+          // Delete child records first in case FK does not cascade
+          const { error: recErr } = await supabase
+            .from("database_records")
+            .delete()
+            .eq("user_id", user.id)
+            .in("database_id", resolvedIds)
+          if (recErr) throw recErr
+
+          const { error: idError } = await supabase
+            .from("secure_databases")
+            .delete()
+            .eq("user_id", user.id)
+            .in("id", resolvedIds)
+          if (idError) throw idError
+        }
+
+        // Mark defaults as seeded so deleting all databases never re-seeds them
+        setActiveLocalItem(DB_DEFAULTS_SEEDED_KEY, "1")
+        if (!user.user_metadata?.[DB_DEFAULTS_SEEDED_KEY]) {
+          supabase.auth.updateUser({ data: { [DB_DEFAULTS_SEEDED_KEY]: true } }).catch(() => {})
+        }
+
         setDatabases(current => {
-            const updated = current.filter(db => !idsOrTitles.includes(db.id || db.title))
-            localStorage.setItem("slh_custom_databases", JSON.stringify(updated))
+            const updated = current.filter(
+              (db) =>
+                !(db.id && resolvedIds.includes(db.id)) &&
+                !idsOrTitles.includes(db.title) &&
+                !idsOrTitles.includes(db.id || db.title)
+            )
+            cachedDatabases = updated
+            lastDatabaseFetchTime = Date.now()
             return updated
         })
-        
-        toast.success("Architectures Purged from Cloud Storage")
+
+        dbRecordCountCache.delete(user.id)
+        notifyDatabaseCountChanged()
+        toast.success("Database deleted")
         return true
     } catch (error: any) {
         console.error("Purge Error:", error)
-        toast.error("Purge failed: " + error.message)
+        toast.error("Delete failed: " + error.message)
         return false
     }
   }
@@ -482,37 +611,10 @@ export function useSecureDatabase() {
     }
 
     if (insertedDbs) {
-        // Map original records back to their new database IDs
-        const recordPayloads: any[] = []
-        
-        insertedDbs.forEach(newDb => {
-            const template = missingTemplates.find(t => t.title === newDb.title)
-            if (template && template.records && template.records.length > 0) {
-                template.records.forEach(r => {
-                    recordPayloads.push({
-                        user_id: user.id,
-                        database_id: newDb.id,
-                        values: r.values,
-                        images: r.images || [],
-                        is_favorite: r.isFavorite || false,
-                        is_archived: r.isArchived || false,
-                        created_at: r.created || new Date().toISOString()
-                    })
-                })
-            }
-        })
-
-        if (recordPayloads.length > 0) {
-            const { error: recError } = await supabase.from("database_records").insert(recordPayloads)
-            if (recError) {
-                console.error("Vector Recovery Error:", recError)
-                toast.error("Warning: Schemas restored but records failed to synchronize")
-            }
-        }
-
-        await fetchData()
+        // Never seed sample/test records into default templates — keep all defaults empty
+        await fetchData(true)
         toast.dismiss(toastId)
-        toast.success(`Restored ${insertedDbs.length} high-fidelity architectures with records`)
+        toast.success(`Restored ${insertedDbs.length} empty default template(s)`)
     }
   } catch (err) {
       toast.dismiss(toastId)

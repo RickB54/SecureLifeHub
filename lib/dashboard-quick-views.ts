@@ -144,21 +144,22 @@ export function computeTileQuickView(
   }
 
   if (tileId === "secure-database") {
-    const cached = readDashboardAppSummary("secure-database")
-    const count = extras?.dbCount ?? cached?.count ?? 0
+    const count = extras?.dbCount ?? 0
     return {
-      badge: cached?.badge || `${count} TABLES`,
+      badge: `${count} RECORDS`,
       sectionLabel: "CUSTOM DATABASES",
-      subheading: cached ? `CACHED (${asOfLabel(cached.updatedAt)})` : "LOCAL SCHEMA",
+      subheading: "USER RECORDS",
       bigNumber: count,
-      lines: hideAllDetails ? ["Details hidden"] : cached?.lines?.slice(0, 3) || (count > 0 ? [`${count} database table(s) available`] : ["Open to load"]),
-      emptyText: "Open to load",
+      lines: hideAllDetails
+        ? ["Details hidden"]
+        : [count > 0 ? `${count} user record(s) saved` : "No user records yet (16 empty defaults ready)"],
+      emptyText: "No user records yet",
     }
   }
 
   if (tileId === "type-app-dev-journal") {
     const cached = readDashboardAppSummary("app-dev-journal")
-    const count = extras?.journalCount ?? cached?.count ?? 0
+    const count = (extras?.journalCount && extras.journalCount > 0 ? extras.journalCount : null) ?? cached?.count ?? 0
     return {
       badge: cached?.badge || `${count} PROJECTS`,
       sectionLabel: "DEVELOPMENT LOG",
