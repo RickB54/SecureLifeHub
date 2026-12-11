@@ -17,6 +17,36 @@ import {
 } from "./contacts-types"
 import type { ImportFormat } from "./contacts-io"
 
+// Light list columns WITHOUT photo_thumb (loaded once per session in batches; photos load lazily for visible rows)
+export const LIGHT_CONTACT_NO_PHOTO_COLS = [
+  "id",
+  "user_id",
+  "contact_type",
+  "display_name",
+  "first_name",
+  "last_name",
+  "company",
+  "job_title",
+  "primary_phone",
+  "primary_email",
+  "is_favorite",
+  "category_ids",
+  "birthday",
+  "other_dates",
+  "addresses",
+  "deleted_at",
+  "import_batch_id",
+  "created_at",
+  "updated_at",
+  "search_text",
+].join(",")
+
+export interface ContactLightIndexItem extends ContactListItem {
+  has_address: boolean
+  has_birthday: boolean
+  search_text: string
+}
+
 // Explicit column projections — NEVER select * (low Supabase egress)
 export const LIGHT_CONTACT_COLS = [
   "id",
@@ -86,11 +116,13 @@ const detailCache = new Map<string, ContactFull>()
 const photoCache = new Map<string, string | null>()
 const categoriesCache = new Map<string, ContactCategory[]>()
 const sortIndexCache = new Map<string, SortIndexRow[]>()
+const allContactsCache = new Map<string, ContactLightIndexItem[]>()
 const activeCountCache = new Map<string, number>()
 
 export function invalidateContactsListCaches(userId?: string) {
   if (!userId) {
     sortIndexCache.clear()
+    allContactsCache.clear()
     activeCountCache.clear()
     return
   }
@@ -98,6 +130,9 @@ export function invalidateContactsListCaches(userId?: string) {
   const prefix = `${userId}:`
   for (const k of Array.from(sortIndexCache.keys())) {
     if (k.startsWith(prefix)) sortIndexCache.delete(k)
+  }
+  for (const k of Array.from(allContactsCache.keys())) {
+    if (k.startsWith(prefix)) allContactsCache.delete(k)
   }
 }
 
@@ -107,6 +142,7 @@ export function clearContactsCaches(userId?: string) {
     photoCache.clear()
     categoriesCache.clear()
     sortIndexCache.clear()
+    allContactsCache.clear()
     activeCountCache.clear()
     return
   }
@@ -122,6 +158,116 @@ export function clearContactsCaches(userId?: string) {
   for (const k of Array.from(sortIndexCache.keys())) {
     if (k.startsWith(prefix)) sortIndexCache.delete(k)
   }
+  for (const k of Array.from(allContactsCache.keys())) {
+    if (k.startsWith(prefix)) allContactsCache.delete(k)
+  }
+}
+
+/**
+ * Loads ALL active (or trashed) contacts' light list fields (NO photo_thumb, NO notes/JSON blobs)
+ * in batches of 1,000, ONCE per session, and caches them in memory.
+ */
+export async function listAllContactsLight(
+  userId: string,
+  trashOnly = false,
+  force = false
+): Promise<ContactLightIndexItem[]> {
+  if (!userId) return []
+  const cacheKey = `${userId}:${trashOnly ? "trash" : "active"}`
+  if (!force && allContactsCache.has(cacheKey)) {
+    return allContactsCache.get(cacheKey)!
+  }
+
+  const out: ContactLightIndexItem[] = []
+  let offset = 0
+  const chunkSize = 1000
+  while (true) {
+    let q = supabase
+      .from("contacts")
+      .select(LIGHT_CONTACT_NO_PHOTO_COLS)
+      .eq("user_id", userId)
+    q = trashOnly ? q.not("deleted_at", "is", null) : q.is("deleted_at", null)
+    const { data, error } = await q.range(offset, offset + chunkSize - 1)
+    if (error) throw new Error(error.message)
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const rows = (data || []) as any[]
+    for (const r of rows) {
+      const otherDates = Array.isArray(r.other_dates) ? r.other_dates : []
+      const hasNoYearBday = otherDates.some(
+        (d: { label?: string; value?: string }) => d?.label === "__birthday_no_year__" && Boolean(d?.value)
+      )
+      const addresses = Array.isArray(r.addresses) ? r.addresses : []
+      out.push({
+        id: r.id,
+        user_id: r.user_id,
+        contact_type: r.contact_type,
+        display_name: r.display_name,
+        first_name: r.first_name,
+        last_name: r.last_name,
+        company: r.company,
+        job_title: r.job_title,
+        primary_phone: r.primary_phone,
+        primary_email: r.primary_email,
+        photo_thumb: photoCache.get(`${userId}:${r.id}`) ?? null,
+        is_favorite: Boolean(r.is_favorite),
+        category_ids: Array.isArray(r.category_ids) ? r.category_ids : [],
+        deleted_at: r.deleted_at,
+        import_batch_id: r.import_batch_id,
+        created_at: r.created_at,
+        updated_at: r.updated_at,
+        has_address: addresses.length > 0,
+        has_birthday: Boolean(r.birthday) || hasNoYearBday,
+        search_text: String(r.search_text || "").toLowerCase(),
+      })
+    }
+
+    if (rows.length < chunkSize) break
+    offset += chunkSize
+  }
+
+  allContactsCache.set(cacheKey, out)
+  if (!trashOnly) activeCountCache.set(userId, out.length)
+  return out
+}
+
+/**
+ * Lazily fetches photo_thumb ONLY for visible contact IDs not yet in photoCache.
+ * Caches null too so contacts without photos are never re-queried.
+ */
+export async function fetchContactPhotosBatch(
+  userId: string,
+  ids: string[]
+): Promise<Record<string, string | null>> {
+  const result: Record<string, string | null> = {}
+  const missing: string[] = []
+  for (const id of ids) {
+    const key = `${userId}:${id}`
+    if (photoCache.has(key)) {
+      result[id] = photoCache.get(key) ?? null
+    } else {
+      missing.push(id)
+    }
+  }
+  if (missing.length === 0) return result
+
+  const { data, error } = await supabase
+    .from("contacts")
+    .select("id,photo_thumb")
+    .eq("user_id", userId)
+    .in("id", missing)
+
+  if (error) return result
+  const returned = new Map<string, string | null>()
+  for (const r of (data || []) as { id: string; photo_thumb: string | null }[]) {
+    returned.set(r.id, r.photo_thumb ?? null)
+  }
+  for (const id of missing) {
+    const val = returned.get(id) ?? null
+    photoCache.set(`${userId}:${id}`, val)
+    result[id] = val
+  }
+  return result
 }
 
 /**
@@ -360,6 +506,8 @@ export async function deleteCategory(userId: string, categoryId: string): Promis
 export interface ListContactsOptions {
   page: number
   pageSize?: number
+  /** Optional 0-based start offset (overrides page when set; used for A-Z letter jumps). */
+  offset?: number
   search?: string
   sortBy: ContactSortBy
   sortDir: "asc" | "desc"
@@ -377,6 +525,7 @@ export interface ListContactsOptions {
 export interface AZJumpIndex {
   availableLetters: string[]
   letterToPage: Record<string, { page: number; firstId: string }>
+  letterToOffset: Record<string, number>
 }
 
 export interface ListContactsResult {
@@ -475,9 +624,9 @@ export async function listContactsPage(
   userId: string,
   opts: ListContactsOptions
 ): Promise<ListContactsResult> {
-  const pageSize = opts.pageSize ?? 50
+  const pageSize = Math.max(1, opts.pageSize ?? 50)
   const page = Math.max(1, opts.page)
-  const from = (page - 1) * pageSize
+  const from = opts.offset !== undefined ? Math.max(0, opts.offset) : (page - 1) * pageSize
   const to = from + pageSize - 1
   const ascending = opts.sortDir === "asc"
 
@@ -537,11 +686,13 @@ export async function listContactsPage(
     let azIndex: AZJumpIndex | undefined
     if (opts.sortBy !== "category") {
       const letterToPage: Record<string, { page: number; firstId: string }> = {}
+      const letterToOffset: Record<string, number> = {}
       const sortMode = opts.sortBy
       sorted.forEach((row, idx) => {
         const key = getEffectiveContactSortKey(row, sortMode)
         const letter = getAZLetterFromKey(key)
-        if (!letterToPage[letter]) {
+        if (letterToOffset[letter] === undefined) {
+          letterToOffset[letter] = idx
           letterToPage[letter] = {
             page: Math.floor(idx / pageSize) + 1,
             firstId: row.id,
@@ -549,8 +700,9 @@ export async function listContactsPage(
         }
       })
       azIndex = {
-        availableLetters: Object.keys(letterToPage),
+        availableLetters: Object.keys(letterToOffset),
         letterToPage,
+        letterToOffset,
       }
     }
 
