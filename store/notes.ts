@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { supabase } from "@/lib/supabase";
+import type { StickySourceContext } from "@/lib/sticky-source-context";
 
 export interface Note {
   id: string;
@@ -13,6 +14,29 @@ export interface Note {
   versions: any[];
   created_at: string;
   updated_at: string;
+  source_app?: string | null;
+  source_screen?: string | null;
+  source_route?: string | null;
+  source_record_id?: string | null;
+}
+
+export type NoteUpdateFields = Omit<
+  Partial<Note>,
+  "id" | "user_id" | "source_app" | "source_screen" | "source_route" | "source_record_id"
+>;
+
+const NOTE_SELECT_COLS =
+  "id, user_id, section_id, title, content, tags, is_pinned, is_locked, versions, created_at, updated_at, source_app, source_screen, source_route, source_record_id";
+
+function formatMigrationError(err: any): Error {
+  const msg = String(err?.message || "");
+  const code = String(err?.code || "");
+  if (code === "42703" || (msg.includes("source_") && msg.includes("does not exist"))) {
+    return new Error(
+      "Source-tracking columns are missing in Supabase. Run migration supabase/migrations/20261211_sticky_notes_source_tracking.sql first. Your draft has been kept."
+    );
+  }
+  return err instanceof Error ? err : new Error(msg || "Failed to save note.");
 }
 
 export interface Section {
@@ -43,6 +67,7 @@ interface NotesState {
   notebooks: Notebook[];
   lastFetchedAt: number;
   lastUserId: string | null;
+  lastError: string | null;
   // Per-section sync state (keyed by section id)
   sectionSyncStates: Record<string, SectionSyncState>;
   refresh: (force?: boolean) => Promise<void>;
@@ -53,8 +78,14 @@ interface NotesState {
   deleteSection: (id: string) => Promise<void>;
   updateSection: (id: string, name: string) => Promise<void>;
   moveSection: (id: string, newNotebookId: string) => Promise<void>;
-  createNote: (sectionId: string | null, title: string, content: string, tags?: string[]) => Promise<string>;
-  updateNote: (id: string, updates: Partial<Note>) => Promise<void>;
+  createNote: (
+    sectionId: string | null,
+    title: string,
+    content: string,
+    tags?: string[],
+    source?: StickySourceContext | null
+  ) => Promise<string>;
+  updateNote: (id: string, updates: NoteUpdateFields) => Promise<void>;
   deleteNote: (id: string) => Promise<void>;
   setSectionSyncState: (sectionId: string, state: Partial<SectionSyncState>) => void;
   loadSectionSyncStates: () => void;
@@ -86,6 +117,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
   notebooks: [],
   lastFetchedAt: 0,
   lastUserId: null,
+  lastError: null,
   sectionSyncStates: loadSyncStatesFromStorage(),
 
   loadSectionSyncStates: () => {
@@ -129,7 +161,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
           .order("created_at", { ascending: true }),
         supabase
           .from("sticky_notes")
-          .select("id, user_id, section_id, title, content, tags, is_pinned, is_locked, versions, created_at, updated_at")
+          .select(NOTE_SELECT_COLS)
           .eq("user_id", user.id)
           .order("created_at", { ascending: true }),
       ]);
@@ -144,9 +176,12 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         notes: notesRes.data || [],
         lastFetchedAt: Date.now(),
         lastUserId: user.id,
+        lastError: null,
       });
     } catch (error) {
-      console.error("Error refreshing notes store:", error);
+      const formatted = formatMigrationError(error);
+      console.warn("Sticky Notes refresh error:", formatted.message);
+      set({ lastError: formatted.message });
     }
   },
 
@@ -245,38 +280,59 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     }));
   },
 
-  createNote: async (sectionId: string | null, title: string, content: string, tags: string[] = []) => {
+  createNote: async (
+    sectionId: string | null,
+    title: string,
+    content: string,
+    tags: string[] = [],
+    source?: StickySourceContext | null
+  ) => {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error("User not authenticated");
 
+    const insertPayload: Record<string, any> = {
+      section_id: sectionId,
+      title,
+      content,
+      tags,
+      user_id: user.id,
+      source_app: source?.source_app ?? null,
+      source_screen: source?.source_screen ?? null,
+      source_route: source?.source_route ?? null,
+      source_record_id: source?.source_record_id ?? null,
+    };
+
     const { data, error } = await supabase
       .from("sticky_notes")
-      .insert({
-        section_id: sectionId,
-        title,
-        content,
-        tags,
-        user_id: user.id,
-      })
-      .select("id, user_id, section_id, title, content, tags, is_pinned, is_locked, versions, created_at, updated_at")
+      .insert(insertPayload)
+      .select(NOTE_SELECT_COLS)
       .single();
 
-    if (error) throw error;
+    if (error) throw formatMigrationError(error);
     set((s) => ({ notes: [...s.notes, data as Note] }));
     return data.id;
   },
 
-  updateNote: async (id: string, updates: Partial<Note>) => {
+  updateNote: async (id: string, updates: NoteUpdateFields) => {
+    // Original source is strictly immutable — strip any source_* keys defensively at runtime
+    const safeUpdates: Record<string, any> = { ...updates };
+    delete safeUpdates.id;
+    delete safeUpdates.user_id;
+    delete safeUpdates.source_app;
+    delete safeUpdates.source_screen;
+    delete safeUpdates.source_route;
+    delete safeUpdates.source_record_id;
+
     const { data, error } = await supabase
       .from("sticky_notes")
-      .update(updates)
+      .update(safeUpdates)
       .eq("id", id)
-      .select("id, user_id, section_id, title, content, tags, is_pinned, is_locked, versions, created_at, updated_at")
+      .select(NOTE_SELECT_COLS)
       .single();
 
-    if (error) throw error;
+    if (error) throw formatMigrationError(error);
     set((s) => ({
-      notes: s.notes.map((n) => (n.id === id ? ({ ...n, ...updates, ...(data || {}) } as Note) : n)),
+      notes: s.notes.map((n) => (n.id === id ? ({ ...n, ...safeUpdates, ...(data || {}) } as Note) : n)),
     }));
   },
 

@@ -15,6 +15,11 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useNotesStore, Note, Section, Notebook } from "@/store/notes";
 import { useAuth } from "@/components/auth-provider";
+import {
+  resolveStickySourceContext,
+  formatStickySourceLabel,
+  type StickySourceContext,
+} from "@/lib/sticky-source-context";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   DndContext,
@@ -254,6 +259,12 @@ const SortableSticky = React.memo(({ note, animClass, sectionName, isMasonry, on
                 </span>
               </div>
             )}
+            {/* Source location label (stored in dedicated DB fields, never in note body) */}
+            <div className={`mt-2.5 flex items-center gap-1.5 text-[10px] font-semibold ${color.text} opacity-75`}>
+              <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-black/15 bg-black/5 truncate max-w-full" title={`From: ${formatStickySourceLabel(note)}`}>
+                From: {formatStickySourceLabel(note)}
+              </span>
+            </div>
             {(showTags && (note.tags?.filter(t => !t.startsWith('__') || t === '__archived__').length > 0 || (uniqueCardSections.length === 0 && !note.section_id))) || uniqueCardSections.length > 0 || note.tags?.some(t => t.startsWith('__notebook:')) || sectionName ? (
               <div className="mt-4 pt-4 border-t border-black/10 flex flex-wrap items-center gap-1">
                 {note.tags?.includes('__archived__') && (
@@ -448,7 +459,10 @@ const SortableListRow = React.memo(({
         </h4>
         
         {/* Timestamp & Section */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <span className="text-[10px] font-semibold bg-zinc-800/90 text-zinc-300 border border-zinc-700/80 px-1.5 py-0.5 rounded max-w-[190px] truncate" title={`From: ${formatStickySourceLabel(note)}`}>
+            From: {formatStickySourceLabel(note)}
+          </span>
           {note.tags?.includes('__archived__') && (
             <span className="text-[9px] font-bold bg-red-500/20 text-red-400 border border-red-500/20 px-1.5 py-0.5 rounded uppercase tracking-wider">
               Archived
@@ -551,7 +565,21 @@ const getAnimClass = (enabled: boolean, style: string, neonBurst = false) => {
   return cls;
 };
 
-export default function StickyNotes({ setActivePage }: { setActivePage: (page: string) => void }) {
+export interface StickyNotesProps {
+  setActivePage?: (page: string) => void;
+  isPopup?: boolean;
+  onClosePopup?: () => void;
+  sourceContext?: StickySourceContext | null;
+  onUnsavedChange?: (hasUnsaved: boolean) => void;
+}
+
+export default function StickyNotes({
+  setActivePage,
+  isPopup = false,
+  onClosePopup,
+  sourceContext = null,
+  onUnsavedChange,
+}: StickyNotesProps) {
   const { user } = useAuth();
   const notesStore = useNotesStore();
   
@@ -820,6 +848,7 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
   };
 
   const [sortBy, setSortBy] = useState<string>("manual");
+  const [sourceFilter, setSourceFilter] = useState<string>("all");
   const [dateFilter, setDateFilter] = useState<string>("all");
   const [dateFilterStart, setDateFilterStart] = useState("");
   const [dateFilterEnd, setDateFilterEnd] = useState("");
@@ -935,10 +964,54 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
 
 
 
+  // Track unsaved draft text so closing (X, Escape, outside click) never loses typed text
+  const hasUnsavedDraft = useMemo(() => {
+    if (!isNoteModalOpen || !editingNote) return false;
+    if (editingNote.id === "new") {
+      return Boolean((editingNote.title || "").trim() || (editingNote.content || "").trim());
+    }
+    const snap = originalNoteSnapshot;
+    if (!snap) return false;
+    return (
+      snap.title !== editingNote.title ||
+      snap.content !== editingNote.content ||
+      snap.section_id !== editingNote.section_id ||
+      JSON.stringify(snap.tags) !== JSON.stringify(editingNote.tags)
+    );
+  }, [isNoteModalOpen, editingNote, originalNoteSnapshot]);
+
+  useEffect(() => {
+    onUnsavedChange?.(hasUnsavedDraft);
+    return () => {
+      onUnsavedChange?.(false);
+    };
+  }, [hasUnsavedDraft, onUnsavedChange]);
+
+  const handleCloseNoteModal = () => {
+    if (hasUnsavedDraft) {
+      if (!window.confirm("You have unsaved text in your sticky note. Discard it and close?")) {
+        return;
+      }
+    }
+    setIsNoteModalOpen(false);
+    setEditingNote(null);
+    setOriginalNoteSnapshot(null);
+  };
+
   const handleClose = () => {
+    if (hasUnsavedDraft) {
+      if (!window.confirm("You have unsaved text in your sticky note. Discard it and close?")) {
+        return;
+      }
+    }
+    if (isPopup) {
+      // Popup isolation: never change the URL or navigate in popup mode
+      onClosePopup?.();
+      return;
+    }
     setIsExiting(true);
     setTimeout(() => {
-      setActivePage("dashboard");
+      setActivePage?.("dashboard");
     }, 400);
   };
 
@@ -988,12 +1061,26 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
     });
   }, [visibleNotes, localNoteOrder]);
 
+  // Distinct source apps present across all notes for the Source filter dropdown
+  const availableSourceApps = useMemo(() => {
+    const apps = new Set<string>();
+    notesStore.notes.forEach((n) => {
+      if (n.source_app && n.source_app.trim()) apps.add(n.source_app.trim());
+    });
+    if (isPopup && sourceContext?.source_app) {
+      apps.add(sourceContext.source_app);
+    }
+    return Array.from(apps).sort((a, b) => a.localeCompare(b));
+  }, [notesStore.notes, isPopup, sourceContext?.source_app]);
+
   const activeNotes = useMemo(() => {
     let filtered = orderedAllNotes.filter(n => {
       if (archiveFilter === 'active' && n.tags?.includes('__archived__')) return false;
       if (archiveFilter === 'archived' && !n.tags?.includes('__archived__')) return false;
       if (pinnedFilter === 'pinned' && !n.is_pinned) return false;
       if (pinnedFilter === 'unpinned' && n.is_pinned) return false;
+      if (sourceFilter === '__unassigned__' && n.source_app) return false;
+      if (sourceFilter !== 'all' && sourceFilter !== '__unassigned__' && n.source_app !== sourceFilter) return false;
       if (prefs.isolate && !n.tags?.includes('__sticky-notes__')) return false;
       if (searchQuery) {
         const q = searchQuery.toLowerCase();
@@ -1057,6 +1144,16 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
 
     if (sortBy !== "manual") {
       filtered = [...filtered].sort((a, b) => {
+        if (sortBy === "source-asc") {
+          const aUn = !a.source_app;
+          const bUn = !b.source_app;
+          if (aUn !== bUn) return aUn ? 1 : -1;
+          const la = formatStickySourceLabel(a);
+          const lb = formatStickySourceLabel(b);
+          const cmp = la.localeCompare(lb, undefined, { sensitivity: "base" });
+          if (cmp !== 0) return cmp;
+          return new Date(b.updated_at || b.created_at || 0).getTime() - new Date(a.updated_at || a.created_at || 0).getTime();
+        }
         if (sortBy === "title-asc") {
           return (a.title || "").localeCompare(b.title || "", undefined, { sensitivity: "base", numeric: true });
         }
@@ -1075,7 +1172,7 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
       if (!a.is_pinned && b.is_pinned) return 1;
       return 0;
     });
-  }, [orderedAllNotes, archiveFilter, pinnedFilter, prefs.isolate, searchQuery, selectedSection, selectedNotebook, notesStore.sections, dateFilter, dateFilterStart, dateFilterEnd, sortBy]);
+  }, [orderedAllNotes, archiveFilter, pinnedFilter, sourceFilter, prefs.isolate, searchQuery, selectedSection, selectedNotebook, notesStore.sections, dateFilter, dateFilterStart, dateFilterEnd, sortBy]);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
@@ -1297,7 +1394,8 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
         if (editingNote.id === 'new') {
           const finalTags = [...(editingNote.tags || [])];
           if (!finalTags.includes('__sticky-notes__')) finalTags.push('__sticky-notes__');
-          const newId = await notesStore.createNote(sectionId, editingNote.title, editingNote.content, finalTags);
+          const effectiveSource = sourceContext || resolveStickySourceContext();
+          const newId = await notesStore.createNote(sectionId, editingNote.title, editingNote.content, finalTags, effectiveSource);
           if (editingNote.is_pinned) {
             await notesStore.updateNote(newId, { is_pinned: true });
             setLocalNoteOrder(prev => {
@@ -1355,11 +1453,16 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
   };
 
   const handleDuplicateNote = async (note: Note) => {
-    const id = await notesStore.createNote(note.section_id || null, `${note.title} (Copy)`, note.content);
-    const tags = note.tags || [];
-    if (!tags.includes('__sticky-notes__')) tags.push('__sticky-notes__');
-    await notesStore.updateNote(id, { tags });
-    toast({ title: "Sticky Duplicated" });
+    try {
+      const effectiveSource = sourceContext || resolveStickySourceContext();
+      const dupTags = [...(note.tags || [])];
+      if (!dupTags.includes('__sticky-notes__')) dupTags.push('__sticky-notes__');
+      const id = await notesStore.createNote(note.section_id || null, `${note.title} (Copy)`, note.content, dupTags, effectiveSource);
+      toast({ title: "Sticky Duplicated" });
+      return id;
+    } catch (err: any) {
+      toast({ title: "Could not duplicate note", description: err?.message || "Please try again.", variant: "destructive" });
+    }
   };
 
   const handleChangeColor = async (note: Note, colorId: string) => {
@@ -1592,7 +1695,24 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
   };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-140px)] w-full rounded-2xl overflow-hidden border border-zinc-800 bg-zinc-950 relative">
+    <div
+      onKeyDown={(e) => {
+        if (isPopup) e.stopPropagation();
+      }}
+      className={`flex flex-col ${isPopup ? "h-full" : "h-[calc(100vh-140px)]"} w-full rounded-2xl overflow-hidden border border-zinc-800 bg-zinc-950 relative`}
+    >
+      {notesStore.lastError && (
+        <div className="px-4 py-2.5 bg-red-950/90 border-b border-red-500/40 text-red-200 text-xs font-semibold flex items-center justify-between gap-2 shrink-0">
+          <span>⚠️ {notesStore.lastError}</span>
+          <button
+            type="button"
+            onClick={() => notesStore.refresh(true)}
+            className="px-2.5 py-1 rounded bg-red-500/20 hover:bg-red-500/30 border border-red-400/40 text-red-100 text-[11px] font-bold shrink-0 cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Animation Style Keyframes */}
       {prefs.anim && (
@@ -1820,9 +1940,29 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
               )}
             </div>
 
+            {/* Source Sub-App Filter */}
+            <select
+              aria-label="Filter by source sub-app"
+              className="bg-zinc-900 text-white text-[10px] sm:text-xs border border-zinc-700 rounded h-9 px-1.5 sm:px-2 outline-none focus:ring-1 focus:ring-yellow-500 max-w-[110px] sm:max-w-[155px]"
+              value={sourceFilter}
+              onChange={e => setSourceFilter(e.target.value)}
+            >
+              <option value="all">All Sources</option>
+              {isPopup && sourceContext?.source_app && (
+                <option value={sourceContext.source_app}>This App ({sourceContext.source_app})</option>
+              )}
+              <option value="__unassigned__">Unassigned</option>
+              {availableSourceApps
+                .filter((app) => !(isPopup && sourceContext?.source_app === app))
+                .map((app) => (
+                  <option key={app} value={app}>{app}</option>
+                ))}
+            </select>
+
             {/* Sort Filter - fully visible on mobile */}
             <select 
-              className="bg-zinc-900 text-white text-[10px] sm:text-xs border border-zinc-700 rounded h-9 px-1.5 sm:px-2 outline-none focus:ring-1 focus:ring-yellow-500 max-w-[85px] sm:max-w-none" 
+              aria-label="Sort sticky notes"
+              className="bg-zinc-900 text-white text-[10px] sm:text-xs border border-zinc-700 rounded h-9 px-1.5 sm:px-2 outline-none focus:ring-1 focus:ring-yellow-500 max-w-[95px] sm:max-w-none" 
               value={sortBy} 
               onChange={e => setSortBy(e.target.value)}
             >
@@ -1832,6 +1972,7 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
               <option value="created-asc">Oldest</option>
               <option value="title-asc">A → Z</option>
               <option value="title-desc">Z → A</option>
+              <option value="source-asc">Source location</option>
             </select>
 
             {/* View Mode Toggle Button */}
@@ -2307,7 +2448,7 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
         const isFlip = animStyle === 'flip';
         return (
         <div
-          onClick={() => { setIsNoteModalOpen(false); setEditingNote(null); setOriginalNoteSnapshot(null); }}
+          onClick={handleCloseNoteModal}
           className="fixed inset-0 z-[300] bg-black/60 flex items-center justify-center p-4 animate-in fade-in cursor-pointer"
         >
           <div 
@@ -2317,6 +2458,9 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
             <div className={`p-4 border-b border-black/10 flex justify-between items-start ${editColor.bg} brightness-95`}>
               <div className="flex flex-col gap-1">
                 <h2 className={`font-bold ${editColor.text}`}>{editingNote.id === 'new' ? 'New Sticky' : 'Edit Sticky'}</h2>
+                <div className={`text-[10px] ${editColor.text} opacity-80 font-bold tracking-wider`}>
+                  From: {editingNote.id === 'new' ? formatStickySourceLabel(sourceContext || resolveStickySourceContext()) : formatStickySourceLabel(editingNote)}
+                </div>
                 {editingNote.id !== 'new' && (
                   <div className={`text-[10px] ${editColor.text} opacity-70 uppercase font-bold tracking-wider`}>
                     Created: {new Date(editingNote.created_at || '').toLocaleString()} | Updated: {new Date(editingNote.updated_at || '').toLocaleString()}
@@ -2327,7 +2471,7 @@ export default function StickyNotes({ setActivePage }: { setActivePage: (page: s
                 <Button variant="ghost" size="icon" onClick={() => setIsSettingsOpen(true)} className={`${editColor.text} hover:bg-black/10`} title="Note Settings">
                   <Settings className="w-4 h-4" />
                 </Button>
-                <Button variant="ghost" size="icon" onClick={() => { setIsNoteModalOpen(false); setEditingNote(null); setOriginalNoteSnapshot(null); }} className={`${editColor.text} hover:bg-black/10`}>
+                <Button variant="ghost" size="icon" onClick={handleCloseNoteModal} className={`${editColor.text} hover:bg-black/10`}>
                   <X className="w-5 h-5" />
                 </Button>
               </div>

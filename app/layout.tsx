@@ -38,6 +38,7 @@ export const viewport: Viewport = {
 import AuthProvider from "@/components/auth-provider"
 import { Toaster } from "@/components/ui/toaster"
 import ScrollToTopButton from "@/components/scroll-to-top-button"
+import GlobalStickyNotesLauncher from "@/components/global-sticky-notes-launcher"
 
 export default function RootLayout({
   children,
@@ -47,7 +48,10 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body suppressHydrationWarning>
-        <AuthProvider>{children}</AuthProvider>
+        <AuthProvider>
+          {children}
+          <GlobalStickyNotesLauncher />
+        </AuthProvider>
         <ScrollToTopButton />
         <Toaster />
       </body>
