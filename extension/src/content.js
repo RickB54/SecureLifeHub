@@ -626,7 +626,72 @@
       sendResponse({ ok: Boolean(target) });
       return true;
     }
+    if (req?.action === "SLH_QUERY_WEB_AUTH_STATUS") {
+      // Ask the page (only if this tab is the configured SLH web app origin) for its lightweight signed-in status
+      let done = false;
+      const onResp = (ev) => {
+        if (ev.source !== window || ev.origin !== window.location.origin) return;
+        if (ev.data?.type === "SLH_WEB_STATUS_RESPONSE") {
+          done = true;
+          window.removeEventListener("message", onResp);
+          sendResponse({ signedIn: Boolean(ev.data.signedIn), uid: ev.data.uid || null, email: ev.data.email || null });
+        }
+      };
+      window.addEventListener("message", onResp);
+      window.postMessage({ type: "SLH_EXT_CHECK_WEB_STATUS" }, window.location.origin);
+      setTimeout(() => {
+        if (!done) {
+          done = true;
+          window.removeEventListener("message", onResp);
+          sendResponse(null);
+        }
+      }, 650);
+      return true;
+    }
   });
+
+  // Exact-origin Website -> Extension one-time sign-in bridge (top-level window only)
+  if (window.top === window) {
+    chrome.runtime.sendMessage({ type: "IS_CONFIGURED_WEB_APP_ORIGIN" }, (originResp) => {
+      if (chrome.runtime.lastError || !originResp?.ok || !originResp.match) return;
+
+      // If extension is signed out (or different user) and auto-sign-in is enabled, notify web app
+      if (originResp.autoSignInFromWeb && originResp.status !== "authenticated") {
+        window.postMessage({ type: "SLH_EXT_NEEDS_SIGNIN" }, window.location.origin);
+      }
+
+      window.addEventListener("message", (event) => {
+        if (event.source !== window || event.origin !== window.location.origin) return;
+        const data = event.data;
+        if (!data || typeof data !== "object") return;
+
+        if (data.type === "SLH_WEB_AUTH_PING") {
+          chrome.runtime.sendMessage({ type: "IS_CONFIGURED_WEB_APP_ORIGIN" }, (st) => {
+            if (chrome.runtime.lastError || !st?.ok || !st.match) return;
+            if (!st.autoSignInFromWeb) return;
+            if (st.status !== "authenticated" || (data.uid && st.currentUserId && st.currentUserId !== data.uid)) {
+              window.postMessage({ type: "SLH_EXT_NEEDS_SIGNIN" }, window.location.origin);
+            }
+          });
+        } else if (data.type === "SLH_WEB_TO_EXT_TOKEN" && data.tokenHash && data.uid) {
+          chrome.runtime.sendMessage({
+            type: "WEB_TO_EXT_SIGN_IN",
+            tokenHash: data.tokenHash,
+            uid: data.uid,
+            email: data.email || "",
+          });
+        } else if (data.type === "SLH_WEB_SIGNED_OUT") {
+          chrome.runtime.sendMessage({ type: "WEB_SIGNED_OUT_LOCK" });
+        } else if (data.type === "SLH_WEB_EXT_PREFS_UPDATE") {
+          chrome.runtime.sendMessage({
+            type: "WEB_EXT_PREFS_UPDATE",
+            autoSignInFromWeb: data.autoSignInFromWeb,
+            lockOnWebSignOut: data.lockOnWebSignOut,
+          });
+        }
+      });
+    });
+  }
 
   // Load extension's own settings (ON by default) and watch for live changes
   function applySettings(raw) {

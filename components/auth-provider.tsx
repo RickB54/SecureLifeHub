@@ -356,6 +356,15 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     }
 
     const signOut = async () => {
+        // Optional: notify installed Chrome Extension to lock if user enabled "When I sign out of the website, also lock the extension"
+        if (typeof window !== "undefined" && user?.id) {
+            try {
+                const lockOnSignOut = localStorage.getItem(`u:${user.id}:slh_ext_signout_locks`) === "true"
+                if (lockOnSignOut) {
+                    window.postMessage({ type: "SLH_WEB_SIGNED_OUT" }, window.location.origin)
+                }
+            } catch {}
+        }
         setLockedWithPersistence(false)
         prevUserIdRef.current = null
         clearTransientSessionState()
@@ -385,6 +394,96 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
             router.refresh()
         }
     }
+
+    // Website -> Chrome Extension one-time sign-in bridge & web status responder (exact same origin only)
+    const extBridgeTriggeredRef = useRef<string | null>(null)
+    useEffect(() => {
+        if (typeof window === "undefined") return
+
+        const onMessage = async (event: MessageEvent) => {
+            if (event.source !== window || event.origin !== window.location.origin) return
+            const data = event.data
+            if (!data || typeof data !== "object") return
+
+            if (data.type === "SLH_EXT_CHECK_WEB_STATUS") {
+                window.postMessage(
+                    {
+                        type: "SLH_WEB_STATUS_RESPONSE",
+                        signedIn: Boolean(user && !isLocked && !mustChangePassword),
+                        uid: user?.id || null,
+                        email: user?.email || null,
+                    },
+                    window.location.origin
+                )
+                return
+            }
+
+            if (data.type === "SLH_EXT_NEEDS_SIGNIN") {
+                if (!user?.id || !session?.access_token || isLocked || mustChangePassword) return
+                let autoEnabled = true
+                try {
+                    const stored = localStorage.getItem(`u:${user.id}:slh_ext_auto_signin`)
+                    if (stored === "false") autoEnabled = false
+                } catch {}
+                if (!autoEnabled) return
+                if (extBridgeTriggeredRef.current === user.id && !data.force) return
+                extBridgeTriggeredRef.current = user.id
+
+                try {
+                    const resp = await fetch("/api/auth/extension-handoff", {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                            Authorization: `Bearer ${session.access_token}`,
+                        },
+                        body: JSON.stringify({ mode: "web_to_ext" }),
+                    })
+                    if (!resp.ok) return
+                    const json = await resp.json().catch(() => null)
+                    if (json?.ok && json.tokenHash && json.uid) {
+                        window.postMessage(
+                            {
+                                type: "SLH_WEB_TO_EXT_TOKEN",
+                                tokenHash: json.tokenHash,
+                                uid: json.uid,
+                                email: json.email || user.email || "",
+                            },
+                            window.location.origin
+                        )
+                    }
+                } catch {
+                    // Fail silently — extension remains independently usable
+                }
+            }
+        }
+
+        window.addEventListener("message", onMessage)
+
+        // When user is signed in and auto-sign-in is enabled, ping the extension once
+        if (user?.id && session?.access_token && !isLocked && !mustChangePassword) {
+            let autoEnabled = true
+            try {
+                const stored = localStorage.getItem(`u:${user.id}:slh_ext_auto_signin`)
+                if (stored === "false") autoEnabled = false
+            } catch {}
+            if (autoEnabled) {
+                window.postMessage(
+                    {
+                        type: "SLH_WEB_AUTH_PING",
+                        uid: user.id,
+                        email: user.email || "",
+                    },
+                    window.location.origin
+                )
+            }
+        } else {
+            extBridgeTriggeredRef.current = null
+        }
+
+        return () => {
+            window.removeEventListener("message", onMessage)
+        }
+    }, [user?.id, user?.email, session?.access_token, isLocked, mustChangePassword])
 
     const value = {
         session,

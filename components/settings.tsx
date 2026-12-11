@@ -314,6 +314,8 @@ export default function Settings({
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({})
 
   const [downloadingExtension, setDownloadingExtension] = useState(false)
+  const [extAutoSignIn, setExtAutoSignIn] = useState(true)
+  const [extSignOutLocks, setExtSignOutLocks] = useState(false)
 
   const handleDownloadExtension = async () => {
     setDownloadingExtension(true)
@@ -422,6 +424,44 @@ export default function Settings({
 
 
   const { user, isAdmin, getAppAccess } = useAuth()
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !user?.id) return
+    try {
+      const a = localStorage.getItem(`u:${user.id}:slh_ext_auto_signin`)
+      const l = localStorage.getItem(`u:${user.id}:slh_ext_signout_locks`)
+      setExtAutoSignIn(a !== "false")
+      setExtSignOutLocks(l === "true")
+    } catch {}
+  }, [user?.id])
+
+  const handleToggleExtAutoSignIn = (checked: boolean) => {
+    setExtAutoSignIn(checked)
+    if (typeof window !== "undefined" && user?.id) {
+      try {
+        localStorage.setItem(`u:${user.id}:slh_ext_auto_signin`, checked ? "true" : "false")
+        window.postMessage(
+          { type: "SLH_WEB_EXT_PREFS_UPDATE", autoSignInFromWeb: checked, lockOnWebSignOut: extSignOutLocks },
+          window.location.origin
+        )
+      } catch {}
+    }
+    toast.success(checked ? "Extension will sign in automatically when you sign in here" : "Automatic extension sign-in turned off")
+  }
+
+  const handleToggleExtSignOutLocks = (checked: boolean) => {
+    setExtSignOutLocks(checked)
+    if (typeof window !== "undefined" && user?.id) {
+      try {
+        localStorage.setItem(`u:${user.id}:slh_ext_signout_locks`, checked ? "true" : "false")
+        window.postMessage(
+          { type: "SLH_WEB_EXT_PREFS_UPDATE", autoSignInFromWeb: extAutoSignIn, lockOnWebSignOut: checked },
+          window.location.origin
+        )
+      } catch {}
+    }
+    toast.success(checked ? "Signing out here will also lock the extension" : "Signing out here will leave the extension unlocked")
+  }
   const canAccessBankImport = isAdmin || getAppAccess("bank-import") !== "none"
   const [bankImportOn, setBankImportOn] = useState(false)
 
@@ -1529,7 +1569,7 @@ export default function Settings({
           helpId="chrome-extension"
           isOpen={openMainSections.chromeExtension}
           onToggle={() => toggleMainSection("chromeExtension")}
-          badge="v2.3.0"
+          badge="v2.4.0"
         >
           <div className="space-y-4">
             <p className="text-xs text-slate-300 leading-relaxed">
@@ -1555,6 +1595,32 @@ export default function Settings({
                   Install &amp; Update Guide
                 </button>
               )}
+            </div>
+            <div className="p-3.5 rounded-xl bg-slate-950/70 border border-white/10 space-y-3">
+              <label className="flex items-start justify-between gap-3 cursor-pointer">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-100">Sign in the extension automatically when I sign in on the website</div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">Uses a single-use, short-lived server token on this exact site origin only. No password or refresh token is shared.</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={extAutoSignIn}
+                  onChange={(e) => handleToggleExtAutoSignIn(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-blue-500 cursor-pointer shrink-0"
+                />
+              </label>
+              <label className="flex items-start justify-between gap-3 cursor-pointer pt-2.5 border-t border-white/5">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-100">When I sign out of the website, also lock the extension</div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">Optional extra security when you sign out of the web app (off by default).</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={extSignOutLocks}
+                  onChange={(e) => handleToggleExtSignOutLocks(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-blue-500 cursor-pointer shrink-0"
+                />
+              </label>
             </div>
             <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10 text-[11px] text-slate-400 space-y-1">
               <div>• <strong className="text-slate-200">Authenticated download only:</strong> Served through an authenticated server route — never exposed as a public file, and contains zero secrets or service keys.</div>

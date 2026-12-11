@@ -351,7 +351,12 @@ const $e3ba92ab3b2980d6$var$viewMain = document.getElementById("view-main");
 const $e3ba92ab3b2980d6$var$signinVersion = document.getElementById("signin-version");
 const $e3ba92ab3b2980d6$var$headerVersion = document.getElementById("header-version");
 const $e3ba92ab3b2980d6$var$headerEmail = document.getElementById("header-email");
+const $e3ba92ab3b2980d6$var$headerWebStatus = document.getElementById("header-web-status");
 const $e3ba92ab3b2980d6$var$headerModeBadge = document.getElementById("header-mode-badge");
+const $e3ba92ab3b2980d6$var$pendingSwitchBar = document.getElementById("pending-switch-bar");
+const $e3ba92ab3b2980d6$var$pendingSwitchMsg = document.getElementById("pending-switch-msg");
+const $e3ba92ab3b2980d6$var$handoffErrorBar = document.getElementById("handoff-error-bar");
+const $e3ba92ab3b2980d6$var$handoffErrorMsg = document.getElementById("handoff-error-msg");
 const $e3ba92ab3b2980d6$var$lockedEmail = document.getElementById("locked-email");
 const $e3ba92ab3b2980d6$var$mainTabsNav = document.getElementById("main-tabs-nav");
 const $e3ba92ab3b2980d6$var$signinForm = document.getElementById("signin-form");
@@ -440,8 +445,103 @@ async function $e3ba92ab3b2980d6$var$openWebAppPath(path) {
         type: "OPEN_WEB_APP",
         path: path
     });
-    if (resp?.handoffError) $e3ba92ab3b2980d6$var$showToast(`Opened page (auto sign-in unavailable: ${resp.handoffError})`, true);
+    if (resp?.handoffError) {
+        $e3ba92ab3b2980d6$var$renderHandoffError({
+            message: resp.handoffError
+        });
+        $e3ba92ab3b2980d6$var$showToast(`Auto sign-in failed: ${resp.handoffError}`, true);
+    } else $e3ba92ab3b2980d6$var$renderHandoffError(null);
 }
+function $e3ba92ab3b2980d6$var$renderHandoffError(errObj) {
+    if (!$e3ba92ab3b2980d6$var$handoffErrorBar || !$e3ba92ab3b2980d6$var$handoffErrorMsg) return;
+    if (errObj?.message) {
+        $e3ba92ab3b2980d6$var$handoffErrorMsg.innerHTML = `<strong>Auto sign-in failed:</strong> ${$e3ba92ab3b2980d6$var$escapeHtml(errObj.message)}`;
+        $e3ba92ab3b2980d6$var$handoffErrorBar.classList.remove("hidden");
+    } else $e3ba92ab3b2980d6$var$handoffErrorBar.classList.add("hidden");
+}
+function $e3ba92ab3b2980d6$var$renderPendingWebSwitch(pending) {
+    if (!$e3ba92ab3b2980d6$var$pendingSwitchBar || !$e3ba92ab3b2980d6$var$pendingSwitchMsg) return;
+    if (pending?.email) {
+        $e3ba92ab3b2980d6$var$pendingSwitchMsg.innerHTML = `Website signed in as <strong>${$e3ba92ab3b2980d6$var$escapeHtml(pending.email)}</strong>. Switch extension from <strong>${$e3ba92ab3b2980d6$var$escapeHtml(pending.currentEmail || "current account")}</strong>?`;
+        $e3ba92ab3b2980d6$var$pendingSwitchBar.classList.remove("hidden");
+    } else $e3ba92ab3b2980d6$var$pendingSwitchBar.classList.add("hidden");
+}
+function $e3ba92ab3b2980d6$var$formatSyncTimeAgo(ts) {
+    if (!ts) return "Not synced yet";
+    const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (sec < 45) return "Just now";
+    const min = Math.floor(sec / 60);
+    if (min < 60) return `${min} min ago`;
+    const hr = Math.floor(min / 60);
+    return `${hr} hr ago`;
+}
+function $e3ba92ab3b2980d6$var$parseWebsitesList(raw) {
+    if (!raw) return [];
+    return String(raw).split(/[\s,;]+/).map((s)=>s.trim()).filter(Boolean);
+}
+function $e3ba92ab3b2980d6$var$toFullSiteUrl(raw) {
+    const s = String(raw || "").trim();
+    return /^https?:\/\//i.test(s) ? s : `https://${s}`;
+}
+async function $e3ba92ab3b2980d6$var$refreshWebStatusBadge() {
+    if (!$e3ba92ab3b2980d6$var$headerWebStatus) return;
+    const st = await $e3ba92ab3b2980d6$var$sendBg({
+        type: "GET_WEB_APP_STATUS"
+    });
+    if (st?.open && st.signedIn === true) {
+        $e3ba92ab3b2980d6$var$headerWebStatus.textContent = "Web: Signed in";
+        $e3ba92ab3b2980d6$var$headerWebStatus.style.background = "rgba(16,185,129,0.16)";
+        $e3ba92ab3b2980d6$var$headerWebStatus.style.color = "#6ee7b7";
+        $e3ba92ab3b2980d6$var$headerWebStatus.style.borderColor = "rgba(16,185,129,0.4)";
+        $e3ba92ab3b2980d6$var$headerWebStatus.setAttribute("data-tip", `Website tab (${st.origin}) is signed in${st.email ? ` as ${st.email}` : ""}.`);
+    } else if (st?.open && st.signedIn === false) {
+        $e3ba92ab3b2980d6$var$headerWebStatus.textContent = "Web: Signed out";
+        $e3ba92ab3b2980d6$var$headerWebStatus.style.background = "rgba(245,158,11,0.16)";
+        $e3ba92ab3b2980d6$var$headerWebStatus.style.color = "#fcd34d";
+        $e3ba92ab3b2980d6$var$headerWebStatus.style.borderColor = "rgba(245,158,11,0.4)";
+        $e3ba92ab3b2980d6$var$headerWebStatus.setAttribute("data-tip", `Website tab (${st.origin}) is open but not signed in.`);
+    } else {
+        $e3ba92ab3b2980d6$var$headerWebStatus.textContent = "Web: Closed";
+        $e3ba92ab3b2980d6$var$headerWebStatus.style.background = "rgba(148,163,184,0.14)";
+        $e3ba92ab3b2980d6$var$headerWebStatus.style.color = "#94a3b8";
+        $e3ba92ab3b2980d6$var$headerWebStatus.style.borderColor = "rgba(148,163,184,0.3)";
+        $e3ba92ab3b2980d6$var$headerWebStatus.setAttribute("data-tip", "No open SecureLifeHub website tab detected. Click App \u2197 to open signed in.");
+    }
+}
+document.getElementById("signin-guide-btn")?.addEventListener("click", ()=>{
+    $e3ba92ab3b2980d6$var$sendBg({
+        type: "OPEN_OFFLINE_GUIDE"
+    });
+});
+document.getElementById("locked-guide-btn")?.addEventListener("click", ()=>{
+    $e3ba92ab3b2980d6$var$sendBg({
+        type: "OPEN_OFFLINE_GUIDE"
+    });
+});
+document.getElementById("handoff-error-dismiss")?.addEventListener("click", async ()=>{
+    await $e3ba92ab3b2980d6$var$sendBg({
+        type: "CLEAR_HANDOFF_ERROR"
+    });
+    $e3ba92ab3b2980d6$var$renderHandoffError(null);
+});
+document.getElementById("pending-switch-accept")?.addEventListener("click", async ()=>{
+    const r = await $e3ba92ab3b2980d6$var$sendBg({
+        type: "CONFIRM_PENDING_WEB_SWITCH"
+    });
+    $e3ba92ab3b2980d6$var$renderPendingWebSwitch(null);
+    if (r?.ok) {
+        $e3ba92ab3b2980d6$var$vaultItems = null;
+        $e3ba92ab3b2980d6$var$cardsItems = null;
+        await $e3ba92ab3b2980d6$var$init();
+        $e3ba92ab3b2980d6$var$showToast("Switched extension account");
+    } else $e3ba92ab3b2980d6$var$showToast(r?.error || "Could not switch account", true);
+});
+document.getElementById("pending-switch-dismiss")?.addEventListener("click", async ()=>{
+    await $e3ba92ab3b2980d6$var$sendBg({
+        type: "DISMISS_PENDING_WEB_SWITCH"
+    });
+    $e3ba92ab3b2980d6$var$renderPendingWebSwitch(null);
+});
 function $e3ba92ab3b2980d6$var$sendBg(message) {
     return new Promise((resolve)=>{
         chrome.runtime.sendMessage(message, (resp)=>{
@@ -738,7 +838,10 @@ async function $e3ba92ab3b2980d6$var$init() {
     $e3ba92ab3b2980d6$var$headerEmail.textContent = res.email || "";
     const prefs = $e3ba92ab3b2980d6$var$getUserPrefs();
     $e3ba92ab3b2980d6$var$updateHeaderModeBadge(prefs.webAppUrl || res.webVaultUrl);
+    $e3ba92ab3b2980d6$var$renderHandoffError(res.lastHandoffError || null);
+    $e3ba92ab3b2980d6$var$renderPendingWebSwitch(res.pendingWebSwitch || null);
     $e3ba92ab3b2980d6$var$showView("main");
+    $e3ba92ab3b2980d6$var$refreshWebStatusBadge();
     $e3ba92ab3b2980d6$var$activeTab = prefs.defaultTab || prefs.tabOrder[0] || "vault";
     $e3ba92ab3b2980d6$var$renderTabsNav();
     $e3ba92ab3b2980d6$var$switchTab($e3ba92ab3b2980d6$var$activeTab);
@@ -1014,13 +1117,19 @@ async function $e3ba92ab3b2980d6$var$openVaultDetail(summary) {
         return;
     }
     const item = resp.item;
+    const websites = $e3ba92ab3b2980d6$var$parseWebsitesList(item.website);
     let revealed = false;
     $e3ba92ab3b2980d6$var$vaultDetail.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;gap:8px;">
       <button type="button" id="vd-back" style="padding:5px 9px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;font-size:11px;font-weight:700;cursor:pointer;">\u{2190} Back</button>
-      <div style="display:flex;gap:6px;">
+      <div style="display:flex;gap:4px;position:relative;">
         <button type="button" id="vd-fill" style="padding:6px 10px;border-radius:8px;border:none;background:#2563eb;color:#fff;font-size:11px;font-weight:800;cursor:pointer;">Fill on Page</button>
-        ${item.website ? `<button type="button" id="vd-launch" style="padding:6px 9px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;font-size:11px;font-weight:700;cursor:pointer;">Open \u{2197}</button>` : ""}
+        ${websites.length > 0 ? `<button type="button" id="vd-launch" data-tip="Open ${$e3ba92ab3b2980d6$var$escapeHtml(websites[0])}" style="padding:6px 9px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;font-size:11px;font-weight:700;cursor:pointer;">Open \u{2197}</button>` : ""}
+        ${websites.length > 1 ? `<button type="button" id="vd-launch-menu-btn" data-tip="Choose which saved website address to open" style="padding:6px 7px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#93c5fd;font-size:11px;font-weight:800;cursor:pointer;">\u{25BE}</button>` : ""}
+        ${websites.length > 1 ? `
+        <div id="vd-launch-menu" class="hidden" style="position:absolute;right:0;top:34px;z-index:30;min-width:190px;max-width:260px;padding:5px;border-radius:10px;background:#020617;border:1px solid #334155;box-shadow:0 10px 24px rgba(0,0,0,0.65);display:flex;flex-direction:column;gap:3px;">
+          ${websites.map((site, idx)=>`<button type="button" class="vd-launch-opt" data-url="${$e3ba92ab3b2980d6$var$escapeHtml(site)}" style="text-align:left;padding:6px 8px;border-radius:7px;border:none;background:transparent;color:#e2e8f0;font-size:11px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${idx === 0 ? "\u2605 " : ""}${$e3ba92ab3b2980d6$var$escapeHtml(site)}</button>`).join("")}
+        </div>` : ""}
       </div>
     </div>
 
@@ -1081,12 +1190,24 @@ async function $e3ba92ab3b2980d6$var$openVaultDetail(summary) {
         }, 15000));
     });
     document.getElementById("vd-launch")?.addEventListener("click", ()=>{
-        const firstSite = String(item.website || "").split(/[\s,;]+/).map((s)=>s.trim()).filter(Boolean)[0] || "";
-        if (!firstSite) return;
-        const url = /^https?:\/\//i.test(firstSite) ? firstSite : `https://${firstSite}`;
+        if (websites.length === 0) return;
         $e3ba92ab3b2980d6$var$sendBg({
             type: "OPEN_WEB_APP",
-            url: url
+            url: $e3ba92ab3b2980d6$var$toFullSiteUrl(websites[0])
+        });
+    });
+    document.getElementById("vd-launch-menu-btn")?.addEventListener("click", (e)=>{
+        e.stopPropagation();
+        document.getElementById("vd-launch-menu")?.classList.toggle("hidden");
+    });
+    $e3ba92ab3b2980d6$var$vaultDetail.querySelectorAll(".vd-launch-opt").forEach((btn)=>{
+        btn.addEventListener("click", ()=>{
+            const target = btn.getAttribute("data-url");
+            if (target) $e3ba92ab3b2980d6$var$sendBg({
+                type: "OPEN_WEB_APP",
+                url: $e3ba92ab3b2980d6$var$toFullSiteUrl(target)
+            });
+            document.getElementById("vd-launch-menu")?.classList.add("hidden");
         });
     });
     document.getElementById("vd-fill")?.addEventListener("click", ()=>{
@@ -1447,12 +1568,15 @@ function $e3ba92ab3b2980d6$var$renderSectionsTab() {
 }
 // --- SETTINGS PANEL (Autofill + Web App URL + Tab Reorder/Default + Sections Reorder/Hide + Reset) ---
 async function $e3ba92ab3b2980d6$var$renderSettings() {
-    const [{ settings: settings }, { userPrefs: userPrefs }] = await Promise.all([
+    const [{ settings: settings }, { userPrefs: userPrefs }, syncStatus] = await Promise.all([
         $e3ba92ab3b2980d6$var$sendBg({
             type: "GET_SETTINGS"
         }),
         $e3ba92ab3b2980d6$var$sendBg({
             type: "GET_USER_PREFS"
+        }),
+        $e3ba92ab3b2980d6$var$sendBg({
+            type: "GET_SYNC_STATUS"
         })
     ]);
     if ($e3ba92ab3b2980d6$var$authState && userPrefs) {
@@ -1465,6 +1589,10 @@ async function $e3ba92ab3b2980d6$var$renderSettings() {
     const isCurrentIgnored = $e3ba92ab3b2980d6$var$currentPageHost && ignored.includes($e3ba92ab3b2980d6$var$currentPageHost);
     const lockAfter = typeof prefs.lockAfterMinutes === "number" ? prefs.lockAfterMinutes : 30;
     const lockOnComp = prefs.lockOnComputerLock !== false;
+    const syncStale = typeof prefs.syncStaleMinutes === "number" ? prefs.syncStaleMinutes : 15;
+    const autoSignInFromWeb = prefs.autoSignInFromWeb !== false;
+    const lockOnWebSignOut = prefs.lockOnWebSignOut === true;
+    const syncLine = `Last synced: ${$e3ba92ab3b2980d6$var$formatSyncTimeAgo(syncStatus?.lastSyncedAt)} \xb7 ${syncStatus?.vaultCount || 0} items`;
     const urlInfo = $e3ba92ab3b2980d6$var$classifyWebAppUrl(prefs.webAppUrl);
     const isProdActive = urlInfo.mode === "production";
     const isLocalActive = urlInfo.mode === "local";
@@ -1499,6 +1627,34 @@ async function $e3ba92ab3b2980d6$var$renderSettings() {
         <span style="font-size:11px;color:#cbd5e1;font-weight:600;">Lock when my computer locks</span>
         <input type="checkbox" id="set-lock-computer" ${lockOnComp ? "checked" : ""} style="width:16px;height:16px;accent-color:#3b82f6;cursor:pointer;flex-shrink:0;" />
       </label>
+      <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;padding-top:6px;border-top:1px solid #1e293b;">
+        <span style="font-size:11px;color:#cbd5e1;font-weight:600;">Sign in automatically from website</span>
+        <input type="checkbox" id="set-auto-signin-web" ${autoSignInFromWeb ? "checked" : ""} style="width:16px;height:16px;accent-color:#3b82f6;cursor:pointer;flex-shrink:0;" />
+      </label>
+      <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;">
+        <span style="font-size:11px;color:#cbd5e1;font-weight:600;">Also lock when I sign out of website</span>
+        <input type="checkbox" id="set-lock-web-signout" ${lockOnWebSignOut ? "checked" : ""} style="width:16px;height:16px;accent-color:#3b82f6;cursor:pointer;flex-shrink:0;" />
+      </label>
+    </div>
+
+    <!-- Session Cache & Delta Sync -->
+    <div style="padding:11px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;display:flex;flex-direction:column;gap:8px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <div style="min-width:0;">
+          <div style="font-size:12px;font-weight:800;color:#fff;">Vault Cache &amp; Sync</div>
+          <div id="set-sync-line" style="font-size:11px;color:#94a3b8;margin-top:2px;">${$e3ba92ab3b2980d6$var$escapeHtml(syncLine)}</div>
+        </div>
+        <button type="button" id="set-sync-now" style="padding:6px 10px;border-radius:8px;border:1px solid rgba(59,130,246,0.45);background:rgba(37,99,235,0.2);color:#93c5fd;font-size:11px;font-weight:800;cursor:pointer;flex-shrink:0;">Sync now</button>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <label for="set-sync-stale" style="font-size:11px;color:#cbd5e1;font-weight:600;">Refresh cache after</label>
+        <select id="set-sync-stale" style="padding:4px 8px;border-radius:7px;border:1px solid #334155;background:#020617;color:#fff;font-size:11px;">
+          <option value="5" ${syncStale === 5 ? "selected" : ""}>5 minutes</option>
+          <option value="15" ${syncStale === 15 ? "selected" : ""}>15 minutes (Default)</option>
+          <option value="30" ${syncStale === 30 ? "selected" : ""}>30 minutes</option>
+          <option value="60" ${syncStale === 60 ? "selected" : ""}>60 minutes</option>
+        </select>
+      </div>
     </div>
 
     <!-- Autofill -->
@@ -1591,7 +1747,7 @@ async function $e3ba92ab3b2980d6$var$renderSettings() {
         <p style="margin:0 0 8px;">Use <strong>Production (Netlify)</strong> for everyday browsing. Use <strong>Local Dev (localhost:3005)</strong> only while running <code>npm run dev</code> on this PC. Both share your same Supabase database.</p>
         <button type="button" id="set-open-full-guide"
           style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid rgba(96,165,250,0.45);background:rgba(37,99,235,0.22);color:#bfdbfe;font-size:11px;font-weight:800;cursor:pointer;">
-          Open Full Chrome Extension Guide \u{2197}
+          \u{1F4D6} Open Full Guide (Offline &amp; Printable)
         </button>
       </div>
     </div>
@@ -1721,6 +1877,59 @@ async function $e3ba92ab3b2980d6$var$renderSettings() {
             $e3ba92ab3b2980d6$var$renderSettings();
         }
     });
+    document.getElementById("set-auto-signin-web")?.addEventListener("change", async (e)=>{
+        const r = await $e3ba92ab3b2980d6$var$sendBg({
+            type: "SAVE_USER_PREFS",
+            patch: {
+                autoSignInFromWeb: e.target.checked
+            }
+        });
+        if (r?.ok) {
+            $e3ba92ab3b2980d6$var$authState.userPrefs = r.userPrefs;
+            $e3ba92ab3b2980d6$var$showToast(e.target.checked ? "Auto sign-in from website enabled" : "Auto sign-in from website turned off");
+        }
+    });
+    document.getElementById("set-lock-web-signout")?.addEventListener("change", async (e)=>{
+        const r = await $e3ba92ab3b2980d6$var$sendBg({
+            type: "SAVE_USER_PREFS",
+            patch: {
+                lockOnWebSignOut: e.target.checked
+            }
+        });
+        if (r?.ok) {
+            $e3ba92ab3b2980d6$var$authState.userPrefs = r.userPrefs;
+            $e3ba92ab3b2980d6$var$showToast(e.target.checked ? "Will lock when you sign out of website" : "Website sign-out won't lock extension");
+        }
+    });
+    document.getElementById("set-sync-stale")?.addEventListener("change", async (e)=>{
+        const mins = Number(e.target.value);
+        const r = await $e3ba92ab3b2980d6$var$sendBg({
+            type: "SAVE_USER_PREFS",
+            patch: {
+                syncStaleMinutes: mins
+            }
+        });
+        if (r?.ok) {
+            $e3ba92ab3b2980d6$var$authState.userPrefs = r.userPrefs;
+            $e3ba92ab3b2980d6$var$showToast(`Cache refresh window set to ${mins} min`);
+        }
+    });
+    document.getElementById("set-sync-now")?.addEventListener("click", async (e)=>{
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = "Syncing...";
+        const r = await $e3ba92ab3b2980d6$var$sendBg({
+            type: "SYNC_NOW"
+        });
+        btn.disabled = false;
+        btn.textContent = "Sync now";
+        if (r?.ok) {
+            $e3ba92ab3b2980d6$var$vaultItems = null;
+            $e3ba92ab3b2980d6$var$cardsItems = null;
+            $e3ba92ab3b2980d6$var$showToast(`Synced ${r.vaultCount} items${typeof r.deltaCount === "number" ? ` (${r.deltaCount} updated)` : ""}`);
+            $e3ba92ab3b2980d6$var$renderSettings();
+        } else $e3ba92ab3b2980d6$var$showToast(r?.error || "Sync failed", true);
+    });
     document.getElementById("set-autofill-toggle").addEventListener("change", async (e)=>{
         await $e3ba92ab3b2980d6$var$sendBg({
             type: "UPDATE_SETTINGS",
@@ -1801,7 +2010,9 @@ async function $e3ba92ab3b2980d6$var$renderSettings() {
         document.getElementById("set-install-help-box")?.classList.toggle("hidden");
     });
     document.getElementById("set-open-full-guide")?.addEventListener("click", ()=>{
-        $e3ba92ab3b2980d6$var$openWebAppPath("/?help=chrome-extension");
+        $e3ba92ab3b2980d6$var$sendBg({
+            type: "OPEN_OFFLINE_GUIDE"
+        });
     });
     document.getElementById("set-signout").addEventListener("click", async ()=>{
         await $e3ba92ab3b2980d6$var$sendBg({

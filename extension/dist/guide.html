@@ -1,0 +1,290 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SecureLifeHub Chrome Extension Guide</title>
+  <style>* {
+  box-sizing: border-box;
+}
+
+html, body {
+  color: #e2e8f0;
+  background: #0b1120;
+  margin: 0;
+  padding: 0;
+  font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif;
+  line-height: 1.55;
+}
+
+.wrap {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 24px 18px 64px;
+}
+
+.hero {
+  background: #2563eb24;
+  border: 1px solid #60a5fa59;
+  border-radius: 18px;
+  margin-bottom: 18px;
+  padding: 18px 20px;
+}
+
+.hero-top {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+  display: flex;
+}
+
+.hero h1 {
+  color: #fff;
+  margin: 0;
+  font-size: 20px;
+  font-weight: 900;
+}
+
+.badge {
+  color: #bfdbfe;
+  background: #3b82f640;
+  border: 1px solid #60a5fa73;
+  border-radius: 999px;
+  margin-left: 8px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-block;
+}
+
+.print-btn {
+  color: #fff;
+  cursor: pointer;
+  background: #2563eb;
+  border: none;
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.print-btn:hover {
+  background: #3b82f6;
+}
+
+.toc-box {
+  background: #0f172a;
+  border: 1px solid #1e293b;
+  border-radius: 16px;
+  margin-bottom: 18px;
+  padding: 14px 16px;
+}
+
+.toc-label {
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  color: #94a3b8;
+  margin-bottom: 8px;
+  font-size: 10px;
+  font-weight: 900;
+}
+
+.toc-pills {
+  flex-wrap: wrap;
+  gap: 6px;
+  display: flex;
+}
+
+.toc-pill {
+  color: #e2e8f0;
+  cursor: pointer;
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 9px;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.toc-pill:hover {
+  color: #fff;
+  background: #2563eb47;
+  border-color: #60a5fa8c;
+}
+
+.toc-print, .print-header {
+  display: none;
+}
+
+section.guide-sec {
+  background: #0f172a;
+  border: 1px solid #1e293b;
+  border-radius: 16px;
+  margin-bottom: 14px;
+  padding: 16px 18px;
+}
+
+.sec-head {
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  display: flex;
+}
+
+.sec-head h2 {
+  color: #93c5fd;
+  text-transform: uppercase;
+  letter-spacing: .03em;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 900;
+}
+
+.top-btn {
+  color: #cbd5e1;
+  cursor: pointer;
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 7px;
+  padding: 4px 8px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+p {
+  color: #cbd5e1;
+  margin: 6px 0;
+  font-size: 13px;
+}
+
+ul, ol {
+  color: #cbd5e1;
+  margin: 6px 0 8px 20px;
+  padding: 0;
+  font-size: 13px;
+}
+
+li {
+  margin-bottom: 5px;
+}
+
+li strong {
+  color: #fff;
+}
+
+.sub-h {
+  color: #fff;
+  margin: 10px 0 4px;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.warn-box {
+  color: #ffe4e6;
+  background: #f43f5e24;
+  border: 1px solid #f43f5e59;
+  border-radius: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  font-size: 12px;
+}
+
+.see-box {
+  color: #cbd5e1;
+  background: #020617;
+  border: 1px solid #334155;
+  border-radius: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  font-size: 12px;
+}
+
+.see-lbl {
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  color: #67e8f9;
+  margin-bottom: 4px;
+  font-size: 10px;
+  font-weight: 900;
+  display: block;
+}
+
+@media print {
+  @page {
+    margin: .65in;
+  }
+
+  html, body {
+    color: #111827 !important;
+    background: #fff !important;
+  }
+
+  .wrap {
+    max-width: none;
+    padding: 0;
+  }
+
+  .no-print, .hero, .toc-pills, .top-btn {
+    display: none !important;
+  }
+
+  .print-header {
+    border-bottom: 2px solid #cbd5e1;
+    margin-bottom: 16px;
+    padding-bottom: 12px;
+    display: block !important;
+  }
+
+  .print-header h1 {
+    color: #0f172a;
+    margin: 0;
+    font-size: 22px;
+  }
+
+  .print-header .meta {
+    color: #475569;
+    margin-top: 4px;
+    font-size: 11px;
+  }
+
+  .toc-box {
+    background: #fff !important;
+    border: 1px solid #cbd5e1 !important;
+  }
+
+  .toc-print {
+    color: #111827 !important;
+    display: block !important;
+  }
+
+  section.guide-sec {
+    -moz-column-break-before: page !important;
+    break-before: page !important;
+    page-break-before: always !important;
+    background: #fff !important;
+    border: 1px solid #cbd5e1 !important;
+  }
+
+  .sec-head h2, .sub-h, li strong {
+    color: #0f172a !important;
+  }
+
+  p, li, .warn-box, .see-box {
+    color: #1f2937 !important;
+    background: #fff !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  .see-lbl {
+    color: #0f172a !important;
+  }
+}
+</style>
+</head>
+<body>
+  <div id="guide-root" class="wrap"></div>
+  <script type="module" src="/guide.2ae302c1.js"></script>
+
+
+</body></html>

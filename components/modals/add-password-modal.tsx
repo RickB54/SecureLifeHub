@@ -152,8 +152,9 @@ export default function AddPasswordModal({ onClose, onAdd, folders, theme, initi
                 value={formData.website}
                 onChange={handleChange}
                 className="w-full px-3 py-2 bg-blue-600/10 border border-blue-500/30 rounded-md focus:outline-none focus:ring-2 focus:ring-[#007bff] text-white transition-all hover:bg-blue-600/20 autofill:shadow-[0_0_0_30px_#001a33_inset] autofill:[-webkit-text-fill-color:white]"
-                placeholder="example.com"
+                placeholder="shop.example"
               />
+              <p className="text-[11px] text-gray-400 mt-1">Separate several addresses with commas.</p>
             </div>
 
             <div>

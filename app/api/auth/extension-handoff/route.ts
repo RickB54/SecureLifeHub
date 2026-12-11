@@ -89,6 +89,7 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json().catch(() => ({}))
+    const mode = body?.mode === "web_to_ext" ? "web_to_ext" : "ext_to_web"
     const nextPath = sanitizeNextPath(body?.next)
 
     // Generate a single-use, short-lived magic-link OTP hashed_token for this exact user only.
@@ -103,6 +104,18 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { error: linkErr?.message || "Could not create one-time sign-in link." },
         { status: 500, headers }
+      )
+    }
+
+    if (mode === "web_to_ext") {
+      return NextResponse.json(
+        {
+          ok: true,
+          tokenHash: hashedToken,
+          uid: fullUser.id,
+          email: fullUser.email,
+        },
+        { status: 200, headers }
       )
     }
 

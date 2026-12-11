@@ -142,9 +142,13 @@
       </button>
     </form>
 
-    <p style="margin:16px 0 0;text-align:center;font-size:11px;color:#64748b;line-height:1.4;">
+    <p style="margin:14px 0 0;text-align:center;font-size:11px;color:#64748b;line-height:1.4;">
       Session stays in browser session memory only and clears when you close Chrome.
     </p>
+    <button type="button" id="signin-guide-btn"
+      style="margin:10px auto 0;display:inline-flex;align-items:center;gap:5px;background:none;border:none;color:#93c5fd;font-size:11px;font-weight:700;cursor:pointer;text-decoration:underline;">
+      📖 Full Extension Guide (works offline)
+    </button>
   </div>
 
   <!-- LOCKED VIEW -->
@@ -168,6 +172,10 @@
         style="width:100%;padding:9px;border-radius:10px;border:1px solid #334155;background:transparent;color:#cbd5e1;font-size:12px;font-weight:700;cursor:pointer;">
         Sign Out
       </button>
+      <button type="button" id="locked-guide-btn"
+        style="margin:4px auto 0;background:none;border:none;color:#93c5fd;font-size:11px;font-weight:700;cursor:pointer;text-decoration:underline;">
+        📖 Full Extension Guide (works offline)
+      </button>
     </form>
   </div>
 
@@ -178,13 +186,14 @@
       <div style="display:flex;align-items:center;gap:8px;min-width:0;">
         <img src="icons/icon.png" alt="SLH" style="width:24px;height:24px;border-radius:6px;flex-shrink:0;" />
         <div style="min-width:0;">
-          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
             <span style="font-size:13px;font-weight:800;color:#fff;">SecureLifeHub</span>
             <span id="header-version" style="font-size:9px;font-weight:700;padding:1px 5px;border-radius:999px;background:rgba(59,130,246,0.18);color:#93c5fd;border:1px solid rgba(59,130,246,0.35);"></span>
-            <span id="header-lock-status" data-tip="Extension is unlocked for this browser session" style="font-size:9px;font-weight:800;padding:1px 6px;border-radius:999px;background:rgba(16,185,129,0.18);color:#6ee7b7;border:1px solid rgba(16,185,129,0.4);">● Unlocked</span>
-            <span id="header-mode-badge" data-tip="Which SecureLifeHub web app opens when you click App or a section (change in Settings)" style="font-size:9px;font-weight:800;padding:1px 6px;border-radius:999px;background:rgba(16,185,129,0.18);color:#6ee7b7;border:1px solid rgba(16,185,129,0.4);">Production</span>
+            <span id="header-lock-status" data-tip="Extension is unlocked for this browser session (refers to the extension only; the website tab has its own session)" style="font-size:9px;font-weight:800;padding:1px 5px;border-radius:999px;background:rgba(16,185,129,0.18);color:#6ee7b7;border:1px solid rgba(16,185,129,0.4);">● Ext: Unlocked</span>
+            <span id="header-web-status" data-tip="Shows whether your configured SecureLifeHub website tab is currently signed in" style="font-size:9px;font-weight:700;padding:1px 5px;border-radius:999px;background:rgba(148,163,184,0.14);color:#94a3b8;border:1px solid rgba(148,163,184,0.3);">Web: —</span>
+            <span id="header-mode-badge" data-tip="Which SecureLifeHub web app opens when you click App or a section (change in Settings)" style="font-size:9px;font-weight:800;padding:1px 5px;border-radius:999px;background:rgba(16,185,129,0.18);color:#6ee7b7;border:1px solid rgba(16,185,129,0.4);">Production</span>
           </div>
-          <div id="header-email" style="font-size:10px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:225px;"></div>
+          <div id="header-email" style="font-size:10px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px;"></div>
         </div>
       </div>
       <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
@@ -202,6 +211,21 @@
 
     <!-- Toast bar -->
     <div id="toast-bar" class="hidden" style="padding:7px 12px;background:#065f46;color:#d1fae5;font-size:11px;font-weight:700;text-align:center;flex-shrink:0;"></div>
+
+    <!-- Pending Web-to-Extension Account Switch Confirmation -->
+    <div id="pending-switch-bar" class="hidden" style="padding:8px 12px;background:rgba(245,158,11,0.16);border-bottom:1px solid rgba(245,158,11,0.4);color:#fde68a;font-size:11px;flex-shrink:0;">
+      <div id="pending-switch-msg" style="margin-bottom:6px;line-height:1.35;"></div>
+      <div style="display:flex;gap:6px;">
+        <button type="button" id="pending-switch-accept" style="flex:1;padding:5px 8px;border-radius:7px;border:none;background:#d97706;color:#fff;font-size:11px;font-weight:800;cursor:pointer;">Switch Account</button>
+        <button type="button" id="pending-switch-dismiss" style="flex:1;padding:5px 8px;border-radius:7px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;font-size:11px;font-weight:700;cursor:pointer;">Keep Current</button>
+      </div>
+    </div>
+
+    <!-- Exact Handoff Failure Reason Banner -->
+    <div id="handoff-error-bar" class="hidden" style="padding:8px 12px;background:rgba(159,18,57,0.28);border-bottom:1px solid rgba(244,63,94,0.45);color:#fecdd3;font-size:11px;display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-shrink:0;">
+      <div id="handoff-error-msg" style="line-height:1.35;word-break:break-word;"></div>
+      <button type="button" id="handoff-error-dismiss" aria-label="Dismiss" style="background:none;border:none;color:#fecdd3;font-size:14px;cursor:pointer;padding:0 2px;line-height:1;flex-shrink:0;">×</button>
+    </div>
 
     <!-- Content Area -->
     <main style="flex:1;min-height:0;overflow:hidden;position:relative;display:flex;flex-direction:column;">

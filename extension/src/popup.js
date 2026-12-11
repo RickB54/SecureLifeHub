@@ -27,7 +27,12 @@ const viewMain = document.getElementById("view-main");
 const signinVersion = document.getElementById("signin-version");
 const headerVersion = document.getElementById("header-version");
 const headerEmail = document.getElementById("header-email");
+const headerWebStatus = document.getElementById("header-web-status");
 const headerModeBadge = document.getElementById("header-mode-badge");
+const pendingSwitchBar = document.getElementById("pending-switch-bar");
+const pendingSwitchMsg = document.getElementById("pending-switch-msg");
+const handoffErrorBar = document.getElementById("handoff-error-bar");
+const handoffErrorMsg = document.getElementById("handoff-error-msg");
 const lockedEmail = document.getElementById("locked-email");
 const mainTabsNav = document.getElementById("main-tabs-nav");
 
@@ -130,9 +135,106 @@ document.addEventListener("click", (e) => {
 async function openWebAppPath(path) {
   const resp = await sendBg({ type: "OPEN_WEB_APP", path });
   if (resp?.handoffError) {
-    showToast(`Opened page (auto sign-in unavailable: ${resp.handoffError})`, true);
+    renderHandoffError({ message: resp.handoffError });
+    showToast(`Auto sign-in failed: ${resp.handoffError}`, true);
+  } else {
+    renderHandoffError(null);
   }
 }
+
+function renderHandoffError(errObj) {
+  if (!handoffErrorBar || !handoffErrorMsg) return;
+  if (errObj?.message) {
+    handoffErrorMsg.innerHTML = `<strong>Auto sign-in failed:</strong> ${escapeHtml(errObj.message)}`;
+    handoffErrorBar.classList.remove("hidden");
+  } else {
+    handoffErrorBar.classList.add("hidden");
+  }
+}
+
+function renderPendingWebSwitch(pending) {
+  if (!pendingSwitchBar || !pendingSwitchMsg) return;
+  if (pending?.email) {
+    pendingSwitchMsg.innerHTML = `Website signed in as <strong>${escapeHtml(pending.email)}</strong>. Switch extension from <strong>${escapeHtml(pending.currentEmail || "current account")}</strong>?`;
+    pendingSwitchBar.classList.remove("hidden");
+  } else {
+    pendingSwitchBar.classList.add("hidden");
+  }
+}
+
+function formatSyncTimeAgo(ts) {
+  if (!ts) return "Not synced yet";
+  const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (sec < 45) return "Just now";
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min} min ago`;
+  const hr = Math.floor(min / 60);
+  return `${hr} hr ago`;
+}
+
+function parseWebsitesList(raw) {
+  if (!raw) return [];
+  return String(raw)
+    .split(/[\s,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function toFullSiteUrl(raw) {
+  const s = String(raw || "").trim();
+  return /^https?:\/\//i.test(s) ? s : `https://${s}`;
+}
+
+async function refreshWebStatusBadge() {
+  if (!headerWebStatus) return;
+  const st = await sendBg({ type: "GET_WEB_APP_STATUS" });
+  if (st?.open && st.signedIn === true) {
+    headerWebStatus.textContent = "Web: Signed in";
+    headerWebStatus.style.background = "rgba(16,185,129,0.16)";
+    headerWebStatus.style.color = "#6ee7b7";
+    headerWebStatus.style.borderColor = "rgba(16,185,129,0.4)";
+    headerWebStatus.setAttribute("data-tip", `Website tab (${st.origin}) is signed in${st.email ? ` as ${st.email}` : ""}.`);
+  } else if (st?.open && st.signedIn === false) {
+    headerWebStatus.textContent = "Web: Signed out";
+    headerWebStatus.style.background = "rgba(245,158,11,0.16)";
+    headerWebStatus.style.color = "#fcd34d";
+    headerWebStatus.style.borderColor = "rgba(245,158,11,0.4)";
+    headerWebStatus.setAttribute("data-tip", `Website tab (${st.origin}) is open but not signed in.`);
+  } else {
+    headerWebStatus.textContent = "Web: Closed";
+    headerWebStatus.style.background = "rgba(148,163,184,0.14)";
+    headerWebStatus.style.color = "#94a3b8";
+    headerWebStatus.style.borderColor = "rgba(148,163,184,0.3)";
+    headerWebStatus.setAttribute("data-tip", "No open SecureLifeHub website tab detected. Click App ↗ to open signed in.");
+  }
+}
+
+document.getElementById("signin-guide-btn")?.addEventListener("click", () => {
+  sendBg({ type: "OPEN_OFFLINE_GUIDE" });
+});
+document.getElementById("locked-guide-btn")?.addEventListener("click", () => {
+  sendBg({ type: "OPEN_OFFLINE_GUIDE" });
+});
+document.getElementById("handoff-error-dismiss")?.addEventListener("click", async () => {
+  await sendBg({ type: "CLEAR_HANDOFF_ERROR" });
+  renderHandoffError(null);
+});
+document.getElementById("pending-switch-accept")?.addEventListener("click", async () => {
+  const r = await sendBg({ type: "CONFIRM_PENDING_WEB_SWITCH" });
+  renderPendingWebSwitch(null);
+  if (r?.ok) {
+    vaultItems = null;
+    cardsItems = null;
+    await init();
+    showToast("Switched extension account");
+  } else {
+    showToast(r?.error || "Could not switch account", true);
+  }
+});
+document.getElementById("pending-switch-dismiss")?.addEventListener("click", async () => {
+  await sendBg({ type: "DISMISS_PENDING_WEB_SWITCH" });
+  renderPendingWebSwitch(null);
+});
 
 function sendBg(message) {
   return new Promise((resolve) => {
@@ -482,7 +584,10 @@ async function init() {
   headerEmail.textContent = res.email || "";
   const prefs = getUserPrefs();
   updateHeaderModeBadge(prefs.webAppUrl || res.webVaultUrl);
+  renderHandoffError(res.lastHandoffError || null);
+  renderPendingWebSwitch(res.pendingWebSwitch || null);
   showView("main");
+  refreshWebStatusBadge();
   activeTab = prefs.defaultTab || prefs.tabOrder[0] || "vault";
   renderTabsNav();
   switchTab(activeTab);
@@ -792,14 +897,25 @@ async function openVaultDetail(summary) {
   }
 
   const item = resp.item;
+  const websites = parseWebsitesList(item.website);
   let revealed = false;
 
   vaultDetail.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;gap:8px;">
       <button type="button" id="vd-back" style="padding:5px 9px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;font-size:11px;font-weight:700;cursor:pointer;">← Back</button>
-      <div style="display:flex;gap:6px;">
+      <div style="display:flex;gap:4px;position:relative;">
         <button type="button" id="vd-fill" style="padding:6px 10px;border-radius:8px;border:none;background:#2563eb;color:#fff;font-size:11px;font-weight:800;cursor:pointer;">Fill on Page</button>
-        ${item.website ? `<button type="button" id="vd-launch" style="padding:6px 9px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;font-size:11px;font-weight:700;cursor:pointer;">Open ↗</button>` : ""}
+        ${websites.length > 0 ? `<button type="button" id="vd-launch" data-tip="Open ${escapeHtml(websites[0])}" style="padding:6px 9px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;font-size:11px;font-weight:700;cursor:pointer;">Open ↗</button>` : ""}
+        ${websites.length > 1 ? `<button type="button" id="vd-launch-menu-btn" data-tip="Choose which saved website address to open" style="padding:6px 7px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#93c5fd;font-size:11px;font-weight:800;cursor:pointer;">▾</button>` : ""}
+        ${websites.length > 1 ? `
+        <div id="vd-launch-menu" class="hidden" style="position:absolute;right:0;top:34px;z-index:30;min-width:190px;max-width:260px;padding:5px;border-radius:10px;background:#020617;border:1px solid #334155;box-shadow:0 10px 24px rgba(0,0,0,0.65);display:flex;flex-direction:column;gap:3px;">
+          ${websites
+            .map(
+              (site, idx) =>
+                `<button type="button" class="vd-launch-opt" data-url="${escapeHtml(site)}" style="text-align:left;padding:6px 8px;border-radius:7px;border:none;background:transparent;color:#e2e8f0;font-size:11px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${idx === 0 ? "★ " : ""}${escapeHtml(site)}</button>`
+            )
+            .join("")}
+        </div>` : ""}
       </div>
     </div>
 
@@ -869,10 +985,21 @@ async function openVaultDetail(summary) {
   });
 
   document.getElementById("vd-launch")?.addEventListener("click", () => {
-    const firstSite = String(item.website || "").split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)[0] || "";
-    if (!firstSite) return;
-    const url = /^https?:\/\//i.test(firstSite) ? firstSite : `https://${firstSite}`;
-    sendBg({ type: "OPEN_WEB_APP", url });
+    if (websites.length === 0) return;
+    sendBg({ type: "OPEN_WEB_APP", url: toFullSiteUrl(websites[0]) });
+  });
+
+  document.getElementById("vd-launch-menu-btn")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    document.getElementById("vd-launch-menu")?.classList.toggle("hidden");
+  });
+
+  vaultDetail.querySelectorAll(".vd-launch-opt").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.getAttribute("data-url");
+      if (target) sendBg({ type: "OPEN_WEB_APP", url: toFullSiteUrl(target) });
+      document.getElementById("vd-launch-menu")?.classList.add("hidden");
+    });
   });
 
   document.getElementById("vd-fill")?.addEventListener("click", () => {
@@ -1300,9 +1427,10 @@ function renderSectionsTab() {
 
 // --- SETTINGS PANEL (Autofill + Web App URL + Tab Reorder/Default + Sections Reorder/Hide + Reset) ---
 async function renderSettings() {
-  const [{ settings }, { userPrefs }] = await Promise.all([
+  const [{ settings }, { userPrefs }, syncStatus] = await Promise.all([
     sendBg({ type: "GET_SETTINGS" }),
     sendBg({ type: "GET_USER_PREFS" }),
+    sendBg({ type: "GET_SYNC_STATUS" }),
   ]);
   if (authState && userPrefs) {
     authState.userPrefs = userPrefs;
@@ -1315,6 +1443,10 @@ async function renderSettings() {
   const isCurrentIgnored = currentPageHost && ignored.includes(currentPageHost);
   const lockAfter = typeof prefs.lockAfterMinutes === "number" ? prefs.lockAfterMinutes : 30;
   const lockOnComp = prefs.lockOnComputerLock !== false;
+  const syncStale = typeof prefs.syncStaleMinutes === "number" ? prefs.syncStaleMinutes : 15;
+  const autoSignInFromWeb = prefs.autoSignInFromWeb !== false;
+  const lockOnWebSignOut = prefs.lockOnWebSignOut === true;
+  const syncLine = `Last synced: ${formatSyncTimeAgo(syncStatus?.lastSyncedAt)} · ${syncStatus?.vaultCount || 0} items`;
   const urlInfo = classifyWebAppUrl(prefs.webAppUrl);
   const isProdActive = urlInfo.mode === "production";
   const isLocalActive = urlInfo.mode === "local";
@@ -1351,6 +1483,34 @@ async function renderSettings() {
         <span style="font-size:11px;color:#cbd5e1;font-weight:600;">Lock when my computer locks</span>
         <input type="checkbox" id="set-lock-computer" ${lockOnComp ? "checked" : ""} style="width:16px;height:16px;accent-color:#3b82f6;cursor:pointer;flex-shrink:0;" />
       </label>
+      <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;padding-top:6px;border-top:1px solid #1e293b;">
+        <span style="font-size:11px;color:#cbd5e1;font-weight:600;">Sign in automatically from website</span>
+        <input type="checkbox" id="set-auto-signin-web" ${autoSignInFromWeb ? "checked" : ""} style="width:16px;height:16px;accent-color:#3b82f6;cursor:pointer;flex-shrink:0;" />
+      </label>
+      <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;">
+        <span style="font-size:11px;color:#cbd5e1;font-weight:600;">Also lock when I sign out of website</span>
+        <input type="checkbox" id="set-lock-web-signout" ${lockOnWebSignOut ? "checked" : ""} style="width:16px;height:16px;accent-color:#3b82f6;cursor:pointer;flex-shrink:0;" />
+      </label>
+    </div>
+
+    <!-- Session Cache & Delta Sync -->
+    <div style="padding:11px;border-radius:12px;background:#0f172a;border:1px solid #1e293b;display:flex;flex-direction:column;gap:8px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <div style="min-width:0;">
+          <div style="font-size:12px;font-weight:800;color:#fff;">Vault Cache &amp; Sync</div>
+          <div id="set-sync-line" style="font-size:11px;color:#94a3b8;margin-top:2px;">${escapeHtml(syncLine)}</div>
+        </div>
+        <button type="button" id="set-sync-now" style="padding:6px 10px;border-radius:8px;border:1px solid rgba(59,130,246,0.45);background:rgba(37,99,235,0.2);color:#93c5fd;font-size:11px;font-weight:800;cursor:pointer;flex-shrink:0;">Sync now</button>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <label for="set-sync-stale" style="font-size:11px;color:#cbd5e1;font-weight:600;">Refresh cache after</label>
+        <select id="set-sync-stale" style="padding:4px 8px;border-radius:7px;border:1px solid #334155;background:#020617;color:#fff;font-size:11px;">
+          <option value="5" ${syncStale === 5 ? "selected" : ""}>5 minutes</option>
+          <option value="15" ${syncStale === 15 ? "selected" : ""}>15 minutes (Default)</option>
+          <option value="30" ${syncStale === 30 ? "selected" : ""}>30 minutes</option>
+          <option value="60" ${syncStale === 60 ? "selected" : ""}>60 minutes</option>
+        </select>
+      </div>
     </div>
 
     <!-- Autofill -->
@@ -1445,7 +1605,7 @@ async function renderSettings() {
         <p style="margin:0 0 8px;">Use <strong>Production (Netlify)</strong> for everyday browsing. Use <strong>Local Dev (localhost:3005)</strong> only while running <code>npm run dev</code> on this PC. Both share your same Supabase database.</p>
         <button type="button" id="set-open-full-guide"
           style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid rgba(96,165,250,0.45);background:rgba(37,99,235,0.22);color:#bfdbfe;font-size:11px;font-weight:800;cursor:pointer;">
-          Open Full Chrome Extension Guide ↗
+          📖 Open Full Guide (Offline &amp; Printable)
         </button>
       </div>
     </div>
@@ -1546,6 +1706,48 @@ async function renderSettings() {
     }
   });
 
+  document.getElementById("set-auto-signin-web")?.addEventListener("change", async (e) => {
+    const r = await sendBg({ type: "SAVE_USER_PREFS", patch: { autoSignInFromWeb: e.target.checked } });
+    if (r?.ok) {
+      authState.userPrefs = r.userPrefs;
+      showToast(e.target.checked ? "Auto sign-in from website enabled" : "Auto sign-in from website turned off");
+    }
+  });
+
+  document.getElementById("set-lock-web-signout")?.addEventListener("change", async (e) => {
+    const r = await sendBg({ type: "SAVE_USER_PREFS", patch: { lockOnWebSignOut: e.target.checked } });
+    if (r?.ok) {
+      authState.userPrefs = r.userPrefs;
+      showToast(e.target.checked ? "Will lock when you sign out of website" : "Website sign-out won't lock extension");
+    }
+  });
+
+  document.getElementById("set-sync-stale")?.addEventListener("change", async (e) => {
+    const mins = Number(e.target.value);
+    const r = await sendBg({ type: "SAVE_USER_PREFS", patch: { syncStaleMinutes: mins } });
+    if (r?.ok) {
+      authState.userPrefs = r.userPrefs;
+      showToast(`Cache refresh window set to ${mins} min`);
+    }
+  });
+
+  document.getElementById("set-sync-now")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "Syncing...";
+    const r = await sendBg({ type: "SYNC_NOW" });
+    btn.disabled = false;
+    btn.textContent = "Sync now";
+    if (r?.ok) {
+      vaultItems = null;
+      cardsItems = null;
+      showToast(`Synced ${r.vaultCount} items${typeof r.deltaCount === "number" ? ` (${r.deltaCount} updated)` : ""}`);
+      renderSettings();
+    } else {
+      showToast(r?.error || "Sync failed", true);
+    }
+  });
+
   document.getElementById("set-autofill-toggle").addEventListener("change", async (e) => {
     await sendBg({ type: "UPDATE_SETTINGS", patch: { autofillEnabled: e.target.checked } });
     showToast(e.target.checked ? "Autofill enabled" : "Autofill paused");
@@ -1614,7 +1816,7 @@ async function renderSettings() {
   });
 
   document.getElementById("set-open-full-guide")?.addEventListener("click", () => {
-    openWebAppPath("/?help=chrome-extension");
+    sendBg({ type: "OPEN_OFFLINE_GUIDE" });
   });
 
   document.getElementById("set-signout").addEventListener("click", async () => {

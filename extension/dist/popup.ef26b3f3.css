@@ -285,8 +285,16 @@ img, video {
   resize: both;
 }
 
+.flex-wrap {
+  flex-wrap: wrap;
+}
+
 .border {
   border-width: 1px;
+}
+
+.uppercase {
+  text-transform: uppercase;
 }
 
 .line-through {

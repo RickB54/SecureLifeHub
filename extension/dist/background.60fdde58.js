@@ -46,6 +46,10 @@ var $PiK9O = parcelRequire("PiK9O");
 var $gvTCP = parcelRequire("gvTCP");
 const $acf6ce898a345e0f$var$SESSION_AUTH_KEY = "slh_ext_supabase_session_v2";
 const $acf6ce898a345e0f$var$SESSION_META_KEY = "slh_ext_meta_v2";
+const $acf6ce898a345e0f$var$SESSION_VAULT_CACHE_KEY = "slh_ext_vault_cache_v1";
+const $acf6ce898a345e0f$var$SESSION_CARDS_CACHE_KEY = "slh_ext_cards_cache_v1";
+const $acf6ce898a345e0f$var$SESSION_LAST_HANDOFF_ERR_KEY = "slh_ext_last_handoff_err";
+const $acf6ce898a345e0f$var$SESSION_PENDING_SWITCH_KEY = "slh_ext_pending_web_switch";
 const $acf6ce898a345e0f$var$SETTINGS_LOCAL_KEY = "slh_ext_settings_v2";
 const $acf6ce898a345e0f$var$REMEMBERED_EMAIL_KEY = "slh_ext_remembered_email";
 const $acf6ce898a345e0f$var$REMEMBER_PREF_KEY = "slh_ext_remember_pref";
@@ -58,6 +62,12 @@ const $acf6ce898a345e0f$var$DEFAULT_TAB_ORDER = [
 ];
 const $acf6ce898a345e0f$var$VALID_LOCK_MINUTES = [
     0,
+    5,
+    15,
+    30,
+    60
+];
+const $acf6ce898a345e0f$var$VALID_STALE_MINUTES = [
     5,
     15,
     30,
@@ -86,7 +96,10 @@ function $acf6ce898a345e0f$var$defaultUserPrefs() {
         recentVaultIds: [],
         webAppUrl: (0, $PiK9O.WEB_VAULT_URL),
         lockAfterMinutes: 30,
-        lockOnComputerLock: true
+        lockOnComputerLock: true,
+        syncStaleMinutes: 15,
+        autoSignInFromWeb: true,
+        lockOnWebSignOut: false
     };
 }
 function $acf6ce898a345e0f$var$sanitizeUserPrefs(raw) {
@@ -102,6 +115,10 @@ function $acf6ce898a345e0f$var$sanitizeUserPrefs(raw) {
     const rawLock = Number(raw.lockAfterMinutes);
     const lockAfterMinutes = $acf6ce898a345e0f$var$VALID_LOCK_MINUTES.includes(rawLock) ? rawLock : 30;
     const lockOnComputerLock = raw.lockOnComputerLock !== false;
+    const rawStale = Number(raw.syncStaleMinutes);
+    const syncStaleMinutes = $acf6ce898a345e0f$var$VALID_STALE_MINUTES.includes(rawStale) ? rawStale : 15;
+    const autoSignInFromWeb = raw.autoSignInFromWeb !== false;
+    const lockOnWebSignOut = raw.lockOnWebSignOut === true;
     return {
         tabOrder: tabOrder,
         defaultTab: defaultTab,
@@ -110,7 +127,10 @@ function $acf6ce898a345e0f$var$sanitizeUserPrefs(raw) {
         recentVaultIds: recentVaultIds,
         webAppUrl: webAppUrl,
         lockAfterMinutes: lockAfterMinutes,
-        lockOnComputerLock: lockOnComputerLock
+        lockOnComputerLock: lockOnComputerLock,
+        syncStaleMinutes: syncStaleMinutes,
+        autoSignInFromWeb: autoSignInFromWeb,
+        lockOnWebSignOut: lockOnWebSignOut
     };
 }
 async function $acf6ce898a345e0f$var$getRememberedLogin() {
@@ -248,6 +268,34 @@ function $acf6ce898a345e0f$var$clearInMemoryCaches() {
     $acf6ce898a345e0f$var$vaultIndexCache = null;
     $acf6ce898a345e0f$var$cardsCache = null;
     $acf6ce898a345e0f$var$domainTabCache.clear();
+}
+async function $acf6ce898a345e0f$var$clearSessionDataCaches() {
+    $acf6ce898a345e0f$var$clearInMemoryCaches();
+    try {
+        await chrome.storage.session.remove([
+            $acf6ce898a345e0f$var$SESSION_VAULT_CACHE_KEY,
+            $acf6ce898a345e0f$var$SESSION_CARDS_CACHE_KEY,
+            $acf6ce898a345e0f$var$SESSION_PENDING_SWITCH_KEY,
+            $acf6ce898a345e0f$var$SESSION_LAST_HANDOFF_ERR_KEY
+        ]);
+    } catch  {}
+}
+async function $acf6ce898a345e0f$var$getConfiguredOrigin(userId) {
+    const prefs = await $acf6ce898a345e0f$var$getUserPrefs(userId);
+    try {
+        return new URL($acf6ce898a345e0f$var$sanitizeWebAppUrl(prefs.webAppUrl || (0, $PiK9O.WEB_VAULT_URL))).origin;
+    } catch  {
+        return new URL((0, $PiK9O.WEB_VAULT_URL)).origin;
+    }
+}
+function $acf6ce898a345e0f$var$getTabOrigin(sender) {
+    const raw = sender?.tab?.url || sender?.url || "";
+    if (!raw) return "";
+    try {
+        return new URL(raw).origin;
+    } catch  {
+        return "";
+    }
 }
 // One-time cleanup on install/update/startup: wipe legacy insecure plaintext caches from chrome.storage.local
 async function $acf6ce898a345e0f$var$cleanupLegacyLocalStorage() {
@@ -547,7 +595,7 @@ async function $acf6ce898a345e0f$var$handleSignIn({ email: email, password: pass
                 error: msg
             };
         }
-        $acf6ce898a345e0f$var$clearInMemoryCaches();
+        await $acf6ce898a345e0f$var$clearSessionDataCaches();
         const access = await $acf6ce898a345e0f$var$loadUserAccessState(data.session.user, true);
         if (access.mustChangePassword) {
             await $acf6ce898a345e0f$var$supabase.auth.signOut();
@@ -590,7 +638,7 @@ async function $acf6ce898a345e0f$var$handleUnlock({ password: password }) {
     });
 }
 async function $acf6ce898a345e0f$var$handleLock() {
-    $acf6ce898a345e0f$var$clearInMemoryCaches();
+    await $acf6ce898a345e0f$var$clearSessionDataCaches();
     await $acf6ce898a345e0f$var$setSessionMeta({
         isLocked: true
     });
@@ -599,7 +647,7 @@ async function $acf6ce898a345e0f$var$handleLock() {
     };
 }
 async function $acf6ce898a345e0f$var$handleSignOut() {
-    $acf6ce898a345e0f$var$clearInMemoryCaches();
+    await $acf6ce898a345e0f$var$clearSessionDataCaches();
     try {
         await $acf6ce898a345e0f$var$supabase.auth.signOut();
     } catch  {}
@@ -610,7 +658,149 @@ async function $acf6ce898a345e0f$var$handleSignOut() {
         ok: true
     };
 }
-// On-demand domain-filtered query for autofill (light columns ONLY — no password fetched until click!)
+// --- SESSION-CACHED LIGHT VAULT LIST + INCREMENTAL DELTA SYNC (ZERO BACKGROUND POLLING) ---
+// Stores ONLY light fields (id, title, username, website, folder_id, is_favorite, updated_at) in chrome.storage.session.
+// NEVER stores passwords, notes, or secrets. Cleared on lock, sign-out, and browser close.
+function $acf6ce898a345e0f$var$toLightVaultItem(r) {
+    return {
+        id: r.id,
+        title: r.title || "Untitled",
+        username: r.username || "",
+        website: r.website || "",
+        folder_id: r.folder_id || null,
+        is_favorite: Boolean(r.is_favorite),
+        updated_at: r.updated_at || null
+    };
+}
+function $acf6ce898a345e0f$var$computeMaxUpdatedAt(items, fallback = null) {
+    let maxIso = fallback;
+    let maxMs = fallback ? Date.parse(fallback) || 0 : 0;
+    for (const item of items){
+        if (!item?.updated_at) continue;
+        const ms = Date.parse(item.updated_at) || 0;
+        if (ms > maxMs) {
+            maxMs = ms;
+            maxIso = item.updated_at;
+        }
+    }
+    return maxIso;
+}
+async function $acf6ce898a345e0f$var$readSessionCache(key, userId) {
+    try {
+        const res = await chrome.storage.session.get([
+            key
+        ]);
+        const c = res[key];
+        if (c && c.userId === userId && Array.isArray(c.items)) return c;
+    } catch  {}
+    return null;
+}
+async function $acf6ce898a345e0f$var$writeSessionCache(key, payload) {
+    try {
+        await chrome.storage.session.set({
+            [key]: payload
+        });
+    } catch  {}
+}
+async function $acf6ce898a345e0f$var$syncVaultCache(state, { force: force = false } = {}) {
+    const userId = state.access.userId;
+    const prefs = await $acf6ce898a345e0f$var$getUserPrefs(userId);
+    const staleMs = (prefs.syncStaleMinutes || 15) * 60000;
+    const cached = await $acf6ce898a345e0f$var$readSessionCache($acf6ce898a345e0f$var$SESSION_VAULT_CACHE_KEY, userId);
+    if (cached && !force && Date.now() - cached.lastSyncedAt < staleMs) return {
+        ok: true,
+        items: cached.items,
+        lastSyncedAt: cached.lastSyncedAt,
+        fromCache: true
+    };
+    // Incremental delta sync if we already have a cached baseline with updated_at
+    if (cached && cached.lastMaxUpdatedAt) try {
+        const [deltaRes, idRes] = await Promise.all([
+            $acf6ce898a345e0f$var$supabase.from("vault_items").select("id, title, username, website, folder_id, type, category, is_favorite, is_archived, updated_at").eq("user_id", userId).in("type", [
+                "password",
+                "login"
+            ]).gt("updated_at", cached.lastMaxUpdatedAt),
+            $acf6ce898a345e0f$var$supabase.from("vault_items").select("id").eq("user_id", userId).in("type", [
+                "password",
+                "login"
+            ]).eq("is_archived", false)
+        ]);
+        if (deltaRes.error) return {
+            ok: false,
+            error: deltaRes.error.message
+        };
+        const byId = new Map(cached.items.map((item)=>[
+                item.id,
+                item
+            ]));
+        const changed = deltaRes.data || [];
+        for (const row of changed)if ($acf6ce898a345e0f$var$isVaultLoginRow(row)) byId.set(row.id, $acf6ce898a345e0f$var$toLightVaultItem(row));
+        else byId.delete(row.id);
+        // Prune hard-deleted or newly archived rows using the tiny ID-only list
+        if (!idRes.error && Array.isArray(idRes.data)) {
+            const liveIds = new Set(idRes.data.map((r)=>r.id));
+            for (const id of Array.from(byId.keys()))if (!liveIds.has(id)) byId.delete(id);
+        }
+        const merged = Array.from(byId.values()).sort((a, b)=>String(a.title || "").localeCompare(String(b.title || "")));
+        const nextPayload = {
+            userId: userId,
+            lastSyncedAt: Date.now(),
+            lastMaxUpdatedAt: $acf6ce898a345e0f$var$computeMaxUpdatedAt(merged, cached.lastMaxUpdatedAt),
+            items: merged
+        };
+        await $acf6ce898a345e0f$var$writeSessionCache($acf6ce898a345e0f$var$SESSION_VAULT_CACHE_KEY, nextPayload);
+        return {
+            ok: true,
+            items: merged,
+            lastSyncedAt: nextPayload.lastSyncedAt,
+            fromCache: false,
+            deltaCount: changed.length
+        };
+    } catch  {
+        // Offline fallback: return cached items if available
+        return {
+            ok: true,
+            items: cached.items,
+            lastSyncedAt: cached.lastSyncedAt,
+            fromCache: true,
+            offlineFallback: true
+        };
+    }
+    // Initial full light-list load (once after unlock)
+    try {
+        const { data: data, error: error } = await $acf6ce898a345e0f$var$supabase.from("vault_items").select("id, title, username, website, folder_id, type, category, is_favorite, is_archived, updated_at").eq("user_id", userId).in("type", [
+            "password",
+            "login"
+        ]).order("title", {
+            ascending: true
+        });
+        if (error) return {
+            ok: false,
+            error: error.message
+        };
+        const items = (data || []).filter($acf6ce898a345e0f$var$isVaultLoginRow).map($acf6ce898a345e0f$var$toLightVaultItem);
+        const nextPayload = {
+            userId: userId,
+            lastSyncedAt: Date.now(),
+            lastMaxUpdatedAt: $acf6ce898a345e0f$var$computeMaxUpdatedAt(items, new Date().toISOString()),
+            items: items
+        };
+        await $acf6ce898a345e0f$var$writeSessionCache($acf6ce898a345e0f$var$SESSION_VAULT_CACHE_KEY, nextPayload);
+        return {
+            ok: true,
+            items: items,
+            lastSyncedAt: nextPayload.lastSyncedAt,
+            fromCache: false
+        };
+    } catch  {
+        return {
+            ok: false,
+            status: "offline",
+            error: "Offline"
+        };
+    }
+}
+// Local domain matching against the session-cached light list (ZERO Supabase queries per page/click!)
 async function $acf6ce898a345e0f$var$handleGetSiteLogins({ hostname: hostname }) {
     const state = await $acf6ce898a345e0f$var$getValidSession();
     if (state.status !== "authenticated") return {
@@ -628,49 +818,26 @@ async function $acf6ce898a345e0f$var$handleGetSiteLogins({ hostname: hostname })
         ok: true,
         items: []
     };
-    const cacheKey = `${state.access.userId}:${cleanHost}`;
-    const cached = $acf6ce898a345e0f$var$domainTabCache.get(cacheKey);
-    if (cached && Date.now() - cached.fetchedAt < 60000) return {
+    const synced = await $acf6ce898a345e0f$var$syncVaultCache(state, {
+        force: false
+    });
+    if (!synced.ok) return synced;
+    const matches = (synced.items || []).filter((r)=>$acf6ce898a345e0f$var$hostMatchesStoredWebsite(cleanHost, r.website)).sort((a, b)=>{
+        const aExact = $acf6ce898a345e0f$var$extractWebsites(a.website).includes(cleanHost) ? 1 : 0;
+        const bExact = $acf6ce898a345e0f$var$extractWebsites(b.website).includes(cleanHost) ? 1 : 0;
+        if (aExact !== bExact) return bExact - aExact;
+        return (b.is_favorite ? 1 : 0) - (a.is_favorite ? 1 : 0);
+    }).map((r)=>({
+            id: r.id,
+            title: r.title || "Untitled",
+            username: r.username || "",
+            website: r.website || "",
+            is_favorite: Boolean(r.is_favorite)
+        }));
+    return {
         ok: true,
-        items: cached.items
+        items: matches
     };
-    try {
-        const { data: data, error: error } = await $acf6ce898a345e0f$var$supabase.from("vault_items").select("id, title, username, website, type, category, is_favorite, is_archived").eq("user_id", state.access.userId).in("type", [
-            "password",
-            "login"
-        ]).ilike("website", `%${regDomain}%`).limit(25);
-        if (error) return {
-            ok: false,
-            status: "error",
-            error: error.message
-        };
-        const matches = (data || []).filter((r)=>$acf6ce898a345e0f$var$isVaultLoginRow(r) && $acf6ce898a345e0f$var$hostMatchesStoredWebsite(cleanHost, r.website)).sort((a, b)=>{
-            const aExact = $acf6ce898a345e0f$var$normalizeHost(a.website) === cleanHost ? 1 : 0;
-            const bExact = $acf6ce898a345e0f$var$normalizeHost(b.website) === cleanHost ? 1 : 0;
-            if (aExact !== bExact) return bExact - aExact;
-            return (b.is_favorite ? 1 : 0) - (a.is_favorite ? 1 : 0);
-        }).map((r)=>({
-                id: r.id,
-                title: r.title || "Untitled",
-                username: r.username || "",
-                website: r.website || "",
-                is_favorite: Boolean(r.is_favorite)
-            }));
-        $acf6ce898a345e0f$var$domainTabCache.set(cacheKey, {
-            fetchedAt: Date.now(),
-            items: matches
-        });
-        return {
-            ok: true,
-            items: matches
-        };
-    } catch  {
-        return {
-            ok: false,
-            status: "offline",
-            error: "Offline"
-        };
-    }
 }
 // Fetch password ONLY for the single clicked login item (never cached persistently)
 async function $acf6ce898a345e0f$var$handleGetLoginSecret({ id: id }) {
@@ -697,7 +864,7 @@ async function $acf6ce898a345e0f$var$handleGetLoginSecret({ id: id }) {
         recentVaultIds: recentVaultIds
     };
 }
-// Lazy-loaded Vault tab index (light projection — NO passwords or notes!)
+// Session-cached Vault tab index (light projection — NO passwords or notes!)
 async function $acf6ce898a345e0f$var$handleGetVaultIndex({ force: force = false } = {}) {
     const state = await $acf6ce898a345e0f$var$getValidSession();
     if (state.status !== "authenticated") return {
@@ -709,32 +876,107 @@ async function $acf6ce898a345e0f$var$handleGetVaultIndex({ force: force = false 
         status: "no_access"
     };
     await $acf6ce898a345e0f$var$touchActivity();
-    if (!force && $acf6ce898a345e0f$var$vaultIndexCache && $acf6ce898a345e0f$var$vaultIndexCache.userId === state.access.userId && Date.now() - $acf6ce898a345e0f$var$vaultIndexCache.fetchedAt < 120000) return {
-        ok: true,
-        items: $acf6ce898a345e0f$var$vaultIndexCache.items
-    };
-    const { data: data, error: error } = await $acf6ce898a345e0f$var$supabase.from("vault_items").select("id, title, username, website, type, category, is_favorite, is_archived, updated_at").eq("user_id", state.access.userId).in("type", [
-        "password",
-        "login"
-    ]).order("title", {
-        ascending: true
+    return $acf6ce898a345e0f$var$syncVaultCache(state, {
+        force: force
     });
-    if (error) return {
-        ok: false,
-        error: error.message
-    };
-    const items = (data || []).filter($acf6ce898a345e0f$var$isVaultLoginRow);
-    $acf6ce898a345e0f$var$vaultIndexCache = {
-        userId: state.access.userId,
-        fetchedAt: Date.now(),
-        items: items
-    };
+}
+function $acf6ce898a345e0f$var$toLightCardItem(c) {
     return {
-        ok: true,
-        items: items
+        id: c.id,
+        title: c.title || "Untitled Card",
+        category: c.category || "",
+        is_favorite: Boolean(c.is_favorite),
+        cardType: c.cardType || "",
+        expiry: c.expiry || c.expiryDate || c.expiration || "",
+        cardColor: c.cardColor || "#1e3a8a",
+        updated_at: c.updated_at || null
     };
 }
-// Lazy-loaded Financial Cards list (light fields ONLY — NO cardNumber or cvv over the wire!)
+// Session-cached Financial Cards list + delta sync (light fields ONLY — NO cardNumber or cvv!)
+async function $acf6ce898a345e0f$var$syncCardsCache(state, { force: force = false } = {}) {
+    const userId = state.access.userId;
+    const prefs = await $acf6ce898a345e0f$var$getUserPrefs(userId);
+    const staleMs = (prefs.syncStaleMinutes || 15) * 60000;
+    const cached = await $acf6ce898a345e0f$var$readSessionCache($acf6ce898a345e0f$var$SESSION_CARDS_CACHE_KEY, userId);
+    if (cached && !force && Date.now() - cached.lastSyncedAt < staleMs) return {
+        ok: true,
+        items: cached.items,
+        lastSyncedAt: cached.lastSyncedAt,
+        fromCache: true
+    };
+    const cardSelect = "id, title, category, is_favorite, is_archived, updated_at, cardType:item_metadata->>cardType, expiry:item_metadata->>expiry, expiryDate:item_metadata->>expiryDate, expiration:item_metadata->>expiration, cardColor:item_metadata->>cardColor";
+    if (cached && cached.lastMaxUpdatedAt) try {
+        const [deltaRes, idRes] = await Promise.all([
+            $acf6ce898a345e0f$var$supabase.from("vault_items").select(cardSelect).eq("user_id", userId).eq("type", "financial-card").gt("updated_at", cached.lastMaxUpdatedAt),
+            $acf6ce898a345e0f$var$supabase.from("vault_items").select("id").eq("user_id", userId).eq("type", "financial-card").eq("is_archived", false)
+        ]);
+        if (deltaRes.error) return {
+            ok: false,
+            error: deltaRes.error.message
+        };
+        const byId = new Map(cached.items.map((c)=>[
+                c.id,
+                c
+            ]));
+        for (const row of deltaRes.data || [])if (!row.is_archived) byId.set(row.id, $acf6ce898a345e0f$var$toLightCardItem(row));
+        else byId.delete(row.id);
+        if (!idRes.error && Array.isArray(idRes.data)) {
+            const liveIds = new Set(idRes.data.map((r)=>r.id));
+            for (const id of Array.from(byId.keys()))if (!liveIds.has(id)) byId.delete(id);
+        }
+        const merged = Array.from(byId.values()).sort((a, b)=>String(a.title || "").localeCompare(String(b.title || "")));
+        const nextPayload = {
+            userId: userId,
+            lastSyncedAt: Date.now(),
+            lastMaxUpdatedAt: $acf6ce898a345e0f$var$computeMaxUpdatedAt(merged, cached.lastMaxUpdatedAt),
+            items: merged
+        };
+        await $acf6ce898a345e0f$var$writeSessionCache($acf6ce898a345e0f$var$SESSION_CARDS_CACHE_KEY, nextPayload);
+        return {
+            ok: true,
+            items: merged,
+            lastSyncedAt: nextPayload.lastSyncedAt,
+            fromCache: false
+        };
+    } catch  {
+        return {
+            ok: true,
+            items: cached.items,
+            lastSyncedAt: cached.lastSyncedAt,
+            fromCache: true,
+            offlineFallback: true
+        };
+    }
+    try {
+        const { data: data, error: error } = await $acf6ce898a345e0f$var$supabase.from("vault_items").select(cardSelect).eq("user_id", userId).eq("type", "financial-card").order("title", {
+            ascending: true
+        });
+        if (error) return {
+            ok: false,
+            error: error.message
+        };
+        const items = (data || []).filter((c)=>!c.is_archived).map($acf6ce898a345e0f$var$toLightCardItem);
+        const nextPayload = {
+            userId: userId,
+            lastSyncedAt: Date.now(),
+            lastMaxUpdatedAt: $acf6ce898a345e0f$var$computeMaxUpdatedAt(items, new Date().toISOString()),
+            items: items
+        };
+        await $acf6ce898a345e0f$var$writeSessionCache($acf6ce898a345e0f$var$SESSION_CARDS_CACHE_KEY, nextPayload);
+        return {
+            ok: true,
+            items: items,
+            lastSyncedAt: nextPayload.lastSyncedAt,
+            fromCache: false
+        };
+    } catch  {
+        return {
+            ok: false,
+            status: "offline",
+            error: "Offline"
+        };
+    }
+}
 async function $acf6ce898a345e0f$var$handleGetCards({ force: force = false } = {}) {
     const state = await $acf6ce898a345e0f$var$getValidSession();
     if (state.status !== "authenticated") return {
@@ -746,35 +988,9 @@ async function $acf6ce898a345e0f$var$handleGetCards({ force: force = false } = {
         status: "no_access"
     };
     await $acf6ce898a345e0f$var$touchActivity();
-    if (!force && $acf6ce898a345e0f$var$cardsCache && $acf6ce898a345e0f$var$cardsCache.userId === state.access.userId && Date.now() - $acf6ce898a345e0f$var$cardsCache.fetchedAt < 120000) return {
-        ok: true,
-        items: $acf6ce898a345e0f$var$cardsCache.items
-    };
-    const { data: data, error: error } = await $acf6ce898a345e0f$var$supabase.from("vault_items").select("id, title, category, is_favorite, is_archived, updated_at, cardType:item_metadata->>cardType, expiry:item_metadata->>expiry, expiryDate:item_metadata->>expiryDate, expiration:item_metadata->>expiration, cardColor:item_metadata->>cardColor").eq("user_id", state.access.userId).eq("type", "financial-card").order("title", {
-        ascending: true
+    return $acf6ce898a345e0f$var$syncCardsCache(state, {
+        force: force
     });
-    if (error) return {
-        ok: false,
-        error: error.message
-    };
-    const items = (data || []).filter((c)=>!c.is_archived).map((c)=>({
-            id: c.id,
-            title: c.title || "Untitled Card",
-            category: c.category || "",
-            is_favorite: Boolean(c.is_favorite),
-            cardType: c.cardType || "",
-            expiry: c.expiry || c.expiryDate || c.expiration || "",
-            cardColor: c.cardColor || "#1e3a8a"
-        }));
-    $acf6ce898a345e0f$var$cardsCache = {
-        userId: state.access.userId,
-        fetchedAt: Date.now(),
-        items: items
-    };
-    return {
-        ok: true,
-        items: items
-    };
 }
 // Fetch full Financial Card details ONLY for the single clicked card (never cached persistently)
 async function $acf6ce898a345e0f$var$handleGetCardDetail({ id: id }) {
@@ -841,6 +1057,11 @@ async function $acf6ce898a345e0f$var$handleOpenWebApp({ path: rawPath, url: rawU
         if (resp.ok) {
             const json = await resp.json().catch(()=>null);
             if (json?.ok && typeof json.handoffUrl === "string") {
+                try {
+                    await chrome.storage.session.remove([
+                        $acf6ce898a345e0f$var$SESSION_LAST_HANDOFF_ERR_KEY
+                    ]);
+                } catch  {}
                 await chrome.tabs.create({
                     url: json.handoffUrl
                 });
@@ -849,13 +1070,24 @@ async function $acf6ce898a345e0f$var$handleOpenWebApp({ path: rawPath, url: rawU
                     handoff: true
                 };
             }
+            handoffError = "Server returned an unexpected handoff response.";
         } else {
             const errJson = await resp.json().catch(()=>({}));
-            handoffError = errJson?.error || `HTTP ${resp.status}`;
+            const reason = errJson?.error || resp.statusText || "Request failed";
+            handoffError = `HTTP ${resp.status}: ${reason}`;
         }
     } catch (e) {
         handoffError = e?.message || "Could not reach web app server";
     }
+    if (handoffError) try {
+        await chrome.storage.session.set({
+            [$acf6ce898a345e0f$var$SESSION_LAST_HANDOFF_ERR_KEY]: {
+                message: handoffError,
+                baseUrl: baseUrl,
+                at: Date.now()
+            }
+        });
+    } catch  {}
     // Fallback: open the target SLH page directly
     await chrome.tabs.create({
         url: `${baseUrl}${nextPath}`
@@ -866,7 +1098,7 @@ async function $acf6ce898a345e0f$var$handleOpenWebApp({ path: rawPath, url: rawU
         handoffError: handoffError
     };
 }
-// On-demand vault search for autofill popover when current domain has no match (light columns ONLY)
+// Local vault search against the session-cached light list (ZERO Supabase queries!)
 async function $acf6ce898a345e0f$var$handleSearchVaultLogins({ query: query }) {
     const state = await $acf6ce898a345e0f$var$getValidSession();
     if (state.status !== "authenticated") return {
@@ -878,21 +1110,16 @@ async function $acf6ce898a345e0f$var$handleSearchVaultLogins({ query: query }) {
         status: "no_access"
     };
     await $acf6ce898a345e0f$var$touchActivity();
-    const q = String(query || "").trim();
+    const q = String(query || "").trim().toLowerCase();
     if (!q) return {
         ok: true,
         items: []
     };
-    const safePattern = `%${q.replace(/[%_,()]/g, "")}%`;
-    const { data: data, error: error } = await $acf6ce898a345e0f$var$supabase.from("vault_items").select("id, title, username, website, type, category, is_favorite, is_archived").eq("user_id", state.access.userId).in("type", [
-        "password",
-        "login"
-    ]).or(`title.ilike.${safePattern},username.ilike.${safePattern},website.ilike.${safePattern}`).limit(15);
-    if (error) return {
-        ok: false,
-        error: error.message
-    };
-    const items = (data || []).filter($acf6ce898a345e0f$var$isVaultLoginRow).map((r)=>({
+    const synced = await $acf6ce898a345e0f$var$syncVaultCache(state, {
+        force: false
+    });
+    if (!synced.ok) return synced;
+    const items = (synced.items || []).filter((r)=>String(r.title || "").toLowerCase().includes(q) || String(r.username || "").toLowerCase().includes(q) || String(r.website || "").toLowerCase().includes(q)).slice(0, 15).map((r)=>({
             id: r.id,
             title: r.title || "Untitled",
             username: r.username || "",
@@ -903,6 +1130,150 @@ async function $acf6ce898a345e0f$var$handleSearchVaultLogins({ query: query }) {
         items: items
     };
 }
+// Website -> Extension automatic sign-in via single-use OTP token (exact origin verified!)
+async function $acf6ce898a345e0f$var$completeWebToExtVerify({ tokenHash: tokenHash, email: email }) {
+    const { data: data, error: error } = await $acf6ce898a345e0f$var$supabase.auth.verifyOtp({
+        token_hash: String(tokenHash || ""),
+        type: "magiclink"
+    });
+    if (error || !data?.session?.user) return {
+        ok: false,
+        error: error?.message || "One-time sign-in token expired."
+    };
+    await $acf6ce898a345e0f$var$clearSessionDataCaches();
+    const access = await $acf6ce898a345e0f$var$loadUserAccessState(data.session.user, true);
+    if (access.mustChangePassword) {
+        await $acf6ce898a345e0f$var$supabase.auth.signOut();
+        await chrome.storage.session.clear();
+        return {
+            ok: false,
+            code: "must_change_password",
+            error: "Must change password in web app first."
+        };
+    }
+    const rem = await $acf6ce898a345e0f$var$getRememberedLogin();
+    if (rem.rememberLogin && (access.email || email)) await $acf6ce898a345e0f$var$saveRememberedLogin(true, access.email || email);
+    await $acf6ce898a345e0f$var$setSessionMeta({
+        isLocked: false,
+        lastActivityAt: Date.now(),
+        email: access.email || email || "",
+        userId: access.userId
+    });
+    return {
+        ok: true,
+        status: "signed_in",
+        email: access.email
+    };
+}
+async function $acf6ce898a345e0f$var$handleWebToExtSignIn({ tokenHash: tokenHash, uid: uid, email: email }, sender) {
+    const tabOrigin = $acf6ce898a345e0f$var$getTabOrigin(sender);
+    const st = await $acf6ce898a345e0f$var$getValidSession();
+    const activeUserId = st.access?.userId || st.meta?.userId || null;
+    const expectedOrigin = await $acf6ce898a345e0f$var$getConfiguredOrigin(activeUserId);
+    if (!tabOrigin || tabOrigin !== expectedOrigin) return {
+        ok: false,
+        error: "Origin mismatch"
+    };
+    const prefs = await $acf6ce898a345e0f$var$getUserPrefs(activeUserId || uid);
+    if (prefs.autoSignInFromWeb === false) return {
+        ok: true,
+        status: "disabled_by_user"
+    };
+    // Already signed in as the exact same user
+    if (st.status === "authenticated" && st.access?.userId === uid) return {
+        ok: true,
+        status: "already_signed_in"
+    };
+    // Signed in (or locked) as a DIFFERENT user — require explicit confirmation before switching!
+    if ((st.status === "authenticated" || st.status === "locked") && activeUserId && activeUserId !== uid) {
+        await chrome.storage.session.set({
+            [$acf6ce898a345e0f$var$SESSION_PENDING_SWITCH_KEY]: {
+                tokenHash: String(tokenHash || ""),
+                uid: String(uid || ""),
+                email: String(email || ""),
+                currentEmail: st.meta?.email || st.access?.email || "",
+                receivedAt: Date.now()
+            }
+        });
+        return {
+            ok: true,
+            status: "confirm_switch"
+        };
+    }
+    return $acf6ce898a345e0f$var$completeWebToExtVerify({
+        tokenHash: tokenHash,
+        email: email
+    });
+}
+async function $acf6ce898a345e0f$var$handleGetWebAppStatus(userId) {
+    const expectedOrigin = await $acf6ce898a345e0f$var$getConfiguredOrigin(userId);
+    try {
+        const tabs = await chrome.tabs.query({
+            url: `${expectedOrigin}/*`
+        });
+        if (!tabs || tabs.length === 0) return {
+            open: false,
+            signedIn: false,
+            email: null,
+            origin: expectedOrigin
+        };
+        const tab = tabs.find((t)=>t.active) || tabs[0];
+        const resp = await new Promise((resolve)=>{
+            let settled = false;
+            const timer = setTimeout(()=>{
+                if (!settled) {
+                    settled = true;
+                    resolve(null);
+                }
+            }, 900);
+            chrome.tabs.sendMessage(tab.id, {
+                action: "SLH_QUERY_WEB_AUTH_STATUS"
+            }, (r)=>{
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                if (chrome.runtime.lastError) resolve(null);
+                else resolve(r || null);
+            });
+        });
+        if (resp && typeof resp.signedIn === "boolean") return {
+            open: true,
+            signedIn: resp.signedIn,
+            email: resp.email || null,
+            origin: expectedOrigin
+        };
+        return {
+            open: true,
+            signedIn: null,
+            email: null,
+            origin: expectedOrigin
+        };
+    } catch  {
+        return {
+            open: false,
+            signedIn: false,
+            email: null,
+            origin: expectedOrigin
+        };
+    }
+}
+async function $acf6ce898a345e0f$var$handleGetSyncStatus() {
+    const st = await $acf6ce898a345e0f$var$getValidSession();
+    if (st.status !== "authenticated") return {
+        ok: true,
+        lastSyncedAt: null,
+        vaultCount: 0,
+        cardsCount: 0
+    };
+    const vCache = await $acf6ce898a345e0f$var$readSessionCache($acf6ce898a345e0f$var$SESSION_VAULT_CACHE_KEY, st.access.userId);
+    const cCache = await $acf6ce898a345e0f$var$readSessionCache($acf6ce898a345e0f$var$SESSION_CARDS_CACHE_KEY, st.access.userId);
+    return {
+        ok: true,
+        lastSyncedAt: vCache?.lastSyncedAt || cCache?.lastSyncedAt || null,
+        vaultCount: vCache?.items?.length || 0,
+        cardsCount: cCache?.items?.length || 0
+    };
+}
 chrome.runtime.onMessage.addListener((message, sender, sendResponse)=>{
     (async ()=>{
         try {
@@ -911,8 +1282,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse)=>{
                     {
                         const st = await $acf6ce898a345e0f$var$getValidSession();
                         const settings = await $acf6ce898a345e0f$var$getExtSettings();
-                        const userPrefs = await $acf6ce898a345e0f$var$getUserPrefs(st.access?.userId || st.meta?.userId || null);
+                        const userId = st.access?.userId || st.meta?.userId || null;
+                        const userPrefs = await $acf6ce898a345e0f$var$getUserPrefs(userId);
                         const rem = await $acf6ce898a345e0f$var$getRememberedLogin();
+                        const sesExtra = await chrome.storage.session.get([
+                            $acf6ce898a345e0f$var$SESSION_LAST_HANDOFF_ERR_KEY,
+                            $acf6ce898a345e0f$var$SESSION_PENDING_SWITCH_KEY
+                        ]).catch(()=>({}));
+                        const syncStatus = await $acf6ce898a345e0f$var$handleGetSyncStatus();
                         sendResponse({
                             ok: true,
                             status: st.status,
@@ -922,10 +1299,158 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse)=>{
                             userPrefs: userPrefs,
                             rememberLogin: rem.rememberLogin,
                             rememberedEmail: rem.rememberedEmail,
-                            webVaultUrl: userPrefs.webAppUrl || (0, $PiK9O.WEB_VAULT_URL)
+                            webVaultUrl: userPrefs.webAppUrl || (0, $PiK9O.WEB_VAULT_URL),
+                            lastHandoffError: sesExtra[$acf6ce898a345e0f$var$SESSION_LAST_HANDOFF_ERR_KEY] || null,
+                            pendingWebSwitch: sesExtra[$acf6ce898a345e0f$var$SESSION_PENDING_SWITCH_KEY] || null,
+                            syncStatus: syncStatus
                         });
                         return;
                     }
+                case "IS_CONFIGURED_WEB_APP_ORIGIN":
+                    {
+                        const tabOrigin = $acf6ce898a345e0f$var$getTabOrigin(sender);
+                        const st = await $acf6ce898a345e0f$var$getValidSession();
+                        const userId = st.access?.userId || st.meta?.userId || null;
+                        const expectedOrigin = await $acf6ce898a345e0f$var$getConfiguredOrigin(userId);
+                        const prefs = await $acf6ce898a345e0f$var$getUserPrefs(userId);
+                        const match = Boolean(tabOrigin && tabOrigin === expectedOrigin);
+                        sendResponse({
+                            ok: true,
+                            match: match,
+                            status: st.status,
+                            currentUserId: userId,
+                            autoSignInFromWeb: prefs.autoSignInFromWeb !== false
+                        });
+                        return;
+                    }
+                case "WEB_TO_EXT_SIGN_IN":
+                    sendResponse(await $acf6ce898a345e0f$var$handleWebToExtSignIn(message, sender));
+                    return;
+                case "CONFIRM_PENDING_WEB_SWITCH":
+                    {
+                        const res = await chrome.storage.session.get([
+                            $acf6ce898a345e0f$var$SESSION_PENDING_SWITCH_KEY
+                        ]).catch(()=>({}));
+                        const pending = res[$acf6ce898a345e0f$var$SESSION_PENDING_SWITCH_KEY];
+                        await chrome.storage.session.remove([
+                            $acf6ce898a345e0f$var$SESSION_PENDING_SWITCH_KEY
+                        ]).catch(()=>{});
+                        if (!pending?.tokenHash) {
+                            sendResponse({
+                                ok: false,
+                                error: "Pending switch expired."
+                            });
+                            return;
+                        }
+                        try {
+                            await $acf6ce898a345e0f$var$supabase.auth.signOut();
+                        } catch  {}
+                        sendResponse(await $acf6ce898a345e0f$var$completeWebToExtVerify({
+                            tokenHash: pending.tokenHash,
+                            email: pending.email
+                        }));
+                        return;
+                    }
+                case "DISMISS_PENDING_WEB_SWITCH":
+                    await chrome.storage.session.remove([
+                        $acf6ce898a345e0f$var$SESSION_PENDING_SWITCH_KEY
+                    ]).catch(()=>{});
+                    sendResponse({
+                        ok: true
+                    });
+                    return;
+                case "WEB_SIGNED_OUT_LOCK":
+                    {
+                        const tabOrigin = $acf6ce898a345e0f$var$getTabOrigin(sender);
+                        const st = await $acf6ce898a345e0f$var$getValidSession();
+                        const userId = st.access?.userId || st.meta?.userId || null;
+                        const expectedOrigin = await $acf6ce898a345e0f$var$getConfiguredOrigin(userId);
+                        if (!tabOrigin || tabOrigin !== expectedOrigin) {
+                            sendResponse({
+                                ok: false,
+                                error: "Origin mismatch"
+                            });
+                            return;
+                        }
+                        if (st.status === "authenticated") await $acf6ce898a345e0f$var$handleLock();
+                        sendResponse({
+                            ok: true
+                        });
+                        return;
+                    }
+                case "WEB_EXT_PREFS_UPDATE":
+                    {
+                        const tabOrigin = $acf6ce898a345e0f$var$getTabOrigin(sender);
+                        const st = await $acf6ce898a345e0f$var$getValidSession();
+                        const userId = st.access?.userId || st.meta?.userId || null;
+                        const expectedOrigin = await $acf6ce898a345e0f$var$getConfiguredOrigin(userId);
+                        if (tabOrigin && tabOrigin === expectedOrigin && userId) await $acf6ce898a345e0f$var$saveUserPrefs(userId, {
+                            autoSignInFromWeb: message.autoSignInFromWeb !== false,
+                            lockOnWebSignOut: message.lockOnWebSignOut === true
+                        });
+                        sendResponse({
+                            ok: true
+                        });
+                        return;
+                    }
+                case "GET_WEB_APP_STATUS":
+                    {
+                        const st = await $acf6ce898a345e0f$var$getValidSession();
+                        const userId = st.access?.userId || st.meta?.userId || null;
+                        sendResponse({
+                            ok: true,
+                            ...await $acf6ce898a345e0f$var$handleGetWebAppStatus(userId)
+                        });
+                        return;
+                    }
+                case "GET_SYNC_STATUS":
+                    sendResponse(await $acf6ce898a345e0f$var$handleGetSyncStatus());
+                    return;
+                case "SYNC_NOW":
+                    {
+                        const st = await $acf6ce898a345e0f$var$getValidSession();
+                        if (st.status !== "authenticated") {
+                            sendResponse({
+                                ok: false,
+                                status: st.status
+                            });
+                            return;
+                        }
+                        const v = await $acf6ce898a345e0f$var$syncVaultCache(st, {
+                            force: true
+                        });
+                        const c = (0, $gvTCP.resolveAccess)(st.access, "financial-cards") !== "none" ? await $acf6ce898a345e0f$var$syncCardsCache(st, {
+                            force: true
+                        }) : {
+                            ok: true,
+                            items: []
+                        };
+                        sendResponse({
+                            ok: Boolean(v.ok),
+                            error: v.error || c.error || null,
+                            lastSyncedAt: v.lastSyncedAt || Date.now(),
+                            vaultCount: v.items?.length || 0,
+                            cardsCount: c.items?.length || 0,
+                            deltaCount: v.deltaCount
+                        });
+                        return;
+                    }
+                case "CLEAR_HANDOFF_ERROR":
+                    await chrome.storage.session.remove([
+                        $acf6ce898a345e0f$var$SESSION_LAST_HANDOFF_ERR_KEY
+                    ]).catch(()=>{});
+                    sendResponse({
+                        ok: true
+                    });
+                    return;
+                case "OPEN_OFFLINE_GUIDE":
+                    await chrome.tabs.create({
+                        url: chrome.runtime.getURL("guide.html")
+                    });
+                    sendResponse({
+                        ok: true
+                    });
+                    return;
                 case "FORGET_REMEMBERED_LOGIN":
                     await $acf6ce898a345e0f$var$forgetRememberedLogin();
                     sendResponse({

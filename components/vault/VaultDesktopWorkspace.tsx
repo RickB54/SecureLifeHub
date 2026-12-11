@@ -74,13 +74,26 @@ const AZ_LETTERS = [
 const SHOW_FOLDERS_STORAGE_KEY = "slh_vault_show_folders"
 const SHOW_FAVICONS_STORAGE_KEY = "slh_vault_show_favicons"
 
+function parseWebsites(raw?: unknown): string[] {
+  if (!raw || typeof raw !== "string") return []
+  return raw
+    .split(/[\s,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+function toFullUrl(raw: string): string {
+  const s = raw.trim()
+  return /^https?:\/\//i.test(s) ? s : `https://${s}`
+}
+
 function extractDomain(url?: unknown): string {
-  if (!url || typeof url !== "string" || !url.trim()) return ""
+  const first = parseWebsites(url)[0] || ""
+  if (!first) return ""
   try {
-    const withProto = /^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`
-    return new URL(withProto).hostname.replace(/^www\./i, "")
+    return new URL(toFullUrl(first)).hostname.replace(/^www\./i, "")
   } catch {
-    return url.trim().replace(/^https?:\/\//i, "").split("/")[0] || ""
+    return first.replace(/^https?:\/\//i, "").split("/")[0] || ""
   }
 }
 
@@ -428,12 +441,12 @@ function DraggableRecordCard({
           >
             <Key className="h-3 w-3" />
           </button>
-          {record.website && (
+          {parseWebsites(record.website).length > 0 && (
             <a
-              href={/^https?:\/\//i.test(record.website) ? record.website : `https://${record.website}`}
+              href={toFullUrl(parseWebsites(record.website)[0])}
               target="_blank"
               rel="noopener noreferrer"
-              title="Open website"
+              title={`Open ${parseWebsites(record.website)[0]}`}
               aria-label="Open website"
               className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white inline-flex items-center justify-center"
             >
@@ -2163,27 +2176,52 @@ export function VaultDesktopWorkspace({
                 </div>
               ) : (
                 <>
-                  {/* Website */}
-                  {(drawerDetails?.website || selectedRecord.website) && (
-                    <div className="p-3 rounded-xl bg-slate-950 border border-white/10 flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Website</div>
-                        <div className="text-slate-200 truncate">{drawerDetails?.website || selectedRecord.website}</div>
+                  {/* Website (supports comma-separated addresses; Open uses the first, with chooser when multiple) */}
+                  {(() => {
+                    const sites = parseWebsites(drawerDetails?.website || selectedRecord.website)
+                    if (sites.length === 0) return null
+                    return (
+                      <div className="p-3 rounded-xl bg-slate-950 border border-white/10 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                              Website{sites.length > 1 ? `s (${sites.length})` : ""}
+                            </div>
+                            <div className="text-slate-200 truncate">{sites[0]}</div>
+                          </div>
+                          <a
+                            href={toFullUrl(sites[0])}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-cyan-200 font-bold inline-flex items-center gap-1 shrink-0"
+                          >
+                            Open <ExternalLink className="h-3 w-3" />
+                          </a>
+                        </div>
+                        {sites.length > 1 && (
+                          <div className="pt-1.5 border-t border-white/5 space-y-1">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                              Other saved addresses
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {sites.slice(1).map((site, i) => (
+                                <a
+                                  key={`${site}-${i}`}
+                                  href={toFullUrl(site)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-[11px] text-cyan-200 font-semibold inline-flex items-center gap-1 max-w-full"
+                                >
+                                  <span className="truncate">{site}</span>
+                                  <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                                </a>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
-                      <a
-                        href={
-                          /^https?:\/\//i.test(drawerDetails?.website || selectedRecord.website)
-                            ? drawerDetails?.website || selectedRecord.website
-                            : `https://${drawerDetails?.website || selectedRecord.website}`
-                        }
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-cyan-200 font-bold inline-flex items-center gap-1 shrink-0"
-                      >
-                        Open <ExternalLink className="h-3 w-3" />
-                      </a>
-                    </div>
-                  )}
+                    )
+                  })()}
 
                   {/* Username */}
                   {(drawerDetails?.username || selectedRecord.username) && (

@@ -1587,7 +1587,7 @@ export default function HelpModal({ isOpen, onClose, theme, initialPageId }: { i
                             Back to Article
                         </button>
                         <div className="text-[10px] text-gray-600 text-center font-bold tracking-widest uppercase">
-                            Manual v2.3.0 • SecureLifeHub
+                            Manual v2.4.0 • SecureLifeHub
                         </div>
                     </div>
                 </div>
@@ -1675,7 +1675,7 @@ export default function HelpModal({ isOpen, onClose, theme, initialPageId }: { i
                                             <div className="min-w-0">
                                                 <div className="text-sm font-black text-white flex items-center gap-2 flex-wrap">
                                                     <span>Chrome Extension Guide →</span>
-                                                    <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-blue-500/25 text-blue-200 border border-blue-400/30">v2.3.0</span>
+                                                    <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-blue-500/25 text-blue-200 border border-blue-400/30">v2.4.0</span>
                                                 </div>
                                                 <p className="text-xs text-gray-300 mt-0.5">
                                                     Install, update, Production vs Local Dev, autofill, locking, Cards checkout, troubleshooting &amp; phone Quick Fill.
