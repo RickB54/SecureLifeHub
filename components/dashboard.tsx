@@ -26,6 +26,7 @@ import { readRecentPageVisits, RECENT_VISITS_EVENT, type RecentPageVisit } from 
 import { useAuth } from "@/components/auth-provider"
 import { getSharedCalendarCache, setSharedCalendarCache } from "@/lib/calendar-section-config"
 import { CONTACTS_COUNT_CHANGED_EVENT, getActiveContactsCount } from "@/lib/contacts-service"
+import { TODO_COUNT_CHANGED_EVENT, getOpenTodoCount } from "@/lib/todo-service"
 import { DATABASE_COUNT_CHANGED_EVENT, getDatabaseRecordCount } from "@/hooks/use-secure-database"
 import { getActiveLocalItem } from "@/lib/user-storage"
 import { readDashboardAppSummary } from "@/lib/external-app-settings"
@@ -91,6 +92,7 @@ export default function Dashboard({
   const [dbCount, setDbCount] = useState(0)
   const [journalCount, setJournalCount] = useState(0)
   const [contactsCount, setContactsCount] = useState(0)
+  const [todoOpenCount, setTodoOpenCount] = useState(0)
   const [viewMode, setViewMode] = useState<'grid' | 'wheel'>('grid')
   const [localScores, setLocalScores] = useState<Record<string, number>>({})
   const [configOpen, setConfigOpen] = useState(false)
@@ -154,6 +156,30 @@ export default function Dashboard({
     return () => {
       cancelled = true
       window.removeEventListener(DATABASE_COUNT_CHANGED_EVENT, onChanged)
+    }
+  }, [user?.id])
+
+  // ToDo open-task count: count-only HEAD query (cached per session, refreshed on ToDo mutations)
+  useEffect(() => {
+    const uid = user?.id
+    if (!uid) {
+      setTodoOpenCount(0)
+      return
+    }
+    let cancelled = false
+    const refreshTodoCount = (force = false) => {
+      getOpenTodoCount(uid, force)
+        .then((n) => {
+          if (!cancelled) setTodoOpenCount(n)
+        })
+        .catch(() => {})
+    }
+    refreshTodoCount(false)
+    const onChanged = () => refreshTodoCount(true)
+    window.addEventListener(TODO_COUNT_CHANGED_EVENT, onChanged)
+    return () => {
+      cancelled = true
+      window.removeEventListener(TODO_COUNT_CHANGED_EVENT, onChanged)
     }
   }, [user?.id])
 
@@ -446,6 +472,7 @@ export default function Dashboard({
         dbCount={dbCount}
         journalCount={journalCount}
         contactsCount={contactsCount}
+        todoOpenCount={todoOpenCount}
       />
 
       {/* Recents Log (collapsible, collapsed by default, 2-tap Clear confirm) */}

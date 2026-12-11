@@ -49,6 +49,7 @@ export const DEFAULT_ALLOWED_APP_IDS = new Set<string>([
   "type-assets",
   "security-audit",
   "contacts",
+  "todo",
   // External (5 of 8; Social Security, App Dev Journal, AG Account Tracker are excluded)
   "type-health-records",
   "calendar",

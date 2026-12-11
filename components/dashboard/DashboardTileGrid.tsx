@@ -100,6 +100,7 @@ const TILE_VISUALS: Record<
   "type-assets": { icon: <Box className="h-5 w-5" />, accent: "text-cyan-400", badgeBg: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30", helpId: "finance" },
   "security-audit": { icon: <Shield className="h-5 w-5" />, accent: "text-rose-400", badgeBg: "bg-rose-500/15 text-rose-300 border-rose-500/30", helpId: "passwords" },
   contacts: { icon: <Users className="h-5 w-5" />, accent: "text-cyan-400", badgeBg: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30", helpId: "contacts" },
+  todo: { icon: <CheckCircle2 className="h-5 w-5" />, accent: "text-emerald-400", badgeBg: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30", helpId: "todo" },
 }
 
 interface TileSubmenuItem {
@@ -200,6 +201,7 @@ interface DashboardTileGridProps {
   dbCount?: number
   journalCount?: number
   contactsCount?: number
+  todoOpenCount?: number
 }
 
 export function DashboardTileGrid({
@@ -212,6 +214,7 @@ export function DashboardTileGrid({
   dbCount,
   journalCount,
   contactsCount,
+  todoOpenCount,
 }: DashboardTileGridProps) {
   const { user, getAppAccess } = useAuth()
   const { settings, updateSettings } = useDashboardSettings(user?.id)
@@ -377,7 +380,7 @@ export function DashboardTileGrid({
   // Memoize quick views for all visible tiles + merged children + linked submenu apps (zero extra Supabase queries)
   const quickViews = useMemo(() => {
     const map: Record<string, ReturnType<typeof computeTileQuickView>> = {}
-    const extras = { calendarNext7, calendarCacheLoaded, dbCount, journalCount, contactsCount }
+    const extras = { calendarNext7, calendarCacheLoaded, dbCount, journalCount, contactsCount, todoOpenCount }
     const idsToCompute = new Set<DashboardTileId>([...visibleCore, ...visibleQuick, "financial-cards"])
     for (const parentId of [...visibleCore, ...visibleQuick]) {
       for (const childId of MERGED_CHILDREN_BY_PARENT[parentId] || []) {
@@ -388,7 +391,7 @@ export function DashboardTileGrid({
       map[id] = computeTileQuickView(id, records, settings, hideAllDetails, extras)
     }
     return map
-  }, [visibleCore, visibleQuick, records, settings, hideAllDetails, calendarNext7, calendarCacheLoaded, dbCount, journalCount, contactsCount])
+  }, [visibleCore, visibleQuick, records, settings, hideAllDetails, calendarNext7, calendarCacheLoaded, dbCount, journalCount, contactsCount, todoOpenCount])
 
   const favoriteTiles = useMemo(
     () => favorites.filter((id): id is DashboardTileId => id in TILE_VISUALS && canAccessItem(id)),

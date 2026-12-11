@@ -44,6 +44,7 @@ export function computeTileQuickView(
     dbCount?: number
     journalCount?: number
     contactsCount?: number
+    todoOpenCount?: number
   }
 ): TileQuickView {
   const all = records || []
@@ -438,6 +439,21 @@ export function computeTileQuickView(
       bigNumber: clients.length,
       lines: hideAllDetails ? ["Details hidden"] : clients.slice(0, 3).map((c) => c.title || "Client"),
       emptyText: "No clients saved",
+    }
+  }
+
+  if (tileId === "todo") {
+    const open = extras?.todoOpenCount ?? 0
+    return {
+      badge: `${open} OPEN`,
+      sectionLabel: "TASKS & LISTS",
+      subheading: "TODAY & UPCOMING",
+      bigNumber: open,
+      lines: [
+        open > 0 ? `${open} open task${open === 1 ? "" : "s"}` : "All caught up!",
+        "Lists, subtasks, due dates & reminders",
+      ],
+      emptyText: "Open ToDo",
     }
   }
 

@@ -65,6 +65,7 @@ import { HealthAppShell } from "@/components/health-ui/health-app-shell"
 import { isHealthAppPage, rememberSlhReturnPage } from "@/lib/health-route-map"
 import DoctorVisitHub from "@/components/doctor-visit-hub/DoctorVisitHub"
 import ContactsApp from "@/components/contacts/ContactsApp"
+import TodoApp from "@/components/todo/TodoApp"
 import { Minimize } from "lucide-react"
 
 function HomeContent() {
@@ -845,6 +846,16 @@ function HomeContent() {
       case "contacts":
         return (
           <ContactsApp
+            onBack={handleBack}
+            onOpenHelp={commonProps.onOpenHelp}
+            setActivePage={handleNavigate}
+          />
+        )
+
+      // ToDo (Quick Tool)
+      case "todo":
+        return (
+          <TodoApp
             onBack={handleBack}
             onOpenHelp={commonProps.onOpenHelp}
             setActivePage={handleNavigate}
