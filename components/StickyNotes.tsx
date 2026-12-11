@@ -20,6 +20,11 @@ import {
   formatStickySourceLabel,
   type StickySourceContext,
 } from "@/lib/sticky-source-context";
+
+function isSubAppNote(note: { source_app?: string | null } | null | undefined): boolean {
+  const app = (note?.source_app || "").trim();
+  return Boolean(app && app !== "Sticky Notes");
+}
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   DndContext,
@@ -848,7 +853,11 @@ export default function StickyNotes({
   };
 
   const [sortBy, setSortBy] = useState<string>("manual");
-  const [sourceFilter, setSourceFilter] = useState<string>("all");
+  const initialSubAppSource =
+    isPopup && sourceContext?.source_app && sourceContext.source_app !== "Sticky Notes"
+      ? sourceContext.source_app
+      : "all";
+  const [sourceFilter, setSourceFilter] = useState<string>(initialSubAppSource);
   const [dateFilter, setDateFilter] = useState<string>("all");
   const [dateFilterStart, setDateFilterStart] = useState("");
   const [dateFilterEnd, setDateFilterEnd] = useState("");
@@ -1061,6 +1070,15 @@ export default function StickyNotes({
     });
   }, [visibleNotes, localNoteOrder]);
 
+  // Sub-app menus: dynamic list of sub-apps that have >= 1 note (never includes "Sticky Notes" or Unassigned)
+  const subAppMenus = useMemo(() => {
+    const apps = new Set<string>();
+    notesStore.notes.forEach((n) => {
+      if (isSubAppNote(n)) apps.add(n.source_app!.trim());
+    });
+    return Array.from(apps).sort((a, b) => a.localeCompare(b));
+  }, [notesStore.notes]);
+
   // Distinct source apps present across all notes for the Source filter dropdown
   const availableSourceApps = useMemo(() => {
     const apps = new Set<string>();
@@ -1090,9 +1108,11 @@ export default function StickyNotes({
         if (!matchesTitle && !matchesContent && !matchesTag) return false;
       }
       if (selectedSection) {
+        if (isSubAppNote(n)) return false;
         return n.section_id === selectedSection || n.tags?.includes(`__section:${selectedSection}`);
       }
       if (selectedNotebook) {
+        if (isSubAppNote(n)) return false;
         const sectionIds = notesStore.sections.filter(s => s.notebook_id === selectedNotebook).map(s => s.id);
         return (n.section_id && sectionIds.includes(n.section_id)) || n.tags?.some(t => t.startsWith('__section:') && sectionIds.includes(t.replace('__section:', ''))) || !!n.tags?.includes(`__notebook:${selectedNotebook}`);
       }
@@ -1381,21 +1401,33 @@ export default function StickyNotes({
 
   const handleSaveNote = async () => {
     if (editingNote) {
-      const hasTag = !!editingNote.section_id || (editingNote.tags || []).some(t => !t.startsWith('__') || t.startsWith('__section:') || t.startsWith('__notebook:'));
-      if (!hasTag) {
-        if (!window.confirm("Save without a tag? If you are in a submenu, it will auto tag the note to that menu item name.")) {
-          setIsLabelModalOpen(true);
-          return;
+      const effectiveSource = sourceContext || resolveStickySourceContext();
+      const noteIsFromSubApp =
+        editingNote.id === 'new'
+          ? Boolean(effectiveSource?.source_app && effectiveSource.source_app !== "Sticky Notes")
+          : isSubAppNote(editingNote);
+
+      // In popup / sub-app mode, never force the user to pick a regular category
+      if (!noteIsFromSubApp) {
+        const hasTag = !!editingNote.section_id || (editingNote.tags || []).some(t => !t.startsWith('__') || t.startsWith('__section:') || t.startsWith('__notebook:'));
+        if (!hasTag) {
+          if (!window.confirm("Save without a tag? If you are in a submenu, it will auto tag the note to that menu item name.")) {
+            setIsLabelModalOpen(true);
+            return;
+          }
         }
       }
 
-      const sectionId = editingNote.section_id || null;
+      // Sub-app notes never attach to regular categories (section_id stays null, no __notebook:/__section: tags)
+      const cleanTagsForSubApp = (tags: string[]) =>
+        tags.filter((t) => !t.startsWith('__notebook:') && !t.startsWith('__section:'));
+      const sectionId = noteIsFromSubApp ? null : (editingNote.section_id || null);
+
       try {
         if (editingNote.id === 'new') {
-          const finalTags = [...(editingNote.tags || [])];
-          if (!finalTags.includes('__sticky-notes__')) finalTags.push('__sticky-notes__');
-          const effectiveSource = sourceContext || resolveStickySourceContext();
-          const newId = await notesStore.createNote(sectionId, editingNote.title, editingNote.content, finalTags, effectiveSource);
+          const baseTags = noteIsFromSubApp ? cleanTagsForSubApp(editingNote.tags || []) : [...(editingNote.tags || [])];
+          if (!baseTags.includes('__sticky-notes__')) baseTags.push('__sticky-notes__');
+          const newId = await notesStore.createNote(sectionId, editingNote.title, editingNote.content, baseTags, effectiveSource);
           if (editingNote.is_pinned) {
             await notesStore.updateNote(newId, { is_pinned: true });
             setLocalNoteOrder(prev => {
@@ -1406,18 +1438,19 @@ export default function StickyNotes({
           toast({ title: "Note Created" });
         } else {
           // Only write to DB if something actually changed to avoid bumping updated_at
+          const finalTags = noteIsFromSubApp ? cleanTagsForSubApp(editingNote.tags || []) : editingNote.tags;
           const snap = originalNoteSnapshot;
           const changed = !snap ||
             snap.title !== editingNote.title ||
             snap.content !== editingNote.content ||
-            snap.section_id !== editingNote.section_id ||
-            JSON.stringify(snap.tags) !== JSON.stringify(editingNote.tags);
+            snap.section_id !== sectionId ||
+            JSON.stringify(snap.tags) !== JSON.stringify(finalTags);
           if (changed) {
             await notesStore.updateNote(editingNote.id, {
               section_id: sectionId,
               title: editingNote.title,
               content: editingNote.content,
-              tags: editingNote.tags
+              tags: finalTags
             });
             toast({ title: "Note Updated" });
           } else {
@@ -1567,7 +1600,8 @@ export default function StickyNotes({
     const nb = notesStore.notebooks.find(n => n.id === id);
     if (!nb) return;
     const sectionIds = notesStore.sections.filter(s => s.notebook_id === id).map(s => s.id);
-    const notesInNb = notesStore.notes.filter(n => sectionIds.includes(n.section_id!) || n.tags?.some(t => t.startsWith('__section:') && sectionIds.includes(t.replace('__section:', ''))));
+    // Sub-app notes are strictly excluded — deleting a regular category can NEVER delete or modify them
+    const notesInNb = notesStore.notes.filter(n => !isSubAppNote(n) && (sectionIds.includes(n.section_id!) || n.tags?.some(t => t.startsWith('__section:') && sectionIds.includes(t.replace('__section:', '')))));
     
     setDeletePrompt({ isOpen: true, type: 'notebook', id, name: nb.name, noteCount: notesInNb.length });
   };
@@ -1582,7 +1616,8 @@ export default function StickyNotes({
   const handleDeleteSection = async (id: string) => {
     const sec = notesStore.sections.find(s => s.id === id);
     if (!sec) return;
-    const notesInSec = notesStore.notes.filter(n => n.section_id === id || n.tags?.includes(`__section:${id}`));
+    // Sub-app notes are strictly excluded — deleting a submenu/tag can NEVER delete or modify them
+    const notesInSec = notesStore.notes.filter(n => !isSubAppNote(n) && (n.section_id === id || n.tags?.includes(`__section:${id}`)));
     
     setDeletePrompt({ isOpen: true, type: 'section', id, name: sec.name, noteCount: notesInSec.length });
   };
@@ -1597,7 +1632,7 @@ export default function StickyNotes({
   const handleRemoveAllStatusesInSection = async (sectionId: string) => {
     if (!window.confirm("Are you sure you want to remove ALL status checkboxes from ALL notes in this section? This cannot be undone.")) return;
     
-    const notesInSection = notesStore.notes.filter(n => n.section_id === sectionId || n.tags?.includes(`__section:${sectionId}`));
+    const notesInSection = notesStore.notes.filter(n => !isSubAppNote(n) && (n.section_id === sectionId || n.tags?.includes(`__section:${sectionId}`)));
     
     let count = 0;
     for (const note of notesInSection) {
@@ -1711,6 +1746,45 @@ export default function StickyNotes({
           >
             Retry
           </button>
+        </div>
+      )}
+      {isPopup && sourceContext?.source_app && sourceContext.source_app !== "Sticky Notes" && (
+        <div className="px-3 py-1.5 bg-zinc-900/95 border-b border-zinc-800 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedSection(null);
+                setSelectedNotebook(null);
+                setSourceFilter(sourceContext.source_app);
+              }}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                sourceFilter === sourceContext.source_app && !selectedNotebook && !selectedSection
+                  ? "bg-amber-400 text-zinc-950"
+                  : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+              }`}
+            >
+              From {sourceContext.source_app}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedSection(null);
+                setSelectedNotebook(null);
+                setSourceFilter("all");
+              }}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                sourceFilter === "all" && !selectedNotebook && !selectedSection
+                  ? "bg-blue-600 text-white"
+                  : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+              }`}
+            >
+              All Notes
+            </button>
+          </div>
+          <span className="text-[10px] text-zinc-400 hidden sm:inline">
+            New notes save automatically under <strong className="text-amber-300">From {sourceContext.source_app}</strong>
+          </span>
         </div>
       )}
 
@@ -2067,8 +2141,8 @@ export default function StickyNotes({
           <ScrollArea className="flex-1 min-w-[16rem]">
             <div className="p-3 space-y-2">
               <button 
-                onClick={() => handleCategorySelect(() => { setSelectedSection(null); setSelectedNotebook(null); setExpandedNotebook(null); })}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-colors ${!selectedSection && !selectedNotebook ? 'bg-blue-600/20 text-blue-400' : 'text-zinc-400 hover:bg-zinc-900 hover:text-white'}`}
+                onClick={() => handleCategorySelect(() => { setSelectedSection(null); setSelectedNotebook(null); setExpandedNotebook(null); setSourceFilter("all"); })}
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-colors ${!selectedSection && !selectedNotebook && sourceFilter === "all" ? 'bg-blue-600/20 text-blue-400' : 'text-zinc-400 hover:bg-zinc-900 hover:text-white'}`}
               >
                 <div className="flex items-center gap-3"><LayoutDashboard className="w-4 h-4 shrink-0" /> All Stickies</div>
                 <div className="flex items-center gap-1 text-xs">
@@ -2086,6 +2160,54 @@ export default function StickyNotes({
                   })()}
                 </div>
               </button>
+
+              {/* Dynamic Sub-App Menus (created automatically when an app has >= 1 note, hidden when empty) */}
+              {subAppMenus.length > 0 && (
+                <div className="pt-2 pb-1 space-y-1 border-b border-zinc-800/80">
+                  <div className="px-3 text-[10px] font-black uppercase tracking-widest text-amber-400/80">
+                    From Sub-Apps
+                  </div>
+                  {subAppMenus.map((appName) => {
+                    const appNotes = visibleNotes.filter(
+                      (n) => (!prefs.isolate || n.tags?.includes('__sticky-notes__')) && n.source_app === appName
+                    );
+                    const appActive = appNotes.filter((n) => !n.tags?.includes('__archived__')).length;
+                    const appArchived = appNotes.filter((n) => n.tags?.includes('__archived__')).length;
+                    const isSelected = !selectedSection && !selectedNotebook && sourceFilter === appName;
+                    return (
+                      <button
+                        key={`subapp-${appName}`}
+                        type="button"
+                        onClick={() =>
+                          handleCategorySelect(() => {
+                            setSelectedSection(null);
+                            setSelectedNotebook(null);
+                            setSourceFilter(appName);
+                          })
+                        }
+                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-amber-500/20 text-amber-300 font-bold'
+                            : 'text-zinc-300 hover:bg-zinc-900 hover:text-white'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 truncate">
+                          <Tag className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                          <span className="truncate">From {appName}</span>
+                        </div>
+                        <div className="flex items-center gap-1 text-xs shrink-0">
+                          {appActive > 0 && <span className="opacity-60">{appActive}</span>}
+                          {appArchived > 0 && (
+                            <span className="text-red-400 font-bold bg-red-500/10 px-1.5 py-0.5 rounded-md">
+                              {appArchived}
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               
               {excludedNotebooks.length > 0 && (
                 <button
@@ -2105,6 +2227,7 @@ export default function StickyNotes({
 
               {notesStore.notebooks.filter(nb => !excludedNotebooks.includes(nb.id)).map(nb => {
                 const nbNotes = visibleNotes.filter(n => {
+                  if (isSubAppNote(n)) return false;
                   if (prefs.isolate && !n.tags?.includes('__sticky-notes__')) return false;
                   const sectionIds = notesStore.sections.filter(s => s.notebook_id === nb.id).map(s => s.id);
                   return (n.section_id && sectionIds.includes(n.section_id)) || n.tags?.some(t => t.startsWith('__section:') && sectionIds.includes(t.replace('__section:', ''))) || !!n.tags?.includes(`__notebook:${nb.id}`);
@@ -2115,7 +2238,7 @@ export default function StickyNotes({
                 <div key={nb.id} className="space-y-1">
                   <div className="flex items-center group">
                     <button 
-                      onClick={() => handleCategorySelect(() => { setSelectedNotebook(nb.id); setSelectedSection(null); setExpandedNotebook(expandedNotebook === nb.id ? null : nb.id); })}
+                      onClick={() => handleCategorySelect(() => { setSourceFilter("all"); setSelectedNotebook(nb.id); setSelectedSection(null); setExpandedNotebook(expandedNotebook === nb.id ? null : nb.id); })}
                       className={`flex-1 flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-colors ${selectedNotebook === nb.id && !selectedSection ? 'bg-blue-600/20 text-blue-400' : 'text-zinc-400 hover:bg-zinc-900 hover:text-white'}`}
                     >
                       <div className="flex items-center gap-3 truncate"><Folder className="w-4 h-4 shrink-0" /> <span className="truncate">{nb.name}</span></div>
@@ -2146,13 +2269,13 @@ export default function StickyNotes({
                   {(expandedNotebook === nb.id || expandAll) && (
                     <div className="pl-6 pr-2 space-y-1">
                       {notesStore.sections.filter(s => s.notebook_id === nb.id && !excludedSections.includes(s.id) && s.name.toLowerCase() !== 'general' && s.name !== nb.name).map(sec => {
-                        const secNotes = visibleNotes.filter(n => (!prefs.isolate || n.tags?.includes('__sticky-notes__')) && (n.section_id === sec.id || n.tags?.includes(`__section:${sec.id}`)));
+                        const secNotes = visibleNotes.filter(n => !isSubAppNote(n) && (!prefs.isolate || n.tags?.includes('__sticky-notes__')) && (n.section_id === sec.id || n.tags?.includes(`__section:${sec.id}`)));
                         const secActiveCount = secNotes.filter(n => !n.tags?.includes('__archived__')).length;
                         const secArchivedCount = secNotes.filter(n => n.tags?.includes('__archived__')).length;
                         return (
                         <div key={sec.id} className="flex items-center group">
                           <button 
-                            onClick={() => handleCategorySelect(() => setSelectedSection(sec.id))}
+                            onClick={() => handleCategorySelect(() => { setSourceFilter("all"); setSelectedSection(sec.id); })}
                             className={`flex-1 flex items-center justify-between px-3 py-1.5 rounded-lg text-sm transition-colors ${selectedSection === sec.id ? 'bg-blue-600/20 text-blue-400 font-bold' : 'text-zinc-500 hover:text-zinc-300 hover:bg-zinc-900/50 font-medium'}`}
                           >
                             <div className="flex items-center gap-3 truncate"><FileText className="w-3.5 h-3.5 shrink-0" /> <span className="truncate">{sec.name}</span></div>
@@ -2429,9 +2552,32 @@ export default function StickyNotes({
           </DndContext>
 
           {activeNotes.length === 0 && (
-            <div className="flex flex-col items-center justify-center h-64 opacity-50">
-              <CheckSquare className="w-16 h-16 mb-4 text-[#facc15]" />
-              <p className="text-[#facc15] font-bold text-lg">No stickies in this category</p>
+            <div className="flex flex-col items-center justify-center h-64 text-center px-4 gap-3">
+              <CheckSquare className="w-14 h-14 text-[#facc15] opacity-60" />
+              <p className="text-[#facc15] font-bold text-lg">
+                {sourceFilter !== "all" && sourceFilter !== "__unassigned__"
+                  ? `No notes from ${sourceFilter} yet`
+                  : "No stickies in this category"}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
+                <Button
+                  type="button"
+                  onClick={() => handleNewStickyClick()}
+                  className="bg-amber-400 hover:bg-amber-300 text-zinc-950 font-black text-xs px-4 h-9 rounded-xl cursor-pointer"
+                >
+                  <Plus className="w-4 h-4 mr-1" /> New note
+                </Button>
+                {sourceFilter !== "all" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setSourceFilter("all")}
+                    className="bg-zinc-900 border-zinc-700 text-zinc-200 hover:bg-zinc-800 text-xs px-4 h-9 rounded-xl cursor-pointer"
+                  >
+                    Show all notes
+                  </Button>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -3649,7 +3795,8 @@ export default function StickyNotes({
                   // Keep notes (untag them)
                   const isNb = deletePrompt.type === 'notebook';
                   let sectionIds = isNb ? notesStore.sections.filter(s => s.notebook_id === deletePrompt.id).map(s => s.id) : [deletePrompt.id];
-                  const notesToUpdate = notesStore.notes.filter(n => sectionIds.includes(n.section_id!) || n.tags?.some(t => t.startsWith('__section:') && sectionIds.includes(t.replace('__section:', ''))));
+                  // Sub-app notes are strictly protected — never modified when deleting a regular category
+                  const notesToUpdate = notesStore.notes.filter(n => !isSubAppNote(n) && (sectionIds.includes(n.section_id!) || n.tags?.some(t => t.startsWith('__section:') && sectionIds.includes(t.replace('__section:', '')))));
                   
                   // Unlink notes sequentially
                   for (const n of notesToUpdate) {
@@ -3678,7 +3825,8 @@ export default function StickyNotes({
                   // Delete notes sequentially (to ensure no orphaned UI state if Supabase cascade takes a moment)
                   const isNb = deletePrompt.type === 'notebook';
                   let sectionIds = isNb ? notesStore.sections.filter(s => s.notebook_id === deletePrompt.id).map(s => s.id) : [deletePrompt.id];
-                  const notesToDelete = notesStore.notes.filter(n => sectionIds.includes(n.section_id!) || n.tags?.some(t => t.startsWith('__section:') && sectionIds.includes(t.replace('__section:', ''))));
+                  // Sub-app notes are strictly protected — never deleted when deleting a regular category
+                  const notesToDelete = notesStore.notes.filter(n => !isSubAppNote(n) && (sectionIds.includes(n.section_id!) || n.tags?.some(t => t.startsWith('__section:') && sectionIds.includes(t.replace('__section:', '')))));
                   
                   for (const n of notesToDelete) {
                     await notesStore.deleteNote(n.id);

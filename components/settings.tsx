@@ -5,6 +5,17 @@ import { useRouter } from "next/navigation"
 import { useAuth } from "@/components/auth-provider"
 import { ensurePinReset1234 } from "@/lib/pin-security"
 import {
+  defaultDevicePrefs,
+  defaultStickyButtonPrefs,
+  getStickyButtonDevice,
+  loadStickyButtonPrefs,
+  saveStickyButtonPrefs,
+  STICKY_BTN_PREFS_EVENT,
+  type StickyButtonCorner,
+  type StickyButtonDevice,
+  type StickyButtonPrefs,
+} from "@/lib/sticky-button-prefs"
+import {
   VOICE_LANGUAGE_OPTIONS,
   getVoiceInputEnabled,
   getVoiceInputLanguagePref,
@@ -38,6 +49,7 @@ import {
   Moon,
   Sun,
   RotateCcw,
+  StickyNote,
   User,
   Mail,
   Globe,
@@ -118,6 +130,7 @@ type MainSettingsSectionId =
   | "automation"
   | "appearance"
   | "chromeExtension"
+  | "stickyButton"
   | "moduleAccess"
   | "adminAppAccess"
   | "dataManagement"
@@ -359,6 +372,7 @@ export default function Settings({
     automation: false,
     appearance: false,
     chromeExtension: false,
+    stickyButton: false,
     moduleAccess: false,
     adminAppAccess: false,
     dataManagement: false,
@@ -381,6 +395,7 @@ export default function Settings({
             automation: Boolean(parsed.automation ?? prev.automation),
             appearance: Boolean(parsed.appearance ?? prev.appearance),
             chromeExtension: Boolean(parsed.chromeExtension ?? prev.chromeExtension),
+            stickyButton: Boolean(parsed.stickyButton ?? prev.stickyButton),
             moduleAccess: Boolean(parsed.moduleAccess ?? prev.moduleAccess),
             adminAppAccess: Boolean(parsed.adminAppAccess ?? prev.adminAppAccess),
             dataManagement: Boolean(parsed.dataManagement ?? prev.dataManagement),
@@ -410,6 +425,7 @@ export default function Settings({
       automation: expand,
       appearance: expand,
       chromeExtension: expand,
+      stickyButton: expand,
       moduleAccess: expand,
       adminAppAccess: expand,
       dataManagement: expand,
@@ -424,6 +440,45 @@ export default function Settings({
 
 
   const { user, isAdmin, getAppAccess } = useAuth()
+  const [stickyBtnPrefs, setStickyBtnPrefs] = useState<StickyButtonPrefs>(() => defaultStickyButtonPrefs())
+  const [stickyBtnDeviceTab, setStickyBtnDeviceTab] = useState<StickyButtonDevice>("desktop")
+
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    setStickyBtnDeviceTab(getStickyButtonDevice(window.innerWidth))
+    if (!user?.id) return
+    setStickyBtnPrefs(loadStickyButtonPrefs(user.id))
+    const onChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent)?.detail
+      if (!detail || detail.userId === user.id) {
+        setStickyBtnPrefs(detail?.prefs || loadStickyButtonPrefs(user.id))
+      }
+    }
+    window.addEventListener(STICKY_BTN_PREFS_EVENT, onChanged)
+    return () => window.removeEventListener(STICKY_BTN_PREFS_EVENT, onChanged)
+  }, [user?.id])
+
+  const updateStickyBtnDevice = (
+    dev: StickyButtonDevice,
+    patch: Partial<{ visible: boolean; corner: StickyButtonCorner; customPos: { x: number; y: number } | null }>
+  ) => {
+    if (!user?.id) return
+    const next: StickyButtonPrefs = {
+      ...stickyBtnPrefs,
+      [dev]: { ...stickyBtnPrefs[dev], ...patch },
+    }
+    setStickyBtnPrefs(saveStickyButtonPrefs(user.id, next))
+  }
+
+  const resetStickyBtnDevice = (dev: StickyButtonDevice) => {
+    if (!user?.id) return
+    const next: StickyButtonPrefs = {
+      ...stickyBtnPrefs,
+      [dev]: defaultDevicePrefs(),
+    }
+    setStickyBtnPrefs(saveStickyButtonPrefs(user.id, next))
+    toast.success(`Sticky Notes button reset to default (${dev})`)
+  }
 
   useEffect(() => {
     if (typeof window === "undefined" || !user?.id) return
@@ -1627,6 +1682,126 @@ export default function Settings({
               <div>• <strong className="text-slate-200">Quick steps:</strong> Unzip → open <code>chrome://extensions</code> → turn ON Developer mode → <strong>Load unpacked</strong> → pick the folder → Pin &amp; sign in.</div>
             </div>
           </div>
+        </SettingsCard>
+
+        {/* Sticky Notes Button Section */}
+        <SettingsCard
+          title="Sticky Notes button"
+          icon={StickyNote}
+          color="amber"
+          theme={theme}
+          onOpenHelp={onOpenHelp}
+          helpId="sticky-notes"
+          isOpen={openMainSections.stickyButton}
+          onToggle={() => toggleMainSection("stickyButton")}
+        >
+          {(() => {
+            const devPrefs = stickyBtnPrefs[stickyBtnDeviceTab]
+            const corners: { id: StickyButtonCorner; label: string }[] = [
+              { id: "top-left", label: "Top Left" },
+              { id: "top-right", label: "Top Right" },
+              { id: "bottom-left", label: "Bottom Left" },
+              { id: "bottom-right", label: "Bottom Right" },
+            ]
+            return (
+              <div className="space-y-4">
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Control the floating Sticky Notes popup button separately for Desktop and Mobile. You can also drag the button anywhere on screen—it automatically snaps clear of Back-to-Top, bottom bars, and the Vault A–Z ruler. Hiding the button never affects your notes or the full Sticky Notes app.
+                </p>
+
+                {/* Desktop / Mobile profile switcher */}
+                <div className="inline-flex rounded-xl bg-slate-950 border border-white/10 p-1 gap-1">
+                  {(["desktop", "mobile"] as StickyButtonDevice[]).map((dev) => (
+                    <button
+                      key={dev}
+                      type="button"
+                      onClick={() => setStickyBtnDeviceTab(dev)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold capitalize transition-colors cursor-pointer ${
+                        stickyBtnDeviceTab === dev
+                          ? "bg-amber-400 text-zinc-950"
+                          : "text-slate-300 hover:bg-white/5"
+                      }`}
+                    >
+                      {dev}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Show / Hide switch */}
+                <div className="p-3.5 rounded-xl bg-slate-950/70 border border-white/10 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold text-slate-100">
+                      Show Sticky Notes button ({stickyBtnDeviceTab})
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      Hiding it only removes the floating button; your notes and full Sticky Notes app remain unchanged.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    aria-label={`Show Sticky Notes button on ${stickyBtnDeviceTab}`}
+                    checked={devPrefs.visible}
+                    onChange={(e) => {
+                      updateStickyBtnDevice(stickyBtnDeviceTab, { visible: e.target.checked })
+                      toast.success(
+                        e.target.checked
+                          ? `Sticky Notes button shown on ${stickyBtnDeviceTab}`
+                          : `Sticky Notes button hidden on ${stickyBtnDeviceTab}`
+                      )
+                    }}
+                    className="h-4 w-4 accent-amber-400 cursor-pointer shrink-0"
+                  />
+                </div>
+
+                {/* 4-corner position buttons (choosing a corner clears any dragged position) */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-200">Corner position ({stickyBtnDeviceTab})</span>
+                    {devPrefs.customPos && (
+                      <span className="text-[11px] text-amber-300 font-semibold">
+                        Custom dragged position active
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {corners.map((c) => {
+                      const isActive = !devPrefs.customPos && devPrefs.corner === c.id
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            updateStickyBtnDevice(stickyBtnDeviceTab, { corner: c.id, customPos: null })
+                            toast.success(`Sticky Notes button moved to ${c.label} (${stickyBtnDeviceTab})`)
+                          }}
+                          className={`px-3 py-2.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                            isActive
+                              ? "bg-amber-400/20 border-amber-400 text-amber-200"
+                              : "bg-slate-950/60 border-white/10 text-slate-300 hover:bg-white/10"
+                          }`}
+                        >
+                          {isActive ? "✓ " : ""}
+                          {c.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                {/* Reset to default */}
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => resetStickyBtnDevice(stickyBtnDeviceTab)}
+                    className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 text-amber-400" />
+                    Reset to default
+                  </button>
+                </div>
+              </div>
+            )
+          })()}
         </SettingsCard>
 
         {/* Admin-Only: App Access Control */}

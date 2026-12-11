@@ -10,6 +10,17 @@ import {
   formatStickySourceLabel,
   type StickySourceContext,
 } from "@/lib/sticky-source-context"
+import {
+  STICKY_BTN_PREFS_EVENT,
+  STICKY_BTN_SIZE,
+  defaultStickyButtonPrefs,
+  getStickyButtonDevice,
+  loadStickyButtonPrefs,
+  resolveSafeButtonPosition,
+  saveStickyButtonPrefs,
+  type StickyButtonDevice,
+  type StickyButtonPrefs,
+} from "@/lib/sticky-button-prefs"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 
 class StickyNotesErrorBoundary extends Component<
@@ -70,6 +81,8 @@ class StickyNotesErrorBoundary extends Component<
   }
 }
 
+const DRAG_THRESHOLD_PX = 6
+
 function GlobalStickyNotesLauncherInner() {
   const { user, isLocked, mustChangePassword, getAppAccess } = useAuth()
   const pathname = usePathname()
@@ -77,12 +90,25 @@ function GlobalStickyNotesLauncherInner() {
 
   const [open, setOpen] = useState(false)
   const [sourceContext, setSourceContext] = useState<StickySourceContext | null>(null)
-  const [shiftLeft, setShiftLeft] = useState(false)
-  const [shiftUp, setShiftUp] = useState(false)
+  const [prefs, setPrefs] = useState<StickyButtonPrefs>(() => defaultStickyButtonPrefs())
+  const [device, setDevice] = useState<StickyButtonDevice>("desktop")
+  const [renderedPos, setRenderedPos] = useState<{ x: number; y: number } | null>(null)
+  const [isDragging, setIsDragging] = useState(false)
 
   const hasUnsavedRef = useRef(false)
   const previousFocusRef = useRef<HTMLElement | null>(null)
   const dialogRef = useRef<HTMLDivElement | null>(null)
+
+  const dragStateRef = useRef<{
+    pointerId: number
+    startX: number
+    startY: number
+    origX: number
+    origY: number
+    moved: boolean
+    lastX: number
+    lastY: number
+  } | null>(null)
 
   const canAccessStickyNotes = Boolean(
     user && !isLocked && !mustChangePassword && getAppAccess("type-sticky-notes") !== "none"
@@ -93,6 +119,24 @@ function GlobalStickyNotesLauncherInner() {
 
   const isAuthUtilityRoute = pathname?.startsWith("/auth/")
 
+  // Load per-user desktop/mobile button prefs & listen for live updates from Settings
+  useEffect(() => {
+    if (!user?.id) {
+      setPrefs(defaultStickyButtonPrefs())
+      return
+    }
+    setPrefs(loadStickyButtonPrefs(user.id))
+
+    const onPrefsChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent)?.detail
+      if (!detail || detail.userId === user.id) {
+        setPrefs(detail?.prefs || loadStickyButtonPrefs(user.id))
+      }
+    }
+    window.addEventListener(STICKY_BTN_PREFS_EVENT, onPrefsChanged)
+    return () => window.removeEventListener(STICKY_BTN_PREFS_EVENT, onPrefsChanged)
+  }, [user?.id])
+
   // Immediately close popup and hide note content if app locks or session ends
   useEffect(() => {
     if (!canAccessStickyNotes && open) {
@@ -101,51 +145,32 @@ function GlobalStickyNotesLauncherInner() {
     }
   }, [canAccessStickyNotes, open])
 
-  // Detect right-edge A-Z rulers and fixed mobile bottom nav bars so the icon never overlaps them
+  // Compute safe on-screen position (temporary collision avoidance NEVER overwrites saved prefs!)
+  const recomputeSafePosition = useCallback(() => {
+    if (typeof window === "undefined") return
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const dev = getStickyButtonDevice(vw)
+    setDevice(dev)
+    const activePrefs = prefs[dev]
+    const safe = resolveSafeButtonPosition(activePrefs, vw, vh, STICKY_BTN_SIZE)
+    setRenderedPos(safe)
+  }, [prefs])
+
   useEffect(() => {
-    if (!canAccessStickyNotes || isOnFullStickyPage || isAuthUtilityRoute) return
-
-    const checkLayoutCollisions = () => {
-      try {
-        const vw = window.innerWidth
-        const vh = window.innerHeight
-        let needLeft = false
-        let needUp = false
-
-        // Detect right-edge A-Z ruler (e.g. Vault desktop ruler)
-        const rightRulers = document.querySelectorAll<HTMLElement>(
-          '[aria-label*="A to Z"], [aria-label*="A–Z"], [data-az-ruler="true"]'
-        )
-        for (const el of rightRulers) {
-          const r = el.getBoundingClientRect()
-          if (r.width > 0 && r.height > 100 && r.right >= vw - 48) {
-            needLeft = true
-            break
-          }
-        }
-
-        // Detect fixed bottom navigation bars on mobile/narrow viewports
-        const fixedEls = document.querySelectorAll<HTMLElement>("nav, footer, [data-bottom-nav='true']")
-        for (const el of fixedEls) {
-          const st = window.getComputedStyle(el)
-          if (st.position === "fixed" && st.display !== "none" && st.visibility !== "hidden") {
-            const r = el.getBoundingClientRect()
-            if (r.height >= 40 && r.bottom >= vh - 8 && r.width >= vw * 0.5) {
-              needUp = true
-              break
-            }
-          }
-        }
-
-        setShiftLeft(needLeft)
-        setShiftUp(needUp)
-      } catch {}
+    if (!canAccessStickyNotes || isOnFullStickyPage || isAuthUtilityRoute || isDragging) return
+    recomputeSafePosition()
+    const onResize = () => recomputeSafePosition()
+    const onScroll = () => recomputeSafePosition()
+    window.addEventListener("resize", onResize)
+    window.addEventListener("scroll", onScroll, { passive: true, capture: true })
+    const t = setTimeout(recomputeSafePosition, 250)
+    return () => {
+      clearTimeout(t)
+      window.removeEventListener("resize", onResize)
+      window.removeEventListener("scroll", onScroll, true)
     }
-
-    checkLayoutCollisions()
-    window.addEventListener("resize", checkLayoutCollisions)
-    return () => window.removeEventListener("resize", checkLayoutCollisions)
-  }, [canAccessStickyNotes, isOnFullStickyPage, isAuthUtilityRoute, pathname, searchParams])
+  }, [canAccessStickyNotes, isOnFullStickyPage, isAuthUtilityRoute, isDragging, recomputeSafePosition, pathname, searchParams])
 
   const restoreFocus = useCallback(() => {
     const prev = previousFocusRef.current
@@ -168,13 +193,97 @@ function GlobalStickyNotesLauncherInner() {
     setTimeout(restoreFocus, 0)
   }, [restoreFocus])
 
-  const handleOpen = (e: React.MouseEvent) => {
-    e.stopPropagation()
+  const openPopup = useCallback(() => {
     previousFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null
     const ctx = resolveStickySourceContext()
     setSourceContext(ctx)
     setOpen(true)
+  }, [])
+
+  // Pointer drag handlers (6px movement threshold so dragging NEVER opens the popup)
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation()
+    if (e.button !== 0 && e.pointerType === "mouse") return
+    const cur = renderedPos || { x: window.innerWidth - 60, y: window.innerHeight - 130 }
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: cur.x,
+      origY: cur.y,
+      moved: false,
+      lastX: cur.x,
+      lastY: cur.y,
+    }
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {}
+  }
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const st = dragStateRef.current
+    if (!st || st.pointerId !== e.pointerId) return
+    e.stopPropagation()
+    const dx = e.clientX - st.startX
+    const dy = e.clientY - st.startY
+    if (!st.moved && Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
+      st.moved = true
+      setIsDragging(true)
+    }
+    if (st.moved) {
+      const vw = window.innerWidth
+      const vh = window.innerHeight
+      const nx = Math.max(8, Math.min(vw - STICKY_BTN_SIZE - 8, Math.round(st.origX + dx)))
+      const ny = Math.max(8, Math.min(vh - STICKY_BTN_SIZE - 8, Math.round(st.origY + dy)))
+      st.lastX = nx
+      st.lastY = ny
+      setRenderedPos({ x: nx, y: ny })
+    }
+  }
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const st = dragStateRef.current
+    if (!st || st.pointerId !== e.pointerId) return
+    e.stopPropagation()
+    dragStateRef.current = null
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    } catch {}
+
+    if (st.moved) {
+      setIsDragging(false)
+      // Snap clear of obstacles & clamp on screen, then save user's explicit dragged position for this device
+      const vw = window.innerWidth
+      const vh = window.innerHeight
+      const dev = getStickyButtonDevice(vw)
+      const snapped = resolveSafeButtonPosition(
+        { ...prefs[dev], customPos: { x: st.lastX, y: st.lastY } },
+        vw,
+        vh,
+        STICKY_BTN_SIZE
+      )
+      setRenderedPos(snapped)
+      if (user?.id) {
+        const next: StickyButtonPrefs = {
+          ...prefs,
+          [dev]: { ...prefs[dev], customPos: snapped },
+        }
+        setPrefs(saveStickyButtonPrefs(user.id, next))
+      }
+      return
+    }
+
+    // Genuine click (moved < 6px) -> open Sticky Notes popup
+    openPopup()
+  }
+
+  const handlePointerCancel = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (dragStateRef.current?.pointerId === e.pointerId) {
+      dragStateRef.current = null
+      setIsDragging(false)
+      recomputeSafePosition()
+    }
   }
 
   // Capture-phase Escape handler while popup is open so it never leaks to an underlying sub-app modal
@@ -182,7 +291,6 @@ function GlobalStickyNotesLauncherInner() {
     if (!open) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return
-      // Always stop Escape from reaching the host sub-app / host modal while Sticky Notes popup is open
       e.stopPropagation()
       e.preventDefault()
       requestClose()
@@ -191,7 +299,6 @@ function GlobalStickyNotesLauncherInner() {
     return () => window.removeEventListener("keydown", onKeyDown, true)
   }, [open, requestClose])
 
-  // Move focus into the popup container when opened
   useEffect(() => {
     if (open && dialogRef.current) {
       dialogRef.current.focus()
@@ -202,34 +309,44 @@ function GlobalStickyNotesLauncherInner() {
     return null
   }
 
+  const activeDevicePrefs = prefs[device]
+
   return (
     <>
-      {/* Global Sticky Notes Icon — stacked cleanly above Back-to-Top on right edge (never covers sidebars or nav bars) */}
-      {!open && (
+      {/* Draggable, Collision-Safe Global Sticky Notes Button */}
+      {!open && activeDevicePrefs.visible && renderedPos && (
         <div
-          className="fixed z-[210] transition-all duration-200 print:hidden"
+          className={`fixed z-[210] print:hidden ${isDragging ? "" : "transition-[left,top] duration-150"}`}
           style={{
-            bottom: shiftUp
-              ? "max(8.25rem, calc(env(safe-area-inset-bottom, 0px) + 7.75rem))"
-              : "max(4.75rem, calc(env(safe-area-inset-bottom, 0px) + 4.25rem))",
-            right: shiftLeft
-              ? "max(3.5rem, calc(env(safe-area-inset-right, 0px) + 3.25rem))"
-              : "max(1.25rem, calc(env(safe-area-inset-right, 0px) + 0.75rem))",
+            left: `${renderedPos.x}px`,
+            top: `${renderedPos.y}px`,
+            touchAction: "none",
           }}
-          onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
         >
-          <HealthTooltip content="Sticky Notes (popup over current screen)">
+          <HealthTooltip content="Sticky Notes (click to open, drag to move)">
             <button
               type="button"
-              onClick={handleOpen}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerCancel}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  openPopup()
+                }
+              }}
               aria-label="Open Sticky Notes"
-              title="Sticky Notes"
+              title="Sticky Notes (drag to move)"
               data-global-sticky-launcher="true"
-              className="h-11 w-11 rounded-full bg-amber-400 hover:bg-amber-300 text-zinc-950 shadow-lg shadow-amber-900/40 border border-amber-200/60 flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
+              className={`h-11 w-11 rounded-full bg-amber-400 hover:bg-amber-300 text-zinc-950 shadow-lg shadow-amber-900/40 border border-amber-200/60 flex items-center justify-center select-none ${
+                isDragging ? "cursor-grabbing scale-105 ring-2 ring-amber-200" : "cursor-pointer active:scale-95"
+              }`}
             >
-              <StickyNote className="h-5 w-5" />
+              <StickyNote className="h-5 w-5 pointer-events-none" />
             </button>
           </HealthTooltip>
         </div>
@@ -264,7 +381,7 @@ function GlobalStickyNotesLauncherInner() {
                 <span className="truncate">
                   Opened from: <strong className="text-amber-100">{formatStickySourceLabel(sourceContext)}</strong>
                   <span className="hidden sm:inline text-amber-300/75 ml-2">
-                    • New notes automatically save this source. Closing returns you right where you left off.
+                    • New notes automatically save under From {sourceContext.source_app}. Closing returns you right where you left off.
                   </span>
                 </span>
                 <button
