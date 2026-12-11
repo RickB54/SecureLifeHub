@@ -1066,88 +1066,320 @@ export interface ImportDuplicateMatch {
   existingId: string
   existingName: string
   reason: string
+  inTrash?: boolean
+}
+
+export interface ExistingContactMatchRow {
+  id: string
+  display_name: string
+  first_name?: string | null
+  last_name?: string | null
+  company?: string | null
+  primary_phone?: string | null
+  primary_email?: string | null
+  phones?: LabeledValue[] | null
+  emails?: LabeledValue[] | null
+  deleted_at?: string | null
+}
+
+export type ImportClassificationKind = "new" | "already_have" | "review"
+
+export interface ImportRowClassification {
+  index: number
+  status: ImportClassificationKind
+  reason: string
+  matchedId?: string
+  matchedName?: string
+  matchedInTrash?: boolean
+  matchedInFile?: boolean
+}
+
+export interface ImportAnalysisResult {
+  existingTotalCount: number
+  classifications: ImportRowClassification[]
+  counts: { newCount: number; alreadyHaveCount: number; reviewCount: number }
+  /** Legacy duplicate map for Standard (Skip/Merge/Add) mode — active contacts only */
+  standardMatches: Map<number, ImportDuplicateMatch>
+}
+
+/**
+ * Normalizes a phone number to digits only, ignoring US/NANP +1 / leading 1 on 11-digit numbers.
+ * Returns empty string for values shorter than 7 digits.
+ */
+export function normalizePhoneForMatch(raw?: string | null): string {
+  const digits = normalizeDigits(raw)
+  if (digits.length === 11 && digits.startsWith("1")) return digits.slice(1)
+  return digits.length >= 7 ? digits : ""
+}
+
+function normalizeNameForMatch(raw?: string | null): string {
+  const clean = String(raw || "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase()
+  if (!clean || clean === "unnamed contact" || clean === "unnamed business") return ""
+  return clean
+}
+
+function extractNameKeys(r: {
+  display_name?: string | null
+  first_name?: string | null
+  last_name?: string | null
+}): Set<string> {
+  const keys = new Set<string>()
+  const dn = normalizeNameForMatch(r.display_name)
+  if (dn) keys.add(dn)
+  const fl = normalizeNameForMatch([r.first_name, r.last_name].filter(Boolean).join(" "))
+  if (fl) keys.add(fl)
+  return keys
+}
+
+interface IndexedMatchRecord {
+  id: string
+  displayName: string
+  inTrash: boolean
+  fromFile: boolean
+  names: Set<string>
+  phones: Set<string>
+  emails: Set<string>
+}
+
+/**
+ * Pure, testable import classifier:
+ * - Matches against ALL existing contacts (active + Trash) using all phones (digits only, ignore +1),
+ *   all emails (any case), and name.
+ * - Same name + same phone/email => already_have (skip).
+ * - Name-only match with no phone/email on either side => already_have (skip).
+ * - Partial matches (same name + different details, or same phone/email + different name) => review.
+ * - Also deduplicates within the imported file itself.
+ */
+export function classifyImportContacts(
+  existingRows: ExistingContactMatchRow[],
+  drafts: ContactDraft[]
+): ImportAnalysisResult {
+  const byPhone = new Map<string, IndexedMatchRecord[]>()
+  const byEmail = new Map<string, IndexedMatchRecord[]>()
+  const byName = new Map<string, IndexedMatchRecord[]>()
+
+  const pushMap = (map: Map<string, IndexedMatchRecord[]>, key: string, rec: IndexedMatchRecord) => {
+    if (!key) return
+    const list = map.get(key)
+    if (list) list.push(rec)
+    else map.set(key, [rec])
+  }
+
+  const indexRecord = (rec: IndexedMatchRecord) => {
+    for (const p of rec.phones) pushMap(byPhone, p, rec)
+    for (const e of rec.emails) pushMap(byEmail, e, rec)
+    for (const n of rec.names) pushMap(byName, n, rec)
+  }
+
+  for (const r of existingRows) {
+    const phones = new Set<string>()
+    for (const p of [r.primary_phone, ...(r.phones || []).map((x) => x.value)]) {
+      const np = normalizePhoneForMatch(p)
+      if (np) phones.add(np)
+    }
+    const emails = new Set<string>()
+    for (const e of [r.primary_email, ...(r.emails || []).map((x) => x.value)]) {
+      const ne = normalizeEmail(e)
+      if (ne) emails.add(ne)
+    }
+    indexRecord({
+      id: r.id,
+      displayName: r.display_name,
+      inTrash: Boolean(r.deleted_at),
+      fromFile: false,
+      names: extractNameKeys(r),
+      phones,
+      emails,
+    })
+  }
+
+  const classifications: ImportRowClassification[] = []
+  const standardMatches = new Map<number, ImportDuplicateMatch>()
+  let newCount = 0
+  let alreadyHaveCount = 0
+  let reviewCount = 0
+
+  drafts.forEach((d, idx) => {
+    const dn = buildDisplayName(d)
+    const inNames = extractNameKeys({
+      display_name: dn,
+      first_name: d.first_name,
+      last_name: d.last_name,
+    })
+    const inPhones = new Set<string>()
+    for (const p of d.phones || []) {
+      const np = normalizePhoneForMatch(p.value)
+      if (np) inPhones.add(np)
+    }
+    const inEmails = new Set<string>()
+    for (const e of d.emails || []) {
+      const ne = normalizeEmail(e.value)
+      if (ne) inEmails.add(ne)
+    }
+
+    // Gather all candidate matches across phones, emails, and names
+    const candidates = new Map<string, IndexedMatchRecord>()
+    for (const p of inPhones) {
+      for (const rec of byPhone.get(p) || []) candidates.set(rec.id, rec)
+    }
+    for (const e of inEmails) {
+      for (const rec of byEmail.get(e) || []) candidates.set(rec.id, rec)
+    }
+    for (const n of inNames) {
+      for (const rec of byName.get(n) || []) candidates.set(rec.id, rec)
+    }
+
+    let bestAlready: ImportRowClassification | null = null
+    let bestReview: ImportRowClassification | null = null
+    let bestActiveStd: ImportDuplicateMatch | null = null
+
+    for (const cand of candidates.values()) {
+      const sameName = Array.from(inNames).some((n) => cand.names.has(n))
+      const samePhone = Array.from(inPhones).some((p) => cand.phones.has(p))
+      const sameEmail = Array.from(inEmails).some((e) => cand.emails.has(e))
+      const sameDetail = samePhone || sameEmail
+      const eitherHasDetails =
+        inPhones.size > 0 || inEmails.size > 0 || cand.phones.size > 0 || cand.emails.size > 0
+
+      const suffix = cand.fromFile ? " (duplicate in file)" : cand.inTrash ? " (in Trash)" : ""
+
+      if (!cand.fromFile && !cand.inTrash && !bestActiveStd) {
+        bestActiveStd = {
+          existingId: cand.id,
+          existingName: cand.displayName,
+          reason: sameEmail ? "Same email" : samePhone ? "Same phone" : "Same name",
+        }
+      }
+
+      if (sameName && sameDetail) {
+        bestAlready = {
+          index: idx,
+          status: "already_have",
+          reason: `Same name & ${samePhone && sameEmail ? "phone/email" : samePhone ? "phone" : "email"}${suffix}`,
+          matchedId: cand.fromFile ? undefined : cand.id,
+          matchedName: cand.displayName,
+          matchedInTrash: cand.inTrash,
+          matchedInFile: cand.fromFile,
+        }
+        break
+      }
+      if (sameName && !eitherHasDetails) {
+        bestAlready = {
+          index: idx,
+          status: "already_have",
+          reason: `Same name (no phone/email)${suffix}`,
+          matchedId: cand.fromFile ? undefined : cand.id,
+          matchedName: cand.displayName,
+          matchedInTrash: cand.inTrash,
+          matchedInFile: cand.fromFile,
+        }
+        break
+      }
+      if (sameName && !sameDetail && eitherHasDetails && !bestReview) {
+        bestReview = {
+          index: idx,
+          status: "review",
+          reason: `Same name as "${cand.displayName}", different phone/email${suffix}`,
+          matchedId: cand.fromFile ? undefined : cand.id,
+          matchedName: cand.displayName,
+          matchedInTrash: cand.inTrash,
+          matchedInFile: cand.fromFile,
+        }
+      } else if (!sameName && sameDetail && !bestReview) {
+        bestReview = {
+          index: idx,
+          status: "review",
+          reason: `Same ${samePhone && sameEmail ? "phone & email" : samePhone ? "phone" : "email"} as "${cand.displayName}"${suffix}`,
+          matchedId: cand.fromFile ? undefined : cand.id,
+          matchedName: cand.displayName,
+          matchedInTrash: cand.inTrash,
+          matchedInFile: cand.fromFile,
+        }
+      }
+    }
+
+    if (bestActiveStd) {
+      standardMatches.set(idx, bestActiveStd)
+    }
+
+    if (bestAlready) {
+      alreadyHaveCount++
+      classifications.push(bestAlready)
+    } else if (bestReview) {
+      reviewCount++
+      classifications.push(bestReview)
+      // Also index this row for in-file dedupe so exact copies later in the same file are skipped
+      indexRecord({
+        id: `__file_${idx}`,
+        displayName: dn,
+        inTrash: false,
+        fromFile: true,
+        names: inNames,
+        phones: inPhones,
+        emails: inEmails,
+      })
+    } else {
+      newCount++
+      classifications.push({
+        index: idx,
+        status: "new",
+        reason: "New contact",
+      })
+      indexRecord({
+        id: `__file_${idx}`,
+        displayName: dn,
+        inTrash: false,
+        fromFile: true,
+        names: inNames,
+        phones: inPhones,
+        emails: inEmails,
+      })
+    }
+  })
+
+  return {
+    existingTotalCount: existingRows.length,
+    classifications,
+    counts: { newCount, alreadyHaveCount, reviewCount },
+    standardMatches,
+  }
+}
+
+/**
+ * Fetches ONLY matching fields across ALL user contacts (including Trash) once per import,
+ * then classifies every incoming draft as New, Already have, or Review.
+ */
+export async function analyzeImportAgainstExisting(
+  userId: string,
+  drafts: ContactDraft[]
+): Promise<ImportAnalysisResult> {
+  const existingRows: ExistingContactMatchRow[] = []
+  let offset = 0
+  const chunkSize = 1000
+  while (true) {
+    const { data, error } = await supabase
+      .from("contacts")
+      .select("id,display_name,first_name,last_name,company,primary_phone,primary_email,phones,emails,deleted_at")
+      .eq("user_id", userId)
+      .range(offset, offset + chunkSize - 1)
+    if (error) throw new Error(error.message)
+    const batch = (data || []) as ExistingContactMatchRow[]
+    existingRows.push(...batch)
+    if (batch.length < chunkSize) break
+    offset += chunkSize
+  }
+  return classifyImportContacts(existingRows, drafts)
 }
 
 export async function findDuplicateMatchesForImport(
   userId: string,
   drafts: ContactDraft[]
 ): Promise<Map<number, ImportDuplicateMatch>> {
-  const existingRows: {
-    id: string
-    display_name: string
-    company: string | null
-    primary_phone: string | null
-    primary_email: string | null
-    phones: LabeledValue[]
-    emails: LabeledValue[]
-  }[] = []
-
-  let offset = 0
-  const chunkSize = 1000
-  while (true) {
-    const { data, error } = await supabase
-      .from("contacts")
-      .select("id,display_name,company,primary_phone,primary_email,phones,emails")
-      .eq("user_id", userId)
-      .is("deleted_at", null)
-      .range(offset, offset + chunkSize - 1)
-    if (error) throw new Error(error.message)
-    const batch = (data || []) as typeof existingRows
-    existingRows.push(...batch)
-    if (batch.length < chunkSize) break
-    offset += chunkSize
-  }
-
-  const byEmail = new Map<string, { id: string; display_name: string }>()
-  const byPhone = new Map<string, { id: string; display_name: string }>()
-  const byName = new Map<string, { id: string; display_name: string }>()
-
-  for (const r of existingRows) {
-    const info = { id: r.id, display_name: r.display_name }
-    const allEmails = [r.primary_email, ...(r.emails || []).map((e) => e.value)]
-    for (const em of allEmails) {
-      const n = normalizeEmail(em)
-      if (n && !byEmail.has(n)) byEmail.set(n, info)
-    }
-    const allPhones = [r.primary_phone, ...(r.phones || []).map((p) => p.value)]
-    for (const ph of allPhones) {
-      const d = normalizeDigits(ph)
-      if (d.length >= 7) {
-        const k = d.slice(-10)
-        if (!byPhone.has(k)) byPhone.set(k, info)
-      }
-    }
-    const nameKey = `${(r.display_name || "").trim().toLowerCase()}|${(r.company || "").trim().toLowerCase()}`
-    if (r.display_name?.trim() && !byName.has(nameKey)) byName.set(nameKey, info)
-  }
-
-  const matches = new Map<number, ImportDuplicateMatch>()
-  drafts.forEach((d, idx) => {
-    for (const e of d.emails || []) {
-      const n = normalizeEmail(e.value)
-      if (n && byEmail.has(n)) {
-        const m = byEmail.get(n)!
-        matches.set(idx, { existingId: m.id, existingName: m.display_name, reason: `Email ${n}` })
-        return
-      }
-    }
-    for (const p of d.phones || []) {
-      const digits = normalizeDigits(p.value)
-      if (digits.length >= 7 && byPhone.has(digits.slice(-10))) {
-        const m = byPhone.get(digits.slice(-10))!
-        matches.set(idx, { existingId: m.id, existingName: m.display_name, reason: `Phone ${p.value}` })
-        return
-      }
-    }
-    const dn = buildDisplayName(d)
-    const nk = `${dn.trim().toLowerCase()}|${(d.company || "").trim().toLowerCase()}`
-    if (byName.has(nk)) {
-      const m = byName.get(nk)!
-      matches.set(idx, { existingId: m.id, existingName: m.display_name, reason: `Name ${dn}` })
-    }
-  })
-
-  return matches
+  const analysis = await analyzeImportAgainstExisting(userId, drafts)
+  return analysis.standardMatches
 }
 
 export type DuplicateResolution = "skip" | "merge" | "add"
@@ -1180,20 +1412,28 @@ export async function executeImportBatch(
     drafts: ContactDraft[]
     duplicateMatches: Map<number, ImportDuplicateMatch>
     resolutions: Map<number, DuplicateResolution>
+    /** When provided ("Add new contacts only" mode), strictly enforces add/skip and never merges or edits existing contacts. */
+    explicitActions?: Map<number, "add" | "skip">
   }
 ): Promise<ExecuteImportResult> {
-  // 1. Ensure all category_names exist as ContactCategory rows
+  // 1. Ensure category_names exist ONLY for rows that will actually be imported
   let categories = await listCategories(userId, true)
   const catByLowerName = new Map(categories.map((c) => [c.name.trim().toLowerCase(), c]))
   const neededNames = new Set<string>()
-  for (const d of params.drafts) {
+  params.drafts.forEach((d, i) => {
+    const act: DuplicateResolution = params.explicitActions
+      ? params.explicitActions.get(i) || "skip"
+      : params.duplicateMatches.get(i)
+      ? params.resolutions.get(i) || "skip"
+      : "add"
+    if (act === "skip") return
     for (const name of d.category_names || []) {
       const clean = name.trim()
       if (clean && !catByLowerName.has(clean.toLowerCase())) {
         neededNames.add(clean)
       }
     }
-  }
+  })
   for (const name of neededNames) {
     try {
       const created = await createCategory(userId, name)
@@ -1246,14 +1486,18 @@ export async function executeImportBatch(
       const draft: ContactDraft = { ...rawDraft, category_ids: mappedCatIds }
 
       const dup = params.duplicateMatches.get(i)
-      const action: DuplicateResolution = dup ? params.resolutions.get(i) || "skip" : "add"
+      const action: DuplicateResolution = params.explicitActions
+        ? params.explicitActions.get(i) || "skip"
+        : dup
+        ? params.resolutions.get(i) || "skip"
+        : "add"
 
       if (action === "skip") {
         skipped++
         continue
       }
 
-      if (action === "merge" && dup) {
+      if (!params.explicitActions && action === "merge" && dup) {
         try {
           const existing = await getContactDetail(userId, dup.existingId, true)
           if (!existing) {

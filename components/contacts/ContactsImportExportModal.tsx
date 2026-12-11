@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useState, useEffect } from "react"
+import React, { useState, useEffect, useMemo } from "react"
 import {
   X,
   Upload,
@@ -11,6 +11,7 @@ import {
   FileSpreadsheet,
   FileJson,
   FileText,
+  ShieldCheck,
 } from "lucide-react"
 import { toast } from "sonner"
 import {
@@ -21,13 +22,15 @@ import {
   type ParsedImportResult,
 } from "@/lib/contacts-io"
 import {
+  analyzeImportAgainstExisting,
   executeImportBatch,
   fetchContactsForExport,
-  findDuplicateMatchesForImport,
   inspectUndoImport,
   listImportBatches,
   undoImportBatch,
   type DuplicateResolution,
+  type ImportAnalysisResult,
+  type ImportClassificationKind,
   type ImportDuplicateMatch,
   type ListContactsOptions,
   type UndoInspection,
@@ -82,12 +85,24 @@ export default function ContactsImportExportModal({
 }: ContactsImportExportModalProps) {
   const [tab, setTab] = useState<"import" | "export">(initialTab)
 
+  // Import mode: default to "add_new_only" whenever contacts already exist
+  const [importMode, setImportMode] = useState<"add_new_only" | "standard">(
+    totalCount > 0 ? "add_new_only" : "standard"
+  )
+  const [userChoseMode, setUserChoseMode] = useState(false)
+
   // Import state
   const [fileName, setFileName] = useState("")
   const [parsed, setParsed] = useState<ParsedImportResult | null>(null)
+  const [analysis, setAnalysis] = useState<ImportAnalysisResult | null>(null)
+  const [reviewAddSet, setReviewAddSet] = useState<Set<number>>(new Set())
+  const [previewFilter, setPreviewFilter] = useState<"all" | ImportClassificationKind>("all")
+
+  // Standard mode state
   const [dupMatches, setDupMatches] = useState<Map<number, ImportDuplicateMatch>>(new Map())
   const [resolutions, setResolutions] = useState<Map<number, DuplicateResolution>>(new Map())
   const [bulkDupAction, setBulkDupAction] = useState<DuplicateResolution>("skip")
+
   const [checkingDups, setCheckingDups] = useState(false)
   const [importing, setImporting] = useState(false)
   const [importSummary, setImportSummary] = useState<{
@@ -112,8 +127,13 @@ export default function ContactsImportExportModal({
   useEffect(() => {
     if (!open) return
     setTab(initialTab)
+    setImportMode(totalCount > 0 ? "add_new_only" : "standard")
+    setUserChoseMode(false)
     setExportScope(selectedIds.length > 0 ? "selected" : "all")
     setParsed(null)
+    setAnalysis(null)
+    setReviewAddSet(new Set())
+    setPreviewFilter("all")
     setFileName("")
     setDupMatches(new Map())
     setResolutions(new Map())
@@ -125,7 +145,25 @@ export default function ContactsImportExportModal({
       .then(setBatches)
       .catch(() => {})
       .finally(() => setLoadingBatches(false))
-  }, [open, initialTab, userId, selectedIds.length])
+  }, [open, initialTab, userId, selectedIds.length, totalCount])
+
+  const addNewOnlyToAddCount = useMemo(() => {
+    if (!analysis) return 0
+    return analysis.counts.newCount + reviewAddSet.size
+  }, [analysis, reviewAddSet])
+
+  const visiblePreviewRows = useMemo(() => {
+    if (!parsed) return []
+    const rows = parsed.contacts.map((contact, idx) => ({
+      idx,
+      contact,
+      classification: analysis?.classifications[idx],
+    }))
+    if (importMode === "add_new_only" && previewFilter !== "all") {
+      return rows.filter((r) => r.classification?.status === previewFilter)
+    }
+    return rows
+  }, [parsed, analysis, importMode, previewFilter])
 
   if (!open) return null
 
@@ -136,21 +174,29 @@ export default function ContactsImportExportModal({
 
     setImportSummary(null)
     setFileName(file.name)
+    setReviewAddSet(new Set())
+    setPreviewFilter("all")
     try {
       const text = await file.text()
       const res = detectAndParseImport(file.name, text)
       setParsed(res)
       setCheckingDups(true)
-      const matches = await findDuplicateMatchesForImport(userId, res.contacts)
-      setDupMatches(matches)
+      // Fetches ONLY matching fields across ALL contacts (including Trash) ONCE per import
+      const result = await analyzeImportAgainstExisting(userId, res.contacts)
+      setAnalysis(result)
+      setDupMatches(result.standardMatches)
+      if (!userChoseMode && result.existingTotalCount > 0) {
+        setImportMode("add_new_only")
+      }
       const initialRes = new Map<number, DuplicateResolution>()
-      for (const idx of matches.keys()) {
+      for (const idx of result.standardMatches.keys()) {
         initialRes.set(idx, bulkDupAction)
       }
       setResolutions(initialRes)
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Could not read file")
       setParsed(null)
+      setAnalysis(null)
     } finally {
       setCheckingDups(false)
     }
@@ -165,8 +211,69 @@ export default function ContactsImportExportModal({
     setResolutions(next)
   }
 
+  const toggleReviewRow = (idx: number) => {
+    setReviewAddSet((prev) => {
+      const next = new Set(prev)
+      if (next.has(idx)) next.delete(idx)
+      else next.add(idx)
+      return next
+    })
+  }
+
   const handleRunImport = async () => {
     if (!parsed || parsed.contacts.length === 0) return
+
+    if (importMode === "add_new_only") {
+      if (!analysis) return
+      if (addNewOnlyToAddCount === 0) {
+        toast.info("No new contacts to add.")
+        return
+      }
+      const explicitActions = new Map<number, "add" | "skip">()
+      analysis.classifications.forEach((cls) => {
+        if (cls.status === "new") {
+          explicitActions.set(cls.index, "add")
+        } else if (cls.status === "review" && reviewAddSet.has(cls.index)) {
+          explicitActions.set(cls.index, "add")
+        } else {
+          explicitActions.set(cls.index, "skip")
+        }
+      })
+
+      setImporting(true)
+      try {
+        const res = await executeImportBatch(userId, {
+          format: parsed.format,
+          fileName,
+          drafts: parsed.contacts,
+          duplicateMatches: new Map(),
+          resolutions: new Map(),
+          explicitActions,
+        })
+        setImportSummary({
+          added: res.added,
+          merged: 0,
+          skipped: res.skipped,
+          failed: res.failed,
+          errors: res.errors,
+        })
+        toast.success(
+          `Import complete: ${res.added} added, ${res.skipped} skipped${
+            res.failed ? `, ${res.failed} failed` : ""
+          }`
+        )
+        const freshBatches = await listImportBatches(userId)
+        setBatches(freshBatches)
+        onCompleted()
+      } catch (err: unknown) {
+        toast.error(err instanceof Error ? err.message : "Import failed")
+      } finally {
+        setImporting(false)
+      }
+      return
+    }
+
+    // Standard mode (Skip / Merge / Add)
     setImporting(true)
     try {
       const res = await executeImportBatch(userId, {
@@ -297,6 +404,51 @@ export default function ContactsImportExportModal({
         <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:px-5">
           {tab === "import" ? (
             <>
+              {/* Import Mode Toggle */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
+                  <div className="text-xs">
+                    <div className="font-semibold text-white">Import Mode</div>
+                    <div className="text-[11px] text-slate-400">
+                      {importMode === "add_new_only"
+                        ? "Never edits existing contacts. Checks all contacts (including Trash) and removes duplicates in the file."
+                        : "Standard mode lets you skip, merge into existing contacts, or add as new."}
+                    </div>
+                  </div>
+                </div>
+                <div className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImportMode("add_new_only")
+                      setUserChoseMode(true)
+                    }}
+                    className={`rounded-md px-2.5 py-1 font-medium transition ${
+                      importMode === "add_new_only"
+                        ? "bg-emerald-600 text-white"
+                        : "text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    Add new contacts only
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImportMode("standard")
+                      setUserChoseMode(true)
+                    }}
+                    className={`rounded-md px-2.5 py-1 font-medium transition ${
+                      importMode === "standard"
+                        ? "bg-cyan-600 text-white"
+                        : "text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    Standard (Merge/Skip)
+                  </button>
+                </div>
+              </div>
+
               {/* File picker */}
               <div className="rounded-xl border border-dashed border-slate-700 bg-slate-950/60 p-4 text-center">
                 <p className="text-sm font-medium text-slate-200">
@@ -322,26 +474,79 @@ export default function ContactsImportExportModal({
               {parsed && (
                 <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="rounded-md bg-cyan-500/20 px-2 py-0.5 text-xs font-semibold text-cyan-300">
                         {FORMAT_LABELS[parsed.format] || parsed.format}
                       </span>
-                      <span className="ml-2 text-sm font-medium text-white">
-                        {parsed.contacts.length} ready to import
-                      </span>
-                      {dupMatches.size > 0 && (
-                        <span className="ml-2 text-xs text-amber-300">
-                          • {dupMatches.size} possible duplicate{dupMatches.size === 1 ? "" : "s"}
-                        </span>
+
+                      {importMode === "add_new_only" && analysis ? (
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewFilter("all")}
+                            className={`rounded-md px-2 py-0.5 font-medium ${
+                              previewFilter === "all"
+                                ? "bg-slate-700 text-white"
+                                : "bg-slate-900 text-slate-400 hover:text-white"
+                            }`}
+                          >
+                            All ({parsed.contacts.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewFilter("new")}
+                            className={`rounded-md px-2 py-0.5 font-semibold ${
+                              previewFilter === "new"
+                                ? "bg-emerald-600 text-white"
+                                : "bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                            }`}
+                          >
+                            New ({analysis.counts.newCount})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewFilter("already_have")}
+                            className={`rounded-md px-2 py-0.5 font-semibold ${
+                              previewFilter === "already_have"
+                                ? "bg-slate-600 text-white"
+                                : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                            }`}
+                          >
+                            Already have ({analysis.counts.alreadyHaveCount})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewFilter("review")}
+                            className={`rounded-md px-2 py-0.5 font-semibold ${
+                              previewFilter === "review"
+                                ? "bg-amber-600 text-white"
+                                : "bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"
+                            }`}
+                          >
+                            Review ({analysis.counts.reviewCount})
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <span className="text-sm font-medium text-white">
+                            {parsed.contacts.length} ready to import
+                          </span>
+                          {dupMatches.size > 0 && (
+                            <span className="text-xs text-amber-300">
+                              • {dupMatches.size} possible duplicate{dupMatches.size === 1 ? "" : "s"}
+                            </span>
+                          )}
+                        </>
                       )}
+
                       {parsed.errors.length > 0 && (
-                        <span className="ml-2 text-xs text-rose-400">
+                        <span className="text-xs text-rose-400">
                           • {parsed.errors.length} row error{parsed.errors.length === 1 ? "" : "s"}
                         </span>
                       )}
                     </div>
 
-                    {dupMatches.size > 0 && (
+                    {importMode === "standard" && dupMatches.size > 0 && (
                       <div className="flex items-center gap-1.5 text-xs">
                         <span className="text-slate-400">Duplicates:</span>
                         {(["skip", "merge", "add"] as DuplicateResolution[]).map((act) => (
@@ -380,9 +585,9 @@ export default function ContactsImportExportModal({
                   )}
 
                   {checkingDups ? (
-                    <p className="text-xs text-slate-400">Checking for duplicates...</p>
+                    <p className="text-xs text-slate-400">Checking against all contacts (including Trash)...</p>
                   ) : (
-                    <div className="max-h-60 overflow-auto rounded-lg border border-slate-800">
+                    <div className="max-h-64 overflow-auto rounded-lg border border-slate-800">
                       <table className="w-full text-left text-xs">
                         <thead className="sticky top-0 bg-slate-900 text-slate-400">
                           <tr>
@@ -393,7 +598,52 @@ export default function ContactsImportExportModal({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-800/80">
-                          {parsed.contacts.slice(0, 50).map((c, idx) => {
+                          {visiblePreviewRows.slice(0, 100).map(({ idx, contact: c, classification }) => {
+                            if (importMode === "add_new_only" && classification) {
+                              const checkedToAdd = reviewAddSet.has(idx)
+                              return (
+                                <tr key={idx} className="hover:bg-slate-900/60">
+                                  <td className="px-2.5 py-2 font-medium text-slate-100">
+                                    {buildDisplayName(c)}
+                                    {c.company && buildDisplayName(c) !== c.company && (
+                                      <div className="text-[11px] font-normal text-slate-400">{c.company}</div>
+                                    )}
+                                  </td>
+                                  <td className="px-2.5 py-2 text-slate-300">
+                                    <div>{c.phones[0]?.value || ""}</div>
+                                    <div className="text-[11px] text-slate-400">{c.emails[0]?.value || ""}</div>
+                                  </td>
+                                  <td className="px-2.5 py-2 text-slate-300">
+                                    {(c.category_names || []).join(", ") || "—"}
+                                  </td>
+                                  <td className="px-2.5 py-2">
+                                    {classification.status === "new" ? (
+                                      <span className="font-medium text-emerald-400">New (will add)</span>
+                                    ) : classification.status === "already_have" ? (
+                                      <div>
+                                        <span className="font-medium text-slate-400">Already have (skip)</span>
+                                        <div className="text-[11px] text-slate-500">{classification.reason}</div>
+                                      </div>
+                                    ) : (
+                                      <div className="space-y-1">
+                                        <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-amber-300">
+                                          <input
+                                            type="checkbox"
+                                            checked={checkedToAdd}
+                                            onChange={() => toggleReviewRow(idx)}
+                                            className="rounded border-slate-600 bg-slate-900 text-cyan-500"
+                                          />
+                                          {checkedToAdd ? "Review → Add" : "Review → Skip"}
+                                        </label>
+                                        <div className="text-[11px] text-amber-200/80">{classification.reason}</div>
+                                      </div>
+                                    )}
+                                  </td>
+                                </tr>
+                              )
+                            }
+
+                            // Standard mode row
                             const dup = dupMatches.get(idx)
                             const res = resolutions.get(idx) || "skip"
                             return (
@@ -440,33 +690,58 @@ export default function ContactsImportExportModal({
                           })}
                         </tbody>
                       </table>
-                      {parsed.contacts.length > 50 && (
+                      {visiblePreviewRows.length > 100 && (
                         <div className="bg-slate-900 px-3 py-1.5 text-center text-[11px] text-slate-400">
-                          Showing first 50 of {parsed.contacts.length} parsed contacts
+                          Showing first 100 of {visiblePreviewRows.length} rows
                         </div>
                       )}
                     </div>
                   )}
 
-                  <div className="flex items-center justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setParsed(null)
-                        setFileName("")
-                      }}
-                      className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
-                    >
-                      Clear
-                    </button>
-                    <button
-                      type="button"
-                      disabled={importing || checkingDups || parsed.contacts.length === 0}
-                      onClick={handleRunImport}
-                      className="rounded-lg bg-cyan-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-50"
-                    >
-                      {importing ? "Importing..." : `Import ${parsed.contacts.length} contacts`}
-                    </button>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs text-slate-400">
+                      {importMode === "add_new_only" && analysis ? (
+                        addNewOnlyToAddCount === 0 ? (
+                          <span>0 contacts selected to add (all rows already exist or are unchecked).</span>
+                        ) : (
+                          <span>
+                            Will add <strong className="text-emerald-300">{addNewOnlyToAddCount}</strong>{" "}
+                            contact{addNewOnlyToAddCount === 1 ? "" : "s"} ({analysis.counts.newCount} New +{" "}
+                            {reviewAddSet.size} checked Review). Existing contacts will not be edited.
+                          </span>
+                        )
+                      ) : null}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setParsed(null)
+                          setAnalysis(null)
+                          setFileName("")
+                        }}
+                        className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+                      >
+                        Clear
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          importing ||
+                          checkingDups ||
+                          parsed.contacts.length === 0 ||
+                          (importMode === "add_new_only" && addNewOnlyToAddCount === 0)
+                        }
+                        onClick={handleRunImport}
+                        className="rounded-lg bg-cyan-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-50"
+                      >
+                        {importing
+                          ? "Importing..."
+                          : importMode === "add_new_only"
+                          ? `Add ${addNewOnlyToAddCount} new contact${addNewOnlyToAddCount === 1 ? "" : "s"}`
+                          : `Import ${parsed.contacts.length} contacts`}
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -475,7 +750,8 @@ export default function ContactsImportExportModal({
                 <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/30 p-3 text-xs text-emerald-200">
                   <div className="flex items-center gap-2 font-semibold">
                     <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                    Import finished: {importSummary.added} added, {importSummary.merged} merged,{" "}
+                    Import finished: {importSummary.added} added
+                    {importSummary.merged > 0 ? `, ${importSummary.merged} merged` : ""},{" "}
                     {importSummary.skipped} skipped
                     {importSummary.failed > 0 ? `, ${importSummary.failed} failed` : ""}
                   </div>

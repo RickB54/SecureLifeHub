@@ -221,12 +221,12 @@ const HELP_PAGES: HelpPage[] = [
                 </div>
 
                 <div className="p-4 rounded-xl bg-white/5 border border-white/10 space-y-3">
-                    <h4 className="font-bold text-white text-xs uppercase tracking-wider">Step 2: Import into SLH (Preview, Duplicates &amp; Undo)</h4>
+                    <h4 className="font-bold text-white text-xs uppercase tracking-wider">Step 2: Import into SLH (Add New Only, Preview &amp; Undo)</h4>
                     <ol className="list-decimal pl-5 text-xs text-gray-300 space-y-1.5">
                         <li>In Contacts, click <strong>Import / Export</strong> → <strong>Import</strong> → <strong>Choose file</strong>, and pick your downloaded <code>.csv</code>, <code>.vcf</code>, or <code>.json</code> file.</li>
-                        <li><strong>Review the preview:</strong> Check the detected format, any row errors, and any unmapped columns (SLH keeps unknown columns as custom fields instead of dropping them).</li>
-                        <li><strong>Handle duplicates:</strong> If any rows match an existing contact by email, phone, or name, choose <strong>Skip all</strong>, <strong>Merge all</strong>, or <strong>Add all</strong> — or override individual rows with each row&apos;s dropdown.</li>
-                        <li>Click <strong>Import</strong> to finish. To reverse an import later (including a partly failed import), open <strong>Import / Export → Import → Recent Imports</strong> and click <strong>Undo</strong>. If you edited a merged contact after importing, SLH warns you so you can choose <strong>Undo &amp; keep my edits</strong> or <strong>Undo &amp; overwrite my edits</strong>.</li>
+                        <li><strong>Add new contacts only (default when you already have contacts):</strong> Never edits existing contacts. SLH checks all contacts (including Trash) using phones (digits only, ignoring +1), emails (any case), and names, and removes duplicates within the file.</li>
+                        <li><strong>Review the counts:</strong> <strong>New</strong> rows are added automatically; <strong>Already have</strong> rows are skipped; <strong>Review</strong> rows (partial matches like same name with different phone/email, or same phone/email with a different name) start unchecked so you choose <strong>Add</strong> or <strong>Skip</strong>. Switch to <strong>Standard (Merge/Skip)</strong> if you want to merge into existing contacts.</li>
+                        <li>Click <strong>Add new contacts</strong> (or <strong>Import</strong>) to finish. To reverse any import later, open <strong>Import / Export → Import → Recent Imports</strong> and click <strong>Undo</strong>.</li>
                     </ol>
                 </div>
             </div>
