@@ -17,10 +17,15 @@ import {
   Copy,
   Clock,
   Lock,
+  Layers,
   X,
 } from "lucide-react"
 import { supabase } from "@/lib/supabase"
+import { useAuth } from "@/components/auth-provider"
 import { toast } from "sonner"
+import { HealthTooltip } from "@/components/health-ui/health-tooltip"
+import ReusedPasswordsTab, { type ScannedVaultItemForReuse } from "@/components/security-audit/ReusedPasswordsTab"
+import { readItemReuseWorkflow } from "@/lib/reused-passwords"
 
 export interface AuditCriteria {
   /** Passwords shorter than minMediumLength are Low (Weak). */
@@ -253,16 +258,74 @@ function scoreFeature(
   }
 }
 
+function extractPasswordFeaturesFromList(items: ScannedVaultItemForReuse[]): ExtractedPasswordFeature[] {
+  const reuseMap = new Map<string, number>()
+  let nextGroupId = 1
+
+  return items.map((rec) => {
+    const rawPw = rec.currentPassword || ""
+    const trimmed = rawPw.trim()
+    const isMissing = trimmed.length === 0
+    const hasUpper = /[A-Z]/.test(rawPw)
+    const hasLower = /[a-z]/.test(rawPw)
+    const hasNumber = /\d/.test(rawPw)
+    const hasSymbol = /[^A-Za-z0-9]/.test(rawPw)
+    const classCount = [hasUpper, hasLower, hasNumber, hasSymbol].filter(Boolean).length
+    const lowerPw = rawPw.toLowerCase()
+    const isCommon =
+      !isMissing &&
+      (COMMON_WEAK_PATTERNS.some((pat) => lowerPw.includes(pat)) || /^(.)\1{4,}$/.test(rawPw))
+
+    let reuseGroupId: number | null = null
+    if (!isMissing) {
+      const existing = reuseMap.get(rawPw)
+      if (existing !== undefined) {
+        reuseGroupId = existing
+      } else {
+        reuseGroupId = nextGroupId++
+        reuseMap.set(rawPw, reuseGroupId)
+      }
+    }
+
+    return {
+      id: rec.id,
+      title: rec.title,
+      website: rec.website,
+      username: rec.username,
+      category: rec.category,
+      isArchived: rec.isArchived,
+      updatedAt: rec.updatedAt,
+      length: rawPw.length,
+      isMissing,
+      hasUpper,
+      hasLower,
+      hasNumber,
+      hasSymbol,
+      classCount,
+      isCommon,
+      reuseGroupId,
+    }
+  })
+}
+
 export default function SecurityAudit({
   records,
   securityAuditData,
   setSecurityAuditData,
+  updateItem,
 }: {
   records: any[]
   securityAuditData: any
   setSecurityAuditData: (data: any) => void
+  updateItem?: (
+    id: string,
+    updates: any,
+    options?: { skipRefresh?: boolean; throwOnError?: boolean; silentToast?: boolean }
+  ) => Promise<any>
 }) {
   const router = useRouter()
+  const { user } = useAuth()
+  const [activeTab, setActiveTab] = useState<"overview" | "reused">("overview")
   const [criteria, setCriteria] = useState<AuditCriteria>(PRESETS.standard.criteria)
   const [criteriaOpen, setCriteriaOpen] = useState(true)
   const [searchQuery, setSearchQuery] = useState("")
@@ -271,7 +334,16 @@ export default function SecurityAudit({
   const [scanError, setScanError] = useState<string | null>(null)
   const [lastScannedAt, setLastScannedAt] = useState<string | null>(null)
   const [features, setFeatures] = useState<ExtractedPasswordFeature[] | null>(null)
+  const [scannedItems, setScannedItems] = useState<ScannedVaultItemForReuse[]>([])
   const [visibleCount, setVisibleCount] = useState(80)
+
+  // Clear in-memory scanned passwords immediately on user change / sign-out
+  useEffect(() => {
+    setFeatures(null)
+    setScannedItems([])
+    setLastScannedAt(null)
+    setScanError(null)
+  }, [user?.id])
 
   // Hydrate saved audit criteria from localStorage (hydration-safe)
   useEffect(() => {
@@ -317,58 +389,55 @@ export default function SecurityAudit({
 
   /**
    * On-demand Security Audit scan:
-   * Fetches ONLY `{ id, password }` for vault password records, extracts non-secret
-   * strength/reuse features in memory, and immediately discards plaintext passwords.
+   * Fetches ONLY `{ id, password, updated_at }` plus rows that already have reuse_workflow metadata,
+   * reuses already-loaded Vault details in memory, and extracts features in memory (zero polling, no select *).
    */
   const runSecurityAudit = useCallback(async () => {
+    if (!user?.id) {
+      toast.error("Please sign in to run Security Audit")
+      return
+    }
     setIsScanning(true)
     setScanError(null)
     try {
-      const { data, error } = await supabase
-        .from("vault_items")
-        .select("id, password")
-        .in("type", ["password", "login"])
+      const [pwRes, wfRes] = await Promise.all([
+        supabase
+          .from("vault_items")
+          .select("id, password, updated_at")
+          .eq("user_id", user.id)
+          .in("type", ["password", "login"]),
+        supabase
+          .from("vault_items")
+          .select("id, updated_at, item_metadata")
+          .eq("user_id", user.id)
+          .in("type", ["password", "login"])
+          .not("item_metadata->reuse_workflow", "is", null),
+      ])
 
-      if (error) throw error
+      if (pwRes.error) throw pwRes.error
+      if (wfRes.error) throw wfRes.error
 
-      const pwById = new Map<string, string>()
-      for (const row of data || []) {
-        pwById.set(row.id, typeof row.password === "string" ? row.password : "")
+      const pwById = new Map<string, { password: string; updatedAt: string | null }>()
+      for (const row of pwRes.data || []) {
+        pwById.set(row.id, {
+          password: typeof row.password === "string" ? row.password : "",
+          updatedAt: row.updated_at || null,
+        })
       }
 
-      // Build non-reversible local reuse groups (never store plaintext password in state!)
-      const reuseMap = new Map<string, number>()
-      let nextGroupId = 1
+      const metaById = new Map<string, any>()
+      for (const row of wfRes.data || []) {
+        metaById.set(row.id, row.item_metadata)
+      }
 
-      const extracted: ExtractedPasswordFeature[] = vaultPasswordRecords.map((rec: any) => {
-        const rawPw = pwById.has(rec.id)
-          ? pwById.get(rec.id) || ""
+      const builtItems: ScannedVaultItemForReuse[] = vaultPasswordRecords.map((rec: any) => {
+        const dbPw = pwById.get(rec.id)
+        const rawPw = dbPw
+          ? dbPw.password
           : typeof rec.password === "string"
             ? rec.password
             : ""
-        const trimmed = rawPw.trim()
-        const isMissing = trimmed.length === 0
-        const hasUpper = /[A-Z]/.test(rawPw)
-        const hasLower = /[a-z]/.test(rawPw)
-        const hasNumber = /\d/.test(rawPw)
-        const hasSymbol = /[^A-Za-z0-9]/.test(rawPw)
-        const classCount = [hasUpper, hasLower, hasNumber, hasSymbol].filter(Boolean).length
-        const lowerPw = rawPw.toLowerCase()
-        const isCommon =
-          !isMissing &&
-          (COMMON_WEAK_PATTERNS.some((pat) => lowerPw.includes(pat)) || /^(.)\1{4,}$/.test(rawPw))
-
-        let reuseGroupId: number | null = null
-        if (!isMissing) {
-          const existing = reuseMap.get(rawPw)
-          if (existing !== undefined) {
-            reuseGroupId = existing
-          } else {
-            reuseGroupId = nextGroupId++
-            reuseMap.set(rawPw, reuseGroupId)
-          }
-        }
-
+        const mergedMeta = metaById.has(rec.id) ? metaById.get(rec.id) : rec.item_metadata
         return {
           id: rec.id,
           title: String(rec.title || rec.website || rec.username || "Untitled"),
@@ -376,36 +445,145 @@ export default function SecurityAudit({
           username: String(rec.username || ""),
           category: String(rec.category || "Logins"),
           isArchived: Boolean(rec.is_archived || rec.isArchived),
-          updatedAt: rec.updated_at || rec.updatedAt || rec.created_at || null,
-          length: rawPw.length,
-          isMissing,
-          hasUpper,
-          hasLower,
-          hasNumber,
-          hasSymbol,
-          classCount,
-          isCommon,
-          reuseGroupId,
+          updatedAt: dbPw?.updatedAt || rec.updated_at || rec.updatedAt || rec.created_at || null,
+          currentPassword: rawPw,
+          notes: typeof rec.notes === "string" ? rec.notes : rec._detailsLoaded ? null : undefined,
+          item_metadata: mergedMeta,
+          _detailsHydrated: Boolean(rec._detailsLoaded),
+          workflow: readItemReuseWorkflow(mergedMeta),
         }
       })
 
-      // Discard plaintext references immediately
       pwById.clear()
-      reuseMap.clear()
+      metaById.clear()
 
+      const extracted = extractPasswordFeaturesFromList(builtItems)
+      setScannedItems(builtItems)
       setFeatures(extracted)
       const scannedAt = new Date().toISOString()
       setLastScannedAt(scannedAt)
       toast.success(`Audited ${extracted.length} Vault passwords`)
-    } catch (err: any) {
-      const msg = err?.message || "Failed to run security audit"
-      console.error("[SecurityAudit] Scan failed:", err)
+    } catch {
+      const msg = "Failed to run security audit"
       setScanError(msg)
       toast.error(msg)
     } finally {
       setIsScanning(false)
     }
-  }, [vaultPasswordRecords])
+  }, [vaultPasswordRecords, user?.id])
+
+  // Keep extracted overview features synchronized in memory whenever scannedItems mutates
+  useEffect(() => {
+    if (features === null || scannedItems.length === 0) return
+    setFeatures(extractPasswordFeaturesFromList(scannedItems))
+  }, [scannedItems]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleHydrateItemDetails = useCallback(
+    async (ids: string[]): Promise<Record<string, ScannedVaultItemForReuse>> => {
+      const uniqueIds = Array.from(new Set(ids.filter(Boolean)))
+      const resultMap: Record<string, ScannedVaultItemForReuse> = {}
+      const byId = new Map(scannedItems.map((it) => [it.id, it]))
+      const missingIds: string[] = []
+
+      for (const id of uniqueIds) {
+        const cur = byId.get(id)
+        if (cur && cur._detailsHydrated) {
+          resultMap[id] = cur
+        } else {
+          missingIds.push(id)
+        }
+      }
+
+      if (missingIds.length === 0 || !user?.id) {
+        return resultMap
+      }
+
+      const { data, error } = await supabase
+        .from("vault_items")
+        .select("id, password, notes, item_metadata, updated_at")
+        .eq("user_id", user.id)
+        .in("id", missingIds)
+
+      if (error) throw new Error("Failed to load selected Vault item details")
+
+      const hydratedById = new Map<string, any>((data || []).map((r: any) => [r.id, r]))
+      for (const id of missingIds) {
+        const cur = byId.get(id)
+        const row = hydratedById.get(id)
+        if (cur && row) {
+          resultMap[id] = {
+            ...cur,
+            currentPassword: typeof row.password === "string" ? row.password : cur.currentPassword,
+            notes: typeof row.notes === "string" ? row.notes : null,
+            item_metadata: row.item_metadata ?? cur.item_metadata ?? {},
+            updatedAt: row.updated_at || cur.updatedAt,
+            _detailsHydrated: true,
+            workflow: readItemReuseWorkflow(row.item_metadata ?? cur.item_metadata),
+          }
+        }
+      }
+
+      setScannedItems((prev) => prev.map((item) => resultMap[item.id] || item))
+      return resultMap
+    },
+    [scannedItems, user?.id]
+  )
+
+  const handlePersistRowUpdates = useCallback(
+    async (
+      updates: Array<{
+        id: string
+        password?: string
+        notes?: string | null
+        item_metadata: Record<string, any>
+      }>
+    ) => {
+      if (!user?.id || updates.length === 0) return
+
+      for (const upd of updates) {
+        const payload: any = {
+          item_metadata: upd.item_metadata,
+        }
+        if (upd.password !== undefined) payload.password = upd.password
+        if (upd.notes !== undefined) payload.notes = upd.notes
+
+        if (updateItem) {
+          const ok = await updateItem(upd.id, payload, {
+            skipRefresh: true,
+            throwOnError: true,
+            silentToast: true,
+          })
+          if (!ok) throw new Error("Failed to save item update")
+        } else {
+          const { error } = await supabase
+            .from("vault_items")
+            .update({ ...payload, updated_at: new Date().toISOString() })
+            .eq("id", upd.id)
+            .eq("user_id", user.id)
+          if (error) throw new Error("Failed to save item update")
+        }
+      }
+
+      const updMap = new Map(updates.map((u) => [u.id, u]))
+      const nowIso = new Date().toISOString()
+      setScannedItems((prev) =>
+        prev.map((item) => {
+          const u = updMap.get(item.id)
+          if (!u) return item
+          return {
+            ...item,
+            currentPassword: u.password !== undefined ? u.password : item.currentPassword,
+            notes: u.notes !== undefined ? u.notes : item.notes,
+            item_metadata: u.item_metadata,
+            updatedAt: nowIso,
+            _detailsHydrated: true,
+            workflow: readItemReuseWorkflow(u.item_metadata),
+          }
+        })
+      )
+    },
+    [user?.id, updateItem]
+  )
 
   // Re-score instantly in-memory whenever features or criteria change (ZERO extra DB calls!)
   const auditSummary = useMemo(() => {
@@ -530,21 +708,37 @@ export default function SecurityAudit({
           ? "Fair"
           : "Needs Attention"
 
+  const reusedGroupCount = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const it of scannedItems) {
+      if (criteria.excludeArchived && it.isArchived) continue
+      if (!it.currentPassword || !it.currentPassword.trim()) continue
+      counts.set(it.currentPassword, (counts.get(it.currentPassword) || 0) + 1)
+    }
+    let groups = 0
+    for (const c of counts.values()) {
+      if (c > 1) groups++
+    }
+    return groups
+  }, [scannedItems, criteria.excludeArchived])
+
   return (
-    <div className="space-y-4 pb-20 max-w-6xl mx-auto">
+    <div className="space-y-4 pb-20 max-w-6xl mx-auto px-1 sm:px-0 overflow-x-hidden">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => router.push("/?page=passwords")}
-            className="h-9 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/10 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <ArrowLeft className="h-4 w-4" /> Vault
-          </button>
-          <div>
+        <div className="flex items-center gap-2.5 min-w-0">
+          <HealthTooltip content="Return to Vault Passwords">
+            <button
+              type="button"
+              onClick={() => router.push("/?page=passwords")}
+              className="h-9 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/10 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="h-4 w-4" /> Vault
+            </button>
+          </HealthTooltip>
+          <div className="min-w-0">
             <h1 className="text-xl font-black text-white flex items-center gap-2">
-              <Shield className="h-5 w-5 text-cyan-300" /> Security Audit
+              <Shield className="h-5 w-5 text-cyan-300 shrink-0" /> Security Audit
             </h1>
             <p className="text-xs text-slate-400">
               On-demand password strength, reuse &amp; age scanner ({vaultPasswordRecords.length} Vault records)
@@ -552,16 +746,70 @@ export default function SecurityAudit({
           </div>
         </div>
 
-        <button
-          type="button"
-          disabled={isScanning}
-          onClick={runSecurityAudit}
-          className="h-10 px-4 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-xs font-black text-white inline-flex items-center gap-2 cursor-pointer"
-        >
-          <RefreshCw className={`h-4 w-4 ${isScanning ? "animate-spin" : ""}`} />
-          <span>{isScanning ? "Scanning Vault..." : features ? "Re-run Security Audit" : "Run Security Audit"}</span>
-        </button>
+        <HealthTooltip content="Scan your Vault logins on demand without loading passwords on initial page open">
+          <button
+            type="button"
+            disabled={isScanning}
+            onClick={runSecurityAudit}
+            className="h-10 px-4 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-xs font-black text-white inline-flex items-center gap-2 cursor-pointer"
+          >
+            <RefreshCw className={`h-4 w-4 ${isScanning ? "animate-spin" : ""}`} />
+            <span>{isScanning ? "Scanning Vault..." : features ? "Re-run Security Audit" : "Run Security Audit"}</span>
+          </button>
+        </HealthTooltip>
       </div>
+
+      {/* Security Audit Sub-Tabs */}
+      <div className="p-1.5 rounded-2xl bg-slate-900/90 border border-white/10 inline-flex flex-wrap gap-1.5 w-full sm:w-auto">
+        <HealthTooltip content="View overall Vault score, password strength criteria, and item health breakdown">
+          <button
+            type="button"
+            onClick={() => setActiveTab("overview")}
+            className={`flex-1 sm:flex-initial h-9 px-4 rounded-xl text-xs font-black inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+              activeTab === "overview"
+                ? "bg-cyan-600 text-white shadow"
+                : "text-slate-300 hover:bg-white/5"
+            }`}
+          >
+            <Shield className="h-3.5 w-3.5" />
+            <span>Strength &amp; Overview</span>
+          </button>
+        </HealthTooltip>
+
+        <HealthTooltip content="Group shared passwords, build & stage unique replacements, confirm one by one, and manage restore points">
+          <button
+            type="button"
+            onClick={() => setActiveTab("reused")}
+            className={`flex-1 sm:flex-initial h-9 px-4 rounded-xl text-xs font-black inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+              activeTab === "reused"
+                ? "bg-violet-600 text-white shadow"
+                : "text-slate-300 hover:bg-white/5"
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5" />
+            <span>Reused Passwords</span>
+            {features && (
+              <span className="px-1.5 py-0.5 rounded-full bg-black/30 text-[10px] font-bold">
+                {reusedGroupCount}
+              </span>
+            )}
+          </button>
+        </HealthTooltip>
+      </div>
+
+      {activeTab === "reused" ? (
+        <ReusedPasswordsTab
+          hasScanned={Boolean(features)}
+          isScanning={isScanning}
+          onRunScan={runSecurityAudit}
+          scannedItems={scannedItems}
+          excludeArchived={criteria.excludeArchived}
+          onHydrateItemDetails={handleHydrateItemDetails}
+          onPersistRowUpdates={handlePersistRowUpdates}
+          onOpenInVault={(id) => router.push(`/?page=passwords&record=${encodeURIComponent(id)}`)}
+        />
+      ) : (
+        <>
 
       {/* Configurable Audit Criteria Panel (Low / Medium / High ranges & rules) */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/70 overflow-hidden">
@@ -869,6 +1117,19 @@ export default function SecurityAudit({
               </button>
             )}
 
+            {reusedGroupCount > 0 && (
+              <HealthTooltip content="Open the Reused Passwords tab to replace shared passwords safely">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("reused")}
+                  className="h-9 px-3 rounded-xl bg-violet-500/20 hover:bg-violet-500/30 border border-violet-500/35 text-xs font-bold text-violet-100 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                  <span>Fix {reusedGroupCount} Reused Group{reusedGroupCount === 1 ? "" : "s"} →</span>
+                </button>
+              </HealthTooltip>
+            )}
+
             <span className="text-[11px] text-slate-400 px-2">
               Showing {Math.min(visibleCount, filteredItems.length)} of {filteredItems.length}
             </span>
@@ -966,6 +1227,8 @@ export default function SecurityAudit({
               </button>
             </div>
           )}
+        </>
+      )}
         </>
       )}
     </div>

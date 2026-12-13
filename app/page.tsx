@@ -653,6 +653,7 @@ function HomeContent() {
             records={records}
             securityAuditData={securityAuditData}
             setSecurityAuditData={setSecurityAuditData}
+            updateItem={updateItem}
           />
         )
       // Health Hub Routes (strictly scoped with HealthVoiceScope for dictation)
