@@ -5,6 +5,7 @@ import { isPrimaryOwnerEmail } from "@/lib/user-storage"
 import {
   CORE_TILE_IDS,
   DASHBOARD_TILE_LABELS,
+  MERGED_APP_PARENT_MAP,
   MERGED_CHILDREN_BY_PARENT,
   QUICK_TOOL_TILE_IDS,
   type DashboardTileId,
@@ -282,7 +283,9 @@ export async function loadUserAccessControl(
  * 1. If mustChangePassword is true -> ALWAYS "none" until password is changed.
  * 2. If Admin -> ALWAYS "full".
  * 3. If an explicit override row exists in user_app_permissions -> use it.
- * 4. Otherwise -> use the single-place default map (22 default-allowed apps = "full"; 4+ others = "none").
+ *    If this app is a merged child without its own override, inherit its parent's override if present.
+ *    If this app is a parent without an override and a legacy user had an override on its merged child, inherit cleanly.
+ * 4. Otherwise -> use the single-place default map.
  */
 export function resolveAppAccess(
   snapshot: UserAccessSnapshot | null,
@@ -294,6 +297,18 @@ export function resolveAppAccess(
   const norm = normalizeControlledAppId(appId)
   if (norm in snapshot.permissions) {
     return snapshot.permissions[norm]
+  }
+  const mergedParent = MERGED_APP_PARENT_MAP[norm as DashboardTileId]
+  if (mergedParent && mergedParent in snapshot.permissions) {
+    return snapshot.permissions[mergedParent]
+  }
+  const mergedChildren = MERGED_CHILDREN_BY_PARENT[norm as VisibleDashboardTileId]
+  if (mergedChildren) {
+    for (const cid of mergedChildren) {
+      if (cid in snapshot.permissions) {
+        return snapshot.permissions[cid]
+      }
+    }
   }
   return getDefaultAppAccess(norm)
 }

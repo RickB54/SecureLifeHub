@@ -18,11 +18,12 @@ import {
 import { saveAs } from "file-saver"
 import { toast } from "sonner"
 import { useAuth } from "@/components/auth-provider"
-import { SLH_CONTROLLED_APPS } from "@/lib/app-access-control"
+import { DASHBOARD_APP_CONFIG, type DashboardAppConfigItem } from "@/lib/dashboard-settings"
 import {
   buildPerAppBackup,
   encryptBackupJson,
   decryptBackupJson,
+  normalizeBackupAppsForRestore,
   restoreSelectedApps,
   type SlhMultiAppBackupV2,
   type EncryptedBackupEnvelope,
@@ -42,12 +43,12 @@ export default function ExportData({ records, theme, bulkAddItems, deleteItem }:
   const { user, isAdmin, getAppAccess } = useAuth()
   const userId = user?.id
 
-  // Show only the Dashboard apps this signed-in user has access to (hide No access apps & OAuth integration toggle)
-  const accessibleApps = useMemo(() => {
-    return SLH_CONTROLLED_APPS.filter((app) => {
-      if (app.group === "Integrations") return false
+  // Show the exact 12 Core Apps + 8 Quick Tools matching Dashboard (filtered by user access, covering merged children)
+  const accessibleApps = useMemo<DashboardAppConfigItem[]>(() => {
+    return DASHBOARD_APP_CONFIG.filter((app) => {
       if (isAdmin) return true
-      return getAppAccess(app.id) !== "none"
+      if (getAppAccess(app.id) !== "none") return true
+      return app.mergedChildren.some((cid) => getAppAccess(cid) !== "none")
     })
   }, [isAdmin, getAppAccess])
 
@@ -89,8 +90,12 @@ export default function ExportData({ records, theme, bulkAddItems, deleteItem }:
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
   }
 
-  const getQuickSubtitle = (appId: string): string => {
+  const getQuickSubtitle = (app: DashboardAppConfigItem): string => {
     if (!userId) return ""
+    const appId = app.id
+    const mergedSuffix =
+      app.mergedChildrenLabels.length > 0 ? ` (incl. ${app.mergedChildrenLabels.join(", ")})` : ""
+
     if (appId === "type-app-dev-journal") {
       try {
         const p = JSON.parse(getUserLocalItem(userId, "projects") || "[]")
@@ -109,17 +114,26 @@ export default function ExportData({ records, theme, bulkAddItems, deleteItem }:
         return "Local tracker data"
       }
     }
-    if (appId === "secure-database") return "Supabase tables (loaded on demand)"
-    if (appId === "type-gdft") return "Supabase exercises, gyms & workouts (on demand)"
+    if (appId === "secure-database" || appId === "type-gdft" || appId === "contacts" || appId === "todo") {
+      return "Loaded on demand"
+    }
+    if (appId === "type-sticky-notes") {
+      const snCount = getRecordsForItem(appId, records).length
+      return snCount > 0 ? `Loaded on demand + ${snCount} Secure Notes` : "Loaded on demand (incl. Secure Notes)"
+    }
     if (appId === "calendar") return "Calendar settings (OAuth tokens excluded)"
     if (appId === "type-social-security") {
       const cnt = records.filter(
         (r) => r?.type === "social-security" || r?.category === "Social Security" || Boolean(r?.item_metadata?.ssKind)
       ).length
-      return `${cnt} records (+ optional paperwork)`
+      return `${cnt} records (+ paperwork on demand)`
+    }
+    if (appId === "type-health-records") {
+      const cnt = getRecordsForItem(appId, records).length
+      return `${cnt} record${cnt === 1 ? "" : "s"} (+ Visit Hub on demand)`
     }
     const cnt = getRecordsForItem(appId, records).length
-    return `${cnt} record${cnt === 1 ? "" : "s"}`
+    return `${cnt} record${cnt === 1 ? "" : "s"}${mergedSuffix}`
   }
 
   const handleDownloadSelected = async () => {
@@ -197,7 +211,8 @@ export default function ExportData({ records, theme, bulkAddItems, deleteItem }:
     reader.readAsText(file)
   }
 
-  const openParsedBackup = (backup: SlhMultiAppBackupV2) => {
+  const openParsedBackup = (rawBackup: SlhMultiAppBackupV2) => {
+    const backup = normalizeBackupAppsForRestore(rawBackup)
     const allowedSet = new Set(allAccessibleIds)
     const availableIds = Object.keys(backup.apps).filter((id) => allowedSet.has(id))
     setParsedBackup(backup)
@@ -274,7 +289,7 @@ export default function ExportData({ records, theme, bulkAddItems, deleteItem }:
         <ModuleIcon id={app.id} size={18} dimmed={!checked} />
         <div className="min-w-0 flex-1">
           <div className="text-xs font-bold break-words">{app.label}</div>
-          <div className="text-[10px] text-gray-400">{getQuickSubtitle(app.id)}</div>
+          <div className="text-[10px] text-gray-400">{getQuickSubtitle(app)}</div>
         </div>
       </label>
     )
@@ -299,7 +314,7 @@ export default function ExportData({ records, theme, bulkAddItems, deleteItem }:
         <div className="flex-1 min-w-0">
           <h2 className="text-base font-black uppercase tracking-tighter">Individual-App Backup &amp; Restore</h2>
           <p className={`text-[11px] font-medium leading-tight ${theme === "light" ? "text-gray-500" : "text-gray-400"}`}>
-            {selectedIds.length} of {allAccessibleIds.length} accessible apps selected &bull; Supabase + local data &bull; OAuth tokens excluded.
+            {selectedIds.length} of {allAccessibleIds.length} accessible apps selected &bull; Matches Dashboard apps (merged sub-apps included) &bull; OAuth tokens excluded.
           </p>
         </div>
         <div className={`p-2 rounded-full ${theme === "light" ? "bg-gray-200" : "bg-white/10"}`}>
@@ -533,7 +548,7 @@ export default function ExportData({ records, theme, bulkAddItems, deleteItem }:
         </div>
       )}
 
-      {/* Checklist of All Accessible Apps (Grouped Core Apps & Quick Tools) */}
+      {/* Checklist of All Accessible Apps (Exact Dashboard 12 Core Apps & 8 Quick Tools) */}
       {isExpanded && (
         <div className="space-y-4 pt-1 max-h-[460px] overflow-y-auto pr-1 custom-scrollbar">
           {coreApps.length > 0 && (

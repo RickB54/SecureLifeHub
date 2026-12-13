@@ -23,10 +23,15 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/components/auth-provider"
-import { DASHBOARD_TILE_LABELS } from "@/lib/dashboard-settings"
+import {
+  DASHBOARD_CORE_APPS,
+  DASHBOARD_QUICK_TOOLS,
+  type DashboardAppConfigItem,
+} from "@/lib/dashboard-settings"
 import {
   SLH_CONTROLLED_APPS,
   DEFAULT_ALLOWED_APP_IDS,
+  getDefaultAppAccess,
   loadAdminUsersAndPermissions,
   setUserAppPermission,
   adminCreateUser,
@@ -102,17 +107,15 @@ export function AdminAppAccessControl({ isOpen }: { isOpen: boolean }) {
   // Disable/enable busy flag
   const [togglingDisable, setTogglingDisable] = useState(false)
 
-  const coreApps = useMemo(
-    () => SLH_CONTROLLED_APPS.filter((a) => a.group === "Core Apps"),
-    []
-  )
-  const quickTools = useMemo(
-    () => SLH_CONTROLLED_APPS.filter((a) => a.group === "Quick Tools"),
-    []
-  )
+  const coreApps = DASHBOARD_CORE_APPS
+  const quickTools = DASHBOARD_QUICK_TOOLS
   const integrationApps = useMemo(
     () => SLH_CONTROLLED_APPS.filter((a) => a.group === "Integrations"),
     []
+  )
+  const defaultAllowedVisibleCount = useMemo(
+    () => [...coreApps, ...quickTools].filter((a) => DEFAULT_ALLOWED_APP_IDS.has(a.id)).length,
+    [coreApps, quickTools]
   )
 
   const fetchOverview = async (force = false, selectId?: string) => {
@@ -153,22 +156,24 @@ export function AdminAppAccessControl({ isOpen }: { isOpen: boolean }) {
   const currentPerms = (selectedUser && overview?.permissionsByUser[selectedUser.id]) || {}
   const adminApiReady = Boolean(overview?.adminApiAvailable)
 
-  const handleSetLevel = async (appId: string, level: AppAccessLevel) => {
+  const handleSetLevel = async (appId: string, level: AppAccessLevel, mergedChildren: string[] = []) => {
     if (!user?.id || !selectedUser) return
     const key = `${selectedUser.id}:${appId}`
     setSavingKey(key)
     try {
-      await setUserAppPermission(selectedUser.id, appId, level, user.id)
+      const targetIds = [appId, ...mergedChildren]
+      for (const tid of targetIds) {
+        await setUserAppPermission(selectedUser.id, tid, level, user.id)
+      }
       setOverview((prev) => {
         if (!prev) return prev
+        const nextUserPerms = { ...(prev.permissionsByUser[selectedUser.id] || {}) }
+        for (const tid of targetIds) nextUserPerms[tid] = level
         return {
           ...prev,
           permissionsByUser: {
             ...prev.permissionsByUser,
-            [selectedUser.id]: {
-              ...(prev.permissionsByUser[selectedUser.id] || {}),
-              [appId]: level,
-            },
+            [selectedUser.id]: nextUserPerms,
           },
         }
       })
@@ -318,29 +323,35 @@ export function AdminAppAccessControl({ isOpen }: { isOpen: boolean }) {
     }
   }
 
-  const renderAppRow = (app: (typeof SLH_CONTROLLED_APPS)[number]) => {
+  const renderAppRow = (
+    app:
+      | DashboardAppConfigItem
+      | { id: string; label: string; mergedChildren?: string[]; mergedChildrenLabels?: string[] }
+  ) => {
     if (!selectedUser) return null
-    const hasOverride = app.id in currentPerms
-    const effectiveLevel: AppAccessLevel = hasOverride ? currentPerms[app.id] : app.defaultLevel
+    const children = app.mergedChildren || []
+    const childLabels = app.mergedChildrenLabels || []
+    const legacyChildOverrideId = children.find((cid) => cid in currentPerms)
+    const hasOverride = app.id in currentPerms || Boolean(legacyChildOverrideId)
+    const effectiveLevel: AppAccessLevel =
+      app.id in currentPerms
+        ? currentPerms[app.id]
+        : legacyChildOverrideId
+          ? currentPerms[legacyChildOverrideId]
+          : getDefaultAppAccess(app.id)
+    const defaultLevel = getDefaultAppAccess(app.id)
     const busy = savingKey === `${selectedUser.id}:${app.id}`
-    const isNested = Boolean(app.parentId)
-    const parentLabel = app.parentId ? DASHBOARD_TILE_LABELS[app.parentId] : null
     return (
       <div
         key={app.id}
-        className={`p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
-          isNested
-            ? "ml-5 bg-white/[0.02] border-white/5 border-l-2 border-l-blue-500/40"
-            : "bg-white/[0.03] border-white/5"
-        }`}
+        className="p-2.5 rounded-xl border bg-white/[0.03] border-white/5 flex flex-wrap items-center justify-between gap-2"
       >
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 flex-wrap">
-            {isNested && <span className="text-[11px] text-blue-300/80 font-mono">↳</span>}
             <span className="font-bold text-white truncate">{app.label}</span>
-            {isNested && parentLabel && (
+            {childLabels.length > 0 && (
               <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-white/10">
-                in {parentLabel} Menu
+                Includes: {childLabels.join(", ")}
               </span>
             )}
             {hasOverride ? (
@@ -349,7 +360,7 @@ export function AdminAppAccessControl({ isOpen }: { isOpen: boolean }) {
               </span>
             ) : (
               <span className="text-[9px] px-1.5 py-0.5 rounded bg-white/5 text-gray-400 border border-white/10 font-medium">
-                Default: {app.defaultLevel === "full" ? "Full" : "No access"}
+                Default: {defaultLevel === "full" ? "Full" : "No access"}
               </span>
             )}
           </div>
@@ -369,7 +380,7 @@ export function AdminAppAccessControl({ isOpen }: { isOpen: boolean }) {
                 key={opt.id}
                 type="button"
                 disabled={busy}
-                onClick={() => handleSetLevel(app.id, opt.id)}
+                onClick={() => handleSetLevel(app.id, opt.id, children)}
                 className={`px-2 py-1 rounded-md text-[10px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
                   isActive ? opt.activeCls : "text-gray-400 hover:text-white"
                 }`}
@@ -390,8 +401,8 @@ export function AdminAppAccessControl({ isOpen }: { isOpen: boolean }) {
         <div className="flex items-start gap-2 max-w-2xl">
           <Shield className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
           <span>
-            <strong>Admin-Only Control:</strong> {DEFAULT_ALLOWED_APP_IDS.size} core apps are{" "}
-            <strong>Full control</strong> by default for each user&apos;s own private data.{" "}
+            <strong>Admin-Only Control:</strong> {defaultAllowedVisibleCount} of {coreApps.length + quickTools.length} Dashboard apps are{" "}
+            <strong>Full control</strong> by default for each user&apos;s own private data (including merged sub-apps).{" "}
             <strong>Media, Social Security &amp; Medicare, App Dev Journal, AG Account Tracker</strong>{" "}
             (and future apps) default to <strong>No access</strong>. Any setting below overrides the
             default. Users flagged <em>Must change password</em> are blocked from all apps until they
@@ -865,7 +876,7 @@ export function AdminAppAccessControl({ isOpen }: { isOpen: boolean }) {
                   )}
                 </div>
 
-                {/* All 26 Apps Grouped as Core Apps (with nested menu apps) & Quick Tools (with nested menu apps) */}
+                {/* All 20 Dashboard Apps (12 Core Apps + 8 Quick Tools, covering merged children) */}
                 <div className="space-y-4 max-h-[440px] overflow-y-auto pr-1">
                   <div className="space-y-1.5">
                     <div className="text-[10px] font-black uppercase tracking-wider text-blue-300 px-1">

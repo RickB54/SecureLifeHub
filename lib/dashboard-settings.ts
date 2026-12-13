@@ -153,6 +153,72 @@ export const DASHBOARD_TILE_LABELS: Record<DashboardTileId, string> = {
   todo: "ToDo",
 }
 
+export interface DashboardAppConfigItem {
+  id: VisibleDashboardTileId
+  label: string
+  group: "Core Apps" | "Quick Tools"
+  mergedChildren: DashboardTileId[]
+  mergedChildrenLabels: string[]
+}
+
+function buildDashboardAppConfigItem(
+  id: VisibleDashboardTileId,
+  group: "Core Apps" | "Quick Tools"
+): DashboardAppConfigItem {
+  const mergedChildren = [...(MERGED_CHILDREN_BY_PARENT[id] || [])]
+  return {
+    id,
+    label: DASHBOARD_TILE_LABELS[id] || id,
+    group,
+    mergedChildren,
+    mergedChildrenLabels: mergedChildren.map((cid) => DASHBOARD_TILE_LABELS[cid] || cid),
+  }
+}
+
+/**
+ * Single source of truth for the exact visible Dashboard app list:
+ * 12 Core Apps + 8 Quick Tools (20 apps total), with merged sub-apps attached to their parents.
+ */
+export const DASHBOARD_CORE_APPS: DashboardAppConfigItem[] = CORE_TILE_IDS.map((id) =>
+  buildDashboardAppConfigItem(id, "Core Apps")
+)
+
+export const DASHBOARD_QUICK_TOOLS: DashboardAppConfigItem[] = QUICK_TOOL_TILE_IDS.map((id) =>
+  buildDashboardAppConfigItem(id, "Quick Tools")
+)
+
+export const DASHBOARD_APP_CONFIG: DashboardAppConfigItem[] = [
+  ...DASHBOARD_CORE_APPS,
+  ...DASHBOARD_QUICK_TOOLS,
+]
+
+/**
+ * Maps legacy / merged child app IDs (and old backup keys) onto the canonical 20 Dashboard parent apps.
+ */
+export const LEGACY_TO_DASHBOARD_PARENT_ID: Record<string, VisibleDashboardTileId> = {
+  ...MERGED_APP_PARENT_MAP,
+  "type-payment-cards": "financial-cards",
+  subscriptions: "type-subscriptions",
+  vehicles: "type-travel",
+  "type-vehicle-docs": "type-travel",
+  "type-maintenance": "type-travel",
+  clients: "type-business",
+  habits: "type-goals",
+  bills: "type-budget",
+  assets: "type-budget",
+  "type-tasks": "todo",
+  tasks: "todo",
+  "type-social": "type-digital-life",
+  "type-social-audit": "type-digital-life",
+  "secure-notes": "type-sticky-notes",
+  "all-items": "passwords",
+  "type-logins": "passwords",
+}
+
+export function resolveDashboardParentId(appId: string): VisibleDashboardTileId | string {
+  return LEGACY_TO_DASHBOARD_PARENT_ID[appId] || appId
+}
+
 export interface DashboardSettings {
   version: number
   /** Ordered list of visible tiles shown in the Core Apps section (top). */

@@ -1,7 +1,7 @@
 "use client"
 
 import { supabase } from "@/lib/supabase"
-import { SLH_CONTROLLED_APPS } from "@/lib/app-access-control"
+import { DASHBOARD_TILE_LABELS, resolveDashboardParentId } from "@/lib/dashboard-settings"
 import { getRecordsForItem } from "@/lib/export-utils"
 import { stripSecretsFromExport } from "@/lib/module-registry"
 import { getUserLocalItem, setUserLocalItem } from "@/lib/user-storage"
@@ -179,7 +179,6 @@ export interface BuildBackupOptions {
  */
 export async function buildPerAppBackup(opts: BuildBackupOptions): Promise<SlhMultiAppBackupV2> {
   const { userId, selectedAppIds, vaultRecords, includeImages = false, includeSSPaperwork = false, includeSSSensitive = false } = opts
-  const appLabelMap = new Map<string, string>(SLH_CONTROLLED_APPS.map((a) => [a.id, a.label]))
   const apps: Record<string, BackupAppPayload> = {}
 
   const clean = (val: any) => {
@@ -187,9 +186,107 @@ export async function buildPerAppBackup(opts: BuildBackupOptions): Promise<SlhMu
     return includeImages ? noSecrets : stripInlineImages(noSecrets)
   }
 
-  for (const appId of selectedAppIds) {
-    if (appId === "google-calendar-connection") continue // Never export OAuth connection tokens
-    const label = appLabelMap.get(appId) || appId
+  for (const rawAppId of selectedAppIds) {
+    const appId = resolveDashboardParentId(rawAppId)
+    if (appId === "google-calendar-connection" || appId === "bank-import") continue // Never export OAuth connection tokens
+    if (apps[appId]) continue // Already handled via parent mapping
+    const label = (DASHBOARD_TILE_LABELS as Record<string, string>)[appId] || appId
+
+    if (appId === "passwords") {
+      // Include full password/login Vault rows (with encrypted history & reuse_workflow), folders, and audit criteria
+      const [vaultRes, foldersRes] = await Promise.all([
+        supabase
+          .from("vault_items")
+          .select("id, type, title, username, password, website, category, folder_id, is_favorite, is_archived, notes, item_metadata, created_at, updated_at")
+          .eq("user_id", userId)
+          .in("type", ["password", "login"]),
+        supabase
+          .from("folders")
+          .select("id, name, parent_id, created_at")
+          .eq("user_id", userId),
+      ])
+      const vaultRows = clean(vaultRes.data && vaultRes.data.length > 0 ? vaultRes.data : getRecordsForItem("passwords", vaultRecords))
+      const folderRows = clean(foldersRes.data || [])
+      const localKeys: Record<string, any> = {}
+      const auditCrit = readParsedLocal(userId, "slh_security_audit_criteria_v1")
+      if (auditCrit !== null) localKeys["slh_security_audit_criteria_v1"] = clean(auditCrit)
+      apps[appId] = {
+        appId,
+        label,
+        summary: `${vaultRows.length} Vault logins (incl. Security Audit history), ${folderRows.length} folders`,
+        counts: { records: vaultRows.length, folders: folderRows.length },
+        vaultRecords: vaultRows,
+        localKeys,
+        supabaseTables: { folders: folderRows },
+      }
+      continue
+    }
+
+    if (appId === "contacts") {
+      const [catRes, contactsRes] = await Promise.all([
+        supabase.from("contact_categories").select("id, name, color, created_at").eq("user_id", userId),
+        supabase
+          .from("contacts")
+          .select("id, contact_type, display_name, prefix, first_name, middle_name, last_name, suffix, phonetic_first, phonetic_middle, phonetic_last, nickname, file_as, company, job_title, department, primary_phone, primary_email, phones, emails, addresses, websites, birthday, other_dates, relationships, custom_fields, category_ids, is_favorite, notes, deleted_at, created_at, updated_at")
+          .eq("user_id", userId),
+      ])
+      const categories = clean(catRes.data || [])
+      const contacts = clean(contactsRes.data || [])
+      apps[appId] = {
+        appId,
+        label,
+        summary: `${contacts.length} contacts, ${categories.length} categories`,
+        counts: { contacts: contacts.length, categories: categories.length },
+        supabaseTables: { contact_categories: categories, contacts },
+      }
+      continue
+    }
+
+    if (appId === "todo") {
+      const [listsRes, tagsRes, itemsRes] = await Promise.all([
+        supabase.from("todo_lists").select("id, name, color, icon, sort_order, is_default, created_at").eq("user_id", userId),
+        supabase.from("todo_tags").select("id, name, color, created_at").eq("user_id", userId),
+        supabase
+          .from("todo_items")
+          .select("id, list_id, title, notes, status, priority, is_starred, due_date, due_time, reminder_at, recurrence, tag_ids, subtasks, sort_order, completed_at, deleted_at, created_at, updated_at")
+          .eq("user_id", userId),
+      ])
+      const lists = clean(listsRes.data || [])
+      const tags = clean(tagsRes.data || [])
+      const items = clean(itemsRes.data || [])
+      apps[appId] = {
+        appId,
+        label,
+        summary: `${items.length} tasks, ${lists.length} lists, ${tags.length} tags`,
+        counts: { tasks: items.length, lists: lists.length, tags: tags.length },
+        supabaseTables: { todo_lists: lists, todo_tags: tags, todo_items: items },
+      }
+      continue
+    }
+
+    if (appId === "type-sticky-notes") {
+      const [nbRes, secRes, noteRes] = await Promise.all([
+        supabase.from("sticky_notebooks").select("id, name, created_at").eq("user_id", userId),
+        supabase.from("sticky_sections").select("id, notebook_id, name, created_at").eq("user_id", userId),
+        supabase
+          .from("sticky_notes")
+          .select("id, section_id, title, content, tags, is_pinned, is_locked, versions, source_app, source_screen, source_route, source_record_id, created_at, updated_at")
+          .eq("user_id", userId),
+      ])
+      const notebooks = clean(nbRes.data || [])
+      const sections = clean(secRes.data || [])
+      const stickyNotes = clean(noteRes.data || [])
+      const secureNotesVault = clean(getRecordsForItem("type-sticky-notes", vaultRecords))
+      apps[appId] = {
+        appId,
+        label,
+        summary: `${stickyNotes.length} sticky notes, ${secureNotesVault.length} Secure Notes`,
+        counts: { stickyNotes: stickyNotes.length, secureNotes: secureNotesVault.length },
+        vaultRecords: secureNotesVault,
+        supabaseTables: { sticky_notebooks: notebooks, sticky_sections: sections, sticky_notes: stickyNotes },
+      }
+      continue
+    }
 
     if (appId === "type-app-dev-journal") {
       const localKeys: Record<string, any> = {}
@@ -401,12 +498,55 @@ export interface RestoreSelectedOptions {
 }
 
 /**
+ * Folds legacy / merged child backup keys (e.g. type-vehicles, type-bills, type-assets,
+ * type-clients, type-habits, security-audit, type-secure-notes, type-tasks) into their
+ * canonical parent Dashboard apps so old backup files always restore cleanly.
+ */
+export function normalizeBackupAppsForRestore(backup: SlhMultiAppBackupV2): SlhMultiAppBackupV2 {
+  const normalizedApps: Record<string, BackupAppPayload> = {}
+  for (const [rawId, payload] of Object.entries(backup.apps || {})) {
+    const targetId = resolveDashboardParentId(rawId)
+    const targetLabel = (DASHBOARD_TILE_LABELS as Record<string, string>)[targetId] || payload.label || targetId
+    const existing = normalizedApps[targetId]
+    if (!existing) {
+      normalizedApps[targetId] = {
+        ...payload,
+        appId: targetId,
+        label: targetLabel,
+        counts: { ...(payload.counts || {}) },
+        vaultRecords: payload.vaultRecords ? [...payload.vaultRecords] : undefined,
+        localKeys: payload.localKeys ? { ...payload.localKeys } : undefined,
+        supabaseTables: payload.supabaseTables ? { ...payload.supabaseTables } : undefined,
+      }
+      continue
+    }
+    if (Array.isArray(payload.vaultRecords) && payload.vaultRecords.length > 0) {
+      existing.vaultRecords = [...(existing.vaultRecords || []), ...payload.vaultRecords]
+    }
+    if (payload.localKeys) {
+      existing.localKeys = { ...(existing.localKeys || {}), ...payload.localKeys }
+    }
+    if (payload.supabaseTables) {
+      const nextTables: Record<string, any[]> = { ...(existing.supabaseTables || {}) }
+      for (const [tbl, rows] of Object.entries(payload.supabaseTables)) {
+        nextTables[tbl] = [...(nextTables[tbl] || []), ...(rows || [])]
+      }
+      existing.supabaseTables = nextTables
+    }
+    existing.summary = [existing.summary, payload.summary].filter(Boolean).join(" + ")
+  }
+  return { ...backup, apps: normalizedApps }
+}
+
+/**
  * Restores ONLY the chosen apps for the signed-in user.
  * Always saves a local safety snapshot before modifying anything.
  * Restored records always belong strictly to userId.
  */
 export async function restoreSelectedApps(opts: RestoreSelectedOptions): Promise<{ restoredApps: string[]; totalItems: number }> {
-  const { userId, backup, selectedAppIds, mode, bulkAddItems, deleteItem, currentVaultRecords } = opts
+  const { userId, mode, bulkAddItems, deleteItem, currentVaultRecords } = opts
+  const backup = normalizeBackupAppsForRestore(opts.backup)
+  const selectedAppIds = Array.from(new Set(opts.selectedAppIds.map((id) => resolveDashboardParentId(id))))
   const restoredApps: string[] = []
   let totalItems = 0
 
@@ -423,7 +563,7 @@ export async function restoreSelectedApps(opts: RestoreSelectedOptions): Promise
     const appPayload = backup.apps[appId]
     if (!appPayload) continue
 
-    // 1. Restore localStorage keys (Journal, AG Tracker, Calendar settings, Health vitals profile)
+    // 1. Restore localStorage keys (Journal, AG Tracker, Calendar settings, Health vitals profile, Security Audit criteria)
     if (appPayload.localKeys) {
       for (const [baseKey, val] of Object.entries(appPayload.localKeys)) {
         saveLocalSafetyCopy(baseKey)
@@ -487,6 +627,27 @@ export async function restoreSelectedApps(opts: RestoreSelectedOptions): Promise
         { onConflict: "user_id" }
       )
       totalItems += 1
+    }
+
+    // 4. Restore dedicated Supabase tables strictly under signed-in userId (Sticky Notes, Contacts, ToDo, Folders)
+    const upsertUserRows = async (table: string, rows?: any[]) => {
+      if (!Array.isArray(rows) || rows.length === 0) return
+      const payload = rows.map((row) => ({ ...row, user_id: userId }))
+      for (let i = 0; i < payload.length; i += 50) {
+        await supabase.from(table).upsert(payload.slice(i, i + 50), { onConflict: "id" })
+      }
+      totalItems += payload.length
+    }
+    if (appPayload.supabaseTables) {
+      await upsertUserRows("folders", appPayload.supabaseTables.folders)
+      await upsertUserRows("sticky_notebooks", appPayload.supabaseTables.sticky_notebooks)
+      await upsertUserRows("sticky_sections", appPayload.supabaseTables.sticky_sections)
+      await upsertUserRows("sticky_notes", appPayload.supabaseTables.sticky_notes)
+      await upsertUserRows("contact_categories", appPayload.supabaseTables.contact_categories)
+      await upsertUserRows("contacts", appPayload.supabaseTables.contacts)
+      await upsertUserRows("todo_lists", appPayload.supabaseTables.todo_lists)
+      await upsertUserRows("todo_tags", appPayload.supabaseTables.todo_tags)
+      await upsertUserRows("todo_items", appPayload.supabaseTables.todo_items)
     }
 
     restoredApps.push(appPayload.label || appId)

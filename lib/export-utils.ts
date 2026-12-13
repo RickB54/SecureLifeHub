@@ -37,7 +37,7 @@ export const getRecordsForItem = (itemId: string, records: any[]) => {
             return type === "medical-insurance" || type === "medical" || cat === "health insurance" || cat === "medical";
         }
         if (itemId === "type-goals") {
-            return type === "goal" || cat === "goals" || cat === "goals & timeline" || meta.is_goal;
+            return type === "goal" || type === "habit" || cat === "goals" || cat === "goals & timeline" || cat === "habits" || cat === "habit stack" || meta.is_goal;
         }
         if (itemId === "type-tasks") {
             return type === "architect-task" || type === "task" || cat === "tasks";
@@ -46,7 +46,27 @@ export const getRecordsForItem = (itemId: string, records: any[]) => {
             return type === "subscription" || cat === "subscriptions";
         }
         if (itemId === "type-budget") {
-            return type === "budget" || cat === "budget" || meta.is_budget;
+            return (
+                type === "budget" || cat === "budget" || meta.is_budget ||
+                type === "bill" || cat === "bills" || cat === "smart bills" || cat === "smart bill tracker" ||
+                type === "asset" || cat === "asset ledger" || cat === "assets"
+            );
+        }
+        if (itemId === "type-business") {
+            return type === "business" || cat === "business" || cat === "business hub" || type === "client" || cat === "clients" || cat === "client records";
+        }
+        if (itemId === "type-travel") {
+            return (
+                type === "travel" || cat === "travel" || cat === "travel hub" ||
+                type === "vehicle" || type === "maintenance" ||
+                cat === "vehicles" || cat === "vehicle profiles" || cat === "registration & docs" || cat === "maintenance logs"
+            );
+        }
+        if (itemId === "type-sticky-notes" || itemId === "type-secure-notes") {
+            return (
+                type === "note" || type === "secure-note" ||
+                cat === "secure notes" || cat === "sticky notes" || cat === "notes"
+            );
         }
         
         // Default: try to match by removing "type-" suffix logic

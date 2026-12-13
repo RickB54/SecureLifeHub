@@ -60,8 +60,8 @@ import {
   Plus,
   Calendar as CalendarIcon
 } from "lucide-react"
-import { sidebarSections } from "@/lib/sidebar-config"
-import { ALL_REGISTRY_MODULES, MODULE_REGISTRY_GROUPS } from "@/lib/module-registry"
+import { DASHBOARD_APP_CONFIG, DASHBOARD_CORE_APPS, DASHBOARD_QUICK_TOOLS, DASHBOARD_TILE_LABELS } from "@/lib/dashboard-settings"
+import { getRecordsForItem } from "@/lib/export-utils"
 import { toast } from "sonner"
 import CsvImporter from "./csv-importer"
 import JsonImporter from "./json-importer"
@@ -1246,22 +1246,22 @@ export default function Settings({
                       <HelpCircle className="h-3 w-3" />
                     </button>
                     <span className="px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-500/35 text-[10px] font-bold text-blue-300">
-                      Current: {ALL_REGISTRY_MODULES.find((m) => m.id === (startupPage || "dashboard"))?.label || "Dashboard"}
+                      Current: {(startupPage || "dashboard") === "dashboard" ? "Dashboard" : (DASHBOARD_TILE_LABELS as Record<string, string>)[startupPage || ""] || startupPage}
                     </span>
                   </div>
                   <p className="text-[10px] text-gray-500">Choose your landing page after login or when opening the app.</p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {MODULE_REGISTRY_GROUPS.map(section => {
-                  const isSectionActive = section.items.some(i => i.id === (startupPage || "dashboard"));
-                  const activeItemName = section.items.find(i => i.id === (startupPage || "dashboard"))?.label;
-                  
-                  // Simple local expansion state management could be added as a parent-level toggler
-                  // but for immediate UX without complex state lifting, we'll use a local state
-                  // Since we are inside a map, we need to handle this carefully.
-                  // I'll add an "expandedSections" state to the main Settings component.
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {[
+                  { id: "dashboard", title: "Dashboard", color: "blue", items: [{ id: "dashboard", label: "Dashboard", mergedChildrenLabels: [] as string[] }] },
+                  { id: "core-apps", title: `Core Apps (${DASHBOARD_CORE_APPS.length})`, color: "blue", items: DASHBOARD_CORE_APPS },
+                  { id: "quick-tools", title: `Quick Tools (${DASHBOARD_QUICK_TOOLS.length})`, color: "emerald", items: DASHBOARD_QUICK_TOOLS },
+                ].map((section) => {
+                  const isSectionActive = section.items.some((i) => i.id === (startupPage || "dashboard"));
+                  const activeItemName = section.items.find((i) => i.id === (startupPage || "dashboard"))?.label;
+
                   return (
                     <div 
                       key={section.id} 
@@ -1313,7 +1313,7 @@ export default function Settings({
                       </button>
 
                       {expandedSections[section.id] && (
-                        <div className="p-2 pt-0 space-y-1 bg-black/20 border-t border-white/5 animate-in fade-in slide-in-from-top-1 duration-200">
+                        <div className="p-2 pt-0 space-y-1 bg-black/20 border-t border-white/5 animate-in fade-in slide-in-from-top-1 duration-200 max-h-72 overflow-y-auto">
                         {section.items.map(item => {
                           const isActive = (startupPage || "dashboard") === item.id;
                           return (
@@ -1326,7 +1326,7 @@ export default function Settings({
                                   icon: <Check className={`h-4 w-4 text-${section.color}-400`} />
                                 });
                               }}
-                              className={`w-full flex items-center gap-2 p-2 rounded-xl transition-all ${
+                              className={`w-full flex items-center gap-2 p-2 rounded-xl transition-all cursor-pointer ${
                                 isActive 
                                   ? `bg-${section.color}-600 text-white shadow-md` 
                                   : 'hover:bg-white/10 text-gray-500 hover:text-gray-300'
@@ -1895,38 +1895,9 @@ export default function Settings({
                              
                              try {
                                for (const id of selectedWipeIds) {
-                                 // We need to re-find the filter logic for each ID
-                                 // This is a bit redundant but safe
-                                 const item = sidebarSections.flatMap(s => s.items).find(i => i.id === id);
-                                 if (!item) continue;
-                                 
-                                 const getFilter = (id: string, label: string) => {
-                                   if (id === 'all-items') return (r: any) => r.type !== 'folder';
-                                   if (id === 'type-secure-notes') return (r: any) => r.type === 'note' || r.type === 'secure-note';
-                                   if (id === 'type-payment-cards') return (r: any) => r.type === 'card' || r.type === 'financial-card';
-                                   if (id === 'type-health-records') return (r: any) => r.category === 'Health Records' || r.type === 'health-record';
-                                   if (id === 'type-medications') return (r: any) => r.type === 'medication' || r.category?.toLowerCase() === 'medications';
-                                   if (id === 'type-vitals') return (r: any) => r.category?.toLowerCase() === 'vitals' || r.item_metadata?.is_vital === true;
-                                   if (id === 'type-health-diary') return (r: any) => r.category?.toLowerCase() === 'health diary';
-                                   if (id === 'type-medical') return (r: any) => r.category === 'Health Insurance';
-                                   if (id === 'type-vehicles') return (r: any) => r.type === 'vehicle' || r.category === 'Vehicle Profiles';
-                                   if (id === 'type-vehicle-docs') return (r: any) => r.category === 'Registration & Docs';
-                                   if (id === 'type-maintenance') return (r: any) => r.type === 'maintenance' || r.category === 'Maintenance Logs';
-                                   if (id === 'type-business') return (r: any) => r.type === 'business' || r.category === 'Business Hub';
-                                   if (id === 'type-clients') return (r: any) => r.type === 'client' || r.category === 'Client Records';
-                                   if (id === 'type-assets') return (r: any) => r.type === 'asset' || r.category === 'Asset Ledger';
-                                   if (id === 'type-budget') return (r: any) => r.category === 'Budget' || r.item_metadata?.is_budget === true;
-                                   if (id === 'type-media') return (r: any) => r.type === 'media' || r.category === 'Secure Media' || r.category === 'Memories & Media';
-                                   if (id === 'type-goals') return (r: any) => r.type === 'goal' || r.category === 'Goals & Timeline';
-                                   if (id === 'type-digital-life') return (r: any) => r.category === 'Online Presence' || r.type === 'online-presence';
-                                   if (id === 'type-diary') return (r: any) => r.type === 'diary' || r.category === 'My Diary';
-                                   if (id === 'type-subscriptions') return (r: any) => r.category === 'Subscriptions';
-                                   if (id === 'type-social') return (r: any) => r.category === 'Social Media';
-                                   return (r: any) => r.category === label || (r.type === 'password' && r.category === label);
-                                 };
-
-                                 const filter = getFilter(id, item.label);
-                                 const targets = records.filter(filter);
+                                 const targets = records.filter((r: any) =>
+                                   getRecordsForItem(id, [r]).length > 0
+                                 );
                                  for (const r of targets) {
                                    await deleteItem(r.id, r.type || "item", { skipRefresh: true });
                                  }
@@ -1951,101 +1922,75 @@ export default function Settings({
                    )}
                  </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {sidebarSections.filter(s => !['dashboard', 'vault', 'configuration'].includes(s.id)).map(section => (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {[
+                    { id: "core-apps", title: `Core Apps (${DASHBOARD_CORE_APPS.length})`, color: "blue", items: DASHBOARD_CORE_APPS },
+                    { id: "quick-tools", title: `Quick Tools (${DASHBOARD_QUICK_TOOLS.length})`, color: "emerald", items: DASHBOARD_QUICK_TOOLS },
+                  ].map(section => (
                     <div key={section.id} className="p-4 rounded-2xl bg-black/40 border border-white/5 space-y-3">
                       <div className="flex items-center gap-2 mb-2 pb-2 border-b border-white/5">
                         <div className={`p-1.5 rounded-lg bg-${section.color}-500/20 text-${section.color}-400`}>
-                          {section.items[0]?.icon && section.items[0].icon}
+                          <ModuleIcon id={section.items[0]?.id || "passwords"} size={16} />
                         </div>
                         <h5 className="font-bold text-sm uppercase tracking-wider">{section.title}</h5>
                       </div>
                       <div className="space-y-2">
                         {section.items.map(item => {
                           const id = item.id;
-                          // Define what items are data-holding.
-                          const isDataHolding = id.startsWith('type-') || id === 'all-items';
-                          if (!isDataHolding) return null;
+                          const isExternalTable = [
+                            "secure-database",
+                            "type-gdft",
+                            "contacts",
+                            "todo",
+                            "calendar",
+                            "type-app-dev-journal",
+                            "type-ag-tracker",
+                          ].includes(id);
+                          const targets = isExternalTable ? [] : getRecordsForItem(id, records);
+                          const count = targets.length;
+                          const displayLabel = item.label;
+                          const isSelected = selectedWipeIds.includes(item.id);
 
-                          // Define filter logic based on item ID
-                          const getFilter = () => {
-                            if (id === 'all-items') return (r: any) => r.type !== 'folder';
-                            if (id === 'type-secure-notes') return (r: any) => r.type === 'note' || r.type === 'secure-note';
-                            if (id === 'type-payment-cards') return (r: any) => r.type === 'card' || r.type === 'financial-card';
-                            if (id === 'type-health-records') return (r: any) => r.category === 'Health Records' || r.type === 'health-record';
-                            if (id === 'type-medications') return (r: any) => r.type === 'medication' || r.category?.toLowerCase() === 'medications';
-                            if (id === 'type-vitals') return (r: any) => r.category?.toLowerCase() === 'vitals' || r.item_metadata?.is_vital === true;
-                            if (id === 'type-health-diary') return (r: any) => r.category?.toLowerCase() === 'health diary';
-                            if (id === 'type-medical') return (r: any) => r.category === 'Health Insurance';
-                            if (id === 'type-vehicles') return (r: any) => r.type === 'vehicle' || r.category === 'Vehicle Profiles';
-                            if (id === 'type-vehicle-docs') return (r: any) => r.category === 'Registration & Docs';
-                            if (id === 'type-maintenance') return (r: any) => r.type === 'maintenance' || r.category === 'Maintenance Logs';
-                            if (id === 'type-business') return (r: any) => r.type === 'business' || r.category === 'Business Hub';
-                            if (id === 'type-clients') return (r: any) => r.type === 'client' || r.category === 'Client Records';
-                            if (id === 'type-assets') return (r: any) => r.type === 'asset' || r.category === 'Asset Ledger';
-                            if (id === 'type-budget') return (r: any) => r.category === 'Budget' || r.item_metadata?.is_budget === true;
-                            if (id === 'type-media') return (r: any) => r.type === 'media' || r.category === 'Secure Media' || r.category === 'Memories & Media';
-                            if (id === 'type-goals') return (r: any) => r.type === 'goal' || r.category === 'Goals & Timeline';
-                            if (id === 'type-digital-life') return (r: any) => r.category === 'Online Presence' || r.type === 'online-presence';
-                            if (id === 'type-diary') return (r: any) => r.type === 'diary' || r.category === 'My Diary';
-                            if (id === 'type-subscriptions') return (r: any) => r.category === 'Subscriptions';
-                            if (id === 'type-social') return (r: any) => r.category === 'Social Media';
-                            
-                            // Fallback for Passwords Categories handled in page.tsx
-                            const categoryLabel = item.label;
-                            return (r: any) => r.category === categoryLabel || (r.type === 'password' && r.category === categoryLabel);
-                          };
-
-                          const filter = getFilter();
-                          const count = records.filter(filter).length;
-                          const displayLabel = id === 'type-vitals' ? 'Vitals Historical Log' : item.label;
-
-                           const isSelected = selectedWipeIds.includes(item.id);
-
-                           return (
-                             <div 
+                          return (
+                             <div
                                key={item.id}
                                className={`relative group rounded-xl border transition-all ${
-                                 isSelected 
-                                   ? 'border-red-500 bg-red-500/10 shadow-lg shadow-red-900/20' 
+                                 isSelected
+                                   ? 'border-red-500 bg-red-500/10 shadow-lg shadow-red-900/20'
                                    : 'border-red-500/10 bg-red-500/5 hover:bg-red-500/15'
                                }`}
                              >
                                <div className="absolute top-2 right-2 flex items-center gap-1.5">
-                                 <input 
+                                 <input
                                    type="checkbox"
+                                   disabled={isExternalTable}
                                    checked={isSelected}
                                    onChange={() => {
-                                     setSelectedWipeIds(prev => 
-                                       prev.includes(item.id) 
-                                         ? prev.filter(i => i !== item.id) 
+                                     setSelectedWipeIds(prev =>
+                                       prev.includes(item.id)
+                                         ? prev.filter(i => i !== item.id)
                                          : [...prev, item.id]
                                      )
                                    }}
-                                   className="h-3.5 w-3.5 rounded border-red-500/30 bg-black/40 text-red-600 focus:ring-red-500/50 cursor-pointer"
+                                   className="h-3.5 w-3.5 rounded border-red-500/30 bg-black/40 text-red-600 focus:ring-red-500/50 cursor-pointer disabled:opacity-30"
                                  />
                                </div>
 
                                <button
-                                 disabled={isBulkDeleting}
+                                 disabled={isBulkDeleting || isExternalTable}
                                  onClick={async () => {
                                    if (isSelected) {
-                                      // Toggle off if clicking while selected
-                                      setSelectedWipeIds(prev => prev.filter(i => i !== item.id));
-                                      return;
-                                   }
-
-                                   if (count === 0) {
-                                     toast.error(`No data found for ${displayLabel}`);
+                                     setSelectedWipeIds(prev => prev.filter(i => i !== item.id));
                                      return;
                                    }
-
+                                   if (count === 0) {
+                                     toast.error(`No Vault records found for ${displayLabel}`);
+                                     return;
+                                   }
                                    if (confirm(`⚠️ CRITICAL: Are you sure you want to delete ALL ${count} items in "${displayLabel}"? This action is permanent and cannot be undone.`)) {
                                      if (!deleteItem) return;
                                      showNotification(`Wiping ${count} items...`, "error");
-                                     
                                      try {
-                                       const targets = records.filter(filter);
                                        for (const r of targets) {
                                          await deleteItem(r.id, r.type || "item", { skipRefresh: true });
                                        }
@@ -2057,18 +2002,20 @@ export default function Settings({
                                      }
                                    }
                                  }}
-                                 className="w-full h-full flex items-center justify-between p-3 transition-all text-left"
+                                 className="w-full h-full flex items-center justify-between p-3 transition-all text-left disabled:opacity-50"
                                >
-                                 <div className="text-left">
+                                 <div className="text-left min-w-0 pr-5">
                                    <div className={`text-xs font-bold transition-colors ${isSelected ? 'text-white' : 'text-red-400 group-hover:text-red-300'}`}>
-                                     Wipe {displayLabel}
+                                     {isExternalTable ? displayLabel : `Wipe ${displayLabel}`}
                                    </div>
-                                   <div className={`text-[10px] transition-opacity ${isSelected ? 'opacity-70' : 'opacity-40'}`}>
-                                     {count} items recorded
+                                   <div className={`text-[10px] transition-opacity ${isSelected ? 'opacity-70' : 'opacity-50'}`}>
+                                     {isExternalTable
+                                       ? "Managed inside app (not stored in Vault)"
+                                       : `${count} items recorded${item.mergedChildrenLabels.length ? ` (incl. ${item.mergedChildrenLabels.join(", ")})` : ""}`}
                                    </div>
                                  </div>
-                                 {!isSelected && (
-                                   <Trash className="h-4 w-4 text-red-500 opacity-30 group-hover:opacity-100" />
+                                 {!isSelected && !isExternalTable && (
+                                   <Trash className="h-4 w-4 text-red-500 opacity-30 group-hover:opacity-100 shrink-0" />
                                  )}
                                </button>
                              </div>
@@ -2453,12 +2400,21 @@ function ModuleAccessSettings({
   bulkAddItems?: (items: any[]) => Promise<void>,
   externalCollapseSignal?: { seq: number; expand: boolean } | null,
 }) {
-  // Single source of truth derived from sidebarSections via MODULE_REGISTRY_GROUPS
-  const lockableGroups = MODULE_REGISTRY_GROUPS.map((g) => ({
-    ...g,
-    items: g.items.filter((m) => m.lockable),
-  })).filter((g) => g.items.length > 0)
-  const modules = ALL_REGISTRY_MODULES.filter((m) => m.lockable)
+  // Single source of truth: exact 12 Core Apps + 8 Quick Tools matching Dashboard
+  const DEMO_SUPPORT_SET = new Set<string>(DEMO_MODE_APPS.map((a) => a.id))
+  const lockableGroups = [
+    {
+      id: "core-apps",
+      title: "Core Apps",
+      items: DASHBOARD_CORE_APPS.map((a) => ({ ...a, supportsMockData: DEMO_SUPPORT_SET.has(a.id) })),
+    },
+    {
+      id: "quick-tools",
+      title: "Quick Tools",
+      items: DASHBOARD_QUICK_TOOLS.map((a) => ({ ...a, supportsMockData: DEMO_SUPPORT_SET.has(a.id) })),
+    },
+  ]
+  const modules = lockableGroups.flatMap((g) => g.items)
 
   const [securitySettings, setSecuritySettings] = useState<Record<string, { isLocked: boolean, pin: string }>>(() => {
     try {
@@ -2487,19 +2443,20 @@ function ModuleAccessSettings({
     window.dispatchEvent(new Event("hub_security_settings_changed"))
   }
 
-  const toggleLock = (moduleId: string) => {
+  const toggleLock = (moduleId: string, mergedChildren: string[] = []) => {
     const current = securitySettings[moduleId] || { isLocked: false, pin: "1234" }
     const isNowLocked = !current.isLocked
-    const newVal = {
-      ...current,
-      isLocked: isNowLocked,
-      pin: current.pin && current.pin.trim() !== "" ? current.pin : "1234"
+    const pinVal = current.pin && current.pin.trim() !== "" ? current.pin : "1234"
+    const nextSettings = { ...securitySettings }
+    for (const tid of [moduleId, ...mergedChildren]) {
+      const prevCur = nextSettings[tid] || { isLocked: false, pin: pinVal }
+      nextSettings[tid] = {
+        ...prevCur,
+        isLocked: isNowLocked,
+        pin: prevCur.pin && prevCur.pin.trim() !== "" ? prevCur.pin : pinVal,
+      }
     }
-
-    saveSettings({
-      ...securitySettings,
-      [moduleId]: newVal
-    })
+    saveSettings(nextSettings)
   }
 
   const toggleMock = async (moduleId: string) => {
@@ -2591,7 +2548,6 @@ function ModuleAccessSettings({
       "type-health-records": MOCKED_HEALTH,
       "passwords": MOCKED_PASSWORDS,
       "type-goals": MOCKED_GOALS,
-      "type-tasks": MOCKED_TASKS,
       "type-subscriptions": MOCKED_SUBSCRIPTIONS,
       "type-budget": MOCKED_BUDGET
     };
@@ -2604,7 +2560,6 @@ function ModuleAccessSettings({
         if (mod.id === "passwords" && (r.type === "password" || r.type === "login")) return true;
         if (mod.id === "type-health-records" && (r.category === "Health Records" || r.category === "Medications" || r.item_metadata?.is_vital)) return true;
         if (mod.id === "type-goals" && (r.category === "Goals" || r.item_metadata?.is_goal)) return true;
-        if (mod.id === "type-tasks" && r.type === "architect-task") return true;
         if (mod.id === "type-subscriptions" && (r.category === "Subscriptions" || r.type === "subscription")) return true;
         if (mod.id === "type-budget" && (r.category === "Budget" || r.item_metadata?.is_budget)) return true;
         
@@ -2653,13 +2608,14 @@ function ModuleAccessSettings({
     }
   }
 
-  const handleSetPin = (moduleId: string) => {
+  const handleSetPin = (moduleId: string, mergedChildren: string[] = []) => {
     if (tempPin.length !== 4) return alert("PIN must be 4 digits")
-    const current = securitySettings[moduleId] || { isLocked: false }
-    saveSettings({
-      ...securitySettings,
-      [moduleId]: { ...current, pin: tempPin }
-    })
+    const nextSettings = { ...securitySettings }
+    for (const tid of [moduleId, ...mergedChildren]) {
+      const current = nextSettings[tid] || { isLocked: false, pin: tempPin }
+      nextSettings[tid] = { ...current, pin: tempPin }
+    }
+    saveSettings(nextSettings)
     setEditingPin(null)
     setTempPin("")
   }
@@ -2772,11 +2728,13 @@ function ModuleAccessSettings({
               const nextSettings = { ...securitySettings }
               const nextLocked = !allGroupLocked
               for (const m of group.items) {
-                const cur = nextSettings[m.id] || { isLocked: false, pin: "1234" }
-                nextSettings[m.id] = {
-                  ...cur,
-                  isLocked: nextLocked,
-                  pin: cur.pin && cur.pin.trim() !== "" ? cur.pin : "1234",
+                for (const tid of [m.id, ...(m.mergedChildren || [])]) {
+                  const cur = nextSettings[tid] || { isLocked: false, pin: "1234" }
+                  nextSettings[tid] = {
+                    ...cur,
+                    isLocked: nextLocked,
+                    pin: cur.pin && cur.pin.trim() !== "" ? cur.pin : "1234",
+                  }
                 }
               }
               saveSettings(nextSettings)
@@ -2815,9 +2773,14 @@ function ModuleAccessSettings({
                         <div className="flex items-center gap-2.5 min-w-0">
                           <ModuleIcon id={mod.id} size={18} dimmed={!setting.isLocked} />
                           <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
                               <h3 className={`font-medium text-sm truncate ${theme === 'light' ? 'text-gray-900' : 'text-gray-200'}`}>{mod.label}</h3>
                               {setting.isLocked ? <Lock className="h-3.5 w-3.5 text-emerald-500 shrink-0" /> : <Unlock className="h-3.5 w-3.5 text-gray-500 shrink-0" />}
+                              {mod.mergedChildrenLabels?.length > 0 && (
+                                <span className="text-[9px] px-1.5 py-0.5 rounded bg-white/5 text-gray-400 border border-white/10">
+                                  incl. {mod.mergedChildrenLabels.join(", ")}
+                                </span>
+                              )}
                             </div>
                             {setting.isLocked && (
                               <div className="flex flex-col gap-0.5 mt-0.5">
@@ -2863,7 +2826,7 @@ function ModuleAccessSettings({
                                   className={`w-14 px-2 py-1 text-center text-sm rounded bg-transparent border focus:outline-none focus:border-blue-500 ${theme === 'light' ? 'border-gray-300' : 'border-white/20'}`}
                                   autoFocus
                                 />
-                                <button type="button" onClick={() => handleSetPin(mod.id)} className="p-1 hover:bg-green-500/20 text-green-500 rounded transition-colors"><Check className="h-4 w-4" /></button>
+                                <button type="button" onClick={() => handleSetPin(mod.id, mod.mergedChildren)} className="p-1 hover:bg-green-500/20 text-green-500 rounded transition-colors"><Check className="h-4 w-4" /></button>
                                 <button type="button" onClick={() => { setEditingPin(null); setTempPin("") }} className="p-1 hover:bg-red-500/20 text-red-500 rounded transition-colors"><X className="h-4 w-4" /></button>
                               </div>
                             ) : (
@@ -2879,9 +2842,9 @@ function ModuleAccessSettings({
                                 )}
                                 <button
                                   type="button"
-                                  onClick={() => toggleLock(mod.id)}
+                                  onClick={() => toggleLock(mod.id, mod.mergedChildren)}
                                   className={`relative inline-flex h-6 w-11 items-center rounded-full transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/50 cursor-pointer ${setting.isLocked ? 'bg-blue-600' : 'bg-gray-700'}`}
-                                  title="Toggle Access Lock"
+                                  title="Toggle Access Lock (includes merged sub-apps)"
                                 >
                                   <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${setting.isLocked ? "translate-x-6" : "translate-x-1"}`} />
                                 </button>
