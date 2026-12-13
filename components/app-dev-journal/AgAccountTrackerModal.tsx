@@ -38,7 +38,9 @@ import AgAccountTrackerReports from "./AgAccountTrackerReports"
 import AgAccountTrackerHelpModal from "./AgAccountTrackerHelpModal"
 import PaidServicesModal from "./PaidServicesModal"
 import TrackerErrorBoundary from "./TrackerErrorBoundary"
-import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
+import { getActiveLocalItem, setActiveLocalItem, getActiveStorageUserId, setActiveStorageUserId } from "@/lib/user-storage"
+import { useAuth } from "@/components/auth-provider"
+import { supabase } from "@/lib/supabase"
 
 // Neutral default row labels for brand-new accounts (existing user data is preserved in user-scoped storage)
 export const DEFAULT_ROW_LABELS = [
@@ -48,6 +50,7 @@ export const DEFAULT_ROW_LABELS = [
 ]
 
 const STORAGE_KEY = "slh-ag-account-tracker-v1"
+const SAVED_ROSTER_KEY = "slh-ag-tracker-saved-roster-v1"
 const HISTORY_STORAGE_KEY = "slh-ag-tracker-history"
 const CARRYOVER_STORAGE_KEY = "slh-ag-tracker-carryover"
 export const AGENTS_STORAGE_KEY = "slh-ag-tracker-agents"
@@ -281,12 +284,75 @@ function createDefaultLines(): TrackerRowLine[] {
   ]
 }
 
-function createDefaultTracker(index: number): AccountTracker {
+function isGenericPlaceholderLabel(label: string): boolean {
+  return /^Account\s+\d+$/i.test((label || "").trim())
+}
+
+function isGenericPlaceholderRoster(labels: string[]): boolean {
+  const cleaned = labels.map((l) => (l || "").trim()).filter(Boolean)
+  return cleaned.length === 0 || cleaned.every(isGenericPlaceholderLabel)
+}
+
+function readLocalSavedRoster(): string[] {
+  if (typeof window === "undefined") return []
+  try {
+    const raw = getActiveLocalItem(SAVED_ROSTER_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    const cleaned = Array.from(
+      new Set(parsed.map((x: any) => (typeof x === "string" ? x.trim() : "")).filter(Boolean))
+    )
+    return isGenericPlaceholderRoster(cleaned) ? [] : cleaned
+  } catch {
+    return []
+  }
+}
+
+function writeLocalSavedRoster(labels: string[]): void {
+  if (typeof window === "undefined") return
+  const cleaned = Array.from(new Set(labels.map((l) => (l || "").trim()).filter(Boolean)))
+  if (isGenericPlaceholderRoster(cleaned)) return
+  try {
+    setActiveLocalItem(SAVED_ROSTER_KEY, JSON.stringify(cleaned))
+  } catch {}
+}
+
+function extractNonGenericLabels(tracker?: AccountTracker | null): string[] {
+  if (!tracker || !Array.isArray(tracker.rows)) return []
+  const labels = tracker.rows.map((r) => (r.label || "").trim()).filter(Boolean)
+  return isGenericPlaceholderRoster(labels) ? [] : labels
+}
+
+function isTrackerUntouchedPlaceholder(tracker?: AccountTracker | null): boolean {
+  if (!tracker || !Array.isArray(tracker.rows) || tracker.rows.length === 0) return false
+  if ((tracker.trackerNotes || "").trim() !== "") return false
+  const labels = tracker.rows.map((r) => (r.label || "").trim())
+  if (!isGenericPlaceholderRoster(labels)) return false
+  return tracker.rows.every((row) =>
+    (row.lines || []).every(
+      (line) =>
+        !(line.usedOn || "").trim() &&
+        !(line.nextAvailable || "").trim() &&
+        !(line.status || "").trim() &&
+        !(line.notes || "").trim() &&
+        !(line.googleAccount || "").trim()
+    )
+  )
+}
+
+function createDefaultTracker(index: number, customLabels?: string[]): AccountTracker {
+  const effectiveLabels =
+    customLabels && customLabels.length > 0
+      ? customLabels
+      : readLocalSavedRoster().length > 0
+        ? readLocalSavedRoster()
+        : DEFAULT_ROW_LABELS
   return {
     id: "tracker-" + Date.now() + "-" + index,
     title: `Tracker ${index + 1}`,
     appName: "",
-    rows: DEFAULT_ROW_LABELS.map((label, rIdx) => ({
+    rows: effectiveLabels.map((label, rIdx) => ({
       id: "r-" + rIdx + "-" + Math.random().toString(36).substring(2, 7),
       label,
       lines: createDefaultLines(),
@@ -2599,6 +2665,39 @@ function AgAccountTrackerModalInner({
   onClose,
   theme: propTheme,
 }: AgAccountTrackerModalProps) {
+  const { user } = useAuth()
+  const userMetadataRoster = useMemo<string[]>(() => {
+    const raw = user?.user_metadata?.slh_ag_account_roster
+    if (!Array.isArray(raw)) return []
+    const cleaned = Array.from(
+      new Set(raw.map((x: any) => (typeof x === "string" ? x.trim() : "")).filter(Boolean))
+    )
+    return isGenericPlaceholderRoster(cleaned) ? [] : cleaned
+  }, [user?.user_metadata?.slh_ag_account_roster])
+
+  const resolveActiveRoster = useCallback(
+    (trackers?: AccountTracker[], preferredTracker?: AccountTracker | null): string[] => {
+      const fromPreferred = extractNonGenericLabels(preferredTracker)
+      if (fromPreferred.length > 0) return fromPreferred
+      if (Array.isArray(trackers)) {
+        for (let i = trackers.length - 1; i >= 0; i--) {
+          const fromAny = extractNonGenericLabels(trackers[i])
+          if (fromAny.length > 0) return fromAny
+        }
+      }
+      const fromLocal = readLocalSavedRoster()
+      if (fromLocal.length > 0) return fromLocal
+      if (userMetadataRoster.length > 0) return userMetadataRoster
+      return [...DEFAULT_ROW_LABELS]
+    },
+    [userMetadataRoster]
+  )
+
+  const rosterSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const lastSyncedRosterRef = useRef<string>("")
+  const loadedUserIdRef = useRef<string | null>(getActiveStorageUserId())
+  const fetchedFreshMetaForRef = useRef<string | null>(null)
+
   const [theme, setTheme] = useState<string>(() => {
     if (propTheme) return propTheme
     try {
@@ -2714,12 +2813,13 @@ function AgAccountTrackerModalInner({
     }
   }, [isOpen])
 
-  // Google Account options
+  // Google Account options (uses user's saved/active account roster instead of generic placeholders)
   const googleAccountOptions = useMemo(() => {
-    const base = [...DEFAULT_ROW_LABELS]
+    const activeTr = data.trackers[data.activeTrackerIndex] || data.trackers[0]
+    const base = resolveActiveRoster(data.trackers, activeTr)
     const custom = data.options.customGoogleAccounts || []
     return Array.from(new Set([...base, ...custom]))
-  }, [data.options.customGoogleAccounts])
+  }, [data.trackers, data.activeTrackerIndex, data.options.customGoogleAccounts, resolveActiveRoster])
 
   // Set initial quick log account
   useEffect(() => {
@@ -2760,13 +2860,17 @@ function AgAccountTrackerModalInner({
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
     saveTimeoutRef.current = setTimeout(() => {
       try {
+        if (!getActiveStorageUserId() && !user?.id) {
+          setSaveStatus("saved")
+          return
+        }
         setActiveLocalItem(STORAGE_KEY, JSON.stringify(newData))
         setSaveStatus("saved")
       } catch (err) {
         console.error("Failed to auto-save tracker data:", err)
       }
     }, 500)
-  }, [])
+  }, [user?.id])
 
   const updateData = useCallback(
     (updater: (prev: AgTrackerStorageData) => AgTrackerStorageData) => {
@@ -2778,6 +2882,108 @@ function AgAccountTrackerModalInner({
     },
     [triggerSave]
   )
+
+  // Hydrate user-scoped storage if user.id arrived after initial render, and hydrate
+  // user's saved account roster from Supabase user_metadata (per-user, never hardcoded)
+  // so untouched generic placeholder days immediately reflect their saved accounts.
+  useEffect(() => {
+    if (!user?.id) return
+    let cancelled = false
+
+    const applySavedRoster = (roster: string[], baseOverride?: AgTrackerStorageData) => {
+      if (roster.length > 0) {
+        writeLocalSavedRoster(roster)
+        lastSyncedRosterRef.current = JSON.stringify(roster)
+      }
+      setData((prev) => {
+        const source = baseOverride || prev
+        let changed = false
+        const updatedTrackers =
+          roster.length > 0
+            ? source.trackers.map((tr) => {
+                if (!isTrackerUntouchedPlaceholder(tr)) return tr
+                changed = true
+                return {
+                  ...tr,
+                  rows: roster.map((label, rIdx) => ({
+                    id: "r-" + rIdx + "-" + Math.random().toString(36).substring(2, 7),
+                    label,
+                    lines: createDefaultLines(),
+                  })),
+                }
+              })
+            : source.trackers
+        if (!changed && !baseOverride) return prev
+        const next = changed ? { ...source, trackers: updatedTrackers } : source
+        if (changed) triggerSave(next)
+        return next
+      })
+    }
+
+    let baseFromUserStorage: AgTrackerStorageData | undefined
+    if (loadedUserIdRef.current !== user.id) {
+      setActiveStorageUserId(user.id)
+      loadedUserIdRef.current = user.id
+      baseFromUserStorage = getInitialData()
+    }
+
+    const savedLocal = readLocalSavedRoster()
+    const effectiveSaved = savedLocal.length > 0 ? savedLocal : userMetadataRoster
+    if (effectiveSaved.length > 0) {
+      applySavedRoster(effectiveSaved, baseFromUserStorage)
+    } else {
+      if (baseFromUserStorage) {
+        applySavedRoster([], baseFromUserStorage)
+      }
+      // If cached session metadata doesn't have the roster yet (e.g. seeded externally while signed in),
+      // fetch fresh Auth user metadata once for this session without polling or DB queries.
+      if (fetchedFreshMetaForRef.current !== user.id) {
+        fetchedFreshMetaForRef.current = user.id
+        supabase.auth
+          .getUser()
+          .then(({ data: authData }) => {
+            if (cancelled) return
+            const raw = authData?.user?.user_metadata?.slh_ag_account_roster
+            if (!Array.isArray(raw)) return
+            const cleaned = Array.from(
+              new Set(raw.map((x: any) => (typeof x === "string" ? x.trim() : "")).filter(Boolean))
+            )
+            if (!isGenericPlaceholderRoster(cleaned)) {
+              applySavedRoster(cleaned)
+            }
+          })
+          .catch(() => {})
+      }
+    }
+
+    return () => {
+      cancelled = true
+    }
+  }, [user?.id, userMetadataRoster, triggerSave])
+
+  // Persist non-generic row labels whenever the user customizes their account roster
+  useEffect(() => {
+    if (!user?.id) return
+    const activeTr = data.trackers[data.activeTrackerIndex] || data.trackers[0]
+    const labels = extractNonGenericLabels(activeTr)
+    if (labels.length === 0) return
+    const serialized = JSON.stringify(labels)
+    if (serialized === lastSyncedRosterRef.current) return
+    writeLocalSavedRoster(labels)
+    // Only sync to Supabase user_metadata if it differs from what is already in user_metadata
+    const metaSerialized = JSON.stringify(userMetadataRoster)
+    lastSyncedRosterRef.current = serialized
+    if (serialized === metaSerialized) return
+    if (rosterSyncTimerRef.current) clearTimeout(rosterSyncTimerRef.current)
+    rosterSyncTimerRef.current = setTimeout(() => {
+      supabase.auth
+        .updateUser({ data: { slh_ag_account_roster: labels } })
+        .catch(() => {})
+    }, 1500)
+    return () => {
+      if (rosterSyncTimerRef.current) clearTimeout(rosterSyncTimerRef.current)
+    }
+  }, [data.trackers, data.activeTrackerIndex, user?.id, userMetadataRoster])
 
   const handleImmediateClose = useCallback(() => {
     if (saveTimeoutRef.current) {
@@ -2908,11 +3114,12 @@ function AgAccountTrackerModalInner({
     (idsToDelete: string[]) => {
       updateData((prev) => {
         const idSet = new Set(idsToDelete)
+        const activeTracker = prev.trackers[prev.activeTrackerIndex]
+        const rosterLabels = resolveActiveRoster(prev.trackers, activeTracker)
         const remaining = prev.trackers.filter((t) => !idSet.has(t.id))
-        const newTrackers = remaining.length > 0 ? remaining : [createDefaultTracker(0)]
+        const newTrackers = remaining.length > 0 ? remaining : [createDefaultTracker(0, rosterLabels)]
         let newActive = prev.activeTrackerIndex
         if (newActive >= newTrackers.length) newActive = newTrackers.length - 1
-        const activeTracker = prev.trackers[prev.activeTrackerIndex]
         if (remaining.length === 0 || (activeTracker && idSet.has(activeTracker.id))) {
           newActive = 0
         } else if (activeTracker) {
@@ -2922,7 +3129,7 @@ function AgAccountTrackerModalInner({
         return { ...prev, trackers: newTrackers, activeTrackerIndex: newActive }
       })
     },
-    [updateData]
+    [updateData, resolveActiveRoster]
   )
 
   // Account readiness calc
@@ -3135,11 +3342,12 @@ function AgAccountTrackerModalInner({
   const handleAddTracker = () => {
     updateData((prev) => {
       const nextIndex = prev.trackers.length
-      const newTracker = createDefaultTracker(nextIndex)
+      // Carry over accounts and Next Available from the current or most recent tracker (or user's saved roster)
+      const srcTracker = prev.trackers[prev.activeTrackerIndex] || prev.trackers[prev.trackers.length - 1]
+      const rosterLabels = resolveActiveRoster(prev.trackers, srcTracker)
+      const newTracker = createDefaultTracker(nextIndex, rosterLabels)
       newTracker.day = toLocalIsoString(new Date()).slice(0, 10)
 
-      // Carry over Next Available from the current or most recent tracker
-      const srcTracker = prev.trackers[prev.activeTrackerIndex] || prev.trackers[prev.trackers.length - 1]
       if (srcTracker) {
         newTracker.rows = newTracker.rows.map((newRow) => {
           const srcRow = srcTracker.rows.find((r) => r.label.trim() === newRow.label.trim())
@@ -3176,11 +3384,14 @@ function AgAccountTrackerModalInner({
     ) {
       return
     }
-    updateData((prev) => ({
-      ...prev,
-      trackers: [createDefaultTracker(0)],
-      activeTrackerIndex: 0,
-    }))
+    updateData((prev) => {
+      const rosterLabels = resolveActiveRoster(prev.trackers, prev.trackers[prev.activeTrackerIndex])
+      return {
+        ...prev,
+        trackers: [createDefaultTracker(0, rosterLabels)],
+        activeTrackerIndex: 0,
+      }
+    })
   }
 
   const handleDeleteTracker = (indexToDelete: number, e: React.MouseEvent) => {
@@ -3195,8 +3406,9 @@ function AgAccountTrackerModalInner({
       : `Delete "${name}"? This cannot be undone.`
     if (!window.confirm(msg)) return
     updateData((prev) => {
+      const rosterLabels = resolveActiveRoster(prev.trackers, prev.trackers[indexToDelete])
       const remaining = prev.trackers.filter((_, idx) => idx !== indexToDelete)
-      const newTrackers = remaining.length > 0 ? remaining : [createDefaultTracker(0)]
+      const newTrackers = remaining.length > 0 ? remaining : [createDefaultTracker(0, rosterLabels)]
       let newActive = prev.activeTrackerIndex
       if (newActive >= newTrackers.length) newActive = newTrackers.length - 1
       return { ...prev, trackers: newTrackers, activeTrackerIndex: Math.max(0, newActive) }
