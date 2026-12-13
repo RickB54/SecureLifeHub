@@ -32,6 +32,7 @@ import {
   AppWindow,
   Copy,
   ExternalLink,
+  Bot,
 } from "lucide-react"
 import { formatDate } from "./journal/dates"
 import AgAccountTrackerReports from "./AgAccountTrackerReports"
@@ -54,6 +55,7 @@ const SAVED_ROSTER_KEY = "slh-ag-tracker-saved-roster-v1"
 const HISTORY_STORAGE_KEY = "slh-ag-tracker-history"
 const CARRYOVER_STORAGE_KEY = "slh-ag-tracker-carryover"
 export const AGENTS_STORAGE_KEY = "slh-ag-tracker-agents"
+const SAVED_DEFAULT_AGENTS_KEY = "slh-ag-tracker-default-agents-v1"
 const NOTES_MIGRATED_KEY = "slh-ag-tracker-notes-migrated"
 const OUT_MIGRATED_KEY = "slh-ag-tracker-out-migrated-v1"
 const NOTES_EXPANDED_KEY = "slh-ag-tracker-notes-expanded"
@@ -261,27 +263,71 @@ function saveCustomAgents(agents: string[]) {
   } catch {}
 }
 
-function createDefaultLines(): TrackerRowLine[] {
-  return [
-    {
-      id: "l1-" + Math.random().toString(36).substring(2, 9),
-      googleAccount: "",
-      usedOn: "",
-      nextAvailable: "",
-      status: "",
-      notes: "",
-      agent: "Gemini",
-    },
-    {
-      id: "l2-" + Math.random().toString(36).substring(2, 9),
-      googleAccount: "",
-      usedOn: "",
-      nextAvailable: "",
-      status: "",
-      notes: "",
-      agent: "Claude",
-    },
-  ]
+function loadSavedDefaultAgents(): string[] {
+  if (typeof window === "undefined") return [...DEFAULT_AGENTS]
+  try {
+    const raw = getActiveLocalItem(SAVED_DEFAULT_AGENTS_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) {
+        const cleaned = Array.from(
+          new Set(parsed.map((x: any) => (typeof x === "string" ? x.trim() : "")).filter(Boolean))
+        )
+        return cleaned
+      }
+    }
+  } catch {}
+  return [...DEFAULT_AGENTS]
+}
+
+function saveDefaultAgents(agents: string[]): void {
+  if (typeof window === "undefined") return
+  const cleaned = Array.from(
+    new Set(agents.map((x) => (x || "").trim()).filter(Boolean))
+  )
+  try {
+    setActiveLocalItem(SAVED_DEFAULT_AGENTS_KEY, JSON.stringify(cleaned))
+  } catch {}
+}
+
+function getRowAgents(row?: TrackerRow | null): string[] {
+  if (!row || !Array.isArray(row.lines)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const l of row.lines) {
+    const ag = (l.agent || "").trim()
+    if (ag && !seen.has(ag)) {
+      seen.add(ag)
+      out.push(ag)
+    }
+  }
+  return out
+}
+
+function lineHasAgentData(line?: TrackerRowLine | null): boolean {
+  if (!line) return false
+  return Boolean(
+    (line.status || "").trim() ||
+      (line.usedOn || "").trim() ||
+      (line.nextAvailable || "").trim()
+  )
+}
+
+function createBlankLineForAgent(agent: string): TrackerRowLine {
+  return {
+    id: "l-" + Math.random().toString(36).substring(2, 9),
+    googleAccount: "",
+    usedOn: "",
+    nextAvailable: "",
+    status: "",
+    notes: "",
+    agent,
+  }
+}
+
+function createDefaultLines(agentsList?: string[]): TrackerRowLine[] {
+  const effective = agentsList !== undefined ? agentsList : loadSavedDefaultAgents()
+  return effective.map((ag) => createBlankLineForAgent(ag))
 }
 
 function isGenericPlaceholderLabel(label: string): boolean {
@@ -341,22 +387,30 @@ function isTrackerUntouchedPlaceholder(tracker?: AccountTracker | null): boolean
   )
 }
 
-function createDefaultTracker(index: number, customLabels?: string[]): AccountTracker {
+function createDefaultTracker(
+  index: number,
+  customLabels?: string[],
+  resolveAgentsForAccount?: (label: string) => string[]
+): AccountTracker {
   const effectiveLabels =
     customLabels && customLabels.length > 0
       ? customLabels
       : readLocalSavedRoster().length > 0
         ? readLocalSavedRoster()
         : DEFAULT_ROW_LABELS
+  const fallbackAgents = loadSavedDefaultAgents()
   return {
     id: "tracker-" + Date.now() + "-" + index,
     title: `Tracker ${index + 1}`,
     appName: "",
-    rows: effectiveLabels.map((label, rIdx) => ({
-      id: "r-" + rIdx + "-" + Math.random().toString(36).substring(2, 7),
-      label,
-      lines: createDefaultLines(),
-    })),
+    rows: effectiveLabels.map((label, rIdx) => {
+      const acctAgents = resolveAgentsForAccount ? resolveAgentsForAccount(label) : fallbackAgents
+      return {
+        id: "r-" + rIdx + "-" + Math.random().toString(36).substring(2, 7),
+        label,
+        lines: createDefaultLines(acctAgents),
+      }
+    }),
     trackerNotes: "",
     day: toLocalIsoString(new Date()).slice(0, 10),
   }
@@ -1056,6 +1110,7 @@ function AgentSubRow({
   onOpenStatusMenu,
   onEditDate,
   onNoteIcon,
+  onRemoveAgent,
 }: {
   agentName: string
   row: TrackerRow
@@ -1065,6 +1120,7 @@ function AgentSubRow({
   onOpenStatusMenu: (rIdx: number, agentName: string, rect: DOMRect) => void
   onEditDate: (rIdx: number, agentName: string, field: "usedOn" | "nextAvailable", rect: DOMRect) => void
   onNoteIcon: (rIdx: number, agentName: string) => void
+  onRemoveAgent?: (rIdx: number, agentName: string) => void
 }) {
   const agentLines = row.lines.filter((l) => l.agent === agentName)
   // Newest non-empty Used On
@@ -1179,8 +1235,8 @@ function AgentSubRow({
         )}
       </td>
 
-      {/* Start / Done buttons */}
-      <td className="ag-subrow-td" style={{ width: "90px", minWidth: "90px", maxWidth: "90px" }}>
+      {/* Start / Done / Note / Remove buttons */}
+      <td className="ag-subrow-td" style={{ width: "110px", minWidth: "110px", maxWidth: "110px" }}>
         <div style={{ display: "flex", gap: "4px", alignItems: "center" }}>
           <button
             type="button"
@@ -1207,6 +1263,18 @@ function AgentSubRow({
           >
             <StickyNote className="h-3 w-3" style={{ color: "#a78bfa" }} />
           </button>
+          {onRemoveAgent && (
+            <button
+              type="button"
+              className="ag-subrow-btn"
+              title={`Remove ${agentName} from ${row.label}`}
+              aria-label={`Remove ${agentName} from ${row.label}`}
+              style={{ background: "rgba(239,68,68,0.12)", border: "1px solid rgba(239,68,68,0.3)", borderRadius: "4px", padding: "2px 3px", cursor: "pointer", display: "flex", alignItems: "center" }}
+              onClick={() => onRemoveAgent(rIdx, agentName)}
+            >
+              <X className="h-3 w-3" style={{ color: "#fca5a5" }} />
+            </button>
+          )}
         </div>
       </td>
     </>
@@ -1222,6 +1290,7 @@ function ExpandedRowSection({
   customAgents,
   googleAccountOptions,
   onAddLine,
+  onAddAgentLine,
   onDeleteLine,
   onUpdateLine,
   onUsedOnChoice,
@@ -1235,6 +1304,7 @@ function ExpandedRowSection({
   customAgents: string[]
   googleAccountOptions: string[]
   onAddLine: (rIdx: number) => void
+  onAddAgentLine: (rIdx: number, agentName: string) => void
   onDeleteLine: (rIdx: number, lIdx: number) => void
   onUpdateLine: (rIdx: number, lIdx: number, field: keyof TrackerRowLine, value: any) => void
   onUsedOnChoice: (rIdx: number, lIdx: number, choice: string) => void
@@ -1243,10 +1313,26 @@ function ExpandedRowSection({
   onCollapse: () => void
   onCustomAgentsChange: (agents: string[]) => void
 }) {
+  const [addAgentOpen, setAddAgentOpen] = useState(false)
+  const [agentSelectVal, setAgentSelectVal] = useState("Gemini")
+  const [otherAgentInput, setOtherAgentInput] = useState("")
+  const allChoices = Array.from(new Set([...DEFAULT_AGENTS, ...customAgents]))
+
+  const commitAddAgent = () => {
+    const chosen = agentSelectVal === "__other__" ? otherAgentInput.trim() : agentSelectVal.trim()
+    if (!chosen) return
+    if (agentSelectVal === "__other__" && !allChoices.includes(chosen)) {
+      onCustomAgentsChange([...customAgents, chosen])
+    }
+    onAddAgentLine(rIdx, chosen)
+    setOtherAgentInput("")
+    setAddAgentOpen(false)
+  }
+
   return (
     <div className="ag-expanded-section">
       {/* Row label editor */}
-      <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.5rem" }}>
+      <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "0.5rem", marginBottom: "0.5rem" }}>
         <span style={{ fontSize: "0.75rem", color: "var(--muted-foreground, #9ca3af)" }}>Row label:</span>
         <input
           className="ag-tracker-input"
@@ -1259,6 +1345,7 @@ function ExpandedRowSection({
           type="button"
           className="ag-tracker-btn"
           onClick={() => onAddLine(rIdx)}
+          title="Add a blank line to this account"
           style={{ fontSize: "0.75rem", padding: "0.2rem 0.5rem" }}
         >
           <Plus className="h-3 w-3" /> Add Line
@@ -1266,32 +1353,108 @@ function ExpandedRowSection({
         <button
           type="button"
           className="ag-tracker-btn"
+          onClick={() => setAddAgentOpen((v) => !v)}
+          title="Add an AI agent line (Gemini, Claude, or Other...) with blank status/dates"
+          style={{ fontSize: "0.75rem", padding: "0.2rem 0.5rem", borderColor: "rgba(96, 165, 250, 0.35)", color: "#93c5fd" }}
+        >
+          <Bot className="h-3 w-3" /> Add agent
+        </button>
+        <button
+          type="button"
+          className="ag-tracker-btn"
           onClick={onCollapse}
+          title="Collapse row editor"
           style={{ fontSize: "0.75rem", padding: "0.2rem 0.5rem", marginLeft: "auto" }}
         >
           <ChevronUp className="h-3.5 w-3.5" /> Collapse Row
         </button>
       </div>
 
-      {row.lines.map((line, lIdx) => (
-        <div key={line.id} className="ag-expanded-line-row">
-          {/* Line number + add/del beside */}
-          <div style={{ display: "flex", alignItems: "center", gap: "3px", minWidth: "55px", flexShrink: 0 }}>
-            <span style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--muted-foreground, #9ca3af)", width: "16px" }}>
-              #{lIdx + 1}
-            </span>
-            {row.lines.length > 1 && (
+      {addAgentOpen && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "0.4rem",
+            padding: "0.45rem 0.6rem",
+            marginBottom: "0.5rem",
+            borderRadius: "6px",
+            background: "rgba(59, 130, 246, 0.08)",
+            border: "1px solid rgba(59, 130, 246, 0.25)",
+          }}
+        >
+          <span style={{ fontSize: "0.75rem", fontWeight: 600, color: "#93c5fd" }}>Pick agent:</span>
+          <select
+            className="ag-tracker-select"
+            style={{ fontSize: "0.75rem", padding: "0.2rem 0.45rem", maxWidth: "160px" }}
+            value={agentSelectVal}
+            onChange={(e) => setAgentSelectVal(e.target.value)}
+            title="Select an agent to add"
+          >
+            {allChoices.map((ag) => (
+              <option key={ag} value={ag}>{ag}</option>
+            ))}
+            <option value="__other__">Other...</option>
+          </select>
+          {agentSelectVal === "__other__" && (
+            <input
+              type="text"
+              className="ag-tracker-input"
+              style={{ fontSize: "0.75rem", padding: "0.2rem 0.45rem", maxWidth: "160px" }}
+              placeholder="Type agent name..."
+              value={otherAgentInput}
+              onChange={(e) => setOtherAgentInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault()
+                  commitAddAgent()
+                }
+              }}
+              autoFocus
+            />
+          )}
+          <button
+            type="button"
+            className="ag-tracker-btn ag-tracker-btn-primary"
+            style={{ fontSize: "0.75rem", padding: "0.2rem 0.55rem" }}
+            onClick={commitAddAgent}
+          >
+            <Check className="h-3 w-3" /> Add
+          </button>
+          <button
+            type="button"
+            className="ag-tracker-btn"
+            style={{ fontSize: "0.75rem", padding: "0.2rem 0.45rem" }}
+            onClick={() => setAddAgentOpen(false)}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {row.lines.length === 0 ? (
+        <div style={{ fontSize: "0.75rem", color: "#9ca3af", padding: "0.35rem 0" }}>
+          No agents on this account yet. Click <strong>Add agent</strong> above to add one.
+        </div>
+      ) : (
+        row.lines.map((line, lIdx) => (
+          <div key={line.id} className="ag-expanded-line-row">
+            {/* Line number + delete icon */}
+            <div style={{ display: "flex", alignItems: "center", gap: "3px", minWidth: "55px", flexShrink: 0 }}>
+              <span style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--muted-foreground, #9ca3af)", width: "16px" }}>
+                #{lIdx + 1}
+              </span>
               <button
                 type="button"
                 className="ag-tracker-btn ag-tracker-btn-danger ag-tracker-btn-icon"
                 onClick={() => onDeleteLine(rIdx, lIdx)}
-                title="Delete line"
+                title={line.agent ? `Delete ${line.agent} line` : "Delete line"}
                 style={{ padding: "2px" }}
               >
                 <Trash2 className="h-3 w-3" />
               </button>
-            )}
-          </div>
+            </div>
 
           {/* Agent combobox */}
           <div style={{ minWidth: "125px", flexShrink: 0 }}>
@@ -1422,7 +1585,8 @@ function ExpandedRowSection({
             )}
           </div>
         </div>
-      ))}
+        ))
+      )}
     </div>
   )
 }
@@ -2714,6 +2878,10 @@ function AgAccountTrackerModalInner({
   const [data, setData] = useState<AgTrackerStorageData>(getInitialData)
   const [saveStatus, setSaveStatus] = useState<"saved" | "saving">("saved")
   const [manageOptionsOpen, setManageOptionsOpen] = useState(false)
+  const [agentsModalOpen, setAgentsModalOpen] = useState(false)
+  const [agentsScope, setAgentsScope] = useState<"going_forward" | "this_day">("going_forward")
+  const [bulkAddAgentChoice, setBulkAddAgentChoice] = useState("Gemini")
+  const [bulkAddAgentCustom, setBulkAddAgentCustom] = useState("")
   const [reportsOpen, setReportsOpen] = useState(false)
   const [quickLogOpen, setQuickLogOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -3011,13 +3179,14 @@ function AgAccountTrackerModalInner({
         if (historyOpen) { setHistoryOpen(false); return }
         if (reportsOpen) { setReportsOpen(false); return }
         if (fullScreenNotes !== null) { setFullScreenNotes(null); return }
+        if (agentsModalOpen) { setAgentsModalOpen(false); return }
         if (manageOptionsOpen) { setManageOptionsOpen(false); return }
         handleImmediateClose()
       }
     }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [isOpen, manageDaysOpen, dayDetailsOpen, dataMenuOpen, dateEditPopover, statusMenu, toast, quickLogOpen, historyOpen, reportsOpen, fullScreenNotes, manageOptionsOpen, helpOpen, handleImmediateClose])
+  }, [isOpen, manageDaysOpen, dayDetailsOpen, dataMenuOpen, dateEditPopover, statusMenu, toast, quickLogOpen, historyOpen, reportsOpen, fullScreenNotes, agentsModalOpen, manageOptionsOpen, helpOpen, handleImmediateClose])
 
   // Active tracker
   const activeIndex = Math.min(Math.max(0, data.activeTrackerIndex), Math.max(0, data.trackers.length - 1))
@@ -3117,7 +3286,11 @@ function AgAccountTrackerModalInner({
         const activeTracker = prev.trackers[prev.activeTrackerIndex]
         const rosterLabels = resolveActiveRoster(prev.trackers, activeTracker)
         const remaining = prev.trackers.filter((t) => !idSet.has(t.id))
-        const newTrackers = remaining.length > 0 ? remaining : [createDefaultTracker(0, rosterLabels)]
+        const defaultAgents = loadSavedDefaultAgents()
+        const newTrackers =
+          remaining.length > 0
+            ? remaining
+            : [createDefaultTracker(0, rosterLabels, () => defaultAgents)]
         let newActive = prev.activeTrackerIndex
         if (newActive >= newTrackers.length) newActive = newTrackers.length - 1
         if (remaining.length === 0 || (activeTracker && idSet.has(activeTracker.id))) {
@@ -3342,28 +3515,39 @@ function AgAccountTrackerModalInner({
   const handleAddTracker = () => {
     updateData((prev) => {
       const nextIndex = prev.trackers.length
-      // Carry over accounts and Next Available from the current or most recent tracker (or user's saved roster)
-      const srcTracker = prev.trackers[prev.activeTrackerIndex] || prev.trackers[prev.trackers.length - 1]
-      const rosterLabels = resolveActiveRoster(prev.trackers, srcTracker)
-      const newTracker = createDefaultTracker(nextIndex, rosterLabels)
+      // Carry over accounts and each account's agent setup from the most recent day block
+      const sortedPrev = [...prev.trackers].sort((a, b) => (a.day || "").localeCompare(b.day || ""))
+      const mostRecentTracker =
+        sortedPrev[sortedPrev.length - 1] ||
+        prev.trackers[prev.activeTrackerIndex] ||
+        prev.trackers[prev.trackers.length - 1]
+      const rosterLabels = resolveActiveRoster(prev.trackers, mostRecentTracker)
+      const fallbackAgents = loadSavedDefaultAgents()
+
+      const resolveAgentsForAccount = (label: string): string[] => {
+        if (!mostRecentTracker) return fallbackAgents
+        const srcRow = mostRecentTracker.rows.find((r) => r.label.trim() === label.trim())
+        if (!srcRow) return fallbackAgents
+        return getRowAgents(srcRow)
+      }
+
+      const newTracker = createDefaultTracker(nextIndex, rosterLabels, resolveAgentsForAccount)
       newTracker.day = toLocalIsoString(new Date()).slice(0, 10)
 
-      if (srcTracker) {
+      if (mostRecentTracker) {
         newTracker.rows = newTracker.rows.map((newRow) => {
-          const srcRow = srcTracker.rows.find((r) => r.label.trim() === newRow.label.trim())
+          const srcRow = mostRecentTracker.rows.find((r) => r.label.trim() === newRow.label.trim())
           if (!srcRow) return newRow
-          let bestNext = ""
-          for (const line of srcRow.lines) {
-            if (line.nextAvailable && (!bestNext || line.nextAvailable > bestNext)) {
-              bestNext = line.nextAvailable
+          const updatedLines = newRow.lines.map((nl) => {
+            let bestNext = ""
+            for (const sl of srcRow.lines) {
+              if (sl.agent === nl.agent && sl.nextAvailable && (!bestNext || sl.nextAvailable > bestNext)) {
+                bestNext = sl.nextAvailable
+              }
             }
-          }
-          if (bestNext) {
-            const updatedLines = [...newRow.lines]
-            updatedLines[0] = { ...updatedLines[0], nextAvailable: bestNext }
-            return { ...newRow, lines: updatedLines }
-          }
-          return newRow
+            return bestNext ? { ...nl, nextAvailable: bestNext } : nl
+          })
+          return { ...newRow, lines: updatedLines }
         })
       }
 
@@ -3386,9 +3570,10 @@ function AgAccountTrackerModalInner({
     }
     updateData((prev) => {
       const rosterLabels = resolveActiveRoster(prev.trackers, prev.trackers[prev.activeTrackerIndex])
+      const defaultAgents = loadSavedDefaultAgents()
       return {
         ...prev,
-        trackers: [createDefaultTracker(0, rosterLabels)],
+        trackers: [createDefaultTracker(0, rosterLabels, () => defaultAgents)],
         activeTrackerIndex: 0,
       }
     })
@@ -3408,7 +3593,11 @@ function AgAccountTrackerModalInner({
     updateData((prev) => {
       const rosterLabels = resolveActiveRoster(prev.trackers, prev.trackers[indexToDelete])
       const remaining = prev.trackers.filter((_, idx) => idx !== indexToDelete)
-      const newTrackers = remaining.length > 0 ? remaining : [createDefaultTracker(0, rosterLabels)]
+      const defaultAgents = loadSavedDefaultAgents()
+      const newTrackers =
+        remaining.length > 0
+          ? remaining
+          : [createDefaultTracker(0, rosterLabels, () => defaultAgents)]
       let newActive = prev.activeTrackerIndex
       if (newActive >= newTrackers.length) newActive = newTrackers.length - 1
       return { ...prev, trackers: newTrackers, activeTrackerIndex: Math.max(0, newActive) }
@@ -3421,36 +3610,136 @@ function AgAccountTrackerModalInner({
       const targetRow = { ...newRows[rowIndex] }
       targetRow.lines = [
         ...targetRow.lines,
-        {
-          id: "l-" + Math.random().toString(36).substring(2, 9),
-          googleAccount: "",
-          usedOn: "",
-          nextAvailable: "",
-          status: "",
-          notes: "",
-          agent: "",
-        },
+        createBlankLineForAgent(""),
       ]
       newRows[rowIndex] = targetRow
       return { ...tracker, rows: newRows }
     })
   }
 
-  const handleDeleteLine = (rowIndex: number, lineIndex: number) => {
+  const handleAddAgentLine = (rowIndex: number, agentName: string) => {
+    const cleanAgent = agentName.trim()
+    if (!cleanAgent) return
     updateCurrentTracker((tracker) => {
       const newRows = [...tracker.rows]
       const targetRow = { ...newRows[rowIndex] }
-      if (targetRow.lines.length <= 1) {
-        targetRow.lines = [{
-          id: "l-" + Math.random().toString(36).substring(2, 9),
-          googleAccount: "", usedOn: "", nextAvailable: "", status: "", notes: "", agent: "",
-        }]
-      } else {
-        targetRow.lines = targetRow.lines.filter((_, idx) => idx !== lineIndex)
-      }
+      targetRow.lines = [...targetRow.lines, createBlankLineForAgent(cleanAgent)]
       newRows[rowIndex] = targetRow
       return { ...tracker, rows: newRows }
     })
+  }
+
+  const handleDeleteLine = (rowIndex: number, lineIndex: number) => {
+    const targetRow = currentTracker.rows[rowIndex]
+    const targetLine = targetRow?.lines?.[lineIndex]
+    if (lineHasAgentData(targetLine)) {
+      const label = targetLine?.agent ? `"${targetLine.agent}"` : `line #${lineIndex + 1}`
+      if (!window.confirm(`Remove ${label} from "${targetRow.label}"? Saved status/dates on this line will be lost.`)) {
+        return
+      }
+    }
+    updateCurrentTracker((tracker) => {
+      const newRows = [...tracker.rows]
+      const rowCopy = { ...newRows[rowIndex] }
+      rowCopy.lines = rowCopy.lines.filter((_, idx) => idx !== lineIndex)
+      newRows[rowIndex] = rowCopy
+      return { ...tracker, rows: newRows }
+    })
+  }
+
+  const handleRemoveAgentFromRow = (rowIndex: number, agentName: string) => {
+    const targetRow = currentTracker.rows[rowIndex]
+    if (!targetRow) return
+    const matchingLines = targetRow.lines.filter((l) => l.agent === agentName)
+    const hasData = matchingLines.some(lineHasAgentData)
+    if (hasData) {
+      if (
+        !window.confirm(
+          `Remove "${agentName}" from "${targetRow.label}"? Saved status/dates on ${matchingLines.length === 1 ? "this line" : "these lines"} will be lost.`
+        )
+      ) {
+        return
+      }
+    }
+    updateCurrentTracker((tracker) => {
+      const newRows = [...tracker.rows]
+      const rowCopy = { ...newRows[rowIndex] }
+      rowCopy.lines = rowCopy.lines.filter((l) => l.agent !== agentName)
+      newRows[rowIndex] = rowCopy
+      return { ...tracker, rows: newRows }
+    })
+  }
+
+  const currentDayAgentsSummary = useMemo(() => {
+    const counts = new Map<string, { accountCount: number; dataLineCount: number }>()
+    for (const row of currentTracker.rows) {
+      const rowAgents = getRowAgents(row)
+      for (const ag of rowAgents) {
+        const cur = counts.get(ag) || { accountCount: 0, dataLineCount: 0 }
+        cur.accountCount += 1
+        cur.dataLineCount += row.lines.filter((l) => l.agent === ag && lineHasAgentData(l)).length
+        counts.set(ag, cur)
+      }
+    }
+    return Array.from(counts.entries()).map(([agent, info]) => ({
+      agent,
+      ...info,
+    }))
+  }, [currentTracker.rows])
+
+  const handleBulkRemoveAgent = (agentName: string) => {
+    const info = currentDayAgentsSummary.find((x) => x.agent === agentName)
+    const dataCount = info?.dataLineCount || 0
+    if (
+      !window.confirm(
+        `Remove "${agentName}" from ALL accounts in this day?${
+          dataCount > 0
+            ? `\n\n${dataCount} line${dataCount === 1 ? "" : "s"} currently have status/date data that will be lost.`
+            : ""
+        }`
+      )
+    ) {
+      return
+    }
+    updateCurrentTracker((tracker) => {
+      const nextRows = tracker.rows.map((r) => ({
+        ...r,
+        lines: r.lines.filter((l) => l.agent !== agentName),
+      }))
+      if (agentsScope === "going_forward") {
+        const remainingAgents = Array.from(
+          new Set(nextRows.flatMap((r) => getRowAgents(r)))
+        )
+        saveDefaultAgents(remainingAgents)
+      }
+      return { ...tracker, rows: nextRows }
+    })
+  }
+
+  const handleBulkAddAgent = () => {
+    const chosen =
+      bulkAddAgentChoice === "__other__" ? bulkAddAgentCustom.trim() : bulkAddAgentChoice.trim()
+    if (!chosen) return
+    if (
+      bulkAddAgentChoice === "__other__" &&
+      !DEFAULT_AGENTS.includes(chosen) &&
+      !customAgents.includes(chosen)
+    ) {
+      setCustomAgents((prev) => [...prev, chosen])
+    }
+    updateCurrentTracker((tracker) => {
+      const nextRows = tracker.rows.map((r) => {
+        const hasAgent = r.lines.some((l) => l.agent === chosen)
+        if (hasAgent) return r
+        return { ...r, lines: [...r.lines, createBlankLineForAgent(chosen)] }
+      })
+      if (agentsScope === "going_forward") {
+        const allAgents = Array.from(new Set(nextRows.flatMap((r) => getRowAgents(r))))
+        saveDefaultAgents(allAgents)
+      }
+      return { ...tracker, rows: nextRows }
+    })
+    if (bulkAddAgentChoice === "__other__") setBulkAddAgentCustom("")
   }
 
   const handleUpdateLine = (rowIndex: number, lineIndex: number, field: keyof TrackerRowLine, value: any) => {
@@ -4438,7 +4727,10 @@ function AgAccountTrackerModalInner({
     else if (claudeUsedToday && !geminiUsedToday && !geminiDone) finishTag = "Gemini"
 
     const isNextAccount = todayStripData.nextAccount === row.label
-    const extraLines = row.lines.length - 2
+    const rowAgents = getRowAgents(row)
+    const extraLines = row.lines.length - Math.max(2, rowAgents.length)
+    const firstAgent = rowAgents[0] || null
+    const extraAgents = rowAgents.slice(1)
 
     return (
       <React.Fragment key={rowKey}>
@@ -4446,10 +4738,10 @@ function AgAccountTrackerModalInner({
           id={`row-${rowKey}`}
           className={`ag-subrow ${usedTodayBorder ? "ag-row-blue-border" : ""} ${isHighlighted ? "ag-row-highlight" : ""}`}
         >
-          {/* Account label cell (spans 2 sub-rows when collapsed) */}
+          {/* Account label cell (spans all agent sub-rows when collapsed) */}
           <td
             className="ag-subrow-account-cell"
-            rowSpan={isExpanded ? 1 : 2}
+            rowSpan={isExpanded ? 1 : Math.max(1, rowAgents.length)}
             style={{ verticalAlign: "middle", width: "150px", minWidth: "150px", maxWidth: "150px" }}
           >
             <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
@@ -4488,38 +4780,54 @@ function AgAccountTrackerModalInner({
             </div>
           </td>
 
-          {/* Gemini sub-row */}
-          <AgentSubRow
-            agentName="Gemini"
-            row={row}
-            rIdx={actualRIdx}
-            onStartAgent={handleStartAgent}
-            onDoneAgent={handleDoneAgent}
-            onOpenStatusMenu={(ri, ag, rect) => {
-              const currentStatus = row.lines.filter((l) => l.agent === ag).sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]?.status || ""
-              setStatusMenu({ rIdx: ri, agentName: ag, currentStatus, pos: { top: rect.bottom + 2, left: rect.left } })
-            }}
-            onEditDate={handleEditDate}
-            onNoteIcon={handleNoteIcon}
-          />
+          {firstAgent ? (
+            <AgentSubRow
+              agentName={firstAgent}
+              row={row}
+              rIdx={actualRIdx}
+              onStartAgent={handleStartAgent}
+              onDoneAgent={handleDoneAgent}
+              onOpenStatusMenu={(ri, ag, rect) => {
+                const currentStatus = row.lines.filter((l) => l.agent === ag).sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]?.status || ""
+                setStatusMenu({ rIdx: ri, agentName: ag, currentStatus, pos: { top: rect.bottom + 2, left: rect.left } })
+              }}
+              onEditDate={handleEditDate}
+              onNoteIcon={handleNoteIcon}
+              onRemoveAgent={handleRemoveAgentFromRow}
+            />
+          ) : (
+            <td colSpan={5} className="ag-subrow-td" style={{ color: "#9ca3af", fontSize: "0.75rem" }}>
+              No agents on this account.{" "}
+              <button
+                type="button"
+                className="ag-tracker-btn"
+                style={{ fontSize: "0.7rem", padding: "1px 6px", marginLeft: "6px" }}
+                onClick={() => toggleRowExpand(rowKey)}
+              >
+                <Plus className="h-3 w-3" /> Add agent
+              </button>
+            </td>
+          )}
         </tr>
 
-        <tr className={`ag-subrow ${isHighlighted ? "ag-row-highlight" : ""}`}>
-          {/* Claude sub-row */}
-          <AgentSubRow
-            agentName="Claude"
-            row={row}
-            rIdx={actualRIdx}
-            onStartAgent={handleStartAgent}
-            onDoneAgent={handleDoneAgent}
-            onOpenStatusMenu={(ri, ag, rect) => {
-              const currentStatus = row.lines.filter((l) => l.agent === ag).sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]?.status || ""
-              setStatusMenu({ rIdx: ri, agentName: ag, currentStatus, pos: { top: rect.bottom + 2, left: rect.left } })
-            }}
-            onEditDate={handleEditDate}
-            onNoteIcon={handleNoteIcon}
-          />
-        </tr>
+        {extraAgents.map((ag) => (
+          <tr key={`${rowKey}-${ag}`} className={`ag-subrow ${isHighlighted ? "ag-row-highlight" : ""}`}>
+            <AgentSubRow
+              agentName={ag}
+              row={row}
+              rIdx={actualRIdx}
+              onStartAgent={handleStartAgent}
+              onDoneAgent={handleDoneAgent}
+              onOpenStatusMenu={(ri, agName, rect) => {
+                const currentStatus = row.lines.filter((l) => l.agent === agName).sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]?.status || ""
+                setStatusMenu({ rIdx: ri, agentName: agName, currentStatus, pos: { top: rect.bottom + 2, left: rect.left } })
+              }}
+              onEditDate={handleEditDate}
+              onNoteIcon={handleNoteIcon}
+              onRemoveAgent={handleRemoveAgentFromRow}
+            />
+          </tr>
+        ))}
 
         {isExpanded && (
           <tr>
@@ -4530,6 +4838,7 @@ function AgAccountTrackerModalInner({
                 customAgents={customAgents}
                 googleAccountOptions={googleAccountOptions}
                 onAddLine={handleAddLine}
+                onAddAgentLine={handleAddAgentLine}
                 onDeleteLine={handleDeleteLine}
                 onUpdateLine={handleUpdateLine}
                 onUsedOnChoice={handleUsedOnChoice}
@@ -4643,7 +4952,7 @@ function AgAccountTrackerModalInner({
               </span>
             </div>
 
-            {/* PC Header action buttons: Quick Log | Reports | Current App | Data ▾ | Help */}
+            {/* PC Header action buttons: Quick Log | Agents | Reports | Current App | Data ▾ | Paid | Help */}
             <div style={{ display: "flex", alignItems: "center", gap: "4px", flexShrink: 0, whiteSpace: "nowrap" }}>
               <button
                 type="button"
@@ -4654,6 +4963,16 @@ function AgAccountTrackerModalInner({
               >
                 <Zap className="h-3.5 w-3.5 text-amber-400 fill-amber-400" />
                 <span>Quick Log</span>
+              </button>
+              <button
+                type="button"
+                className="ag-tracker-btn"
+                onClick={() => setAgentsModalOpen(true)}
+                title="Manage agents for all accounts"
+                style={{ fontSize: "0.75rem", padding: "0.2rem 0.45rem", height: "26px", borderColor: "rgba(139, 92, 246, 0.35)", color: "#ddd6fe" }}
+              >
+                <Bot className="h-3.5 w-3.5 text-violet-400" />
+                <span>Agents</span>
               </button>
               <button
                 type="button"
@@ -4772,27 +5091,40 @@ function AgAccountTrackerModalInner({
               />
             </div>
 
-            {/* Mobile Row 2: 5 equal buttons (>= 44px, 20px icon, 10px label): Log, Reports, App, Data, Help */}
-            <div style={{ display: "flex", alignItems: "center", gap: "4px", width: "100%", padding: "3px 8px 6px" }}>
+            {/* Mobile Row 2: Compact icon buttons (>= 44px height, no overflow): Log, Agents, Reports, App, Paid, Data, Help */}
+            <div style={{ display: "flex", alignItems: "center", gap: "3px", width: "100%", padding: "3px 6px 6px", boxSizing: "border-box", overflow: "hidden" }}>
               <button
                 type="button"
                 className="ag-tracker-btn font-bold text-amber-300 border-amber-500/30 bg-amber-500/10"
-                style={{ flex: 1, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
+                style={{ flex: 1, minWidth: 0, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
                 onClick={() => setQuickLogOpen(true)}
+                title="Quick Log"
               >
-                <Zap className="h-5 w-5 text-amber-400 fill-amber-400" />
-                <span style={{ fontSize: "10px", lineHeight: 1 }}>Log</span>
+                <Zap className="h-4 w-4 text-amber-400 fill-amber-400" />
+                <span style={{ fontSize: "9px", lineHeight: 1 }}>Log</span>
+              </button>
+
+              <button
+                type="button"
+                className="ag-tracker-btn ag-btn-utility"
+                style={{ flex: 1, minWidth: 0, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
+                onClick={() => setAgentsModalOpen(true)}
+                title="Manage agents for all accounts"
+              >
+                <Bot className="h-4 w-4 text-violet-400" />
+                <span style={{ fontSize: "9px", lineHeight: 1 }}>Agents</span>
               </button>
 
               <button
                 type="button"
                 className="ag-tracker-btn relative"
-                style={{ flex: 1, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
+                style={{ flex: 1, minWidth: 0, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
                 onClick={() => setReportsOpen(true)}
+                title="Reports"
               >
-                <BarChart3 className="h-5 w-5 text-blue-400" />
-                <span style={{ fontSize: "10px", lineHeight: 1 }}>Reports</span>
-                <span className="ag-report-count-badge" style={{ position: "absolute", top: "2px", right: "2px", fontSize: "0.6rem", padding: "0 3px" }}>
+                <BarChart3 className="h-4 w-4 text-blue-400" />
+                <span style={{ fontSize: "9px", lineHeight: 1 }}>Reports</span>
+                <span className="ag-report-count-badge" style={{ position: "absolute", top: "2px", right: "2px", fontSize: "0.55rem", padding: "0 3px" }}>
                   {readyCount}
                 </span>
               </button>
@@ -4800,44 +5132,47 @@ function AgAccountTrackerModalInner({
               <button
                 type="button"
                 className="ag-tracker-btn ag-btn-utility"
-                style={{ flex: 1, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
+                style={{ flex: 1, minWidth: 0, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
                 onClick={() => setCurrentAppOpen(true)}
+                title="Current App"
               >
-                <AppWindow className="h-5 w-5 text-sky-400" />
-                <span style={{ fontSize: "10px", lineHeight: 1 }}>App</span>
+                <AppWindow className="h-4 w-4 text-sky-400" />
+                <span style={{ fontSize: "9px", lineHeight: 1 }}>App</span>
               </button>
 
               <button
                 type="button"
                 className="ag-tracker-btn ag-btn-utility"
-                style={{ flex: 1, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
+                style={{ flex: 1, minWidth: 0, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
                 onClick={() => router.push("/?page=type-subscriptions&add=1&returnTo=type-ag-tracker&category=AI%20Agents%20%26%20Platforms", { scroll: false })}
                 title="Open Subscriptions (Paid Accounts & Services)"
                 aria-label="Open Subscriptions"
               >
-                <CreditCard className="h-5 w-5 text-emerald-400" />
-                <span style={{ fontSize: "10px", lineHeight: 1 }}>Paid</span>
+                <CreditCard className="h-4 w-4 text-emerald-400" />
+                <span style={{ fontSize: "9px", lineHeight: 1 }}>Paid</span>
               </button>
 
               <button
                 ref={mobileDataBtnRef}
                 type="button"
                 className="ag-tracker-btn ag-btn-utility"
-                style={{ flex: 1, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
+                style={{ flex: 1, minWidth: 0, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
                 onClick={(e) => handleOpenDataMenu(e.currentTarget)}
+                title="Data & Backup Options"
               >
-                <Download className="h-5 w-5 text-indigo-400" />
-                <span style={{ fontSize: "10px", lineHeight: 1 }}>Data</span>
+                <Download className="h-4 w-4 text-indigo-400" />
+                <span style={{ fontSize: "9px", lineHeight: 1 }}>Data</span>
               </button>
 
               <button
                 type="button"
                 className="ag-tracker-btn text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
-                style={{ flex: 1, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
+                style={{ flex: 1, minWidth: 0, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
                 onClick={() => setHelpOpen(true)}
+                title="Help"
               >
-                <HelpCircle className="h-5 w-5 text-emerald-400" />
-                <span style={{ fontSize: "10px", lineHeight: 1 }}>Help</span>
+                <HelpCircle className="h-4 w-4 text-emerald-400" />
+                <span style={{ fontSize: "9px", lineHeight: 1 }}>Help</span>
               </button>
             </div>
           </div>
@@ -5043,7 +5378,7 @@ function AgAccountTrackerModalInner({
                   <th className="ag-tracker-th" style={{ width: "90px", minWidth: "90px", maxWidth: "90px", fontSize: "0.75rem", padding: "2px 6px" }}>Status</th>
                   <th className="ag-tracker-th" style={{ width: "220px", minWidth: "220px", maxWidth: "220px", fontSize: "0.75rem", padding: "2px 6px" }}>Used On</th>
                   <th className="ag-tracker-th" style={{ width: "270px", minWidth: "270px", maxWidth: "270px", fontSize: "0.75rem", padding: "2px 6px" }}>Next Available</th>
-                  <th className="ag-tracker-th" style={{ width: "90px", minWidth: "90px", maxWidth: "90px", fontSize: "0.75rem", padding: "2px 6px" }}>Action</th>
+                  <th className="ag-tracker-th" style={{ width: "110px", minWidth: "110px", maxWidth: "110px", fontSize: "0.75rem", padding: "2px 6px" }}>Action</th>
                 </tr>
               </thead>
 
@@ -5082,7 +5417,7 @@ function AgAccountTrackerModalInner({
 
               const isNextAccount = todayStripData.nextAccount === row.label
               const usedToday = row.lines.some((l) => l.usedOn && isToday(l.usedOn))
-              const agents = ["Gemini", "Claude"]
+              const agents = getRowAgents(row)
 
               return (
                 <div
@@ -5142,8 +5477,33 @@ function AgAccountTrackerModalInner({
                     </button>
                   </div>
 
-                  {/* Two agent rows: Gemini, Claude */}
-                  {agents.map((ag) => {
+                  {/* Dynamic agent rows */}
+                  {agents.length === 0 ? (
+                    <div
+                      style={{
+                        padding: "8px",
+                        background: "rgba(255, 255, 255, 0.03)",
+                        borderRadius: "6px",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "8px",
+                        fontSize: "0.75rem",
+                        color: "#9ca3af",
+                      }}
+                    >
+                      <span>No agents on this account</span>
+                      <button
+                        type="button"
+                        className="ag-tracker-btn"
+                        style={{ fontSize: "0.75rem", padding: "4px 8px" }}
+                        onClick={() => toggleRowExpand(rowKey)}
+                        title="Expand row to add an agent"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Add agent
+                      </button>
+                    </div>
+                  ) : agents.map((ag) => {
                     const agLines = row.lines.filter((l) => l.agent === ag)
                     const latestLine = agLines.sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]
                     const st = latestLine?.status || ""
@@ -5227,6 +5587,16 @@ function AgAccountTrackerModalInner({
                             >
                               <CheckCircle className="h-4 w-4" />
                             </button>
+                            <button
+                              type="button"
+                              className="ag-tracker-btn ag-tracker-btn-danger"
+                              style={{ width: "36px", height: "36px", minWidth: "36px", minHeight: "36px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center" }}
+                              onClick={() => handleRemoveAgentFromRow(effectiveRIdx, ag)}
+                              title={`Remove ${ag} from ${row.label}`}
+                              aria-label={`Remove ${ag} from ${row.label}`}
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
                           </div>
                         </div>
 
@@ -5298,6 +5668,7 @@ function AgAccountTrackerModalInner({
                         customAgents={customAgents}
                         googleAccountOptions={googleAccountOptions}
                         onAddLine={handleAddLine}
+                        onAddAgentLine={handleAddAgentLine}
                         onDeleteLine={handleDeleteLine}
                         onUpdateLine={handleUpdateLine}
                         onUsedOnChoice={handleUsedOnChoice}
@@ -5665,6 +6036,167 @@ function AgAccountTrackerModalInner({
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", padding: "0.75rem 1.25rem", borderTop: "1px solid var(--border, rgba(255, 255, 255, 0.1))" }}>
               <button type="button" className="ag-tracker-btn" onClick={() => setManageOptionsOpen(false)}>Done</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════════════
+          BULK AGENTS MANAGER MODAL
+      ══════════════════════════════════════════════════ */}
+      {agentsModalOpen && (
+        <div className="ag-tracker-modal-dialog-overlay" onClick={() => setAgentsModalOpen(false)}>
+          <div
+            className={`ag-tracker-modal-dialog journal-theme-${theme}`}
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Manage Agents for All Accounts"
+            style={{ width: "min(94vw, 460px)", maxHeight: "88vh", overflowY: "auto" }}
+          >
+            <div className="ag-tracker-modal-dialog-header">
+              <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
+                <Bot className="h-4 w-4 text-violet-400" />
+                <h3 className="text-base font-bold">Manage Agents</h3>
+              </div>
+              <button
+                type="button"
+                className="ag-tracker-btn ag-tracker-btn-icon"
+                onClick={() => setAgentsModalOpen(false)}
+                title="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="ag-tracker-modal-dialog-body" style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
+              {/* Scope Choice */}
+              <div
+                style={{
+                  padding: "0.65rem 0.75rem",
+                  borderRadius: "8px",
+                  background: "rgba(139, 92, 246, 0.08)",
+                  border: "1px solid rgba(139, 92, 246, 0.28)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "0.4rem",
+                }}
+              >
+                <div className="text-xs font-bold text-violet-200">Apply changes to:</div>
+                <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer" title="Updates this day and remembers this setup as your saved default for future days">
+                  <input
+                    type="radio"
+                    name="ag-agents-scope"
+                    checked={agentsScope === "going_forward"}
+                    onChange={() => setAgentsScope("going_forward")}
+                    className="accent-violet-500"
+                  />
+                  <span><strong>This day and new days going forward</strong> (default)</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer" title="Changes only the active day block without changing your saved default for future days">
+                  <input
+                    type="radio"
+                    name="ag-agents-scope"
+                    checked={agentsScope === "this_day"}
+                    onChange={() => setAgentsScope("this_day")}
+                    className="accent-violet-500"
+                  />
+                  <span>This day only</span>
+                </label>
+              </div>
+
+              {/* Add Agent to ALL Accounts */}
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem" }}>
+                <div className="text-xs font-bold text-slate-200">Add to ALL accounts</div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
+                  <select
+                    className="ag-tracker-select"
+                    style={{ fontSize: "0.75rem", padding: "0.35rem 0.5rem", flex: "1 1 130px", minWidth: 0 }}
+                    value={bulkAddAgentChoice}
+                    onChange={(e) => setBulkAddAgentChoice(e.target.value)}
+                    title="Choose agent to add to every account"
+                  >
+                    {Array.from(new Set([...DEFAULT_AGENTS, ...customAgents])).map((ag) => (
+                      <option key={ag} value={ag}>{ag}</option>
+                    ))}
+                    <option value="__other__">Other...</option>
+                  </select>
+                  {bulkAddAgentChoice === "__other__" && (
+                    <input
+                      type="text"
+                      className="ag-tracker-input"
+                      style={{ fontSize: "0.75rem", padding: "0.35rem 0.5rem", flex: "1 1 140px", minWidth: 0 }}
+                      placeholder="Type agent name..."
+                      value={bulkAddAgentCustom}
+                      onChange={(e) => setBulkAddAgentCustom(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault()
+                          handleBulkAddAgent()
+                        }
+                      }}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    className="ag-tracker-btn ag-tracker-btn-primary"
+                    onClick={handleBulkAddAgent}
+                    title="Add this agent with blank status and dates to all accounts in this day"
+                    style={{ fontSize: "0.75rem", padding: "0.35rem 0.65rem", whiteSpace: "nowrap" }}
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Add to ALL
+                  </button>
+                </div>
+              </div>
+
+              {/* Agents Currently Used in This Day Block */}
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+                <div className="text-xs font-bold text-slate-200">
+                  Agents in this day ({currentDayAgentsSummary.length})
+                </div>
+                {currentDayAgentsSummary.length === 0 ? (
+                  <div className="text-xs text-slate-400">No agents currently configured on accounts in this day.</div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+                    {currentDayAgentsSummary.map((item) => (
+                      <div
+                        key={item.agent}
+                        style={{
+                          padding: "0.55rem 0.65rem",
+                          borderRadius: "8px",
+                          background: "rgba(255,255,255,0.04)",
+                          border: "1px solid rgba(255,255,255,0.08)",
+                          display: "flex",
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: "0.5rem",
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div className="text-sm font-bold text-white">{item.agent}</div>
+                          <div className="text-[11px] text-slate-400">
+                            On {item.accountCount} account{item.accountCount === 1 ? "" : "s"} &bull; {item.dataLineCount} line{item.dataLineCount === 1 ? "" : "s"} with data
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="ag-tracker-btn ag-tracker-btn-danger"
+                          onClick={() => handleBulkRemoveAgent(item.agent)}
+                          title={`Remove ${item.agent} from every account in this day`}
+                          style={{ fontSize: "0.75rem", padding: "0.3rem 0.6rem", whiteSpace: "nowrap" }}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Remove from ALL accounts
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "flex-end", padding: "0.75rem 1.25rem", borderTop: "1px solid var(--border, rgba(255, 255, 255, 0.1))" }}>
+              <button type="button" className="ag-tracker-btn" onClick={() => setAgentsModalOpen(false)}>Done</button>
             </div>
           </div>
         </div>
