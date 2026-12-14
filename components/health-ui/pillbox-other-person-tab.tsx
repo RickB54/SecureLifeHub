@@ -20,11 +20,13 @@ import { toast } from "sonner"
 import {
   PILLBOX_DAYS,
   QUANTITY_PRESETS,
+  getVisibleRows,
   type DayOfWeek,
   type OtherPerson,
   type OtherPill,
   type OtherSlot,
   type PillBoxDisplayItem,
+  type PillBoxRowOrder,
   type PillBoxTimeSlot,
   type PillShapeId,
 } from "@/lib/pillbox"
@@ -47,9 +49,10 @@ import { PillBoxFillGuide } from "./pillbox-fill-guide"
 
 export interface PillBoxOtherPersonTabProps {
   userId?: string | null
+  rowOrder?: PillBoxRowOrder
 }
 
-export function PillBoxOtherPersonTab({ userId }: PillBoxOtherPersonTabProps) {
+export function PillBoxOtherPersonTab({ userId, rowOrder = "morning_first" }: PillBoxOtherPersonTabProps) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [missingTable, setMissingTable] = useState(false)
@@ -601,6 +604,7 @@ export function PillBoxOtherPersonTab({ userId }: PillBoxOtherPersonTabProps) {
           title={`${activePerson.nickname}'s Pill Box`}
           subtitle="Separate pill box (not connected to your own health data)"
           includeAfternoon={activePerson.include_afternoon}
+          rowOrder={rowOrder}
           compartmentMap={compartmentMap}
           onBack={() => setSubView("organizer")}
         />
@@ -675,6 +679,7 @@ export function PillBoxOtherPersonTab({ userId }: PillBoxOtherPersonTabProps) {
             <>
               <PillBoxOrganizer
                 includeAfternoon={activePerson.include_afternoon}
+                rowOrder={rowOrder}
                 compartmentMap={compartmentMap}
                 takenMap={takenMap}
                 onToggleTaken={handleToggleTaken}
@@ -950,9 +955,10 @@ export function PillBoxOtherPersonTab({ userId }: PillBoxOtherPersonTabProps) {
               ) : (
                 <div className="space-y-3">
                   {personPills.map((pill) => {
-                    const availableSlots: PillBoxTimeSlot[] = activePerson.include_afternoon
-                      ? ["morning", "afternoon", "night"]
-                      : ["morning", "night"]
+                    const availableSlots: PillBoxTimeSlot[] = getVisibleRows(
+                      activePerson.include_afternoon,
+                      rowOrder
+                    )
                     return (
                       <div
                         key={pill.id}

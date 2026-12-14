@@ -1,6 +1,7 @@
-// Pure Pill Box domain model, pill shape/color catalog, schedule auto-fill,
-// mismatch warnings, and organizer state helpers.
-// Zero React or Supabase imports so unit/property tests can run directly in Node.
+// Pure Pill Box domain model, pill shape/color catalog, row ordering,
+// medication grouping, schedule auto-fill, sync diff, mismatch warnings,
+// 24h interaction-door mapping, and organizer state helpers.
+// Zero React or Supabase imports so unit tests can run directly in Node.
 
 export type PillShapeId =
   | "round"
@@ -13,7 +14,6 @@ export type PillShapeId =
   | "triangle"
   | "half-moon"
   | "other"
-  // Legacy shapes kept for backward compatibility with existing meds
   | "liquid"
   | "spray"
   | "inhaler"
@@ -22,7 +22,11 @@ export type PillShapeId =
 
 export type PillBoxTimeSlot = "morning" | "afternoon" | "night"
 
+export type PillBoxRowOrder = "morning_first" | "night_first"
+
 export type DayOfWeek = 0 | 1 | 2 | 3 | 4 | 5 | 6 // 0 = Sun ... 6 = Sat
+
+export type MedGroupKey = "scheduled" | "as_needed" | "otc_supplements" | "short_term" | "ended_archived"
 
 export interface PillShapeOption {
   id: PillShapeId
@@ -77,6 +81,20 @@ export const PILLBOX_DAYS: Array<{ index: DayOfWeek; short: string; full: string
 
 export const QUANTITY_PRESETS = ["1/4", "1/2", "1", "1.5", "2", "3", "4"]
 
+export function stepQuantity(current: string, delta: -1 | 1): string {
+  const idx = QUANTITY_PRESETS.indexOf(String(current || "1").trim())
+  if (idx === -1) {
+    const n = Number(current)
+    if (Number.isFinite(n) && n > 0) {
+      const next = Math.max(0.25, n + (delta > 0 ? 1 : -1))
+      return String(next)
+    }
+    return "1"
+  }
+  const nextIdx = Math.max(0, Math.min(QUANTITY_PRESETS.length - 1, idx + delta))
+  return QUANTITY_PRESETS[nextIdx]
+}
+
 export interface PillVisual {
   shape: PillShapeId
   primaryColor: string
@@ -104,6 +122,42 @@ export interface PillBoxDisplayItem {
   imprint?: string | null
   notes?: string | null
   needsDesignHint?: boolean
+  isLowStock?: boolean
+  lowStockRemaining?: number | null
+  mismatchWarning?: string | null
+}
+
+export interface PillBoxLayoutSnapshot {
+  id: string
+  user_id: string
+  name: string
+  saved_date: string
+  include_afternoon: boolean
+  row_order: PillBoxRowOrder
+  slots_json: PillBoxSlot[]
+  created_at?: string
+}
+
+export interface MedSyncSnapshotEntry {
+  title: string
+  dosage: string
+  frequency: string
+  reminders: string[]
+  isActive: boolean
+  isArchived: boolean
+  endDate: string
+}
+
+export type MedSyncSnapshotMap = Record<string, MedSyncSnapshotEntry>
+
+export interface PillBoxSyncChange {
+  id: string
+  medId: string
+  title: string
+  dosage: string
+  kind: "added" | "ended" | "archived" | "deleted" | "schedule_changed"
+  summary: string
+  med?: any
 }
 
 export interface OtherPerson {
@@ -189,23 +243,85 @@ export function getLocalDateStr(date: Date = new Date()): string {
   return `${y}-${m}-${d}`
 }
 
+export function isMedEndedForPillBox(med: any, todayDateStr: string = getLocalDateStr()): boolean {
+  if (!med) return false
+  const endRaw = String(med.item_metadata?.endDate || "").trim()
+  if (!endRaw) return false
+  const match = endRaw.match(/^(\d{4}-\d{2}-\d{2})/)
+  const endDateStr = match ? match[1] : endRaw.slice(0, 10)
+  return /^\d{4}-\d{2}-\d{2}$/.test(endDateStr) && endDateStr < todayDateStr
+}
+
+export function isMedArchivedForPillBox(med: any): boolean {
+  if (!med) return false
+  return Boolean(med.is_archived) || Boolean(med.item_metadata?.archived)
+}
+
 export function isMedActiveForPillBox(med: any, todayDateStr: string = getLocalDateStr()): boolean {
   if (!med) return false
-  if (Boolean(med.is_archived) || Boolean(med.item_metadata?.archived)) return false
-  const endRaw = String(med.item_metadata?.endDate || "").trim()
-  if (endRaw) {
-    const match = endRaw.match(/^(\d{4}-\d{2}-\d{2})/)
-    const endDateStr = match ? match[1] : endRaw.slice(0, 10)
-    if (/^\d{4}-\d{2}-\d{2}$/.test(endDateStr) && endDateStr < todayDateStr) {
-      return false
-    }
-  }
+  if (isMedArchivedForPillBox(med)) return false
+  if (isMedEndedForPillBox(med, todayDateStr)) return false
   return true
 }
 
-export function getVisibleRows(includeAfternoon: boolean): PillBoxTimeSlot[] {
-  // Reference image: BACK row purple = Night, MIDDLE row yellow = Afternoon (optional), FRONT row blue = Morning
-  return includeAfternoon ? ["night", "afternoon", "morning"] : ["night", "morning"]
+export function isMedAsNeededForPillBox(med: any): boolean {
+  const freq = String(med?.item_metadata?.frequency || "").trim().toLowerCase()
+  const cat = String(med?.item_metadata?.category || "").trim().toLowerCase()
+  return freq.includes("as needed") || freq === "prn" || (!freq && cat.includes("as needed"))
+}
+
+export function isMedOtcOrSupplement(med: any): boolean {
+  const meta = med?.item_metadata || {}
+  if (meta.prescriptionType === "otc") return true
+  const cat = String(meta.category || "").toLowerCase()
+  if (cat.includes("otc") || cat.includes("over-the-counter") || cat.includes("supplement") || cat.includes("vitamin")) {
+    return true
+  }
+  const name = `${med?.title || ""} ${meta.genericName || ""}`.toLowerCase()
+  return /tylenol|acetaminophen|ibuprofen|advil|aleve|naproxen|aspirin|vitamin|melatonin|magnesium|zinc|fish oil|probiotic|calcium|benadryl|zyrtec|claritin/.test(
+    name
+  )
+}
+
+export function isMedShortTerm(med: any, todayDateStr: string = getLocalDateStr()): boolean {
+  const meta = med?.item_metadata || {}
+  const cat = String(meta.category || "").toLowerCase()
+  if (cat.includes("short-term") || cat.includes("short term") || cat.includes("temporary") || cat.includes("surgery")) {
+    return true
+  }
+  const endRaw = String(meta.endDate || "").trim()
+  if (endRaw && !isMedEndedForPillBox(med, todayDateStr)) return true
+  return false
+}
+
+export function classifyMedGroup(med: any, todayDateStr: string = getLocalDateStr()): MedGroupKey {
+  if (!isMedActiveForPillBox(med, todayDateStr)) return "ended_archived"
+  if (isMedAsNeededForPillBox(med)) return "as_needed"
+  if (isMedShortTerm(med, todayDateStr)) return "short_term"
+  if (isMedOtcOrSupplement(med)) return "otc_supplements"
+  return "scheduled"
+}
+
+export const MED_GROUP_LABELS: Record<MedGroupKey, string> = {
+  scheduled: "Scheduled",
+  as_needed: "As Needed",
+  otc_supplements: "OTC & Supplements",
+  short_term: "Short-Term",
+  ended_archived: "Ended / Archived",
+}
+
+/**
+ * Returns row order from TOP to BOTTOM.
+ * Default is "morning_first": Morning (top) -> Afternoon (middle, optional) -> Night (bottom).
+ */
+export function getVisibleRows(
+  includeAfternoon: boolean,
+  rowOrder: PillBoxRowOrder = "morning_first"
+): PillBoxTimeSlot[] {
+  if (rowOrder === "night_first") {
+    return includeAfternoon ? ["night", "afternoon", "morning"] : ["night", "morning"]
+  }
+  return includeAfternoon ? ["morning", "afternoon", "night"] : ["morning", "night"]
 }
 
 export function toggleDoorKey(currentOpenKey: string | null, clickedKey: string): string | null {
@@ -259,11 +375,6 @@ export interface AutoFillPreviewResult {
   notPlaced: AutoFillNotPlaced[]
 }
 
-/**
- * Deterministic, conservative schedule-to-pillbox mapper.
- * - Reads existing frequency and reminder times only.
- * - Never places "As needed" / PRN or unmappable schedules (never guesses).
- */
 export function autoFillFromSchedules(
   meds: any[],
   includeAfternoon: boolean,
@@ -286,7 +397,6 @@ export function autoFillFromSchedules(
     const qtyNum = Number(meta.pillsPerDose)
     const qty = Number.isFinite(qtyNum) && qtyNum > 0 ? String(qtyNum) : "1"
 
-    // Never place As Needed / PRN
     if (!lower || lower.includes("as needed") || lower === "prn") {
       notPlaced.push({
         medicationId: medId,
@@ -297,7 +407,6 @@ export function autoFillFromSchedules(
       continue
     }
 
-    // Never guess non-daily / variable intervals
     if (
       lower.includes("every other day") ||
       lower.includes("weekly") ||
@@ -395,9 +504,6 @@ export function autoFillFromSchedules(
   return { slots, placedMedIds, notPlaced }
 }
 
-/**
- * Non-blocking warning if a medication's placed pillbox slots diverge from its saved schedule.
- */
 export function getScheduleMismatchWarning(med: any, medSlots: PillBoxSlot[]): string | null {
   if (!med || medSlots.length === 0) return null
   const meta = med.item_metadata || {}
@@ -406,7 +512,7 @@ export function getScheduleMismatchWarning(med: any, medSlots: PillBoxSlot[]): s
   const usedTimeSlots = new Set(medSlots.map((s) => s.time_slot))
 
   if (lower.includes("as needed") || lower === "prn") {
-    return `Saved schedule is "${freq || "As needed"}", but placed in the weekly pill box.`
+    return `Saved schedule is "${freq || "As needed"}", placed manually in the weekly pill box.`
   }
   if (lower.includes("morning") && !usedTimeSlots.has("morning")) {
     return `Saved schedule is "${freq}", but not placed in any Morning slot.`
@@ -423,10 +529,266 @@ export function getScheduleMismatchWarning(med: any, medSlots: PillBoxSlot[]): s
   return null
 }
 
+export function buildMedSyncSnapshot(
+  allMeds: any[],
+  todayDateStr: string = getLocalDateStr()
+): MedSyncSnapshotMap {
+  const snap: MedSyncSnapshotMap = {}
+  for (const med of allMeds) {
+    if (!med?.id) continue
+    const meta = med.item_metadata || {}
+    snap[String(med.id)] = {
+      title: String(med.title || "Medication"),
+      dosage: String(meta.dosage || "").trim(),
+      frequency: String(meta.frequency || "").trim(),
+      reminders: Array.isArray(meta.reminders)
+        ? meta.reminders.map((r: any) => String(r)).sort()
+        : [],
+      isActive: isMedActiveForPillBox(med, todayDateStr),
+      isArchived: isMedArchivedForPillBox(med),
+      endDate: String(meta.endDate || "").trim(),
+    }
+  }
+  return snap
+}
+
 /**
- * Returns a stable local Sunday-start week identifier (YYYY-MM-DD of that Sunday)
- * so local weekly "Taken" checkboxes automatically reset every Sunday.
+ * Computes differences between the saved pill box snapshot and the current Meds library.
+ * Never mutates slots automatically; returns actionable diffs for the Sync Banner.
  */
+export function computePillBoxSyncChanges(
+  allMeds: any[],
+  savedSlots: PillBoxSlot[],
+  savedSnapshot: MedSyncSnapshotMap | null | undefined,
+  todayDateStr: string = getLocalDateStr()
+): PillBoxSyncChange[] {
+  const changes: PillBoxSyncChange[] = []
+  const placedMedIds = new Set(savedSlots.map((s) => s.medication_id))
+  const currentById = new Map<string, any>()
+  for (const m of allMeds) {
+    if (m?.id) currentById.set(String(m.id), m)
+  }
+
+  // Always catch placed meds that are now ended, archived, or deleted (even if no snapshot existed yet)
+  for (const medId of placedMedIds) {
+    const med = currentById.get(medId)
+    if (!med) {
+      const prevTitle = savedSnapshot?.[medId]?.title || "Deleted medication"
+      changes.push({
+        id: `deleted:${medId}`,
+        medId,
+        title: prevTitle,
+        dosage: savedSnapshot?.[medId]?.dosage || "",
+        kind: "deleted",
+        summary: "Medication was deleted from your library but still has slots in this box.",
+      })
+    } else if (isMedArchivedForPillBox(med)) {
+      changes.push({
+        id: `archived:${medId}`,
+        medId,
+        title: String(med.title || "Medication"),
+        dosage: String(med.item_metadata?.dosage || "").trim(),
+        kind: "archived",
+        summary: "Medication was archived. Remove its slots from this box?",
+        med,
+      })
+    } else if (isMedEndedForPillBox(med, todayDateStr)) {
+      changes.push({
+        id: `ended:${medId}`,
+        medId,
+        title: String(med.title || "Medication"),
+        dosage: String(med.item_metadata?.dosage || "").trim(),
+        kind: "ended",
+        summary: `Medication ended (${med.item_metadata?.endDate}). Remove its slots from this box?`,
+        med,
+      })
+    }
+  }
+
+  if (!savedSnapshot || Object.keys(savedSnapshot).length === 0) {
+    return changes
+  }
+
+  for (const med of allMeds) {
+    if (!med?.id) continue
+    const medId = String(med.id)
+    const prev = savedSnapshot[medId]
+    const activeNow = isMedActiveForPillBox(med, todayDateStr)
+    const meta = med.item_metadata || {}
+
+    if (!prev && activeNow) {
+      changes.push({
+        id: `added:${medId}`,
+        medId,
+        title: String(med.title || "Medication"),
+        dosage: String(meta.dosage || "").trim(),
+        kind: "added",
+        summary: `Added to your library (${meta.frequency || "no frequency set"}).`,
+        med,
+      })
+      continue
+    }
+
+    if (prev && activeNow) {
+      const nextFreq = String(meta.frequency || "").trim()
+      const nextRems = Array.isArray(meta.reminders)
+        ? meta.reminders.map((r: any) => String(r)).sort().join(",")
+        : ""
+      const prevRems = Array.isArray(prev.reminders) ? [...prev.reminders].sort().join(",") : ""
+      if (prev.frequency !== nextFreq || prevRems !== nextRems) {
+        changes.push({
+          id: `schedule_changed:${medId}`,
+          medId,
+          title: String(med.title || "Medication"),
+          dosage: String(meta.dosage || "").trim(),
+          kind: "schedule_changed",
+          summary: `Schedule changed from "${prev.frequency || "none"}" to "${nextFreq || "none"}".`,
+          med,
+        })
+      }
+    }
+  }
+
+  return changes
+}
+
+// ============================================================================
+// BULK EDIT HELPERS (pure, immutable — ideal for Undo/Redo stack)
+// ============================================================================
+
+export function movePillBetweenDoors(
+  slots: PillBoxSlot[],
+  medId: string,
+  fromDay: DayOfWeek,
+  fromSlot: PillBoxTimeSlot,
+  toDay: DayOfWeek,
+  toSlot: PillBoxTimeSlot,
+  copyMode = false
+): PillBoxSlot[] {
+  if (fromDay === toDay && fromSlot === toSlot) return slots
+  const source = slots.find(
+    (s) => s.medication_id === medId && s.day_of_week === fromDay && s.time_slot === fromSlot
+  )
+  if (!source) return slots
+  let next = copyMode
+    ? [...slots]
+    : slots.filter(
+        (s) => !(s.medication_id === medId && s.day_of_week === fromDay && s.time_slot === fromSlot)
+      )
+  const existsAtTarget = next.some(
+    (s) => s.medication_id === medId && s.day_of_week === toDay && s.time_slot === toSlot
+  )
+  if (!existsAtTarget) {
+    next.push({
+      medication_id: medId,
+      day_of_week: toDay,
+      time_slot: toSlot,
+      quantity: source.quantity,
+    })
+  }
+  return next
+}
+
+export function copyDaySlots(
+  slots: PillBoxSlot[],
+  fromDay: DayOfWeek,
+  targetDays: DayOfWeek[]
+): PillBoxSlot[] {
+  const sourceRows = slots.filter((s) => s.day_of_week === fromDay)
+  const targetSet = new Set(targetDays.filter((d) => d !== fromDay))
+  if (targetSet.size === 0) return slots
+  const kept = slots.filter((s) => !targetSet.has(s.day_of_week))
+  const copied: PillBoxSlot[] = []
+  for (const d of targetSet) {
+    for (const s of sourceRows) {
+      copied.push({
+        medication_id: s.medication_id,
+        day_of_week: d,
+        time_slot: s.time_slot,
+        quantity: s.quantity,
+      })
+    }
+  }
+  return [...kept, ...copied]
+}
+
+export function copyDoorSlotToAllDays(
+  slots: PillBoxSlot[],
+  fromDay: DayOfWeek,
+  timeSlot: PillBoxTimeSlot
+): PillBoxSlot[] {
+  const sourceRows = slots.filter((s) => s.day_of_week === fromDay && s.time_slot === timeSlot)
+  const kept = slots.filter((s) => s.time_slot !== timeSlot)
+  const copied: PillBoxSlot[] = []
+  for (const day of PILLBOX_DAYS) {
+    for (const s of sourceRows) {
+      copied.push({
+        medication_id: s.medication_id,
+        day_of_week: day.index,
+        time_slot: timeSlot,
+        quantity: s.quantity,
+      })
+    }
+  }
+  return [...kept, ...copied]
+}
+
+/**
+ * Maps label-based interaction pairs onto compartments that share a pair in the
+ * same compartment or within 24 hours across the weekly Sun-Sat cycle.
+ */
+export function computeDoorInteractionWarnings(
+  slots: PillBoxSlot[],
+  pairs: Array<{ medIdA: string; medIdB: string; message: string; excerpt?: string }>
+): Record<string, Array<{ message: string; excerpt?: string }>> {
+  const result: Record<string, Array<{ message: string; excerpt?: string }>> = {}
+  if (pairs.length === 0 || slots.length === 0) return result
+
+  const slotHour: Record<PillBoxTimeSlot, number> = {
+    morning: 8,
+    afternoon: 13,
+    night: 21,
+  }
+
+  const occurrencesByMed = new Map<string, Array<{ day: DayOfWeek; slot: PillBoxTimeSlot; hourInWeek: number }>>()
+  for (const s of slots) {
+    const arr = occurrencesByMed.get(s.medication_id) || []
+    arr.push({
+      day: s.day_of_week,
+      slot: s.time_slot,
+      hourInWeek: s.day_of_week * 24 + slotHour[s.time_slot],
+    })
+    occurrencesByMed.set(s.medication_id, arr)
+  }
+
+  const WEEK_HOURS = 168
+  const pushWarn = (key: string, warn: { message: string; excerpt?: string }) => {
+    if (!result[key]) result[key] = []
+    if (!result[key].some((w) => w.message === warn.message)) {
+      result[key].push(warn)
+    }
+  }
+
+  for (const pair of pairs) {
+    const occA = occurrencesByMed.get(pair.medIdA) || []
+    const occB = occurrencesByMed.get(pair.medIdB) || []
+    if (occA.length === 0 || occB.length === 0) continue
+
+    for (const a of occA) {
+      for (const b of occB) {
+        const rawDiff = Math.abs(a.hourInWeek - b.hourInWeek)
+        const circularDiff = Math.min(rawDiff, WEEK_HOURS - rawDiff)
+        if (circularDiff <= 24) {
+          pushWarn(`${a.day}:${a.slot}`, { message: pair.message, excerpt: pair.excerpt })
+          pushWarn(`${b.day}:${b.slot}`, { message: pair.message, excerpt: pair.excerpt })
+        }
+      }
+    }
+  }
+
+  return result
+}
+
 export function getLocalWeekKey(now: Date = new Date()): string {
   const sunday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay())
   return getLocalDateStr(sunday)

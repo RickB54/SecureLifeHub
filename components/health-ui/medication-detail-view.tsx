@@ -46,6 +46,7 @@ interface MedicationDetailViewProps {
   onBack: () => void
   onEdit: () => void
   onDuplicate?: () => void
+  onAddToPillBox?: () => void
   onRefill?: () => void
   onExport?: () => void
   onLookupDrug?: (name: string, genericName?: string) => void
@@ -113,6 +114,7 @@ export default function MedicationDetailView({
   onBack,
   onEdit,
   onDuplicate,
+  onAddToPillBox,
   onRefill,
   onExport,
   onLookupDrug,
@@ -187,6 +189,18 @@ export default function MedicationDetailView({
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Med Info</span>
+              </button>
+            </HealthTooltip>
+          )}
+          {onAddToPillBox && (
+            <HealthTooltip content="Place this medication into your weekly Pill Box (choose days, slots, and quantity)">
+              <button
+                type="button"
+                onClick={onAddToPillBox}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-sky-200 text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <Pill className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Add to Pill Box</span>
               </button>
             </HealthTooltip>
           )}

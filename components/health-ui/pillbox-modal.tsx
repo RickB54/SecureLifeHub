@@ -1,54 +1,95 @@
 "use client"
 
-import React, { useEffect, useMemo, useState } from "react"
+import React, { useCallback, useEffect, useMemo, useState } from "react"
 import {
   AlertCircle,
   AlertTriangle,
+  Archive,
+  Bookmark,
   Check,
+  Copy,
+  Edit3,
+  Eye,
+  Grid3X3,
   Loader2,
   Lock,
   Pill,
   Plus,
   Printer,
+  Redo2,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
+  Settings2,
   Sliders,
   Sparkles,
+  Trash2,
+  Undo2,
   Users,
   X,
 } from "lucide-react"
 import { toast } from "sonner"
 import {
+  MED_GROUP_LABELS,
   PILLBOX_DAYS,
   QUANTITY_PRESETS,
   autoFillFromSchedules,
+  buildMedSyncSnapshot,
+  classifyMedGroup,
+  computeDoorInteractionWarnings,
+  computePillBoxSyncChanges,
+  copyDaySlots,
+  copyDoorSlotToAllDays,
+  getLocalDateStr,
   getPillVisualFromMed,
   getScheduleMismatchWarning,
+  getVisibleRows,
   isMedActiveForPillBox,
+  isMedArchivedForPillBox,
+  isMedAsNeededForPillBox,
+  isMedEndedForPillBox,
+  isMedOtcOrSupplement,
+  isMedShortTerm,
+  movePillBetweenDoors,
   type AutoFillPreviewResult,
   type DayOfWeek,
+  type MedGroupKey,
+  type MedSyncSnapshotMap,
   type PillBoxDisplayItem,
+  type PillBoxLayoutSnapshot,
+  type PillBoxRowOrder,
   type PillBoxSlot,
+  type PillBoxSyncChange,
   type PillBoxTimeSlot,
 } from "@/lib/pillbox"
 import {
+  createPillBoxLayoutSnapshot,
+  deletePillBoxLayoutSnapshot,
   fetchMyPillBox,
+  fetchPillBoxLayouts,
+  loadRecentlyUsedPillBoxMeds,
   loadWeeklyTakenMap,
-  removeMedicationsFromPillBox,
+  recordRecentlyUsedPillBoxMed,
   saveMyPillBoxLayout,
   saveMyPillBoxSettings,
   saveWeeklyTakenMap,
 } from "@/lib/pillbox-api"
 import { getMedCategory } from "@/lib/medication-export"
+import { calculatePillCountEstimate, isMedLowStockCalculated } from "@/lib/pill-count"
+import {
+  formatPossibleInteractionText,
+  runCachedInteractionCheck,
+} from "@/lib/med-interactions"
 import { PillSvg } from "./pill-svg"
-import { PillBoxOrganizer } from "./pillbox-organizer"
+import { PillBoxOrganizer, type AddableMedOption } from "./pillbox-organizer"
+import { PillBoxGridEditor } from "./pillbox-grid-editor"
 import { PillBoxFillGuide } from "./pillbox-fill-guide"
 import { PillBoxOtherPersonTab } from "./pillbox-other-person-tab"
 
 export interface PillBoxModalProps {
   isOpen: boolean
-  initialSubView?: "organizer" | "setup"
+  initialSubView?: "organizer" | "setup" | "grid"
   onClose: () => void
   userId?: string | null
   isLocked?: boolean
@@ -56,6 +97,14 @@ export interface PillBoxModalProps {
   onOpenAddMed: () => void
   onOpenEditMed: (med: any) => void
 }
+
+const GROUP_ORDER: MedGroupKey[] = [
+  "scheduled",
+  "as_needed",
+  "otc_supplements",
+  "short_term",
+  "ended_archived",
+]
 
 export function PillBoxModal({
   isOpen,
@@ -68,59 +117,168 @@ export function PillBoxModal({
   onOpenEditMed,
 }: PillBoxModalProps) {
   const [activeTab, setActiveTab] = useState<"mine" | "other">("mine")
-  const [subView, setSubView] = useState<"organizer" | "setup" | "guide">(initialSubView)
+  const [subView, setSubView] = useState<"organizer" | "setup" | "grid" | "guide">(initialSubView)
+  const [editMode, setEditMode] = useState(false)
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [missingTable, setMissingTable] = useState(false)
 
+  // Settings
   const [includeAfternoon, setIncludeAfternoon] = useState(false)
+  const [rowOrder, setRowOrder] = useState<PillBoxRowOrder>("morning_first")
+  const [showInteractionWarnings, setShowInteractionWarnings] = useState(false)
+  const [medSnapshot, setMedSnapshot] = useState<MedSyncSnapshotMap>({})
+  const [showSettingsDrawer, setShowSettingsDrawer] = useState(false)
+
+  // Saved vs Draft slots + Undo/Redo stack
   const [savedSlots, setSavedSlots] = useState<PillBoxSlot[]>([])
   const [draftSlots, setDraftSlots] = useState<PillBoxSlot[]>([])
+  const [undoStack, setUndoStack] = useState<PillBoxSlot[][]>([])
+  const [redoStack, setRedoStack] = useState<PillBoxSlot[][]>([])
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
 
-  // Deactivated/deleted med notice
-  const [removedNotice, setRemovedNotice] = useState<string | null>(null)
+  // Sync Banner ignored items for current session
+  const [ignoredSyncIds, setIgnoredSyncIds] = useState<string[]>([])
+  const [syncExpanded, setSyncExpanded] = useState(false)
 
-  // Setup filters
+  // Setup & Grid filters
   const [searchQuery, setSearchQuery] = useState("")
   const [categoryFilter, setCategoryFilter] = useState("ALL")
-  const [showInactiveMeds, setShowInactiveMeds] = useState(false)
+  const [statusFilter, setStatusFilter] = useState<
+    "ALL" | "scheduled" | "as_needed" | "otc_supplements" | "short_term" | "in_box" | "not_placed"
+  >("ALL")
+  const [showEndedArchived, setShowEndedArchived] = useState(false)
 
-  // Auto-fill preview state
+  // Edit mode tray + tap-to-place + copy drag mode
+  const [traySearch, setTraySearch] = useState("")
+  const [selectedTrayMedId, setSelectedTrayMedId] = useState<string | null>(null)
+  const [copyDragMode, setCopyDragMode] = useState(false)
+  const [recentMedIds, setRecentMedIds] = useState<string[]>([])
+
+  // Bulk actions panel
+  const [showBulkPanel, setShowBulkPanel] = useState(false)
+  const [bulkFromDay, setBulkFromDay] = useState<DayOfWeek>(1)
+  const [bulkTargetDays, setBulkTargetDays] = useState<DayOfWeek[]>([2, 3, 4, 5])
+  const [bulkCopySlot, setBulkCopySlot] = useState<PillBoxTimeSlot>("morning")
+  const [bulkClearDay, setBulkClearDay] = useState<DayOfWeek>(1)
+  const [bulkClearSlot, setBulkClearSlot] = useState<PillBoxTimeSlot>("morning")
+
+  // Layout Snapshots panel
+  const [showLayoutsPanel, setShowLayoutsPanel] = useState(false)
+  const [layouts, setLayouts] = useState<PillBoxLayoutSnapshot[]>([])
+  const [layoutsLoading, setLayoutsLoading] = useState(false)
+  const [layoutsMissingTable, setLayoutsMissingTable] = useState(false)
+  const [newLayoutName, setNewLayoutName] = useState("")
+  const [newLayoutDate, setNewLayoutDate] = useState(() => getLocalDateStr())
+  const [savingLayoutSnap, setSavingLayoutSnap] = useState(false)
+
+  // Auto-fill preview
   const [autoFillPreview, setAutoFillPreview] = useState<AutoFillPreviewResult | null>(null)
 
-  // Single-slot quick editor in Organizer view
-  const [quickSlotTarget, setQuickSlotTarget] = useState<{
-    day: DayOfWeek
-    slot: PillBoxTimeSlot
-  } | null>(null)
-
-  // Local weekly "Taken" checkboxes (separate from adherence data)
+  // Local weekly "Taken" checkboxes
   const [takenMap, setTakenMap] = useState<Record<string, boolean>>({})
 
+  // Push a new draft state onto Undo stack
+  const applyDraftChange = useCallback(
+    (updater: (prev: PillBoxSlot[]) => PillBoxSlot[]) => {
+      setDraftSlots((prev) => {
+        const next = updater(prev)
+        if (next === prev) return prev
+        setUndoStack((u) => [...u.slice(-39), prev])
+        setRedoStack([])
+        setDirty(true)
+        return next
+      })
+    },
+    []
+  )
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((u) => {
+      if (u.length === 0) return u
+      const prevSnapshot = u[u.length - 1]
+      setDraftSlots((current) => {
+        setRedoStack((r) => [...r.slice(-39), current])
+        return prevSnapshot
+      })
+      setDirty(true)
+      return u.slice(0, -1)
+    })
+  }, [])
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((r) => {
+      if (r.length === 0) return r
+      const nextSnapshot = r[r.length - 1]
+      setDraftSlots((current) => {
+        setUndoStack((u) => [...u.slice(-39), current])
+        return nextSnapshot
+      })
+      setDirty(true)
+      return r.slice(0, -1)
+    })
+  }, [])
+
+  const handleRequestClose = useCallback(() => {
+    if (dirty && activeTab === "mine") {
+      if (!confirm("You have unsaved Pill Box changes. Leave without saving?")) {
+        return
+      }
+    }
+    onClose()
+  }, [dirty, activeTab, onClose])
+
+  // Reset transient filters when modal opens
   useEffect(() => {
     if (isOpen) {
       setSubView(initialSubView)
+      setEditMode(initialSubView === "setup" || initialSubView === "grid")
       setActiveTab("mine")
       setAutoFillPreview(null)
-      setQuickSlotTarget(null)
+      setSearchQuery("")
+      setCategoryFilter("ALL")
+      setStatusFilter("ALL")
+      setShowEndedArchived(false)
+      setSelectedTrayMedId(null)
+      setShowBulkPanel(false)
+      setShowLayoutsPanel(false)
+      setShowSettingsDrawer(false)
+      setIgnoredSyncIds([])
+      setRecentMedIds(loadRecentlyUsedPillBoxMeds(userId))
     }
-  }, [isOpen, initialSubView])
+  }, [isOpen, initialSubView, userId])
 
-  // Escape key to close
+  // Keyboard shortcuts: Esc, Ctrl+Z, Ctrl+Y
   useEffect(() => {
     if (!isOpen) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault()
-        onClose()
+        handleRequestClose()
+        return
+      }
+      const targetTag = (e.target as HTMLElement | null)?.tagName?.toLowerCase()
+      if (targetTag === "input" || targetTag === "textarea" || targetTag === "select") return
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
+        if (undoStack.length > 0) {
+          e.preventDefault()
+          handleUndo()
+        }
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        (e.key.toLowerCase() === "y" || (e.shiftKey && e.key.toLowerCase() === "z"))
+      ) {
+        if (redoStack.length > 0) {
+          e.preventDefault()
+          handleRedo()
+        }
       }
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [isOpen, onClose])
+  }, [isOpen, handleRequestClose, handleUndo, handleRedo, undoStack.length, redoStack.length])
 
   const activeMeds = useMemo(
     () => allMedRecords.filter((m) => isMedActiveForPillBox(m)),
@@ -135,7 +293,17 @@ export function PillBoxModal({
     return map
   }, [allMedRecords])
 
-  // Fetch once per modal open (cached in pillbox-api.ts)
+  // Count how many prescriptions share the same normalized drug name (so we show prescriber & start date)
+  const sameNameCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const m of allMedRecords) {
+      const k = String(m.title || "").trim().toLowerCase()
+      if (k) counts.set(k, (counts.get(k) || 0) + 1)
+    }
+    return counts
+  }, [allMedRecords])
+
+  // Fetch once per modal open (cached in pillbox-api.ts); NEVER auto-mutate slots!
   const loadMyPillBox = async (force = false) => {
     if (!userId || isLocked) {
       setLoading(false)
@@ -145,28 +313,15 @@ export function PillBoxModal({
     setError(null)
     const res = await fetchMyPillBox(userId, force)
     setIncludeAfternoon(res.includeAfternoon)
+    setRowOrder(res.rowOrder)
+    setShowInteractionWarnings(res.showInteractionWarnings)
+    setMedSnapshot(res.medSnapshot || {})
     setMissingTable(Boolean(res.missingTable))
     setError(res.error || null)
-
-    // Auto-remove any slots belonging to deactivated or deleted meds
-    const activeIdSet = new Set(activeMeds.map((m) => String(m.id)))
-    const staleMedIds = Array.from(
-      new Set(res.slots.map((s) => s.medication_id).filter((id) => !activeIdSet.has(id)))
-    )
-    let cleanSlots = res.slots
-    if (staleMedIds.length > 0 && !res.error) {
-      await removeMedicationsFromPillBox(userId, staleMedIds)
-      const staleSet = new Set(staleMedIds)
-      cleanSlots = res.slots.filter((s) => !staleSet.has(s.medication_id))
-      setRemovedNotice(
-        `Removed ${staleMedIds.length} inactive or deleted ${
-          staleMedIds.length === 1 ? "medication" : "medications"
-        } from your pill box.`
-      )
-    }
-
-    setSavedSlots(cleanSlots)
-    setDraftSlots(cleanSlots)
+    setSavedSlots(res.slots)
+    setDraftSlots(res.slots)
+    setUndoStack([])
+    setRedoStack([])
     setDirty(false)
     setTakenMap(loadWeeklyTakenMap(userId, "mine"))
     setLoading(false)
@@ -179,12 +334,46 @@ export function PillBoxModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, userId, isLocked])
 
+  // Sync Banner changes (computed purely without altering slots automatically)
+  const syncChanges: PillBoxSyncChange[] = useMemo(() => {
+    if (loading || error || missingTable) return []
+    const all = computePillBoxSyncChanges(allMedRecords, draftSlots, medSnapshot)
+    return all.filter((c) => !ignoredSyncIds.includes(c.id))
+  }, [loading, error, missingTable, allMedRecords, draftSlots, medSnapshot, ignoredSyncIds])
+
+  // Active slots shown in Organizer: draftSlots when in Edit mode or dirty, else savedSlots
+  const displayedSlots = dirty || editMode ? draftSlots : savedSlots
+
+  // Slot counts per medication
+  const slotCountByMedId = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const s of displayedSlots) {
+      map.set(s.medication_id, (map.get(s.medication_id) || 0) + 1)
+    }
+    return map
+  }, [displayedSlots])
+
+  // Per-med schedule mismatch warnings
+  const mismatchByMedId = useMemo(() => {
+    const map = new Map<string, string | null>()
+    for (const med of allMedRecords) {
+      if (!med?.id) continue
+      const medId = String(med.id)
+      const slotsForMed = displayedSlots.filter((s) => s.medication_id === medId)
+      map.set(medId, getScheduleMismatchWarning(med, slotsForMed))
+    }
+    return map
+  }, [allMedRecords, displayedSlots])
+
+  // Compartment display map (including low-supply flag & schedule mismatch)
   const compartmentMap = useMemo(() => {
     const map: Record<string, PillBoxDisplayItem[]> = {}
-    for (const s of savedSlots) {
+    for (const s of displayedSlots) {
       const med = medById.get(s.medication_id)
-      if (!med || !isMedActiveForPillBox(med)) continue
+      if (!med) continue
       const visual = getPillVisualFromMed(med)
+      const estimate = calculatePillCountEstimate(med.item_metadata)
+      const lowStock = isMedLowStockCalculated(med.item_metadata)
       const key = `${s.day_of_week}:${s.time_slot}`
       if (!map[key]) map[key] = []
       map[key].push({
@@ -196,12 +385,110 @@ export function PillBoxModal({
         primaryColor: visual.primaryColor,
         secondaryColor: visual.secondaryColor,
         imprint: visual.imprint,
-        notes: String(med.item_metadata?.rxInstructions || med.item_metadata?.notes || "").trim() || null,
+        notes:
+          String(med.item_metadata?.rxInstructions || med.item_metadata?.notes || "").trim() || null,
         needsDesignHint: visual.needsDesignHint,
+        isLowStock: lowStock,
+        lowStockRemaining: estimate?.tracked ? estimate.remaining : null,
+        mismatchWarning: mismatchByMedId.get(String(med.id)) || null,
       })
     }
     return map
-  }, [savedSlots, medById])
+  }, [displayedSlots, medById, mismatchByMedId])
+
+  // Optional label-based interaction warnings on doors (default OFF; cached labels only!)
+  const doorWarnings = useMemo(() => {
+    if (!showInteractionWarnings) return {}
+    const placedIds = Array.from(new Set(displayedSlots.map((s) => s.medication_id)))
+    const placedActiveMeds = placedIds
+      .map((id) => medById.get(id))
+      .filter((m): m is any => Boolean(m && isMedActiveForPillBox(m)))
+
+    if (placedActiveMeds.length < 2) return {}
+
+    const targets = placedActiveMeds.map((m) => ({
+      id: String(m.id),
+      name: String(m.title || ""),
+      genericName: String(m.item_metadata?.genericName || ""),
+      drugClass: String(m.item_metadata?.drugClass || ""),
+      isPreview: false,
+      savedInteractionsText: String(m.item_metadata?.interactions || ""),
+    }))
+    const report = runCachedInteractionCheck(targets)
+    if (!report.flags.length) return {}
+
+    const pairs: Array<{ medIdA: string; medIdB: string; message: string; excerpt?: string }> = []
+    for (const flag of report.flags) {
+      const medA = placedActiveMeds.find(
+        (m) => String(m.title || "").trim().toLowerCase() === flag.medA.trim().toLowerCase()
+      )
+      const medB = placedActiveMeds.find(
+        (m) => String(m.title || "").trim().toLowerCase() === flag.medB.trim().toLowerCase()
+      )
+      if (medA && medB && medA.id !== medB.id) {
+        pairs.push({
+          medIdA: String(medA.id),
+          medIdB: String(medB.id),
+          message: formatPossibleInteractionText(flag),
+          excerpt: flag.excerpt,
+        })
+      }
+    }
+    return computeDoorInteractionWarnings(displayedSlots, pairs)
+  }, [showInteractionWarnings, displayedSlots, medById])
+
+  // ALL medications available for "+ Add pill" pickers & Edit tray
+  const allAddableMeds: AddableMedOption[] = useMemo(() => {
+    const base = showEndedArchived ? allMedRecords : activeMeds
+    return base.map((m) => {
+      const visual = getPillVisualFromMed(m)
+      const qtyNum = Number(m.item_metadata?.pillsPerDose)
+      const statusChip = !isMedActiveForPillBox(m)
+        ? isMedArchivedForPillBox(m)
+          ? "Archived"
+          : "Ended"
+        : isMedAsNeededForPillBox(m)
+          ? "As needed"
+          : isMedOtcOrSupplement(m)
+            ? "OTC"
+            : isMedShortTerm(m)
+              ? "Short-term"
+              : "Active"
+      return {
+        id: String(m.id),
+        name: String(m.title || "Medication"),
+        strength: String(m.item_metadata?.dosage || "").trim(),
+        frequency: String(m.item_metadata?.frequency || "").trim(),
+        shape: visual.shape,
+        primaryColor: visual.primaryColor,
+        secondaryColor: visual.secondaryColor,
+        imprint: visual.imprint,
+        statusChip,
+        defaultQuantity: Number.isFinite(qtyNum) && qtyNum > 0 ? String(qtyNum) : "1",
+      }
+    })
+  }, [allMedRecords, activeMeds, showEndedArchived])
+
+  const trayFilteredMeds = useMemo(() => {
+    const q = traySearch.trim().toLowerCase()
+    const recentRank = new Map<string, number>()
+    recentMedIds.forEach((id, idx) => recentRank.set(id, idx))
+    return [...allAddableMeds]
+      .filter((m) => {
+        if (!q) return true
+        return (
+          m.name.toLowerCase().includes(q) ||
+          m.strength.toLowerCase().includes(q) ||
+          m.frequency.toLowerCase().includes(q)
+        )
+      })
+      .sort((a, b) => {
+        const ra = recentRank.has(a.id) ? recentRank.get(a.id)! : 9999
+        const rb = recentRank.has(b.id) ? recentRank.get(b.id)! : 9999
+        if (ra !== rb) return ra - rb
+        return a.name.localeCompare(b.name)
+      })
+  }, [allAddableMeds, recentMedIds, traySearch])
 
   const allCategories = useMemo(() => {
     const set = new Set<string>()
@@ -212,19 +499,92 @@ export function PillBoxModal({
     return Array.from(set).sort((a, b) => a.localeCompare(b))
   }, [allMedRecords])
 
+  // Filtered meds for Setup & Grid tabs
   const setupFilteredMeds = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    const base = showInactiveMeds ? allMedRecords : activeMeds
+    const base = showEndedArchived ? allMedRecords : activeMeds
     return base.filter((m) => {
       if (categoryFilter !== "ALL" && getMedCategory(m) !== categoryFilter) return false
+      const grp = classifyMedGroup(m)
+      const count = slotCountByMedId.get(String(m.id)) || 0
+      if (statusFilter === "in_box" && count === 0) return false
+      if (statusFilter === "not_placed" && count > 0) return false
+      if (
+        statusFilter !== "ALL" &&
+        statusFilter !== "in_box" &&
+        statusFilter !== "not_placed" &&
+        grp !== statusFilter
+      ) {
+        return false
+      }
       if (!q) return true
       const name = String(m.title || "").toLowerCase()
       const strength = String(m.item_metadata?.dosage || "").toLowerCase()
       const generic = String(m.item_metadata?.genericName || "").toLowerCase()
+      const prescriber = String(m.item_metadata?.prescribedBy || "").toLowerCase()
       const cat = getMedCategory(m).toLowerCase()
-      return name.includes(q) || strength.includes(q) || generic.includes(q) || cat.includes(q)
+      return (
+        name.includes(q) ||
+        strength.includes(q) ||
+        generic.includes(q) ||
+        prescriber.includes(q) ||
+        cat.includes(q)
+      )
     })
-  }, [allMedRecords, activeMeds, showInactiveMeds, categoryFilter, searchQuery])
+  }, [
+    allMedRecords,
+    activeMeds,
+    showEndedArchived,
+    categoryFilter,
+    statusFilter,
+    slotCountByMedId,
+    searchQuery,
+  ])
+
+  const groupedSetupMeds = useMemo(() => {
+    const groups: Record<MedGroupKey, any[]> = {
+      scheduled: [],
+      as_needed: [],
+      otc_supplements: [],
+      short_term: [],
+      ended_archived: [],
+    }
+    for (const m of setupFilteredMeds) {
+      groups[classifyMedGroup(m)].push(m)
+    }
+    return GROUP_ORDER.map((key) => ({
+      key,
+      label: MED_GROUP_LABELS[key],
+      items: groups[key],
+    })).filter((g) => g.items.length > 0)
+  }, [setupFilteredMeds])
+
+  const orderedSlots = useMemo(
+    () => getVisibleRows(includeAfternoon, rowOrder),
+    [includeAfternoon, rowOrder]
+  )
+
+  // Settings handlers
+  const handleToggleAfternoon = async (nextVal: boolean) => {
+    setIncludeAfternoon(nextVal)
+    if (!userId) return
+    const res = await saveMyPillBoxSettings(userId, { includeAfternoon: nextVal })
+    if (!res.ok) toast.error(res.error || "Could not save Afternoon setting")
+  }
+
+  const handleChangeRowOrder = async (nextOrder: PillBoxRowOrder) => {
+    setRowOrder(nextOrder)
+    if (!userId) return
+    const res = await saveMyPillBoxSettings(userId, { rowOrder: nextOrder })
+    if (!res.ok) toast.error(res.error || "Could not save row order")
+  }
+
+  const handleToggleInteractionWarnings = async (nextVal: boolean) => {
+    setShowInteractionWarnings(nextVal)
+    if (!userId) return
+    const res = await saveMyPillBoxSettings(userId, { showInteractionWarnings: nextVal })
+    if (!res.ok) toast.error(res.error || "Could not save interaction warning setting")
+  }
 
   const handleToggleTaken = (key: string) => {
     setTakenMap((prev) => {
@@ -234,16 +594,7 @@ export function PillBoxModal({
     })
   }
 
-  const handleToggleAfternoon = async (nextVal: boolean) => {
-    setIncludeAfternoon(nextVal)
-    if (!userId) return
-    const res = await saveMyPillBoxSettings(userId, nextVal)
-    if (!res.ok) {
-      toast.error(res.error || "Could not save Afternoon preference")
-    }
-  }
-
-  // Draft slot manipulation helpers
+  // Draft slot mutation callbacks
   const hasDraftSlot = (medId: string, day: DayOfWeek, slot: PillBoxTimeSlot) =>
     draftSlots.some(
       (s) => s.medication_id === medId && s.day_of_week === day && s.time_slot === slot
@@ -252,7 +603,7 @@ export function PillBoxModal({
   const toggleDraftSlot = (med: any, day: DayOfWeek, slot: PillBoxTimeSlot) => {
     const medId = String(med.id)
     const defaultQty = String(Number(med.item_metadata?.pillsPerDose) || 1)
-    setDraftSlots((prev) => {
+    applyDraftChange((prev) => {
       const exists = prev.some(
         (s) => s.medication_id === medId && s.day_of_week === day && s.time_slot === slot
       )
@@ -261,37 +612,44 @@ export function PillBoxModal({
           (s) => !(s.medication_id === medId && s.day_of_week === day && s.time_slot === slot)
         )
       }
+      setRecentMedIds(recordRecentlyUsedPillBoxMed(userId, medId))
       return [
         ...prev,
         { medication_id: medId, day_of_week: day, time_slot: slot, quantity: defaultQty },
       ]
     })
-    setDirty(true)
   }
 
-  const applyPresetDays = (med: any, days: DayOfWeek[], slot: PillBoxTimeSlot) => {
+  const applyPresetDays = (med: any, days: DayOfWeek[], slots: PillBoxTimeSlot[]) => {
     const medId = String(med.id)
     const defaultQty = String(Number(med.item_metadata?.pillsPerDose) || 1)
-    setDraftSlots((prev) => {
+    applyDraftChange((prev) => {
       const allPresent = days.every((d) =>
-        prev.some((s) => s.medication_id === medId && s.day_of_week === d && s.time_slot === slot)
+        slots.every((sl) =>
+          prev.some((s) => s.medication_id === medId && s.day_of_week === d && s.time_slot === sl)
+        )
       )
       if (allPresent) {
         return prev.filter(
-          (s) => !(s.medication_id === medId && s.time_slot === slot && days.includes(s.day_of_week))
+          (s) =>
+            !(s.medication_id === medId && slots.includes(s.time_slot) && days.includes(s.day_of_week))
         )
       }
       const next = [...prev]
       for (const d of days) {
-        if (
-          !next.some((s) => s.medication_id === medId && s.day_of_week === d && s.time_slot === slot)
-        ) {
-          next.push({ medication_id: medId, day_of_week: d, time_slot: slot, quantity: defaultQty })
+        for (const sl of slots) {
+          if (
+            !next.some(
+              (s) => s.medication_id === medId && s.day_of_week === d && s.time_slot === sl
+            )
+          ) {
+            next.push({ medication_id: medId, day_of_week: d, time_slot: sl, quantity: defaultQty })
+          }
         }
       }
+      setRecentMedIds(recordRecentlyUsedPillBoxMed(userId, medId))
       return next
     })
-    setDirty(true)
   }
 
   const updateMedSlotQty = (
@@ -300,20 +658,127 @@ export function PillBoxModal({
     qty: string,
     specificDay?: DayOfWeek
   ) => {
-    setDraftSlots((prev) =>
+    applyDraftChange((prev) =>
       prev.map((s) => {
         if (s.medication_id !== medId || s.time_slot !== slot) return s
         if (specificDay !== undefined && s.day_of_week !== specificDay) return s
         return { ...s, quantity: qty }
       })
     )
-    setDirty(true)
   }
 
+  const handleAddPillToDoor = (
+    medId: string,
+    day: DayOfWeek,
+    slot: PillBoxTimeSlot,
+    quantity: string
+  ) => {
+    applyDraftChange((prev) => {
+      if (prev.some((s) => s.medication_id === medId && s.day_of_week === day && s.time_slot === slot)) {
+        return prev
+      }
+      return [...prev, { medication_id: medId, day_of_week: day, time_slot: slot, quantity }]
+    })
+    setRecentMedIds(recordRecentlyUsedPillBoxMed(userId, medId))
+  }
+
+  const handleRemoveFromDoor = (medId: string, day: DayOfWeek, slot: PillBoxTimeSlot) => {
+    const medName = medById.get(medId)?.title || "Medication"
+    const previousSnapshot = draftSlots
+    applyDraftChange((prev) =>
+      prev.filter(
+        (s) => !(s.medication_id === medId && s.day_of_week === day && s.time_slot === slot)
+      )
+    )
+    toast(`Removed ${medName} from ${PILLBOX_DAYS[day].short} ${slot}`, {
+      action: {
+        label: "Undo",
+        onClick: () => {
+          setDraftSlots(previousSnapshot)
+          setDirty(true)
+        },
+      },
+    })
+  }
+
+  const handleDropMedOnDoor = (payload: {
+    medId: string
+    toDay: DayOfWeek
+    toSlot: PillBoxTimeSlot
+    fromDay?: DayOfWeek
+    fromSlot?: PillBoxTimeSlot
+    copyMode: boolean
+  }) => {
+    const { medId, toDay, toSlot, fromDay, fromSlot, copyMode } = payload
+    if (fromDay !== undefined && fromSlot !== undefined) {
+      applyDraftChange((prev) =>
+        movePillBetweenDoors(prev, medId, fromDay, fromSlot, toDay, toSlot, copyMode)
+      )
+      toast.success(
+        copyMode
+          ? `Copied to ${PILLBOX_DAYS[toDay].short} ${toSlot}`
+          : `Moved to ${PILLBOX_DAYS[toDay].short} ${toSlot}`
+      )
+    } else {
+      const med = medById.get(medId)
+      const defaultQty = String(Number(med?.item_metadata?.pillsPerDose) || 1)
+      handleAddPillToDoor(medId, toDay, toSlot, defaultQty)
+      toast.success(`Placed ${med?.title || "medication"} in ${PILLBOX_DAYS[toDay].short} ${toSlot}`)
+    }
+  }
+
+  const handleTapPlaceSelectedMed = (day: DayOfWeek, slot: PillBoxTimeSlot) => {
+    if (!selectedTrayMedId) return
+    const med = medById.get(selectedTrayMedId)
+    const defaultQty = String(Number(med?.item_metadata?.pillsPerDose) || 1)
+    handleAddPillToDoor(selectedTrayMedId, day, slot, defaultQty)
+    toast.success(`Placed ${med?.title || "medication"} in ${PILLBOX_DAYS[day].short} ${slot}`)
+  }
+
+  const handleCopyPillToTargets = (
+    medId: string,
+    quantity: string,
+    targets: Array<{ day: DayOfWeek; slot: PillBoxTimeSlot }>
+  ) => {
+    applyDraftChange((prev) => {
+      const next = [...prev]
+      for (const t of targets) {
+        if (
+          !next.some(
+            (s) => s.medication_id === medId && s.day_of_week === t.day && s.time_slot === t.slot
+          )
+        ) {
+          next.push({
+            medication_id: medId,
+            day_of_week: t.day,
+            time_slot: t.slot,
+            quantity,
+          })
+        }
+      }
+      return next
+    })
+    toast.success(`Copied to ${targets.length} compartment${targets.length === 1 ? "" : "s"}`)
+  }
+
+  const handleClearDoor = (day: DayOfWeek, slot: PillBoxTimeSlot) => {
+    if (!confirm(`Clear all pills from ${PILLBOX_DAYS[day].full} ${slot}?`)) return
+    applyDraftChange((prev) =>
+      prev.filter((s) => !(s.day_of_week === day && s.time_slot === slot))
+    )
+  }
+
+  // Save & Discard
   const handleSaveLayout = async () => {
     if (!userId) return
     setSaving(true)
-    const res = await saveMyPillBoxLayout(userId, draftSlots, includeAfternoon)
+    const nextSnapshot = buildMedSyncSnapshot(allMedRecords)
+    const res = await saveMyPillBoxLayout(userId, draftSlots, {
+      includeAfternoon,
+      rowOrder,
+      showInteractionWarnings,
+      medSnapshot: nextSnapshot,
+    })
     setSaving(false)
     if (!res.ok) {
       toast.error(res.error || "Failed to save pill box layout")
@@ -321,22 +786,108 @@ export function PillBoxModal({
     }
     setSavedSlots(res.slots)
     setDraftSlots(res.slots)
+    setMedSnapshot(nextSnapshot)
+    setUndoStack([])
+    setRedoStack([])
     setDirty(false)
-    setQuickSlotTarget(null)
+    setIgnoredSyncIds([])
     toast.success("Pill box layout saved")
   }
 
-  const handleRunAutoFillPreview = () => {
-    const preview = autoFillFromSchedules(activeMeds, includeAfternoon)
-    setAutoFillPreview(preview)
+  const handleDiscardChanges = () => {
+    if (!confirm("Discard all unsaved Pill Box changes?")) return
+    setDraftSlots(savedSlots)
+    setUndoStack([])
+    setRedoStack([])
+    setDirty(false)
   }
 
-  const handleApplyAutoFillPreview = () => {
-    if (!autoFillPreview) return
-    setDraftSlots(autoFillPreview.slots)
-    setDirty(true)
-    setAutoFillPreview(null)
-    toast.info("Auto-fill applied to draft. Review or edit any day, then click Save Layout.")
+  // Sync Banner per-item Apply / Ignore
+  const handleApplySyncChange = (change: PillBoxSyncChange) => {
+    if (change.kind === "deleted" || change.kind === "archived" || change.kind === "ended") {
+      applyDraftChange((prev) => prev.filter((s) => s.medication_id !== change.medId))
+      setIgnoredSyncIds((prev) => [...prev, change.id])
+      toast.info(`Removed ${change.title} from draft. Click Save to persist.`)
+    } else if (change.kind === "added" || change.kind === "schedule_changed") {
+      if (change.med) {
+        const preview = autoFillFromSchedules([change.med], includeAfternoon)
+        if (preview.slots.length > 0) {
+          applyDraftChange((prev) => [
+            ...prev.filter((s) => s.medication_id !== change.medId),
+            ...preview.slots,
+          ])
+          setIgnoredSyncIds((prev) => [...prev, change.id])
+          toast.info(`Applied schedule for ${change.title} to draft. Click Save to persist.`)
+        } else {
+          setSubView("setup")
+          setSearchQuery(change.title)
+          setIgnoredSyncIds((prev) => [...prev, change.id])
+          toast.info(`"${change.title}" needs manual placement — opened in Pill Setup.`)
+        }
+      }
+    }
+  }
+
+  const handleIgnoreSyncChange = (change: PillBoxSyncChange) => {
+    setIgnoredSyncIds((prev) => [...prev, change.id])
+  }
+
+  // Layout Snapshots
+  const handleOpenLayoutsPanel = async () => {
+    const nextOpen = !showLayoutsPanel
+    setShowLayoutsPanel(nextOpen)
+    if (nextOpen && userId) {
+      setLayoutsLoading(true)
+      const res = await fetchPillBoxLayouts(userId, false)
+      setLayouts(res.layouts)
+      setLayoutsMissingTable(Boolean(res.missingTable))
+      setLayoutsLoading(false)
+    }
+  }
+
+  const handleCreateLayoutSnapshot = async () => {
+    if (!userId) return
+    if (!newLayoutName.trim()) {
+      toast.error("Please enter a layout name.")
+      return
+    }
+    setSavingLayoutSnap(true)
+    const res = await createPillBoxLayoutSnapshot(userId, {
+      name: newLayoutName,
+      saved_date: newLayoutDate || getLocalDateStr(),
+      include_afternoon: includeAfternoon,
+      row_order: rowOrder,
+      slots: draftSlots,
+    })
+    setSavingLayoutSnap(false)
+    if (res.error || !res.layout) {
+      toast.error(res.error || "Could not save layout snapshot")
+      return
+    }
+    setLayouts((prev) => [res.layout!, ...prev])
+    setNewLayoutName("")
+    toast.success(`Saved layout "${res.layout.name}"`)
+  }
+
+  const handleRestoreLayoutSnapshot = (snap: PillBoxLayoutSnapshot) => {
+    if (!confirm(`Restore "${snap.name}" (${snap.saved_date}) into your draft?`)) return
+    setIncludeAfternoon(snap.include_afternoon)
+    setRowOrder(snap.row_order)
+    applyDraftChange(() => snap.slots_json)
+    setShowLayoutsPanel(false)
+    toast.info(`Loaded "${snap.name}" into draft. Click Save to apply.`)
+  }
+
+  const handleDeleteLayoutSnapshot = async (snap: PillBoxLayoutSnapshot) => {
+    if (!userId) return
+    if (!confirm(`Delete saved layout "${snap.name}"?`)) return
+    const res = await deletePillBoxLayoutSnapshot(userId, snap.id)
+    if (!res.ok) {
+      toast.error(res.error || "Could not delete layout")
+      return
+    }
+    setLayouts((prev) => prev.filter((l) => l.id !== snap.id))
+    toast.success(`Deleted "${snap.name}"`)
   }
 
   if (!isOpen) return null
@@ -345,7 +896,7 @@ export function PillBoxModal({
     <div
       className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
+        if (e.target === e.currentTarget) handleRequestClose()
       }}
       role="dialog"
       aria-modal="true"
@@ -353,7 +904,7 @@ export function PillBoxModal({
     >
       <div className="w-full max-w-[96vw] xl:max-w-7xl max-h-[92vh] bg-[#121520] border border-white/15 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
         {/* Top Modal Header */}
-        <div className="px-4 sm:px-6 py-3.5 border-b border-white/10 bg-[#171b29] flex flex-wrap items-center justify-between gap-3">
+        <div className="px-4 sm:px-6 py-3 border-b border-white/10 bg-[#171b29] flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5">
             <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-sky-500 to-purple-600 flex items-center justify-center shadow">
               <Pill className="h-5 w-5 text-white" />
@@ -363,12 +914,11 @@ export function PillBoxModal({
                 Weekly Pill Box View
               </h2>
               <p className="text-[11px] text-slate-400">
-                Visual Sun–Sat organizer with hinged compartments &amp; printable Fill Guide
+                Sun–Sat organizer, Grid &amp; Setup, Layouts, and printable Fill Guide
               </p>
             </div>
           </div>
 
-          {/* Primary Tabs: My Pill Box vs Another Person */}
           <div className="flex items-center gap-1.5 bg-black/30 p-1 rounded-xl border border-white/10">
             <button
               type="button"
@@ -397,7 +947,7 @@ export function PillBoxModal({
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleRequestClose}
             aria-label="Close Pill Box View"
             className="h-9 w-9 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
           >
@@ -405,13 +955,56 @@ export function PillBoxModal({
           </button>
         </div>
 
-        {/* Required Safety Disclaimer Banner */}
-        <div className="px-4 sm:px-6 py-2 bg-amber-500/10 border-b border-amber-500/20 text-[11px] text-amber-200 flex items-center justify-between gap-2">
-          <span>
-            <strong>Planning and reminder tool only.</strong> Always follow your doctor&apos;s and
-            pharmacist&apos;s instructions.
-          </span>
+        {/* Disclaimer Banner */}
+        <div className="px-4 sm:px-6 py-1.5 bg-amber-500/10 border-b border-amber-500/20 text-[11px] text-amber-200">
+          <strong>Planning and reminder tool only.</strong> Always follow your doctor&apos;s and
+          pharmacist&apos;s instructions.
         </div>
+
+        {/* Sticky Unsaved Changes Bar (when dirty) */}
+        {activeTab === "mine" && dirty && (
+          <div className="px-4 sm:px-6 py-2 bg-emerald-950/70 border-b border-emerald-400/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-emerald-100">
+              You have unsaved Pill Box changes.
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={undoStack.length === 0}
+                onClick={handleUndo}
+                title="Undo (Ctrl+Z)"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 disabled:opacity-35 text-slate-100 cursor-pointer"
+              >
+                <Undo2 className="h-3.5 w-3.5" /> Undo
+              </button>
+              <button
+                type="button"
+                disabled={redoStack.length === 0}
+                onClick={handleRedo}
+                title="Redo (Ctrl+Y)"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 disabled:opacity-35 text-slate-100 cursor-pointer"
+              >
+                <Redo2 className="h-3.5 w-3.5" /> Redo
+              </button>
+              <button
+                type="button"
+                onClick={handleDiscardChanges}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-rose-500/30 text-slate-100 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> Discard
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSaveLayout()}
+                className="inline-flex items-center gap-1 px-3.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 font-bold text-white cursor-pointer"
+              >
+                {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                <span>{saving ? "Saving..." : "Save"}</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Main Scrollable Content */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
@@ -424,7 +1017,7 @@ export function PillBoxModal({
               </p>
             </div>
           ) : activeTab === "other" ? (
-            <PillBoxOtherPersonTab userId={userId} />
+            <PillBoxOtherPersonTab userId={userId} rowOrder={rowOrder} />
           ) : loading ? (
             <div className="py-16 flex flex-col items-center justify-center gap-2 text-slate-300">
               <Loader2 className="h-6 w-6 animate-spin text-purple-400" />
@@ -437,7 +1030,8 @@ export function PillBoxModal({
                 <span>Pill Box database tables not set up yet</span>
               </div>
               <p className="text-xs text-amber-200/90">
-                Run <code className="px-1 py-0.5 rounded bg-black/40">supabase/migrations/20261214_pillbox.sql</code> in the Supabase SQL Editor, then click Retry.
+                Run <code className="px-1 py-0.5 rounded bg-black/40">supabase/migrations/20261214_pillbox.sql</code> and{" "}
+                <code className="px-1 py-0.5 rounded bg-black/40">supabase/migrations/20261214_pillbox_v2.sql</code> in the Supabase SQL Editor, then click Retry.
               </p>
               <button
                 type="button"
@@ -464,28 +1058,68 @@ export function PillBoxModal({
               title="My Weekly Pill Box"
               subtitle="Your active medications assigned to this organizer"
               includeAfternoon={includeAfternoon}
+              rowOrder={rowOrder}
               compartmentMap={compartmentMap}
               onBack={() => setSubView("organizer")}
             />
           ) : (
             <div className="space-y-4">
-              {/* Deactivated / deleted notice */}
-              {removedNotice && (
-                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-400/30 text-xs text-amber-200 flex items-center justify-between gap-2">
-                  <span>{removedNotice}</span>
-                  <button
-                    type="button"
-                    onClick={() => setRemovedNotice(null)}
-                    className="text-amber-300 hover:text-white cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
+              {/* Sync Banner: N changes since you set up this box */}
+              {syncChanges.length > 0 && (
+                <div className="rounded-xl bg-sky-950/40 border border-sky-400/40 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-bold text-sky-100">
+                      <AlertCircle className="h-4 w-4 text-sky-400 shrink-0" />
+                      <span>
+                        {syncChanges.length} {syncChanges.length === 1 ? "change" : "changes"} since you set up this box
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSyncExpanded((v) => !v)}
+                      className="text-xs font-semibold text-sky-300 hover:text-sky-200 underline cursor-pointer"
+                    >
+                      {syncExpanded ? "Hide details" : "Review changes"}
+                    </button>
+                  </div>
+                  {syncExpanded && (
+                    <div className="space-y-1.5 pt-1 border-t border-sky-400/20">
+                      {syncChanges.map((ch) => (
+                        <div
+                          key={ch.id}
+                          className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-black/30 border border-white/10 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-bold text-white">{ch.title}</span>
+                            {ch.dosage && <span className="text-slate-400 ml-1.5">{ch.dosage}</span>}
+                            <div className="text-[11px] text-slate-300">{ch.summary}</div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleApplySyncChange(ch)}
+                              className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              Apply
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleIgnoreSyncChange(ch)}
+                              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-slate-200 text-[11px] font-semibold cursor-pointer"
+                            >
+                              Ignore
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
-              {/* My Pill Box Toolbar */}
+              {/* Primary Sub-view & Mode Toolbar */}
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => setSubView("organizer")}
@@ -495,14 +1129,28 @@ export function PillBoxModal({
                         : "bg-white/5 border-white/10 text-slate-300 hover:bg-white/10"
                     }`}
                   >
-                    Organizer View
+                    Organizer
                   </button>
                   <button
                     type="button"
                     onClick={() => {
-                      setDraftSlots(savedSlots)
-                      setDirty(false)
+                      setSubView("grid")
+                      setEditMode(true)
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                      subView === "grid"
+                        ? "bg-purple-600 border-purple-400 text-white"
+                        : "bg-white/5 border-white/10 text-slate-300 hover:bg-white/10"
+                    }`}
+                  >
+                    <Grid3X3 className="h-3.5 w-3.5" />
+                    <span>Grid</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
                       setSubView("setup")
+                      setEditMode(true)
                     }}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
                       subView === "setup"
@@ -523,22 +1171,417 @@ export function PillBoxModal({
                   </button>
                 </div>
 
-                <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-400/30 text-xs text-amber-100 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={includeAfternoon}
-                    onChange={(e) => void handleToggleAfternoon(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded border-amber-400 text-amber-500 focus:ring-amber-400 cursor-pointer"
-                  />
-                  <span className="font-semibold">Include Afternoon (Yellow row)</span>
-                </label>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {/* View vs Edit toggle on Organizer */}
+                  {subView === "organizer" && (
+                    <div className="inline-flex items-center p-0.5 rounded-lg bg-black/30 border border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditMode(false)
+                          setSelectedTrayMedId(null)
+                        }}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer ${
+                          !editMode ? "bg-sky-600 text-white" : "text-slate-300 hover:text-white"
+                        }`}
+                      >
+                        <Eye className="h-3.5 w-3.5" /> View
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditMode(true)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer ${
+                          editMode ? "bg-purple-600 text-white" : "text-slate-300 hover:text-white"
+                        }`}
+                      >
+                        <Edit3 className="h-3.5 w-3.5" /> Edit
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Undo / Redo buttons */}
+                  <button
+                    type="button"
+                    disabled={undoStack.length === 0}
+                    onClick={handleUndo}
+                    title="Undo (Ctrl+Z)"
+                    className="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-35 border border-white/10 text-slate-200 inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={redoStack.length === 0}
+                    onClick={handleRedo}
+                    title="Redo (Ctrl+Y)"
+                    className="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-35 border border-white/10 text-slate-200 inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <Redo2 className="h-3.5 w-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowBulkPanel((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      showBulkPanel
+                        ? "bg-purple-600/30 border-purple-400 text-purple-100"
+                        : "bg-white/5 hover:bg-white/10 border-white/10 text-slate-200"
+                    }`}
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>Bulk</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenLayoutsPanel()}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      showLayoutsPanel
+                        ? "bg-purple-600/30 border-purple-400 text-purple-100"
+                        : "bg-white/5 hover:bg-white/10 border-white/10 text-slate-200"
+                    }`}
+                  >
+                    <Bookmark className="h-3.5 w-3.5" />
+                    <span>Layouts</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowSettingsDrawer((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      showSettingsDrawer
+                        ? "bg-purple-600/30 border-purple-400 text-purple-100"
+                        : "bg-white/5 hover:bg-white/10 border-white/10 text-slate-200"
+                    }`}
+                  >
+                    <Settings2 className="h-3.5 w-3.5" />
+                    <span>Options</span>
+                  </button>
+                </div>
               </div>
 
-              {/* Empty state when user has no active medications */}
-              {activeMeds.length === 0 ? (
+              {/* Options Drawer: Include Afternoon, Row Order, Label-based Interaction Warnings */}
+              {showSettingsDrawer && (
+                <div className="p-3.5 rounded-xl bg-[#181c2a] border border-white/15 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                  <label className="flex items-center gap-2 p-2 rounded-lg bg-amber-500/10 border border-amber-400/25 text-amber-100 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={includeAfternoon}
+                      onChange={(e) => void handleToggleAfternoon(e.target.checked)}
+                      className="h-4 w-4 rounded border-amber-400 text-amber-500 cursor-pointer"
+                    />
+                    <span>
+                      <strong>Include Afternoon</strong> (Yellow middle row)
+                    </span>
+                  </label>
+
+                  <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white/[0.03] border border-white/10">
+                    <span className="font-semibold text-slate-200">Row order:</span>
+                    <select
+                      aria-label="Row order"
+                      value={rowOrder}
+                      onChange={(e) => void handleChangeRowOrder(e.target.value as PillBoxRowOrder)}
+                      className="px-2 py-1 rounded bg-[#232736] border border-white/15 text-xs text-white"
+                    >
+                      <option value="morning_first">Morning first (default)</option>
+                      <option value="night_first">Night first</option>
+                    </select>
+                  </div>
+
+                  <label className="flex items-center gap-2 p-2 rounded-lg bg-white/[0.03] border border-white/10 text-slate-200 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={showInteractionWarnings}
+                      onChange={(e) => void handleToggleInteractionWarnings(e.target.checked)}
+                      className="h-4 w-4 rounded border-gray-500 text-amber-500 cursor-pointer"
+                    />
+                    <span>Show label-based interaction warnings on doors</span>
+                  </label>
+                </div>
+              )}
+
+              {/* Bulk Actions Panel */}
+              {showBulkPanel && (
+                <div className="p-3.5 rounded-xl bg-[#181c2a] border border-purple-500/35 space-y-3 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-purple-200">Bulk Actions (changes draft until you click Save)</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowBulkPanel(false)}
+                      className="text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                    {/* Copy Day */}
+                    <div className="p-2.5 rounded-lg bg-black/25 border border-white/10 space-y-2">
+                      <div className="font-bold text-slate-200">Copy day to other days</div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-slate-400">From:</span>
+                        <select
+                          value={bulkFromDay}
+                          onChange={(e) => setBulkFromDay(Number(e.target.value) as DayOfWeek)}
+                          className="px-2 py-1 rounded bg-[#232736] border border-white/15 text-white"
+                        >
+                          {PILLBOX_DAYS.map((d) => (
+                            <option key={`bfd-${d.index}`} value={d.index}>
+                              {d.full}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {PILLBOX_DAYS.map((d) => {
+                          const on = bulkTargetDays.includes(d.index)
+                          return (
+                            <button
+                              key={`btd-${d.index}`}
+                              type="button"
+                              disabled={d.index === bulkFromDay}
+                              onClick={() =>
+                                setBulkTargetDays((prev) =>
+                                  prev.includes(d.index)
+                                    ? prev.filter((x) => x !== d.index)
+                                    : [...prev, d.index]
+                                )
+                              }
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold border disabled:opacity-30 cursor-pointer ${
+                                on
+                                  ? "bg-emerald-600 border-emerald-400 text-white"
+                                  : "bg-white/5 border-white/10 text-slate-300"
+                              }`}
+                            >
+                              {d.short}
+                            </button>
+                          )
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!confirm(`Copy ${PILLBOX_DAYS[bulkFromDay].full} to selected days?`)) return
+                          applyDraftChange((prev) => copyDaySlots(prev, bulkFromDay, bulkTargetDays))
+                          toast.info("Copied day in draft.")
+                        }}
+                        className="w-full py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold cursor-pointer"
+                      >
+                        Copy Day
+                      </button>
+                    </div>
+
+                    {/* Copy slot to all days */}
+                    <div className="p-2.5 rounded-lg bg-black/25 border border-white/10 space-y-2">
+                      <div className="font-bold text-slate-200">Copy one slot to all 7 days</div>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={bulkFromDay}
+                          onChange={(e) => setBulkFromDay(Number(e.target.value) as DayOfWeek)}
+                          className="flex-1 px-2 py-1 rounded bg-[#232736] border border-white/15 text-white"
+                        >
+                          {PILLBOX_DAYS.map((d) => (
+                            <option key={`bfs-${d.index}`} value={d.index}>
+                              {d.short}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={bulkCopySlot}
+                          onChange={(e) => setBulkCopySlot(e.target.value as PillBoxTimeSlot)}
+                          className="flex-1 px-2 py-1 rounded bg-[#232736] border border-white/15 text-white"
+                        >
+                          {orderedSlots.map((s) => (
+                            <option key={`bcs-${s}`} value={s}>
+                              {s}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (
+                            !confirm(
+                              `Copy ${PILLBOX_DAYS[bulkFromDay].full} ${bulkCopySlot} to all 7 days' ${bulkCopySlot} slots?`
+                            )
+                          )
+                            return
+                          applyDraftChange((prev) =>
+                            copyDoorSlotToAllDays(prev, bulkFromDay, bulkCopySlot)
+                          )
+                          toast.info(`Copied ${bulkCopySlot} slot across all days in draft.`)
+                        }}
+                        className="w-full py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold cursor-pointer"
+                      >
+                        Copy Slot to All Days
+                      </button>
+                    </div>
+
+                    {/* Clear day / Clear slot / Clear week */}
+                    <div className="p-2.5 rounded-lg bg-black/25 border border-white/10 space-y-2">
+                      <div className="font-bold text-rose-200">Clear compartments</div>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={bulkClearDay}
+                          onChange={(e) => setBulkClearDay(Number(e.target.value) as DayOfWeek)}
+                          className="flex-1 px-2 py-1 rounded bg-[#232736] border border-white/15 text-white"
+                        >
+                          {PILLBOX_DAYS.map((d) => (
+                            <option key={`bcd-${d.index}`} value={d.index}>
+                              {d.full}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!confirm(`Clear all slots on ${PILLBOX_DAYS[bulkClearDay].full}?`)) return
+                            applyDraftChange((prev) =>
+                              prev.filter((s) => s.day_of_week !== bulkClearDay)
+                            )
+                          }}
+                          className="px-2.5 py-1 rounded bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 font-semibold cursor-pointer"
+                        >
+                          Clear day
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={bulkClearSlot}
+                          onChange={(e) => setBulkClearSlot(e.target.value as PillBoxTimeSlot)}
+                          className="flex-1 px-2 py-1 rounded bg-[#232736] border border-white/15 text-white"
+                        >
+                          {orderedSlots.map((s) => (
+                            <option key={`bclr-${s}`} value={s}>
+                              {s} row
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!confirm(`Clear the entire ${bulkClearSlot} row across all days?`)) return
+                            applyDraftChange((prev) =>
+                              prev.filter((s) => s.time_slot !== bulkClearSlot)
+                            )
+                          }}
+                          className="px-2.5 py-1 rounded bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 font-semibold cursor-pointer"
+                        >
+                          Clear slot
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!confirm("Clear the ENTIRE weekly pill box? You can Undo before saving.")) return
+                          applyDraftChange(() => [])
+                        }}
+                        className="w-full py-1.5 rounded-lg bg-rose-600/30 hover:bg-rose-600/50 border border-rose-400/40 text-rose-100 font-bold cursor-pointer"
+                      >
+                        Clear Entire Week
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Layout Snapshots Panel */}
+              {showLayoutsPanel && (
+                <div className="p-3.5 rounded-xl bg-[#181c2a] border border-purple-500/35 space-y-3 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-purple-200">Saved Layout Snapshots</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowLayoutsPanel(false)}
+                      className="text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+
+                  {layoutsMissingTable ? (
+                    <p className="text-amber-200">
+                      Run <code className="px-1 rounded bg-black/40">supabase/migrations/20261214_pillbox_v2.sql</code> in Supabase SQL Editor to enable saved layout snapshots.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          maxLength={80}
+                          value={newLayoutName}
+                          onChange={(e) => setNewLayoutName(e.target.value)}
+                          placeholder="Layout name (e.g., Travel week, Winter routine)"
+                          className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg bg-[#232736] border border-white/15 text-white"
+                        />
+                        <input
+                          type="date"
+                          value={newLayoutDate}
+                          onChange={(e) => setNewLayoutDate(e.target.value)}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#232736] border border-white/15 text-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingLayoutSnap}
+                          onClick={() => void handleCreateLayoutSnapshot()}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-50 font-bold text-white cursor-pointer"
+                        >
+                          <Bookmark className="h-3.5 w-3.5" />
+                          <span>{savingLayoutSnap ? "Saving..." : "Save this layout"}</span>
+                        </button>
+                      </div>
+
+                      {layoutsLoading ? (
+                        <div className="py-3 text-slate-400 flex items-center gap-2">
+                          <Loader2 className="h-4 w-4 animate-spin" /> Loading saved layouts...
+                        </div>
+                      ) : layouts.length === 0 ? (
+                        <p className="text-slate-400">No saved layouts yet.</p>
+                      ) : (
+                        <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                          {layouts.map((snap) => (
+                            <div
+                              key={snap.id}
+                              className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-black/30 border border-white/10"
+                            >
+                              <div>
+                                <span className="font-bold text-white">{snap.name}</span>
+                                <span className="text-slate-400 ml-2">{snap.saved_date}</span>
+                                <span className="text-slate-500 ml-2">
+                                  ({snap.slots_json.length} slots)
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleRestoreLayoutSnapshot(snap)}
+                                  className="px-2.5 py-1 rounded bg-sky-600/25 hover:bg-sky-600/40 text-sky-200 font-semibold cursor-pointer"
+                                >
+                                  Restore
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteLayoutSnapshot(snap)}
+                                  className="px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-200 cursor-pointer"
+                                  aria-label={`Delete layout ${snap.name}`}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* Empty library state (only when user truly has 0 medications in total) */}
+              {allMedRecords.length === 0 ? (
                 <div className="text-center py-14 px-4 rounded-2xl border border-dashed border-white/15 bg-white/[0.02] space-y-3">
                   <Pill className="h-9 w-9 text-purple-400 mx-auto" />
-                  <div className="text-base font-bold text-white">No active medications yet</div>
+                  <div className="text-base font-bold text-white">No medications yet</div>
                   <p className="text-xs text-slate-400 max-w-md mx-auto">
                     Add your medications first, then place them into your weekly pill organizer.
                   </p>
@@ -555,16 +1598,104 @@ export function PillBoxModal({
                 </div>
               ) : subView === "organizer" ? (
                 <>
+                  {/* Edit Mode Medication Tray (Drag onto door OR tap-select then tap-place) */}
+                  {editMode && (
+                    <div className="p-3 rounded-xl bg-[#171b29] border border-purple-500/35 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-xs font-bold text-purple-200">
+                          Medication Tray — drag any med onto a door, or tap to select then tap a door
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={copyDragMode}
+                              onChange={(e) => setCopyDragMode(e.target.checked)}
+                              className="h-3.5 w-3.5 rounded border-gray-500 text-purple-500 cursor-pointer"
+                            />
+                            <span>Copy on drag (or hold Ctrl/Alt)</span>
+                          </label>
+                          <div className="relative">
+                            <Search className="h-3 w-3 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                            <input
+                              type="text"
+                              value={traySearch}
+                              onChange={(e) => setTraySearch(e.target.value)}
+                              placeholder="Filter tray..."
+                              className="pl-7 pr-2.5 py-1 rounded-lg bg-[#232736] border border-white/15 text-xs text-white w-44"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pr-1">
+                        {trayFilteredMeds.map((med) => {
+                          const selected = selectedTrayMedId === med.id
+                          return (
+                            <button
+                              key={`tray-${med.id}`}
+                              type="button"
+                              draggable
+                              onDragStart={(e) => {
+                                e.dataTransfer.setData(
+                                  "application/json",
+                                  JSON.stringify({ medId: med.id })
+                                )
+                                e.dataTransfer.effectAllowed = "copy"
+                              }}
+                              onClick={() =>
+                                setSelectedTrayMedId((prev) => (prev === med.id ? null : med.id))
+                              }
+                              title={`Drag onto a door or tap to select (${med.name}${med.strength ? ` ${med.strength}` : ""})`}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs transition-colors cursor-grab active:cursor-grabbing ${
+                                selected
+                                  ? "bg-purple-600 border-purple-300 text-white shadow"
+                                  : "bg-white/[0.04] hover:bg-white/10 border-white/10 text-slate-200"
+                              }`}
+                            >
+                              <PillSvg
+                                shape={med.shape}
+                                primaryColor={med.primaryColor}
+                                secondaryColor={med.secondaryColor}
+                                size={18}
+                              />
+                              <span className="font-semibold truncate max-w-[130px]">{med.name}</span>
+                              {med.strength && (
+                                <span className="text-[10px] opacity-75">{med.strength}</span>
+                              )}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   <PillBoxOrganizer
                     includeAfternoon={includeAfternoon}
+                    rowOrder={rowOrder}
+                    editMode={editMode}
                     compartmentMap={compartmentMap}
                     takenMap={takenMap}
                     onToggleTaken={handleToggleTaken}
-                    onEditCompartment={(day, slot) => {
-                      setDraftSlots(savedSlots)
-                      setDirty(false)
-                      setQuickSlotTarget({ day, slot })
-                    }}
+                    doorWarnings={doorWarnings}
+                    allAddableMeds={allAddableMeds}
+                    recentMedIds={recentMedIds}
+                    selectedTrayMedId={selectedTrayMedId}
+                    copyDragMode={copyDragMode}
+                    onTapPlaceSelectedMed={handleTapPlaceSelectedMed}
+                    onDropMedOnDoor={handleDropMedOnDoor}
+                    onStepQuantity={(medId, day, slot, nextQty) =>
+                      updateMedSlotQty(medId, slot, nextQty, day)
+                    }
+                    onRemoveFromDoor={handleRemoveFromDoor}
+                    onMovePill={(medId, fromDay, fromSlot, toDay, toSlot) =>
+                      applyDraftChange((prev) =>
+                        movePillBetweenDoors(prev, medId, fromDay, fromSlot, toDay, toSlot, false)
+                      )
+                    }
+                    onCopyPillToTargets={handleCopyPillToTargets}
+                    onAddPillToDoor={handleAddPillToDoor}
+                    onClearDoor={handleClearDoor}
+                    onEditCompartment={() => setEditMode(true)}
                     onClickSetDesign={(medId) => {
                       const med = medById.get(medId)
                       if (med) {
@@ -573,125 +1704,13 @@ export function PillBoxModal({
                       }
                     }}
                   />
-
-                  {/* Single-Day / Single-Slot Quick Editor */}
-                  {quickSlotTarget && (
-                    <div className="rounded-xl bg-[#191d2b] border border-purple-500/45 p-4 space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="text-sm font-bold text-white">
-                          Edit {PILLBOX_DAYS[quickSlotTarget.day].full} — {quickSlotTarget.slot}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setQuickSlotTarget(null)}
-                          className="text-xs text-slate-400 hover:text-white cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                      <p className="text-[11px] text-slate-400">
-                        Changes here affect only {PILLBOX_DAYS[quickSlotTarget.day].full}{" "}
-                        {quickSlotTarget.slot} without altering other days.
-                      </p>
-                      <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                        {activeMeds.map((med) => {
-                          const medId = String(med.id)
-                          const visual = getPillVisualFromMed(med)
-                          const checked = hasDraftSlot(
-                            medId,
-                            quickSlotTarget.day,
-                            quickSlotTarget.slot
-                          )
-                          const existing = draftSlots.find(
-                            (s) =>
-                              s.medication_id === medId &&
-                              s.day_of_week === quickSlotTarget.day &&
-                              s.time_slot === quickSlotTarget.slot
-                          )
-                          return (
-                            <div
-                              key={medId}
-                              className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-white/[0.03] border border-white/10"
-                            >
-                              <label className="flex items-center gap-2 cursor-pointer min-w-0">
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={() =>
-                                    toggleDraftSlot(med, quickSlotTarget.day, quickSlotTarget.slot)
-                                  }
-                                  className="h-4 w-4 rounded border-gray-500 text-purple-600 cursor-pointer"
-                                />
-                                <PillSvg
-                                  shape={visual.shape}
-                                  primaryColor={visual.primaryColor}
-                                  secondaryColor={visual.secondaryColor}
-                                  size={22}
-                                />
-                                <span className="text-xs font-bold text-white truncate">
-                                  {med.title}
-                                </span>
-                                {med.item_metadata?.dosage && (
-                                  <span className="text-xs text-slate-400 shrink-0">
-                                    {med.item_metadata.dosage}
-                                  </span>
-                                )}
-                              </label>
-                              {checked && (
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-[11px] text-slate-400">Qty:</span>
-                                  <select
-                                    value={existing?.quantity || "1"}
-                                    onChange={(e) =>
-                                      updateMedSlotQty(
-                                        medId,
-                                        quickSlotTarget.slot,
-                                        e.target.value,
-                                        quickSlotTarget.day
-                                      )
-                                    }
-                                    className="px-2 py-1 rounded bg-[#252836] border border-white/15 text-xs text-white"
-                                  >
-                                    {QUANTITY_PRESETS.map((q) => (
-                                      <option key={q} value={q}>
-                                        {q}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-                              )}
-                            </div>
-                          )
-                        })}
-                      </div>
-                      <div className="flex justify-end gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => setQuickSlotTarget(null)}
-                          className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-slate-300 cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          disabled={saving}
-                          onClick={() => void handleSaveLayout()}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-xs font-bold text-white cursor-pointer"
-                        >
-                          <Save className="h-3.5 w-3.5" />
-                          <span>{saving ? "Saving..." : "Save Slot"}</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
                 </>
               ) : (
-                /* PILL SETUP VIEW */
+                /* SHARED FILTER BAR FOR GRID & PILL SETUP */
                 <div className="space-y-4">
-                  {/* Top action row: Search, Category Filter, Show Inactive, Auto-Fill, Save */}
                   <div className="flex flex-wrap items-center justify-between gap-2 bg-white/[0.03] border border-white/10 rounded-xl p-3">
                     <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
-                      <div className="relative flex-1 min-w-[180px] max-w-xs">
+                      <div className="relative flex-1 min-w-[170px] max-w-xs">
                         <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                         <input
                           type="text"
@@ -716,26 +1735,45 @@ export function PillBoxModal({
                         ))}
                       </select>
 
+                      <select
+                        value={statusFilter}
+                        onChange={(e) => setStatusFilter(e.target.value as any)}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#232736] border border-white/15 text-xs text-white"
+                        aria-label="Filter medications by status"
+                      >
+                        <option value="ALL">All Statuses</option>
+                        <option value="scheduled">Scheduled</option>
+                        <option value="as_needed">As Needed</option>
+                        <option value="otc_supplements">OTC &amp; Supplements</option>
+                        <option value="short_term">Short-Term</option>
+                        <option value="in_box">In Pill Box</option>
+                        <option value="not_placed">Not Placed</option>
+                      </select>
+
                       <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none">
                         <input
                           type="checkbox"
-                          checked={showInactiveMeds}
-                          onChange={(e) => setShowInactiveMeds(e.target.checked)}
+                          checked={showEndedArchived}
+                          onChange={(e) => setShowEndedArchived(e.target.checked)}
                           className="h-3.5 w-3.5 rounded border-gray-500 text-purple-500 cursor-pointer"
                         />
-                        <span>Show inactive</span>
+                        <span>Show ended / archived</span>
                       </label>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handleRunAutoFillPreview}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600/25 hover:bg-sky-600/35 border border-sky-400/40 text-sky-200 text-xs font-bold cursor-pointer"
-                      >
-                        <Sparkles className="h-3.5 w-3.5" />
-                        <span>Auto-fill from my med schedules</span>
-                      </button>
+                      {subView === "setup" && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAutoFillPreview(autoFillFromSchedules(activeMeds, includeAfternoon))
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600/25 hover:bg-sky-600/35 border border-sky-400/40 text-sky-200 text-xs font-bold cursor-pointer"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          <span>Auto-fill from schedules</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={!dirty || saving}
@@ -748,8 +1786,8 @@ export function PillBoxModal({
                     </div>
                   </div>
 
-                  {/* Auto-fill Preview Panel */}
-                  {autoFillPreview && (
+                  {/* Auto-fill Preview */}
+                  {subView === "setup" && autoFillPreview && (
                     <div className="p-4 rounded-xl bg-sky-950/35 border border-sky-400/40 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="text-sm font-bold text-sky-100">
@@ -766,17 +1804,17 @@ export function PillBoxModal({
                           </button>
                           <button
                             type="button"
-                            onClick={handleApplyAutoFillPreview}
+                            onClick={() => {
+                              applyDraftChange(() => autoFillPreview.slots)
+                              setAutoFillPreview(null)
+                              toast.info("Auto-fill applied to draft. Review or edit, then click Save.")
+                            }}
                             className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-bold text-white cursor-pointer"
                           >
                             <Check className="h-3.5 w-3.5" /> Apply Preview to Draft
                           </button>
                         </div>
                       </div>
-                      <p className="text-xs text-sky-200/80">
-                        Nothing is saved until you click &ldquo;Save Layout&rdquo;. You can edit any
-                        day or quantity after applying.
-                      </p>
                       {autoFillPreview.notPlaced.length > 0 && (
                         <div className="rounded-lg bg-black/30 border border-white/10 p-3 space-y-1">
                           <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
@@ -798,181 +1836,251 @@ export function PillBoxModal({
                     </div>
                   )}
 
-                  {/* Medication Setup Cards */}
-                  {setupFilteredMeds.length === 0 ? (
+                  {subView === "grid" ? (
+                    <PillBoxGridEditor
+                      meds={setupFilteredMeds}
+                      draftSlots={draftSlots}
+                      includeAfternoon={includeAfternoon}
+                      rowOrder={rowOrder}
+                      onToggleCell={toggleDraftSlot}
+                      onSetRowDays={applyPresetDays}
+                      onClearRow={(medId) =>
+                        applyDraftChange((prev) => prev.filter((s) => s.medication_id !== medId))
+                      }
+                    />
+                  ) : groupedSetupMeds.length === 0 ? (
                     <div className="text-center py-10 text-xs text-slate-400 border border-dashed border-white/10 rounded-xl">
-                      No medications match your search or category filter.
+                      No medications match your search or filters.
                     </div>
                   ) : (
-                    <div className="space-y-3">
-                      {setupFilteredMeds.map((med) => {
-                        const medId = String(med.id)
-                        const isActive = isMedActiveForPillBox(med)
-                        const visual = getPillVisualFromMed(med)
-                        const medDraftSlots = draftSlots.filter((s) => s.medication_id === medId)
-                        const mismatchWarning = getScheduleMismatchWarning(med, medDraftSlots)
-                        const availableSlots: PillBoxTimeSlot[] = includeAfternoon
-                          ? ["morning", "afternoon", "night"]
-                          : ["morning", "night"]
+                    <div className="space-y-5">
+                      {groupedSetupMeds.map((group) => (
+                        <div key={group.key} className="space-y-2.5">
+                          <div className="flex items-center gap-2">
+                            <h3 className="text-xs font-black uppercase tracking-wider text-purple-300">
+                              {group.label}
+                            </h3>
+                            <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-bold text-slate-200">
+                              {group.items.length}
+                            </span>
+                          </div>
 
-                        return (
-                          <div
-                            key={medId}
-                            className={`rounded-xl border p-3.5 space-y-3 ${
-                              isActive
-                                ? "bg-white/[0.03] border-white/10"
-                                : "bg-slate-900/50 border-slate-700/60 opacity-75"
-                            }`}
-                          >
-                            <div className="flex flex-wrap items-start justify-between gap-2">
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <PillSvg
-                                  shape={visual.shape}
-                                  primaryColor={visual.primaryColor}
-                                  secondaryColor={visual.secondaryColor}
-                                  imprint={visual.imprint}
-                                  size={30}
-                                  showImprint
-                                />
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="text-sm font-bold text-white truncate max-w-[260px]" title={med.title}>
-                                      {med.title}
-                                    </span>
-                                    {med.item_metadata?.dosage && (
-                                      <span className="text-xs px-1.5 py-0.5 rounded bg-white/10 text-slate-200">
-                                        {med.item_metadata.dosage}
-                                      </span>
-                                    )}
-                                    {!isActive && (
-                                      <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-700 text-slate-300">
-                                        Inactive
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="text-xs text-slate-400 flex flex-wrap items-center gap-2">
-                                    <span>{getMedCategory(med)}</span>
-                                    {med.item_metadata?.frequency && (
-                                      <span>• Saved: {med.item_metadata.frequency}</span>
-                                    )}
-                                    {visual.needsDesignHint && (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          onClose()
-                                          onOpenEditMed(med)
-                                        }}
-                                        className="text-amber-300 hover:text-amber-200 underline cursor-pointer"
-                                      >
-                                        set shape/color
-                                      </button>
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
+                          <div className="space-y-2.5">
+                            {group.items.map((med) => {
+                              const medId = String(med.id)
+                              const isActive = isMedActiveForPillBox(med)
+                              const isEnded = isMedEndedForPillBox(med)
+                              const isArchived = isMedArchivedForPillBox(med)
+                              const isAsNeeded = isMedAsNeededForPillBox(med)
+                              const visual = getPillVisualFromMed(med)
+                              const medDraftSlots = draftSlots.filter(
+                                (s) => s.medication_id === medId
+                              )
+                              const mismatchWarning = getScheduleMismatchWarning(med, medDraftSlots)
+                              const dupNameCount =
+                                sameNameCounts.get(String(med.title || "").trim().toLowerCase()) || 1
 
-                              <span className="text-[11px] font-semibold text-slate-300">
-                                {medDraftSlots.length}{" "}
-                                {medDraftSlots.length === 1 ? "slot" : "slots"} assigned
-                              </span>
-                            </div>
+                              return (
+                                <div
+                                  key={medId}
+                                  className={`rounded-xl border p-3.5 space-y-3 ${
+                                    isActive
+                                      ? "bg-white/[0.03] border-white/10"
+                                      : "bg-slate-900/50 border-slate-700/60 opacity-80"
+                                  }`}
+                                >
+                                  <div className="flex flex-wrap items-start justify-between gap-2">
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                      <PillSvg
+                                        shape={visual.shape}
+                                        primaryColor={visual.primaryColor}
+                                        secondaryColor={visual.secondaryColor}
+                                        imprint={visual.imprint}
+                                        size={30}
+                                        showImprint
+                                      />
+                                      <div className="min-w-0">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                          <span
+                                            className="text-sm font-bold text-white truncate max-w-[260px]"
+                                            title={med.title}
+                                          >
+                                            {med.title}
+                                          </span>
+                                          {med.item_metadata?.dosage && (
+                                            <span className="text-xs px-1.5 py-0.5 rounded bg-white/10 text-slate-200">
+                                              {med.item_metadata.dosage}
+                                            </span>
+                                          )}
+                                          {isActive && (
+                                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/30 text-emerald-200">
+                                              Active
+                                            </span>
+                                          )}
+                                          {isAsNeeded && (
+                                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/30 text-sky-200">
+                                              As needed
+                                            </span>
+                                          )}
+                                          {isEnded && (
+                                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/30 text-amber-200">
+                                              Ended
+                                            </span>
+                                          )}
+                                          {isArchived && (
+                                            <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-700 text-slate-300">
+                                              <Archive className="h-2.5 w-2.5" /> Archived
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="text-xs text-slate-400 flex flex-wrap items-center gap-2 mt-0.5">
+                                          <span>{getMedCategory(med)}</span>
+                                          <span>
+                                            • {med.item_metadata?.frequency || "No frequency set"}
+                                          </span>
+                                          {dupNameCount > 1 && (
+                                            <span className="text-purple-300">
+                                              • Rx: {med.item_metadata?.prescribedBy || "No prescriber"}
+                                              {med.item_metadata?.startDate
+                                                ? ` • Start ${med.item_metadata.startDate}`
+                                                : ""}
+                                            </span>
+                                          )}
+                                          {visual.needsDesignHint && (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                onClose()
+                                                onOpenEditMed(med)
+                                              }}
+                                              className="text-amber-300 hover:text-amber-200 underline cursor-pointer"
+                                            >
+                                              set shape/color
+                                            </button>
+                                          )}
+                                        </div>
+                                      </div>
+                                    </div>
 
-                            {mismatchWarning && (
-                              <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-400/30 text-[11px] text-amber-200">
-                                <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-                                <span>{mismatchWarning}</span>
-                              </div>
-                            )}
-
-                            {!isActive ? (
-                              <p className="text-[11px] text-slate-400 italic">
-                                Inactive/archived medications cannot be placed in the active pill box.
-                              </p>
-                            ) : (
-                              <div className="space-y-2">
-                                {availableSlots.map((slot) => {
-                                  const slotRows = medDraftSlots.filter((s) => s.time_slot === slot)
-                                  const currentQty = slotRows[0]?.quantity || String(Number(med.item_metadata?.pillsPerDose) || 1)
-                                  return (
-                                    <div
-                                      key={`${medId}-${slot}`}
-                                      className="flex flex-wrap items-center gap-1.5 text-xs"
+                                    <span
+                                      className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${
+                                        medDraftSlots.length > 0
+                                          ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-200"
+                                          : "bg-white/5 border-white/10 text-slate-400"
+                                      }`}
                                     >
-                                      <span
-                                        className={`w-20 shrink-0 font-bold uppercase text-[10px] px-2 py-1 rounded text-center ${
-                                          slot === "morning"
-                                            ? "bg-sky-500/20 text-sky-200 border border-sky-400/30"
-                                            : slot === "afternoon"
-                                              ? "bg-amber-400/20 text-amber-200 border border-amber-400/30"
-                                              : "bg-purple-500/20 text-purple-200 border border-purple-400/30"
-                                        }`}
-                                      >
-                                        {slot}
-                                      </span>
+                                      {medDraftSlots.length > 0
+                                        ? `In box: ${medDraftSlots.length} ${
+                                            medDraftSlots.length === 1 ? "slot" : "slots"
+                                          }`
+                                        : "Not placed"}
+                                    </span>
+                                  </div>
 
-                                      {PILLBOX_DAYS.map((day) => {
-                                        const on = hasDraftSlot(medId, day.index, slot)
-                                        return (
-                                          <button
-                                            key={`${medId}-${slot}-${day.index}`}
-                                            type="button"
-                                            onClick={() => toggleDraftSlot(med, day.index, slot)}
-                                            className={`px-2 py-1 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
-                                              on
-                                                ? "bg-emerald-600 border-emerald-400 text-white"
-                                                : "bg-white/5 border-white/10 text-slate-400 hover:text-white"
+                                  {mismatchWarning && (
+                                    <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-400/30 text-[11px] text-amber-200">
+                                      <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                                      <span>{mismatchWarning}</span>
+                                    </div>
+                                  )}
+
+                                  <div className="space-y-2">
+                                    {orderedSlots.map((slot) => {
+                                      const slotRows = medDraftSlots.filter(
+                                        (s) => s.time_slot === slot
+                                      )
+                                      const currentQty =
+                                        slotRows[0]?.quantity ||
+                                        String(Number(med.item_metadata?.pillsPerDose) || 1)
+                                      return (
+                                        <div
+                                          key={`${medId}-${slot}`}
+                                          className="flex flex-wrap items-center gap-1.5 text-xs"
+                                        >
+                                          <span
+                                            className={`w-20 shrink-0 font-bold uppercase text-[10px] px-2 py-1 rounded text-center ${
+                                              slot === "morning"
+                                                ? "bg-sky-500/20 text-sky-200 border border-sky-400/30"
+                                                : slot === "afternoon"
+                                                  ? "bg-amber-400/20 text-amber-200 border border-amber-400/30"
+                                                  : "bg-purple-500/20 text-purple-200 border border-purple-400/30"
                                             }`}
                                           >
-                                            {day.short}
-                                          </button>
-                                        )
-                                      })}
+                                            {slot}
+                                          </span>
 
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          applyPresetDays(med, [0, 1, 2, 3, 4, 5, 6], slot)
-                                        }
-                                        className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/15 border border-white/10 text-[10px] font-semibold text-slate-300 cursor-pointer"
-                                      >
-                                        Every day
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          applyPresetDays(med, [1, 2, 3, 4, 5], slot)
-                                        }
-                                        className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/15 border border-white/10 text-[10px] font-semibold text-slate-300 cursor-pointer"
-                                      >
-                                        Weekdays
-                                      </button>
+                                          {PILLBOX_DAYS.map((day) => {
+                                            const on = hasDraftSlot(medId, day.index, slot)
+                                            return (
+                                              <button
+                                                key={`${medId}-${slot}-${day.index}`}
+                                                type="button"
+                                                onClick={() => toggleDraftSlot(med, day.index, slot)}
+                                                className={`px-2 py-1 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
+                                                  on
+                                                    ? "bg-emerald-600 border-emerald-400 text-white"
+                                                    : "bg-white/5 border-white/10 text-slate-400 hover:text-white"
+                                                }`}
+                                              >
+                                                {day.short}
+                                              </button>
+                                            )
+                                          })}
 
-                                      {slotRows.length > 0 && (
-                                        <label className="inline-flex items-center gap-1 ml-auto text-[11px] text-slate-300">
-                                          <span>Qty:</span>
-                                          <select
-                                            value={currentQty}
-                                            onChange={(e) =>
-                                              updateMedSlotQty(medId, slot, e.target.value)
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              applyPresetDays(med, [0, 1, 2, 3, 4, 5, 6], [slot])
                                             }
-                                            className="px-2 py-1 rounded bg-[#232736] border border-white/15 text-xs text-white"
+                                            className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/15 border border-white/10 text-[10px] font-semibold text-slate-300 cursor-pointer"
                                           >
-                                            {QUANTITY_PRESETS.map((q) => (
-                                              <option key={q} value={q}>
-                                                {q}
-                                              </option>
-                                            ))}
-                                          </select>
-                                        </label>
-                                      )}
-                                    </div>
-                                  )
-                                })}
-                              </div>
-                            )}
+                                            Every day
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              applyPresetDays(med, [1, 2, 3, 4, 5], [slot])
+                                            }
+                                            className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/15 border border-white/10 text-[10px] font-semibold text-slate-300 cursor-pointer"
+                                          >
+                                            Weekdays
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => applyPresetDays(med, [0, 6], [slot])}
+                                            className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/15 border border-white/10 text-[10px] font-semibold text-slate-300 cursor-pointer"
+                                          >
+                                            Weekends
+                                          </button>
+
+                                          {slotRows.length > 0 && (
+                                            <label className="inline-flex items-center gap-1 ml-auto text-[11px] text-slate-300">
+                                              <span>Qty:</span>
+                                              <select
+                                                value={currentQty}
+                                                onChange={(e) =>
+                                                  updateMedSlotQty(medId, slot, e.target.value)
+                                                }
+                                                className="px-2 py-1 rounded bg-[#232736] border border-white/15 text-xs text-white"
+                                              >
+                                                {QUANTITY_PRESETS.map((q) => (
+                                                  <option key={q} value={q}>
+                                                    {q}
+                                                  </option>
+                                                ))}
+                                              </select>
+                                            </label>
+                                          )}
+                                        </div>
+                                      )
+                                    })}
+                                  </div>
+                                </div>
+                              )
+                            })}
                           </div>
-                        )
-                      })}
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>

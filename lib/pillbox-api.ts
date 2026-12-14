@@ -3,18 +3,26 @@
 import { supabase } from "@/lib/supabase"
 import { userScopedKey } from "@/lib/user-storage"
 import {
+  getLocalDateStr,
   getLocalWeekKey,
   normalizePillShapeId,
   type DayOfWeek,
+  type MedSyncSnapshotMap,
   type OtherPerson,
   type OtherPill,
   type OtherSlot,
+  type PillBoxLayoutSnapshot,
+  type PillBoxRowOrder,
   type PillBoxSlot,
   type PillBoxTimeSlot,
 } from "./pillbox"
 
 const PILLBOX_SLOTS_COLS = "id, user_id, medication_id, day_of_week, time_slot, quantity"
-const PILLBOX_SETTINGS_COLS = "user_id, include_afternoon, updated_at"
+const PILLBOX_SETTINGS_COLS_V2 =
+  "user_id, include_afternoon, row_order, show_interaction_warnings, med_snapshot, updated_at"
+const PILLBOX_SETTINGS_COLS_V1 = "user_id, include_afternoon, updated_at"
+const PILLBOX_LAYOUTS_COLS =
+  "id, user_id, name, saved_date, include_afternoon, row_order, slots_json, created_at"
 const OTHER_PEOPLE_COLS = "id, user_id, nickname, include_afternoon, created_at, updated_at"
 const OTHER_PILLS_COLS =
   "id, user_id, person_id, name, strength, shape, primary_color, secondary_color, imprint, default_quantity, created_at, updated_at"
@@ -24,8 +32,12 @@ export const MAX_OTHER_PEOPLE = 5
 
 export interface MyPillBoxData {
   includeAfternoon: boolean
+  rowOrder: PillBoxRowOrder
+  showInteractionWarnings: boolean
+  medSnapshot: MedSyncSnapshotMap
   slots: PillBoxSlot[]
   missingTable?: boolean
+  missingV2Cols?: boolean
   error?: string
 }
 
@@ -40,12 +52,16 @@ export interface OtherPeopleBundle {
 // Session-scoped in-memory caches (never polled; cleared on user change)
 let myCacheUserId: string | null = null
 let myCache: MyPillBoxData | null = null
+let layoutsCacheUserId: string | null = null
+let layoutsCache: PillBoxLayoutSnapshot[] | null = null
 let otherCacheUserId: string | null = null
 let otherCache: OtherPeopleBundle | null = null
 
 export function resetPillBoxCaches(): void {
   myCacheUserId = null
   myCache = null
+  layoutsCacheUserId = null
+  layoutsCache = null
   otherCacheUserId = null
   otherCache = null
 }
@@ -58,6 +74,10 @@ if (typeof window !== "undefined") {
 
 function isMissingTableError(msg: string): boolean {
   return /does not exist|schema cache|pillbox_/i.test(msg)
+}
+
+function isMissingV2ColumnError(msg: string): boolean {
+  return /row_order|show_interaction_warnings|med_snapshot/i.test(msg)
 }
 
 function normalizeSlotRow(row: any): PillBoxSlot {
@@ -78,7 +98,13 @@ function normalizeSlotRow(row: any): PillBoxSlot {
 export async function fetchMyPillBox(userId?: string | null, force = false): Promise<MyPillBoxData> {
   if (!userId) {
     resetPillBoxCaches()
-    return { includeAfternoon: false, slots: [] }
+    return {
+      includeAfternoon: false,
+      rowOrder: "morning_first",
+      showInteractionWarnings: false,
+      medSnapshot: {},
+      slots: [],
+    }
   }
   if (myCacheUserId && myCacheUserId !== userId) {
     myCache = null
@@ -90,7 +116,7 @@ export async function fetchMyPillBox(userId?: string | null, force = false): Pro
 
   try {
     const [settingsRes, slotsRes] = await Promise.all([
-      supabase.from("pillbox_settings").select(PILLBOX_SETTINGS_COLS).eq("user_id", userId).maybeSingle(),
+      supabase.from("pillbox_settings").select(PILLBOX_SETTINGS_COLS_V2).eq("user_id", userId).maybeSingle(),
       supabase
         .from("pillbox_slots")
         .select(PILLBOX_SLOTS_COLS)
@@ -98,20 +124,52 @@ export async function fetchMyPillBox(userId?: string | null, force = false): Pro
         .order("day_of_week", { ascending: true }),
     ])
 
-    const err = settingsRes.error || slotsRes.error
+    let settingsData: any = settingsRes.data
+    let settingsErr = settingsRes.error
+    let missingV2Cols = false
+
+    // Graceful fallback if v2 columns haven't been migrated yet
+    if (settingsErr && isMissingV2ColumnError(String(settingsErr.message || ""))) {
+      missingV2Cols = true
+      const fallback = await supabase
+        .from("pillbox_settings")
+        .select(PILLBOX_SETTINGS_COLS_V1)
+        .eq("user_id", userId)
+        .maybeSingle()
+      settingsData = fallback.data
+      settingsErr = fallback.error
+    }
+
+    const err = settingsErr || slotsRes.error
     if (err) {
       const msg = String(err.message || "Failed to load pill box")
       return {
         includeAfternoon: false,
+        rowOrder: "morning_first",
+        showInteractionWarnings: false,
+        medSnapshot: {},
         slots: [],
         missingTable: isMissingTableError(msg),
         error: msg,
       }
     }
 
+    const localRowOrder = loadLocalRowOrder(userId)
     const result: MyPillBoxData = {
-      includeAfternoon: Boolean(settingsRes.data?.include_afternoon),
+      includeAfternoon: Boolean(settingsData?.include_afternoon),
+      rowOrder:
+        settingsData?.row_order === "night_first"
+          ? "night_first"
+          : settingsData?.row_order === "morning_first"
+            ? "morning_first"
+            : localRowOrder,
+      showInteractionWarnings: Boolean(settingsData?.show_interaction_warnings),
+      medSnapshot:
+        settingsData?.med_snapshot && typeof settingsData.med_snapshot === "object"
+          ? (settingsData.med_snapshot as MedSyncSnapshotMap)
+          : {},
       slots: Array.isArray(slotsRes.data) ? slotsRes.data.map(normalizeSlotRow) : [],
+      missingV2Cols,
     }
     myCacheUserId = userId
     myCache = result
@@ -120,6 +178,9 @@ export async function fetchMyPillBox(userId?: string | null, force = false): Pro
     const msg = String(e?.message || "Failed to load pill box")
     return {
       includeAfternoon: false,
+      rowOrder: "morning_first",
+      showInteractionWarnings: false,
+      medSnapshot: {},
       slots: [],
       missingTable: isMissingTableError(msg),
       error: msg,
@@ -129,22 +190,55 @@ export async function fetchMyPillBox(userId?: string | null, force = false): Pro
 
 export async function saveMyPillBoxSettings(
   userId: string,
-  includeAfternoon: boolean
+  updates: {
+    includeAfternoon?: boolean
+    rowOrder?: PillBoxRowOrder
+    showInteractionWarnings?: boolean
+    medSnapshot?: MedSyncSnapshotMap
+  }
 ): Promise<{ ok: boolean; error?: string }> {
   try {
-    const { error } = await supabase
+    if (updates.rowOrder) saveLocalRowOrder(userId, updates.rowOrder)
+
+    const current = myCache && myCacheUserId === userId ? myCache : null
+    const payload: any = {
+      user_id: userId,
+      include_afternoon: updates.includeAfternoon ?? current?.includeAfternoon ?? false,
+      row_order: updates.rowOrder ?? current?.rowOrder ?? "morning_first",
+      show_interaction_warnings:
+        updates.showInteractionWarnings ?? current?.showInteractionWarnings ?? false,
+      med_snapshot: updates.medSnapshot ?? current?.medSnapshot ?? {},
+      updated_at: new Date().toISOString(),
+    }
+
+    let { error } = await supabase
       .from("pillbox_settings")
-      .upsert(
-        {
-          user_id: userId,
-          include_afternoon: includeAfternoon,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "user_id" }
-      )
+      .upsert(payload, { onConflict: "user_id" })
+
+    if (error && isMissingV2ColumnError(String(error.message || ""))) {
+      const fb = await supabase
+        .from("pillbox_settings")
+        .upsert(
+          {
+            user_id: userId,
+            include_afternoon: payload.include_afternoon,
+            updated_at: payload.updated_at,
+          },
+          { onConflict: "user_id" }
+        )
+      error = fb.error
+    }
+
     if (error) return { ok: false, error: error.message }
+
     if (myCache && myCacheUserId === userId) {
-      myCache = { ...myCache, includeAfternoon }
+      myCache = {
+        ...myCache,
+        includeAfternoon: payload.include_afternoon,
+        rowOrder: payload.row_order,
+        showInteractionWarnings: payload.show_interaction_warnings,
+        medSnapshot: payload.med_snapshot,
+      }
     }
     return { ok: true }
   } catch (e: any) {
@@ -153,20 +247,23 @@ export async function saveMyPillBoxSettings(
 }
 
 /**
- * Saves the full weekly pillbox layout for the user in minimal batched writes:
- * deletes removed slots and upserts added/modified slots.
+ * Saves the full weekly pillbox layout + settings + med snapshot in minimal batched writes.
  */
 export async function saveMyPillBoxLayout(
   userId: string,
   nextSlots: PillBoxSlot[],
-  includeAfternoon: boolean
+  options: {
+    includeAfternoon: boolean
+    rowOrder?: PillBoxRowOrder
+    showInteractionWarnings?: boolean
+    medSnapshot?: MedSyncSnapshotMap
+  }
 ): Promise<{ ok: boolean; slots: PillBoxSlot[]; error?: string }> {
   try {
     const currentSlots = myCache && myCacheUserId === userId ? myCache.slots : []
     const keyOf = (s: { medication_id: string; day_of_week: number; time_slot: string }) =>
       `${s.medication_id}::${s.day_of_week}::${s.time_slot}`
 
-    // Deduplicate incoming slots
     const nextMap = new Map<string, PillBoxSlot>()
     for (const s of nextSlots) {
       if (!s.medication_id) continue
@@ -179,17 +276,14 @@ export async function saveMyPillBoxLayout(
     }
 
     const prevMap = new Map<string, PillBoxSlot>()
-    for (const s of currentSlots) {
-      prevMap.set(keyOf(s), s)
-    }
+    for (const s of currentSlots) prevMap.set(keyOf(s), s)
 
     const toDeleteIds: string[] = []
     for (const [k, prev] of prevMap.entries()) {
-      if (!nextMap.has(k) && prev.id) {
-        toDeleteIds.push(prev.id)
-      }
+      if (!nextMap.has(k) && prev.id) toDeleteIds.push(prev.id)
     }
 
+    const nowIso = new Date().toISOString()
     const toUpsert: Array<{
       user_id: string
       medication_id: string
@@ -198,7 +292,6 @@ export async function saveMyPillBoxLayout(
       quantity: string
       updated_at: string
     }> = []
-    const nowIso = new Date().toISOString()
 
     for (const [k, next] of nextMap.entries()) {
       const prev = prevMap.get(k)
@@ -214,39 +307,22 @@ export async function saveMyPillBoxLayout(
       }
     }
 
-    // Settings upsert
-    const settingsPromise = supabase.from("pillbox_settings").upsert(
-      { user_id: userId, include_afternoon: includeAfternoon, updated_at: nowIso },
-      { onConflict: "user_id" }
-    )
-
-    // Delete removed slots (batched)
-    const deletePromise =
+    const [settingsRes, deleteRes, upsertRes] = await Promise.all([
+      saveMyPillBoxSettings(userId, options),
       toDeleteIds.length > 0
         ? supabase.from("pillbox_slots").delete().eq("user_id", userId).in("id", toDeleteIds)
-        : Promise.resolve({ error: null })
-
-    // Upsert added/updated slots (single batched write)
-    const upsertPromise =
+        : Promise.resolve({ error: null }),
       toUpsert.length > 0
         ? supabase
             .from("pillbox_slots")
             .upsert(toUpsert, { onConflict: "user_id,medication_id,day_of_week,time_slot" })
             .select(PILLBOX_SLOTS_COLS)
-        : Promise.resolve({ data: [], error: null })
-
-    const [settingsRes, deleteRes, upsertRes] = await Promise.all([
-      settingsPromise,
-      deletePromise,
-      upsertPromise,
+        : Promise.resolve({ data: [], error: null }),
     ])
 
-    const err = settingsRes.error || deleteRes.error || upsertRes.error
-    if (err) {
-      return { ok: false, slots: currentSlots, error: err.message }
-    }
+    const errMsg = (!settingsRes.ok ? settingsRes.error : null) || deleteRes.error?.message || upsertRes.error?.message
+    if (errMsg) return { ok: false, slots: currentSlots, error: errMsg }
 
-    // Merge updated IDs into cache without re-fetching
     const upsertedMap = new Map<string, PillBoxSlot>()
     if (Array.isArray(upsertRes.data)) {
       for (const row of upsertRes.data) {
@@ -257,13 +333,18 @@ export async function saveMyPillBoxLayout(
 
     const merged: PillBoxSlot[] = []
     for (const [k, next] of nextMap.entries()) {
-      const fromUpsert = upsertedMap.get(k)
-      const fromPrev = prevMap.get(k)
-      merged.push(fromUpsert || fromPrev || next)
+      merged.push(upsertedMap.get(k) || prevMap.get(k) || next)
     }
 
     myCacheUserId = userId
-    myCache = { includeAfternoon, slots: merged }
+    myCache = {
+      includeAfternoon: options.includeAfternoon,
+      rowOrder: options.rowOrder ?? myCache?.rowOrder ?? "morning_first",
+      showInteractionWarnings:
+        options.showInteractionWarnings ?? myCache?.showInteractionWarnings ?? false,
+      medSnapshot: options.medSnapshot ?? myCache?.medSnapshot ?? {},
+      slots: merged,
+    }
     return { ok: true, slots: merged }
   } catch (e: any) {
     return {
@@ -275,9 +356,54 @@ export async function saveMyPillBoxLayout(
 }
 
 /**
- * Removes all pillbox_slots for one or more deactivated/deleted medication IDs.
- * Returns how many slots were removed.
+ * Quick batched upsert for "Add to Pill Box" button on a medication card or detail screen.
  */
+export async function addMedicationSlotsToPillBox(
+  userId: string,
+  medicationId: string,
+  days: DayOfWeek[],
+  timeSlots: PillBoxTimeSlot[],
+  quantity: string
+): Promise<{ ok: boolean; addedCount: number; error?: string }> {
+  if (!userId || !medicationId || days.length === 0 || timeSlots.length === 0) {
+    return { ok: false, addedCount: 0, error: "Select at least one day and time slot." }
+  }
+  const nowIso = new Date().toISOString()
+  const cleanQty = String(quantity || "1").trim() || "1"
+  const rows: any[] = []
+  for (const day of days) {
+    for (const slot of timeSlots) {
+      rows.push({
+        user_id: userId,
+        medication_id: medicationId,
+        day_of_week: day,
+        time_slot: slot,
+        quantity: cleanQty,
+        updated_at: nowIso,
+      })
+    }
+  }
+
+  const { data, error } = await supabase
+    .from("pillbox_slots")
+    .upsert(rows, { onConflict: "user_id,medication_id,day_of_week,time_slot" })
+    .select(PILLBOX_SLOTS_COLS)
+
+  if (error) return { ok: false, addedCount: 0, error: error.message }
+
+  if (myCache && myCacheUserId === userId && Array.isArray(data)) {
+    const keyOf = (s: { medication_id: string; day_of_week: number; time_slot: string }) =>
+      `${s.medication_id}::${s.day_of_week}::${s.time_slot}`
+    const map = new Map(myCache.slots.map((s) => [keyOf(s), s]))
+    for (const r of data) {
+      const norm = normalizeSlotRow(r)
+      map.set(keyOf(norm), norm)
+    }
+    myCache = { ...myCache, slots: Array.from(map.values()) }
+  }
+  return { ok: true, addedCount: rows.length }
+}
+
 export async function removeMedicationsFromPillBox(
   userId: string,
   medicationIds: string[]
@@ -294,7 +420,6 @@ export async function removeMedicationsFromPillBox(
       .select("id")
 
     if (error) {
-      // Ignore quietly if pillbox table hasn't been created yet
       if (isMissingTableError(String(error.message || ""))) {
         return { ok: true, removedCount: 0 }
       }
@@ -316,8 +441,116 @@ export async function removeMedicationsFromPillBox(
 }
 
 // ============================================================================
+// LAYOUT SNAPSHOTS (pillbox_layouts)
+// ============================================================================
+
+export async function fetchPillBoxLayouts(
+  userId?: string | null,
+  force = false
+): Promise<{ layouts: PillBoxLayoutSnapshot[]; missingTable?: boolean; error?: string }> {
+  if (!userId) return { layouts: [] }
+  if (layoutsCacheUserId && layoutsCacheUserId !== userId) {
+    layoutsCache = null
+    layoutsCacheUserId = null
+  }
+  if (!force && layoutsCache && layoutsCacheUserId === userId) {
+    return { layouts: layoutsCache }
+  }
+
+  const { data, error } = await supabase
+    .from("pillbox_layouts")
+    .select(PILLBOX_LAYOUTS_COLS)
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(50)
+
+  if (error) {
+    const msg = String(error.message || "")
+    return { layouts: [], missingTable: isMissingTableError(msg), error: msg }
+  }
+
+  const list: PillBoxLayoutSnapshot[] = (data || []).map((row: any) => ({
+    id: String(row.id),
+    user_id: String(row.user_id),
+    name: String(row.name || "Saved layout"),
+    saved_date: String(row.saved_date || getLocalDateStr()).slice(0, 10),
+    include_afternoon: Boolean(row.include_afternoon),
+    row_order: row.row_order === "night_first" ? "night_first" : "morning_first",
+    slots_json: Array.isArray(row.slots_json) ? row.slots_json.map(normalizeSlotRow) : [],
+    created_at: row.created_at,
+  }))
+
+  layoutsCacheUserId = userId
+  layoutsCache = list
+  return { layouts: list }
+}
+
+export async function createPillBoxLayoutSnapshot(
+  userId: string,
+  payload: {
+    name: string
+    saved_date?: string
+    include_afternoon: boolean
+    row_order: PillBoxRowOrder
+    slots: PillBoxSlot[]
+  }
+): Promise<{ layout?: PillBoxLayoutSnapshot; error?: string }> {
+  const cleanName = payload.name.trim().slice(0, 80)
+  if (!cleanName) return { error: "Please enter a name for this layout." }
+  const cleanSlots = payload.slots.map((s) => ({
+    medication_id: s.medication_id,
+    day_of_week: s.day_of_week,
+    time_slot: s.time_slot,
+    quantity: s.quantity,
+  }))
+  const { data, error } = await supabase
+    .from("pillbox_layouts")
+    .insert({
+      user_id: userId,
+      name: cleanName,
+      saved_date: payload.saved_date || getLocalDateStr(),
+      include_afternoon: payload.include_afternoon,
+      row_order: payload.row_order,
+      slots_json: cleanSlots,
+    })
+    .select(PILLBOX_LAYOUTS_COLS)
+    .single()
+
+  if (error || !data) return { error: error?.message || "Failed to save layout snapshot" }
+  const layout: PillBoxLayoutSnapshot = {
+    id: String(data.id),
+    user_id: String(data.user_id),
+    name: String(data.name),
+    saved_date: String(data.saved_date).slice(0, 10),
+    include_afternoon: Boolean(data.include_afternoon),
+    row_order: data.row_order === "night_first" ? "night_first" : "morning_first",
+    slots_json: Array.isArray(data.slots_json) ? data.slots_json.map(normalizeSlotRow) : [],
+    created_at: data.created_at,
+  }
+  if (layoutsCache && layoutsCacheUserId === userId) {
+    layoutsCache = [layout, ...layoutsCache]
+  }
+  return { layout }
+}
+
+export async function deletePillBoxLayoutSnapshot(
+  userId: string,
+  layoutId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabase
+    .from("pillbox_layouts")
+    .delete()
+    .eq("user_id", userId)
+    .eq("id", layoutId)
+  if (error) return { ok: false, error: error.message }
+  if (layoutsCache && layoutsCacheUserId === userId) {
+    layoutsCache = layoutsCache.filter((l) => l.id !== layoutId)
+  }
+  return { ok: true }
+}
+
+// ============================================================================
 // ISOLATED "ANOTHER PERSON" PILL BOX API
-// Uses ONLY pillbox_other_people, pillbox_other_pills, pillbox_other_slots.
 // ============================================================================
 
 export async function fetchOtherPeopleBundle(
@@ -710,7 +943,7 @@ export async function saveOtherPersonSlots(
 }
 
 // ============================================================================
-// LOCAL WEEKLY "TAKEN" CHECKBOXES (Separate from adherence logs, resets weekly)
+// LOCAL PREFS: Weekly "Taken" checkboxes, recently-used med IDs, row order fallback
 // ============================================================================
 
 export function loadWeeklyTakenMap(userId: string | undefined, scopeKey: string): Record<string, boolean> {
@@ -739,5 +972,47 @@ export function saveWeeklyTakenMap(
     window.localStorage.setItem(storageKey, JSON.stringify(map))
   } catch {
     // Ignore storage quota errors
+  }
+}
+
+export function loadRecentlyUsedPillBoxMeds(userId?: string | null): string[] {
+  if (typeof window === "undefined" || !userId) return []
+  try {
+    const raw = window.localStorage.getItem(userScopedKey("slh_pillbox_recent_meds", userId))
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.map(String) : []
+  } catch {
+    return []
+  }
+}
+
+export function recordRecentlyUsedPillBoxMed(userId: string | undefined | null, medId: string): string[] {
+  if (typeof window === "undefined" || !userId || !medId) return []
+  const prev = loadRecentlyUsedPillBoxMeds(userId)
+  const next = [medId, ...prev.filter((id) => id !== medId)].slice(0, 12)
+  try {
+    window.localStorage.setItem(userScopedKey("slh_pillbox_recent_meds", userId), JSON.stringify(next))
+  } catch {
+    // Ignore
+  }
+  return next
+}
+
+function loadLocalRowOrder(userId: string): PillBoxRowOrder {
+  if (typeof window === "undefined") return "morning_first"
+  try {
+    const raw = window.localStorage.getItem(userScopedKey("slh_pillbox_row_order", userId))
+    return raw === "night_first" ? "night_first" : "morning_first"
+  } catch {
+    return "morning_first"
+  }
+}
+
+function saveLocalRowOrder(userId: string, order: PillBoxRowOrder): void {
+  if (typeof window === "undefined") return
+  try {
+    window.localStorage.setItem(userScopedKey("slh_pillbox_row_order", userId), order)
+  } catch {
+    // Ignore
   }
 }

@@ -74,6 +74,7 @@ import { MedDoseNotePromptBar, type PendingDoseNoteContext } from './health-ui/m
 import { MedDayNotesModal } from './health-ui/med-day-notes-modal'
 import { MedInteractionConfirmModal } from './health-ui/med-interaction-confirm-modal'
 import { PillBoxModal } from './health-ui/pillbox-modal'
+import { PillBoxQuickAddDialog } from './health-ui/pillbox-quick-add-dialog'
 import { PillDesignPicker, PillSvg } from './health-ui/pill-svg'
 import {
     PILLBOX_COLOR_PALETTE,
@@ -221,10 +222,11 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
     const [selectedMed, setSelectedMed] = useState<any>(null)
     const [showQuickAI, setShowQuickAI] = useState(false)
     const [showPillLibrary, setShowPillLibrary] = useState(false)
-    const [pillBoxState, setPillBoxState] = useState<{ open: boolean; initialSubView: "organizer" | "setup" }>({
+    const [pillBoxState, setPillBoxState] = useState<{ open: boolean; initialSubView: "organizer" | "setup" | "grid" }>({
         open: false,
         initialSubView: "organizer",
     })
+    const [quickAddPillBoxMed, setQuickAddPillBoxMed] = useState<any>(null)
     const [showMockDrugs, setShowMockDrugs] = useState(false)
     const [showMedSummary, setShowMedSummary] = useState(false) // NEW: Medication summary for doctor
     const [showRescheduleModal, setShowRescheduleModal] = useState(false) // NEW: Reschedule modal
@@ -613,7 +615,7 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         const filtered = records.filter(r => {
             // Expanded logic to ensure imported precriptions are found
             const specificNames = ["Hydroxyzine", "Prednisone", "Loratadine", "Famotidine"];
-            const isSpecificMed = specificNames.some(name => r.title?.includes(name));
+            const isSpecificMed = specificNames.some(name => r.title?.toLowerCase().includes(name.toLowerCase()));
 
             const isMed = Boolean(r.item_metadata?.is_medication) ||
                 (r.category && r.category.toLowerCase() === "medications") ||
@@ -1639,12 +1641,6 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             }
             if (user?.id && selectedMed?.id && Array.isArray(formData.relatedIssueIds)) {
                 await syncItemIssueLinks(user.id, "medication", selectedMed.id, formData.relatedIssueIds).catch(() => {})
-            }
-            if (user?.id && selectedMed?.id && !isMedActiveForPillBox({ ...selectedMed, item_metadata: updatedMeta })) {
-                const rm = await removeMedicationsFromPillBox(user.id, [selectedMed.id])
-                if (rm.removedCount > 0) {
-                    toast.info("Removed ended medication from your Pill Box.")
-                }
             }
             upsertSharedHealthRecord({
                 ...selectedMed,
@@ -5366,6 +5362,16 @@ ${selectedMed ? `
                                                     <Copy className="h-4 w-4" />
                                                 </button>
                                             </HealthTooltip>
+                                            <HealthTooltip content="Add this medication to your weekly Pill Box (choose days, slots, and quantity)">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setQuickAddPillBoxMed(med)}
+                                                    className="h-8 w-8 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                                    aria-label={`Add ${med.title} to Pill Box`}
+                                                >
+                                                    <Pill className="h-4 w-4" />
+                                                </button>
+                                            </HealthTooltip>
                                             <HealthTooltip content="Edit medication details, schedule, or category">
                                                 <button
                                                     type="button"
@@ -5379,17 +5385,7 @@ ${selectedMed ? `
                                             <ArchiveActionButton
                                                 item={med}
                                                 kind="med"
-                                                updateItem={async (id: string, updates: any) => {
-                                                    const res = await updateItem(id, updates)
-                                                    const willBeArchived = Boolean(updates?.is_archived || updates?.item_metadata?.archived)
-                                                    if (willBeArchived && user?.id) {
-                                                        const rm = await removeMedicationsFromPillBox(user.id, [id])
-                                                        if (rm.removedCount > 0) {
-                                                            toast.info("Removed archived medication from your Pill Box.")
-                                                        }
-                                                    }
-                                                    return res
-                                                }}
+                                                updateItem={updateItem}
                                                 compact
                                             />
                                             <HealthTooltip content="Delete medication">
@@ -5695,6 +5691,7 @@ ${selectedMed ? `
                                 router.replace("/?page=type-health-records&tab=meds", { scroll: false })
                             }
                         }}
+                        onAddToPillBox={() => setQuickAddPillBoxMed(detailMed)}
                         onEdit={() => {
                             setSelectedMed(detailMed)
                             setShowEditModal(true)
@@ -5969,6 +5966,14 @@ ${selectedMed ? `
                         setSelectedMed(med)
                         setShowEditModal(true)
                     }}
+                />
+            )}
+
+            {quickAddPillBoxMed && (
+                <PillBoxQuickAddDialog
+                    med={quickAddPillBoxMed}
+                    userId={user?.id}
+                    onClose={() => setQuickAddPillBoxMed(null)}
                 />
             )}
 

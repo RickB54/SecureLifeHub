@@ -6,6 +6,7 @@ import {
   PILLBOX_DAYS,
   getVisibleRows,
   type PillBoxDisplayItem,
+  type PillBoxRowOrder,
   type PillBoxTimeSlot,
 } from "@/lib/pillbox"
 import { PillSvg } from "./pill-svg"
@@ -14,6 +15,7 @@ export interface PillBoxFillGuideProps {
   title: string
   subtitle?: string
   includeAfternoon: boolean
+  rowOrder?: PillBoxRowOrder
   compartmentMap: Record<string, PillBoxDisplayItem[]>
   onBack: () => void
 }
@@ -28,13 +30,11 @@ export function PillBoxFillGuide({
   title,
   subtitle,
   includeAfternoon,
+  rowOrder = "morning_first",
   compartmentMap,
   onBack,
 }: PillBoxFillGuideProps) {
-  // Print order: Morning -> Afternoon (optional) -> Night
-  const orderedSlots: PillBoxTimeSlot[] = includeAfternoon
-    ? ["morning", "afternoon", "night"]
-    : ["morning", "night"]
+  const orderedSlots: PillBoxTimeSlot[] = getVisibleRows(includeAfternoon, rowOrder)
 
   const handlePrint = () => {
     if (typeof window !== "undefined") {

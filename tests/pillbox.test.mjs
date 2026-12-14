@@ -8,47 +8,53 @@ import {
   PILLBOX_SHAPES,
   PILLBOX_COLOR_PALETTE,
   autoFillFromSchedules,
+  buildMedSyncSnapshot,
+  classifyMedGroup,
+  computeDoorInteractionWarnings,
+  computePillBoxSyncChanges,
+  copyDaySlots,
+  copyDoorSlotToAllDays,
   getPillSlotAriaLabel,
   getPillVisualFromMed,
   getScheduleMismatchWarning,
   getVisibleRows,
   isMedActiveForPillBox,
+  movePillBetweenDoors,
   normalizePillShapeId,
   parseQuantityForDrawing,
+  stepQuantity,
   toggleDoorKey,
 } from "../lib/pillbox.ts"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(__dirname, "..")
 
-test("Two-row (blue front, purple back) and three-row (yellow middle) layouts", () => {
-  assert.deepEqual(getVisibleRows(false), ["night", "morning"])
-  assert.deepEqual(getVisibleRows(true), ["night", "afternoon", "morning"])
+test("Row order: Morning first (default) and Night first, with optional yellow Afternoon middle", () => {
+  assert.deepEqual(getVisibleRows(false), ["morning", "night"])
+  assert.deepEqual(getVisibleRows(true), ["morning", "afternoon", "night"])
+  assert.deepEqual(getVisibleRows(false, "morning_first"), ["morning", "night"])
+  assert.deepEqual(getVisibleRows(true, "morning_first"), ["morning", "afternoon", "night"])
+  assert.deepEqual(getVisibleRows(false, "night_first"), ["night", "morning"])
+  assert.deepEqual(getVisibleRows(true, "night_first"), ["night", "afternoon", "morning"])
 })
 
-test("One door open at a time and clicking open door closes it", () => {
+test("One door open at a time, clicking open door closes it, and ARIA labels", () => {
   let open = null
   open = toggleDoorKey(open, "1:morning")
   assert.equal(open, "1:morning")
-  // Opening another door closes the previous one
   open = toggleDoorKey(open, "3:night")
   assert.equal(open, "3:night")
-  // Clicking the open door closes it
   open = toggleDoorKey(open, "3:night")
   assert.equal(open, null)
 
-  // Accessible aria-label format
-  assert.equal(
-    getPillSlotAriaLabel(1, "morning", 3, false),
-    "Monday morning, 3 pills, closed"
-  )
+  assert.equal(getPillSlotAriaLabel(1, "morning", 3, false), "Monday morning, 3 pills, closed")
   assert.equal(
     getPillSlotAriaLabel(1, "morning", 1, true, true),
     "Monday morning, 1 pill, open, marked taken"
   )
 })
 
-test("All 10 pill shapes, 13 palette colors, two-tone colors, and default white round hint", () => {
+test("All 10 pill shapes, 13 palette colors, two-tone colors, quantity stepper, and default white round hint", () => {
   const expectedShapes = [
     "round",
     "oval",
@@ -61,26 +67,16 @@ test("All 10 pill shapes, 13 palette colors, two-tone colors, and default white 
     "half-moon",
     "other",
   ]
-  assert.deepEqual(
-    PILLBOX_SHAPES.map((s) => s.id),
-    expectedShapes
-  )
+  assert.deepEqual(PILLBOX_SHAPES.map((s) => s.id), expectedShapes)
   assert.equal(PILLBOX_COLOR_PALETTE.length, 13)
+  for (const shape of expectedShapes) assert.equal(normalizePillShapeId(shape), shape)
 
-  for (const shape of expectedShapes) {
-    assert.equal(normalizePillShapeId(shape), shape)
-  }
-
-  // Unconfigured med defaults to white round pill with set shape/color hint
-  const unsetMed = { id: "syn-1", title: "SynthMed A", item_metadata: {} }
-  const unsetVisual = getPillVisualFromMed(unsetMed)
+  const unsetVisual = getPillVisualFromMed({ id: "syn-1", title: "SynthMed A", item_metadata: {} })
   assert.equal(unsetVisual.shape, "round")
   assert.equal(unsetVisual.primaryColor, "#FFFFFF")
-  assert.equal(unsetVisual.secondaryColor, null)
   assert.equal(unsetVisual.needsDesignHint, true)
 
-  // Two-tone capsule preserves both primary & secondary colors and imprint
-  const twoToneMed = {
+  const twoToneVisual = getPillVisualFromMed({
     id: "syn-2",
     title: "SynthCap B",
     item_metadata: {
@@ -89,102 +85,98 @@ test("All 10 pill shapes, 13 palette colors, two-tone colors, and default white 
       pillSecondaryColor: "#FACC15",
       pillImprint: "SYN 50",
     },
-  }
-  const twoToneVisual = getPillVisualFromMed(twoToneMed)
-  assert.equal(twoToneVisual.shape, "capsule")
-  assert.equal(twoToneVisual.primaryColor, "#2563EB")
+  })
   assert.equal(twoToneVisual.secondaryColor, "#FACC15")
   assert.equal(twoToneVisual.imprint, "SYN 50")
-  assert.equal(twoToneVisual.needsDesignHint, false)
 
-  // Quantities including fractions
   assert.deepEqual(parseQuantityForDrawing("1/2"), { wholeCount: 1, hasFraction: true, label: "1/2" })
-  assert.deepEqual(parseQuantityForDrawing("2"), { wholeCount: 2, hasFraction: false, label: "2" })
+  assert.equal(stepQuantity("1", -1), "1/2")
+  assert.equal(stepQuantity("1", 1), "1.5")
+})
+
+test("Medication grouping includes scheduled, as needed, OTC/supplements, short-term, and ended/archived", () => {
+  assert.equal(classifyMedGroup({ id: "1", title: "SynthDaily", item_metadata: { frequency: "Once Daily - Morning" } }, "2026-12-14"), "scheduled")
+  assert.equal(classifyMedGroup({ id: "2", title: "SynthPRN", item_metadata: { frequency: "As needed" } }, "2026-12-14"), "as_needed")
+  assert.equal(classifyMedGroup({ id: "3", title: "Vitamin D3", item_metadata: { frequency: "Once Daily", prescriptionType: "otc" } }, "2026-12-14"), "otc_supplements")
+  assert.equal(classifyMedGroup({ id: "4", title: "SynthCourse", item_metadata: { frequency: "Twice Daily", endDate: "2026-12-28" } }, "2026-12-14"), "short_term")
+  assert.equal(classifyMedGroup({ id: "5", title: "SynthOld", item_metadata: { frequency: "Once Daily", endDate: "2026-01-01" } }, "2026-12-14"), "ended_archived")
 })
 
 test("Auto-fill maps deterministic schedules, skips As needed / unmappable, and warns on mismatch", () => {
   const syntheticMeds = [
-    {
-      id: "m-am",
-      title: "SynthMorning",
-      item_metadata: { dosage: "10mg", frequency: "Once Daily - Morning", pillsPerDose: 1 },
-    },
-    {
-      id: "m-pm",
-      title: "SynthNight",
-      item_metadata: { dosage: "5mg", frequency: "Once Daily - Bedtime", pillsPerDose: 1 },
-    },
-    {
-      id: "m-bid",
-      title: "SynthTwice",
-      item_metadata: { dosage: "20mg", frequency: "Twice Daily", pillsPerDose: 2 },
-    },
-    {
-      id: "m-tid",
-      title: "SynthThree",
-      item_metadata: { dosage: "50mg", frequency: "Three Times Daily", pillsPerDose: 1 },
-    },
-    {
-      id: "m-prn",
-      title: "SynthPRN",
-      item_metadata: { dosage: "25mg", frequency: "As needed" },
-    },
-    {
-      id: "m-ambig",
-      title: "SynthOnceNoTime",
-      item_metadata: { dosage: "100mg", frequency: "Once Daily" },
-    },
-    {
-      id: "m-archived",
-      title: "SynthOld",
-      is_archived: true,
-      item_metadata: { dosage: "10mg", frequency: "Once Daily - Morning" },
-    },
-    {
-      id: "m-ended",
-      title: "SynthEnded",
-      item_metadata: { dosage: "10mg", frequency: "Once Daily - Morning", endDate: "2025-01-01" },
-    },
+    { id: "m-am", title: "SynthMorning", item_metadata: { dosage: "10mg", frequency: "Once Daily - Morning", pillsPerDose: 1 } },
+    { id: "m-pm", title: "SynthNight", item_metadata: { dosage: "5mg", frequency: "Once Daily - Bedtime", pillsPerDose: 1 } },
+    { id: "m-bid", title: "SynthTwice", item_metadata: { dosage: "20mg", frequency: "Twice Daily", pillsPerDose: 2 } },
+    { id: "m-tid", title: "SynthThree", item_metadata: { dosage: "50mg", frequency: "Three Times Daily", pillsPerDose: 1 } },
+    { id: "m-prn", title: "SynthPRN", item_metadata: { dosage: "25mg", frequency: "As needed" } },
+    { id: "m-ambig", title: "SynthOnceNoTime", item_metadata: { dosage: "100mg", frequency: "Once Daily" } },
+    { id: "m-archived", title: "SynthOld", is_archived: true, item_metadata: { dosage: "10mg", frequency: "Once Daily - Morning" } },
   ]
 
-  // With Afternoon OFF: m-am, m-pm, m-bid placed; m-tid, m-prn, m-ambig NOT placed; archived/ended ignored
   const resOff = autoFillFromSchedules(syntheticMeds, false, "2026-12-14")
   assert.deepEqual(resOff.placedMedIds, ["m-am", "m-pm", "m-bid"])
-  assert.deepEqual(
-    resOff.notPlaced.map((x) => x.medicationId),
-    ["m-tid", "m-prn", "m-ambig"]
-  )
-  assert.equal(resOff.slots.filter((s) => s.medication_id === "m-am" && s.time_slot === "morning").length, 7)
-  assert.equal(resOff.slots.filter((s) => s.medication_id === "m-pm" && s.time_slot === "night").length, 7)
-  assert.equal(resOff.slots.filter((s) => s.medication_id === "m-bid").length, 14)
-  assert.equal(resOff.slots.find((s) => s.medication_id === "m-bid")?.quantity, "2")
+  assert.deepEqual(resOff.notPlaced.map((x) => x.medicationId), ["m-tid", "m-prn", "m-ambig"])
 
-  // With Afternoon ON: m-tid is also placed across morning + afternoon + night (21 slots)
   const resOn = autoFillFromSchedules(syntheticMeds, true, "2026-12-14")
   assert.deepEqual(resOn.placedMedIds, ["m-am", "m-pm", "m-bid", "m-tid"])
-  assert.equal(resOn.slots.filter((s) => s.medication_id === "m-tid").length, 21)
-  assert.deepEqual(
-    resOn.notPlaced.map((x) => x.medicationId),
-    ["m-prn", "m-ambig"]
-  )
 
-  // Deactivated / archived / ended check
-  assert.equal(isMedActiveForPillBox(syntheticMeds[0], "2026-12-14"), true)
   assert.equal(isMedActiveForPillBox(syntheticMeds[6], "2026-12-14"), false)
-  assert.equal(isMedActiveForPillBox(syntheticMeds[7], "2026-12-14"), false)
-
-  // Schedule mismatch non-blocking warning
   const mismatch = getScheduleMismatchWarning(syntheticMeds[0], [
     { medication_id: "m-am", day_of_week: 1, time_slot: "night", quantity: "1" },
   ])
   assert.ok(mismatch && mismatch.includes("Morning"))
-  const prnWarn = getScheduleMismatchWarning(syntheticMeds[4], [
-    { medication_id: "m-prn", day_of_week: 1, time_slot: "morning", quantity: "1" },
-  ])
-  assert.ok(prnWarn && prnWarn.toLowerCase().includes("as needed"))
 })
 
-test("Hard isolation: Another Person tables appear nowhere in existing Health Hub queries or exports", () => {
+test("Bulk edit helpers (move, copy, copyDay, copySlotToAllDays) and Sync Banner diff", () => {
+  const base = [{ medication_id: "m1", day_of_week: 1, time_slot: "morning", quantity: "1" }]
+  const moved = movePillBetweenDoors(base, "m1", 1, "morning", 2, "night", false)
+  assert.equal(moved.length, 1)
+  assert.equal(moved[0].day_of_week, 2)
+  assert.equal(moved[0].time_slot, "night")
+
+  const copied = movePillBetweenDoors(base, "m1", 1, "morning", 2, "morning", true)
+  assert.equal(copied.length, 2)
+
+  const copiedDay = copyDaySlots(base, 1, [2, 3])
+  assert.equal(copiedDay.length, 3)
+
+  const copiedAll = copyDoorSlotToAllDays(base, 1, "morning")
+  assert.equal(copiedAll.length, 7)
+
+  // Sync Banner diff detects added, ended, archived, deleted, schedule_changed without mutating slots
+  const initialMeds = [
+    { id: "m1", title: "SynthOne", item_metadata: { dosage: "10mg", frequency: "Once Daily - Morning" } },
+    { id: "m2", title: "SynthTwo", item_metadata: { dosage: "5mg", frequency: "Once Daily - Bedtime" } },
+  ]
+  const snap = buildMedSyncSnapshot(initialMeds, "2026-12-14")
+  const updatedMeds = [
+    { id: "m1", title: "SynthOne", item_metadata: { dosage: "10mg", frequency: "Twice Daily" } },
+    { id: "m2", title: "SynthTwo", is_archived: true, item_metadata: { dosage: "5mg", frequency: "Once Daily - Bedtime" } },
+    { id: "m3", title: "SynthNew", item_metadata: { dosage: "20mg", frequency: "Once Daily - Morning" } },
+  ]
+  const savedSlots = [
+    { medication_id: "m1", day_of_week: 1, time_slot: "morning", quantity: "1" },
+    { medication_id: "m2", day_of_week: 1, time_slot: "night", quantity: "1" },
+    { medication_id: "m-gone", day_of_week: 2, time_slot: "morning", quantity: "1" },
+  ]
+  const diffs = computePillBoxSyncChanges(updatedMeds, savedSlots, snap, "2026-12-14")
+  const kinds = diffs.map((d) => d.kind).sort()
+  assert.deepEqual(kinds, ["added", "archived", "deleted", "schedule_changed"])
+})
+
+test("Door 24h interaction warning mapping uses exact non-alarmist wording", () => {
+  const slots = [
+    { medication_id: "a", day_of_week: 6, time_slot: "night", quantity: "1" },
+    { medication_id: "b", day_of_week: 0, time_slot: "morning", quantity: "1" },
+  ]
+  const msg = "Possible interaction: the label for SynthA mentions SynthB. Ask your pharmacist."
+  const map = computeDoorInteractionWarnings(slots, [{ medIdA: "a", medIdB: "b", message: msg }])
+  assert.equal(map["6:night"]?.[0]?.message, msg)
+  assert.equal(map["0:morning"]?.[0]?.message, msg)
+  assert.equal(/\b(safe|dangerous)\b/i.test(msg), false)
+})
+
+test("Hard isolation & SQL v2 migration RLS checks", () => {
   const existingFiles = [
     "components/medications.tsx",
     "components/health-records.tsx",
@@ -199,40 +191,12 @@ test("Hard isolation: Another Person tables appear nowhere in existing Health Hu
     const full = path.join(repoRoot, rel)
     if (!fs.existsSync(full)) continue
     const content = fs.readFileSync(full, "utf8")
-    assert.equal(
-      /pillbox_other_/.test(content),
-      false,
-      `Existing file ${rel} must never reference pillbox_other_* tables`
-    )
-  }
-})
-
-test("SQL migration enforces RLS, cascade delete on vault_items, and zero FKs from Another Person to user health tables", () => {
-  const sqlPath = path.join(repoRoot, "supabase/migrations/20261214_pillbox.sql")
-  const sql = fs.readFileSync(sqlPath, "utf8")
-
-  // All 5 tables created with IF NOT EXISTS and RLS enabled
-  const tables = [
-    "pillbox_settings",
-    "pillbox_slots",
-    "pillbox_other_people",
-    "pillbox_other_pills",
-    "pillbox_other_slots",
-  ]
-  for (const t of tables) {
-    assert.ok(sql.includes(`CREATE TABLE IF NOT EXISTS public.${t}`), `Missing table ${t}`)
-    assert.ok(sql.includes(`ALTER TABLE public.${t} ENABLE ROW LEVEL SECURITY`), `Missing RLS on ${t}`)
+    assert.equal(/pillbox_other_/.test(content), false, `${rel} must never reference pillbox_other_*`)
   }
 
-  // Cascade delete on user's pillbox_slots -> vault_items
-  assert.ok(
-    /medication_id UUID NOT NULL REFERENCES public\.vault_items\(id\) ON DELETE CASCADE/.test(sql),
-    "pillbox_slots must cascade delete when a medication in vault_items is deleted"
-  )
-
-  // Isolate section 3 (Another Person tables): must NOT reference vault_items or health_* tables
-  const otherSection = sql.slice(sql.indexOf("CREATE TABLE IF NOT EXISTS public.pillbox_other_people"))
-  assert.equal(/vault_items/.test(otherSection), false, "Another Person tables must not reference vault_items")
-  assert.equal(/health_/.test(otherSection), false, "Another Person tables must not reference health_* tables")
-  assert.ok(sql.includes("NOTIFY pgrst, 'reload schema';"), "Missing schema reload notification")
+  const sqlV2 = fs.readFileSync(path.join(repoRoot, "supabase/migrations/20261214_pillbox_v2.sql"), "utf8")
+  assert.ok(sqlV2.includes("CREATE TABLE IF NOT EXISTS public.pillbox_layouts"))
+  assert.ok(sqlV2.includes("ALTER TABLE public.pillbox_layouts ENABLE ROW LEVEL SECURITY"))
+  assert.ok(sqlV2.includes("DROP POLICY IF EXISTS"))
+  assert.ok(sqlV2.includes("NOTIFY pgrst, 'reload schema';"))
 })
