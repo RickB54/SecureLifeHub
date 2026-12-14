@@ -501,9 +501,93 @@ export function extractSlhItemsForSection(records: any[], section: CalendarSecti
       subtitle = meta.doctor || "Appointment"
       isAppointment = true
     } else if (cat === "medications" || type === "medication") {
-      itemSection = "health"
-      dateStr = meta.refillDate || meta.nextDose || null
-      subtitle = meta.refillDate ? "Med refill" : "Medication"
+      if (meta.is_archived || meta.archived || meta.is_preview) continue
+      const medTitle = r.title || "Medication"
+      const medDoctor = meta.prescribedBy || ""
+      const medFacility = meta.facility_name || ""
+      const medNotes = meta.notes || meta.rxInstructions || ""
+
+      // 1. Logged taken doses (especially important for As-needed meds that have no reminders/nextDose)
+      const takenLog = Array.isArray(meta.takenLog) ? meta.takenLog : []
+      takenLog.forEach((entry: any, idx: number) => {
+        const rawTs = typeof entry === "string" ? entry : entry?.timestamp
+        if (!rawTs) return
+        const s = String(rawTs).trim()
+        const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(s)
+        if (!isDateOnly && isNaN(new Date(s).getTime())) return
+        const entryDosage = String(entry?.dosage || meta.dosage || "").trim()
+        pushItem({
+          id: `med-taken-${r.id}-${idx}`,
+          title: `Taken: ${medTitle}${entryDosage ? ` ${entryDosage}` : ""}`,
+          date: s,
+          allDay: isDateOnly,
+          section: "health",
+          subtitle: meta.frequency || "Medication dose",
+          doctor: medDoctor,
+          facility: medFacility,
+          location: medFacility,
+          notes: medNotes,
+          google_event_id: null,
+          google_calendar_id: null,
+          isAppointment: false,
+          colorOverride: "#10b981",
+          calendarNameOverride: "Medications",
+          rawRecord: r,
+        })
+      })
+
+      // 2. Upcoming scheduled dose (if any)
+      if (meta.nextDose) {
+        const s = String(meta.nextDose).trim()
+        const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(s)
+        if (isDateOnly || !isNaN(new Date(s).getTime())) {
+          pushItem({
+            id: r.id,
+            title: medTitle,
+            date: s,
+            allDay: isDateOnly,
+            section: "health",
+            subtitle: [meta.dosage, meta.frequency].filter(Boolean).join(" • ") || "Medication",
+            doctor: medDoctor,
+            facility: medFacility,
+            location: medFacility,
+            notes: medNotes,
+            google_event_id: meta.google_event_id || meta.googleEventId || null,
+            google_calendar_id: meta.google_calendar_id || meta.googleCalendarId || null,
+            isAppointment: false,
+            colorOverride: "#a855f7",
+            calendarNameOverride: "Medications",
+            rawRecord: r,
+          })
+        }
+      }
+
+      // 3. Refill reminder date (if any)
+      if (meta.refillDate) {
+        const s = String(meta.refillDate).trim()
+        const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(s)
+        if (isDateOnly || !isNaN(new Date(s).getTime())) {
+          pushItem({
+            id: meta.nextDose ? `med-refill-${r.id}` : r.id,
+            title: `${medTitle} (Refill)`,
+            date: s,
+            allDay: true,
+            section: "health",
+            subtitle: "Med refill",
+            doctor: medDoctor,
+            facility: medFacility,
+            location: medFacility,
+            notes: medNotes,
+            google_event_id: null,
+            google_calendar_id: null,
+            isAppointment: false,
+            colorOverride: "#f59e0b",
+            calendarNameOverride: "Medications",
+            rawRecord: r,
+          })
+        }
+      }
+      continue
     } else if (cat === "vehicles" || type === "vehicle" || type === "maintenance" || type === "vehicle-doc") {
       itemSection = "vehicles"
       dateStr = meta.nextServiceDate || meta.expirationDate || meta.renewalDate || meta.date || null

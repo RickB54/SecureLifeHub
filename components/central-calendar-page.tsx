@@ -383,8 +383,20 @@ export default function CentralCalendarPage({
 
   const combinedRecords = useMemo(() => {
     if (extraSlhRecords.length === 0) return records
+    const extraById = new Map(extraSlhRecords.map((r) => [r.id, r]))
+    const pickFresher = (base: any, shared: any) => {
+      if (!shared) return base
+      const baseTs = String(base?.updated_at || base?.item_metadata?.lastModified || "")
+      const sharedTs = String(shared?.updated_at || shared?.item_metadata?.lastModified || "")
+      if (sharedTs > baseTs) return shared
+      if (baseTs > sharedTs) return base
+      const baseLogs = Array.isArray(base?.item_metadata?.takenLog) ? base.item_metadata.takenLog.length : 0
+      const sharedLogs = Array.isArray(shared?.item_metadata?.takenLog) ? shared.item_metadata.takenLog.length : 0
+      return sharedLogs >= baseLogs ? shared : base
+    }
+    const merged = (records || []).map((r) => pickFresher(r, extraById.get(r.id)))
     const ids = new Set((records || []).map((r) => r.id))
-    return [...(records || []), ...extraSlhRecords.filter((r) => !ids.has(r.id))]
+    return [...merged, ...extraSlhRecords.filter((r) => !ids.has(r.id))]
   }, [records, extraSlhRecords])
 
   const savedDoctors = useMemo(() => extractDoctorsFromRecords(combinedRecords), [combinedRecords])

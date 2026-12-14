@@ -1825,36 +1825,46 @@ ${selectedMed ? `
     const getEventsForDay = (day: Date, sourceMeds: any[] = activeDisplayedSavedMeds) => {
         const dayStart = startOfDay(day)
 
+        const getMedRangeBounds = (med: any) => {
+            const parsedStart = parseMedLocalDate(med.item_metadata?.startDate)
+            const parsedEnd = parseMedLocalDate(med.item_metadata?.endDate)
+            return {
+                startDate: parsedStart ? startOfDay(parsedStart) : null,
+                endDate: parsedEnd ? startOfDay(parsedEnd) : null,
+            }
+        }
+
         // 1. Get Taken Logs
         const takenMeds = sourceMeds.flatMap(med => {
-            const startDate = med.item_metadata?.startDate ? startOfDay(new Date(med.item_metadata.startDate)) : null
-            const endDate = med.item_metadata?.endDate ? startOfDay(new Date(med.item_metadata.endDate)) : null
+            const { startDate, endDate } = getMedRangeBounds(med)
 
             if (startDate && dayStart < startDate) return []
             if (endDate && dayStart > endDate) return []
 
-            const takenLog = med.item_metadata?.takenLog || []
-            return takenLog.filter((log: any) => isSameDay(new Date(log.timestamp), day))
-                .map((log: any) => ({ ...med, eventType: 'taken', eventTime: new Date(log.timestamp) }))
+            const takenLog = Array.isArray(med.item_metadata?.takenLog) ? med.item_metadata.takenLog : []
+            return takenLog
+                .map((log: any) => ({ log, ts: new Date(log?.timestamp || log) }))
+                .filter(({ ts }: any) => !isNaN(ts.getTime()) && isSameDay(ts, day))
+                .map(({ ts }: any) => ({ ...med, eventType: 'taken', eventTime: ts }))
         })
 
         // 2. Get Skipped Logs
         const skippedMeds = sourceMeds.flatMap(med => {
-            const startDate = med.item_metadata?.startDate ? startOfDay(new Date(med.item_metadata.startDate)) : null
-            const endDate = med.item_metadata?.endDate ? startOfDay(new Date(med.item_metadata.endDate)) : null
+            const { startDate, endDate } = getMedRangeBounds(med)
 
             if (startDate && dayStart < startDate) return []
             if (endDate && dayStart > endDate) return []
 
-            const skippedLog = med.item_metadata?.skippedLog || []
-            return skippedLog.filter((log: any) => isSameDay(new Date(log.timestamp), day))
-                .map((log: any) => ({ ...med, eventType: 'skipped', eventTime: new Date(log.timestamp) }))
+            const skippedLog = Array.isArray(med.item_metadata?.skippedLog) ? med.item_metadata.skippedLog : []
+            return skippedLog
+                .map((log: any) => ({ log, ts: new Date(log?.timestamp || log) }))
+                .filter(({ ts }: any) => !isNaN(ts.getTime()) && isSameDay(ts, day))
+                .map(({ ts }: any) => ({ ...med, eventType: 'skipped', eventTime: ts }))
         })
 
         // 3. Get Scheduled Reminders
         const scheduledMeds = sourceMeds.flatMap(med => {
-            const startDate = med.item_metadata?.startDate ? startOfDay(new Date(med.item_metadata.startDate)) : null
-            const endDate = med.item_metadata?.endDate ? startOfDay(new Date(med.item_metadata.endDate)) : null
+            const { startDate, endDate } = getMedRangeBounds(med)
 
             if (startDate && dayStart < startDate) return []
             if (endDate && dayStart > endDate) return []
