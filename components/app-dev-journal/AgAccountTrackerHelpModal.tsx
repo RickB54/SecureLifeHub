@@ -305,7 +305,27 @@ export default function AgAccountTrackerHelpModal({
                     <span>Export / Import / Print</span>
                   </div>
                   <p className="text-gray-400">
-                    Export full JSON backups for safe keeping; import on other devices. Print generates clean US Letter formatted tracking sheets.
+                    Export full JSON backups (including status reasons &amp; notes) for safe keeping; import on other devices. Print generates clean US Letter formatted tracking sheets.
+                  </p>
+                </div>
+
+                <div className="p-3 rounded-lg border border-border bg-card">
+                  <div className="flex items-center gap-2 font-bold text-sm text-sky-400 mb-1">
+                    <Layers className="h-4 w-4" />
+                    <span>Cloud Sync, Merge &amp; Conflicts</span>
+                  </div>
+                  <p className="text-gray-400">
+                    Synced across Local and Live via Supabase with zero polling (refetches on window focus at most once per 60s, plus <strong>Sync now</strong>). Offline edits queue automatically. Conflicts prompt <em>Keep mine / Use theirs / See differences</em>. One-time Merge backs up browser data first and keeps a 30-day local backup.
+                  </p>
+                </div>
+
+                <div className="p-3 rounded-lg border border-border bg-card">
+                  <div className="flex items-center gap-2 font-bold text-sm text-violet-400 mb-1">
+                    <Zap className="h-4 w-4" />
+                    <span>Bulk Agents &amp; Why This Status Notes</span>
+                  </div>
+                  <p className="text-gray-400">
+                    Use the <strong>Bulk agents</strong> bar to add/remove any agent, apply <em>Gemini only</em>, or <em>Restore previous agents</em> with a preview dialog, lock protection, and Undo. Click the pencil or <em>Add a reason</em> badge on any account to record a SmartSelect reason and 500-char note (never store passwords or codes).
                   </p>
                 </div>
               </div>

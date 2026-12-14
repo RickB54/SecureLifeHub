@@ -20,6 +20,8 @@ export type SmartFieldKey =
   | "medication_frequency"
   | "medication_category"
   | "med_dose_reason"
+  | "ag_status_reason"
+  | "ag_bulk_agent"
   | "letter_direction"
   | "letter_status"
   | "note_type"
@@ -195,6 +197,22 @@ export const SMART_FIELD_DEFAULTS: Record<SmartFieldKey, SmartOptionInput[]> = {
     "Doctor or pharmacist advised",
     "Forgot",
     "Other",
+  ],
+  ag_status_reason: [
+    "Too many verification attempts",
+    "Google verification denied",
+    "Account locked or suspended",
+    "Needs phone or recovery verification",
+    "Out of quota",
+    "Waiting for quota reset",
+    "Not available in my region",
+    "Agent not offered",
+    "Working normally",
+  ],
+  ag_bulk_agent: [
+    "Gemini",
+    "Claude",
+    "GPT-OSS",
   ],
   letter_direction: [
     { value: "received", label: "Received" },

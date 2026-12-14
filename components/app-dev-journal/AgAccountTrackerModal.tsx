@@ -33,7 +33,41 @@ import {
   Copy,
   ExternalLink,
   Bot,
+  Lock,
+  Unlock,
+  Search,
 } from "lucide-react"
+import { toast } from "sonner"
+import { SmartSelect } from "@/components/health-ui/smart-select"
+import {
+  applyBulkAgentPlanToRows,
+  clampStatusNote,
+  cloudRecordsToTrackerData,
+  computeBrowserMergePlan,
+  getEnvironmentBadgeInfo,
+  getRowAgentNames,
+  trackerDataToCloudRecords,
+  type AgCloudAccountRow,
+  type AgConflictItem,
+  type AgMergeCandidate,
+  type BulkAgentPlan,
+} from "@/lib/ag-tracker-sync"
+import {
+  fetchAgTrackerCloud,
+  flushOfflineQueue,
+  getMergeBackupStatus,
+  loadOfflineQueue,
+  removeMergeBackupCopy,
+  saveMergeBackupCopy,
+  syncAgTrackerChangesToCloud,
+} from "@/lib/ag-tracker-api"
+import {
+  AgBulkAgentsBar,
+  AgStatusNoteEditor,
+  AgSyncStatusBar,
+  AgTrackerConflictModal,
+  AgTrackerMergeModal,
+} from "./AgTrackerSyncPanels"
 import { formatDate } from "./journal/dates"
 import AgAccountTrackerReports from "./AgAccountTrackerReports"
 import AgAccountTrackerHelpModal from "./AgAccountTrackerHelpModal"
@@ -83,6 +117,13 @@ export interface TrackerRow {
   id: string
   label: string
   lines: TrackerRowLine[]
+  statusReason?: string
+  statusNote?: string
+  statusNoteUpdatedAt?: string
+  statusChangedWithoutNote?: boolean
+  locked?: boolean
+  disabled?: boolean
+  updatedAt?: string
 }
 
 export interface AccountTracker {
@@ -2829,7 +2870,7 @@ function AgAccountTrackerModalInner({
   onClose,
   theme: propTheme,
 }: AgAccountTrackerModalProps) {
-  const { user } = useAuth()
+  const { user, isLocked } = useAuth()
   const userMetadataRoster = useMemo<string[]>(() => {
     const raw = user?.user_metadata?.slh_ag_account_roster
     if (!Array.isArray(raw)) return []
@@ -2919,6 +2960,35 @@ function AgAccountTrackerModalInner({
     if (typeof window !== "undefined") return getActiveLocalItem(SORT_MODE_KEY) || "manual"
     return "manual"
   })
+
+  // Cloud sync, optimistic concurrency, offline queue, one-time merge, bulk agents & status notes state
+  const [cloudSyncState, setCloudSyncState] = useState<"synced" | "syncing" | "offline" | "error">("synced")
+  const [lastSyncedLabel, setLastSyncedLabel] = useState<string>("")
+  const [queuedCount, setQueuedCount] = useState<number>(0)
+  const [cloudMissingTable, setCloudMissingTable] = useState<boolean>(false)
+  const [conflicts, setConflicts] = useState<AgConflictItem[]>([])
+  const [mergeCandidates, setMergeCandidates] = useState<AgMergeCandidate[]>([])
+  const [mergeModalOpen, setMergeModalOpen] = useState<boolean>(false)
+  const [backupOlderThan30Days, setBackupOlderThan30Days] = useState<boolean>(false)
+  const baseUpdatedAtRef = useRef<Record<string, string>>({})
+  const prevAccountIdsRef = useRef<Set<string>>(new Set())
+  const remoteAccountsRef = useRef<AgCloudAccountRow[]>([])
+
+  // Status note search, filters & inline editor
+  const [noteSearchQuery, setNoteSearchQuery] = useState<string>("")
+  const [hasNoteFilter, setHasNoteFilter] = useState<boolean>(false)
+  const [reasonFilter, setReasonFilter] = useState<string>("")
+  const [editingNoteRowId, setEditingNoteRowId] = useState<string | null>(null)
+  const [expandedNoteRowIds, setExpandedNoteRowIds] = useState<Set<string>>(new Set())
+
+  // Bulk agents undo & previous state snapshot (session-scoped)
+  const [previousAgentsByRowId, setPreviousAgentsByRowId] = useState<Record<string, string[]> | null>(null)
+  const [lastBulkUndoRows, setLastBulkUndoRows] = useState<TrackerRow[] | null>(null)
+
+  const envBadgeInfo = useMemo(() => {
+    const host = typeof window !== "undefined" ? window.location.hostname : "localhost"
+    return getEnvironmentBadgeInfo(host, process.env.NEXT_PUBLIC_SUPABASE_URL)
+  }, [])
 
   const [customAgents, setCustomAgents] = useState<string[]>(loadCustomAgents)
   const [nowTick, setNowTick] = useState(Date.now())
@@ -3022,11 +3092,115 @@ function AgAccountTrackerModalInner({
     }
   }, [notesExpanded])
 
-  // Debounced auto-save
+  const formatSyncTime = () =>
+    new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+
+  // Pull from Supabase (one small read per load; focus/visibility throttled to 60s)
+  const performCloudPull = useCallback(
+    async (opts: { force?: boolean; respectThrottle?: boolean; isInitial?: boolean } = {}) => {
+      if (!user?.id || isLocked) return
+      setCloudSyncState("syncing")
+      setQueuedCount(loadOfflineQueue(user.id).length)
+      const backupStatus = getMergeBackupStatus(user.id)
+      setBackupOlderThan30Days(backupStatus.olderThan30Days)
+
+      const res = await fetchAgTrackerCloud(user.id, {
+        force: opts.force,
+        respectThrottle: opts.respectThrottle,
+      })
+
+      if (res.missingTable) {
+        setCloudMissingTable(true)
+        setCloudSyncState("synced")
+        return
+      }
+      setCloudMissingTable(false)
+
+      if (res.error) {
+        setCloudSyncState(typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "error")
+        return
+      }
+
+      remoteAccountsRef.current = res.accounts
+      const nextBase: Record<string, string> = {}
+      for (const a of res.accounts) nextBase[a.id] = a.updated_at
+      baseUpdatedAtRef.current = nextBase
+      prevAccountIdsRef.current = new Set(res.accounts.map((a) => a.id))
+
+      // Compare local browser data vs cloud for one-time merge prompt
+      const localCloud = trackerDataToCloudRecords(data)
+      const hasMeaningfulLocal = data.trackers.some((tr) => !isTrackerUntouchedPlaceholder(tr))
+      if (res.accounts.length === 0) {
+        if (hasMeaningfulLocal && localCloud.accounts.length > 0) {
+          const candidates = computeBrowserMergePlan(localCloud.accounts, [])
+          setMergeCandidates(candidates)
+          if (opts.isInitial && candidates.length > 0) {
+            setMergeModalOpen(true)
+          }
+        } else {
+          setMergeCandidates([])
+        }
+      } else {
+        const candidates = hasMeaningfulLocal
+          ? computeBrowserMergePlan(localCloud.accounts, res.accounts)
+          : []
+        if (opts.isInitial && candidates.length > 0) {
+          setMergeCandidates(candidates)
+        } else {
+          setMergeCandidates([])
+          const hydrated = cloudRecordsToTrackerData(res.accounts, data.options)
+          if (hydrated) {
+            setData(hydrated)
+            try {
+              setActiveLocalItem(STORAGE_KEY, JSON.stringify(hydrated))
+            } catch {}
+          }
+        }
+      }
+
+      setLastSyncedLabel(formatSyncTime())
+      setCloudSyncState(loadOfflineQueue(user.id).length > 0 ? "offline" : "synced")
+    },
+    [user?.id, isLocked, data]
+  )
+
+  // Initial pull on open + 60s-throttled focus/visibility refetch + online queue flush (zero polling!)
+  useEffect(() => {
+    if (!isOpen || !user?.id || isLocked) return
+    void performCloudPull({ force: true, isInitial: true })
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === "hidden") return
+      void performCloudPull({ force: false, respectThrottle: true })
+    }
+    const onOnline = async () => {
+      if (!user?.id) return
+      const flushed = await flushOfflineQueue(user.id)
+      setQueuedCount(loadOfflineQueue(user.id).length)
+      if (flushed.conflicts.length > 0) {
+        setConflicts(flushed.conflicts)
+      } else if (flushed.flushed > 0) {
+        toast.success(`Synced ${flushed.flushed} queued change${flushed.flushed === 1 ? "" : "s"}`)
+        void performCloudPull({ force: true })
+      }
+    }
+
+    window.addEventListener("focus", onFocusOrVisible)
+    document.addEventListener("visibilitychange", onFocusOrVisible)
+    window.addEventListener("online", onOnline)
+    return () => {
+      window.removeEventListener("focus", onFocusOrVisible)
+      document.removeEventListener("visibilitychange", onFocusOrVisible)
+      window.removeEventListener("online", onOnline)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, user?.id, isLocked])
+
+  // Debounced auto-save (instant local cache + optimistic Supabase write with concurrency check)
   const triggerSave = useCallback((newData: AgTrackerStorageData) => {
     setSaveStatus("saving")
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
-    saveTimeoutRef.current = setTimeout(() => {
+    saveTimeoutRef.current = setTimeout(async () => {
       try {
         if (!getActiveStorageUserId() && !user?.id) {
           setSaveStatus("saved")
@@ -3034,11 +3208,40 @@ function AgAccountTrackerModalInner({
         }
         setActiveLocalItem(STORAGE_KEY, JSON.stringify(newData))
         setSaveStatus("saved")
-      } catch (err) {
-        console.error("Failed to auto-save tracker data:", err)
+
+        if (user?.id && !isLocked && !cloudMissingTable) {
+          setCloudSyncState("syncing")
+          const { accounts, agents } = trackerDataToCloudRecords(newData)
+          const nextIdSet = new Set(accounts.map((a) => a.id))
+          const deletedIds = Array.from(prevAccountIdsRef.current).filter((id) => !nextIdSet.has(id))
+          const res = await syncAgTrackerChangesToCloud(
+            user.id,
+            accounts,
+            agents,
+            baseUpdatedAtRef.current,
+            deletedIds
+          )
+          if (res.conflicts.length > 0) {
+            setConflicts(res.conflicts)
+            setCloudSyncState("error")
+          } else if (res.offline) {
+            setQueuedCount(loadOfflineQueue(user.id).length)
+            setCloudSyncState("offline")
+          } else if (res.ok) {
+            baseUpdatedAtRef.current = { ...baseUpdatedAtRef.current, ...res.updatedTimestamps }
+            prevAccountIdsRef.current = nextIdSet
+            setQueuedCount(loadOfflineQueue(user.id).length)
+            setLastSyncedLabel(formatSyncTime())
+            setCloudSyncState("synced")
+          } else {
+            setCloudSyncState("error")
+          }
+        }
+      } catch {
+        setCloudSyncState("error")
       }
     }, 500)
-  }, [user?.id])
+  }, [user?.id, isLocked, cloudMissingTable])
 
   const updateData = useCallback(
     (updater: (prev: AgTrackerStorageData) => AgTrackerStorageData) => {
@@ -3396,30 +3599,57 @@ function AgAccountTrackerModalInner({
     return { usedTodayCount, finishChips, nextAccount }
   }, [currentTracker.rows, nowTick])
 
-  // Day filter logic
+  // Day filter + status note search / Has a note / Reason filter logic
   const filteredRows = useMemo(() => {
-    if (dayFilter === "all") return currentTracker.rows
+    const q = noteSearchQuery.trim().toLowerCase()
     return currentTracker.rows.filter((row) => {
-      const anyUsedToday = row.lines.some((l) => l.usedOn && isToday(l.usedOn))
-      const allDone = row.lines.every((l) => l.status === "Done")
-      if (dayFilter === "used-today") return anyUsedToday
-      if (dayFilter === "not-used-today") return !anyUsedToday && !allDone
-      if (dayFilter === "finish-today") {
-        const agentNames = ["Gemini", "Claude"]
-        const linesByAgent: Record<string, TrackerRowLine[]> = {}
-        for (const ag of agentNames) linesByAgent[ag] = row.lines.filter((l) => l.agent === ag)
-        const geminiLatest = linesByAgent["Gemini"].sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]
-        const claudeLatest = linesByAgent["Claude"].sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]
-        const geminiUsedToday = geminiLatest && isToday(geminiLatest.usedOn)
-        const claudeUsedToday = claudeLatest && isToday(claudeLatest.usedOn)
-        const geminiDone = geminiLatest && geminiLatest.status === "Done"
-        const claudeDone = claudeLatest && claudeLatest.status === "Done"
-        return (geminiUsedToday && !claudeUsedToday && !claudeDone) ||
-               (claudeUsedToday && !geminiUsedToday && !geminiDone)
+      if (dayFilter !== "all") {
+        const anyUsedToday = row.lines.some((l) => l.usedOn && isToday(l.usedOn))
+        const allDone = row.lines.every((l) => l.status === "Done")
+        if (dayFilter === "used-today" && !anyUsedToday) return false
+        if (dayFilter === "not-used-today" && (anyUsedToday || allDone)) return false
+        if (dayFilter === "finish-today") {
+          const agentNames = ["Gemini", "Claude"]
+          const linesByAgent: Record<string, TrackerRowLine[]> = {}
+          for (const ag of agentNames) linesByAgent[ag] = row.lines.filter((l) => l.agent === ag)
+          const geminiLatest = linesByAgent["Gemini"].sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]
+          const claudeLatest = linesByAgent["Claude"].sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]
+          const geminiUsedToday = geminiLatest && isToday(geminiLatest.usedOn)
+          const claudeUsedToday = claudeLatest && isToday(claudeLatest.usedOn)
+          const geminiDone = geminiLatest && geminiLatest.status === "Done"
+          const claudeDone = claudeLatest && claudeLatest.status === "Done"
+          if (
+            !((geminiUsedToday && !claudeUsedToday && !claudeDone) ||
+              (claudeUsedToday && !geminiUsedToday && !geminiDone))
+          ) {
+            return false
+          }
+        }
       }
+
+      const hasRowNote = Boolean(
+        (row.statusReason && row.statusReason.trim()) ||
+        (row.statusNote && row.statusNote.trim()) ||
+        row.lines.some((l) => l.notes && l.notes.trim())
+      )
+      if (hasNoteFilter && !hasRowNote) return false
+      if (reasonFilter && (row.statusReason || "") !== reasonFilter) return false
+
+      if (q) {
+        const hay = [
+          row.label,
+          row.statusReason || "",
+          row.statusNote || "",
+          ...row.lines.flatMap((l) => [l.agent || "", l.status || "", l.notes || ""]),
+        ]
+          .join(" ")
+          .toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+
       return true
     })
-  }, [currentTracker.rows, dayFilter, nowTick])
+  }, [currentTracker.rows, dayFilter, hasNoteFilter, reasonFilter, noteSearchQuery, nowTick])
 
   // Sort logic across accounts
   const sortedFilteredRows = useMemo(() => {
@@ -3466,6 +3696,14 @@ function AgAccountTrackerModalInner({
         if (!b.latestNext) return -1
         const cmp = a.latestNext.localeCompare(b.latestNext)
         return cmp !== 0 ? cmp : a.origIdx - b.origIdx
+      }
+      if (sortMode === "note-newest") {
+        const an = a.row.statusNoteUpdatedAt || ""
+        const bn = b.row.statusNoteUpdatedAt || ""
+        if (!an && !bn) return a.origIdx - b.origIdx
+        if (!an) return 1
+        if (!bn) return -1
+        return bn.localeCompare(an)
       }
       return a.origIdx - b.origIdx
     })
@@ -3837,6 +4075,10 @@ function AgAccountTrackerModalInner({
       }
 
       targetRow.lines = newLines
+      if (!targetRow.statusReason && !targetRow.statusNote) {
+        targetRow.statusChangedWithoutNote = true
+      }
+      targetRow.updatedAt = new Date().toISOString()
       newRows[rIdx] = targetRow
       return { ...tracker, rows: newRows }
     })
@@ -3874,6 +4116,10 @@ function AgAccountTrackerModalInner({
       }
 
       targetRow.lines = newLines
+      if (!targetRow.statusReason && !targetRow.statusNote) {
+        targetRow.statusChangedWithoutNote = true
+      }
+      targetRow.updatedAt = new Date().toISOString()
       newRows[rIdx] = targetRow
       return { ...tracker, rows: newRows }
     })
@@ -3918,6 +4164,10 @@ function AgAccountTrackerModalInner({
       }
 
       targetRow.lines = newLines
+      if (!targetRow.statusReason && !targetRow.statusNote) {
+        targetRow.statusChangedWithoutNote = true
+      }
+      targetRow.updatedAt = new Date().toISOString()
       newRows[rIdx] = targetRow
       return { ...tracker, rows: newRows }
     })
@@ -4767,6 +5017,34 @@ function AgAccountTrackerModalInner({
                     Next
                   </span>
                 )}
+                {row.statusChangedWithoutNote && !row.statusReason && !row.statusNote && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingNoteRowId(row.id)}
+                    title="Status changed — click to add a reason"
+                    style={{ fontSize: "0.58rem", padding: "1px 4px", background: "rgba(245,158,11,0.22)", color: "#fcd34d", border: "1px solid rgba(245,158,11,0.4)", borderRadius: "4px", cursor: "pointer", whiteSpace: "nowrap" }}
+                  >
+                    Add a reason
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="ag-tracker-btn"
+                  style={{ fontSize: "0.65rem", padding: "0px 4px" }}
+                  onClick={() => setEditingNoteRowId((prev) => (prev === row.id ? null : row.id))}
+                  title="Edit 'Why this status?' note"
+                >
+                  <Pencil className="h-2.5 w-2.5 text-sky-400" />
+                </button>
+                <button
+                  type="button"
+                  className="ag-tracker-btn"
+                  style={{ fontSize: "0.65rem", padding: "0px 4px" }}
+                  onClick={() => handleToggleRowLock(actualRIdx)}
+                  title={row.locked ? "Unlock account (currently skipped by Bulk agents)" : "Lock account (Bulk agents will skip this row)"}
+                >
+                  {row.locked ? <Lock className="h-2.5 w-2.5 text-amber-400" /> : <Unlock className="h-2.5 w-2.5 text-slate-500" />}
+                </button>
                 <button
                   type="button"
                   className="ag-tracker-btn"
@@ -4777,6 +5055,44 @@ function AgAccountTrackerModalInner({
                   {isExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
                 </button>
               </div>
+              {(row.statusReason || row.statusNote) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedNoteRowIds((prev) => {
+                      const next = new Set(prev)
+                      if (next.has(row.id)) next.delete(row.id)
+                      else next.add(row.id)
+                      return next
+                    })
+                  }
+                  title="Click to expand/collapse full status note"
+                  style={{
+                    display: "flex",
+                    alignItems: "flex-start",
+                    gap: "4px",
+                    textAlign: "left",
+                    fontSize: "0.62rem",
+                    color: "#94a3b8",
+                    background: "transparent",
+                    border: "none",
+                    padding: "2px 0 0",
+                    cursor: "pointer",
+                    maxWidth: "142px",
+                  }}
+                >
+                  <StickyNote className="h-2.5 w-2.5 text-sky-400 shrink-0 mt-0.5" />
+                  <span
+                    style={
+                      expandedNoteRowIds.has(row.id)
+                        ? { whiteSpace: "normal", wordBreak: "break-word" }
+                        : { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }
+                    }
+                  >
+                    {row.statusReason ? `${row.statusReason}${row.statusNote ? ` — ${row.statusNote}` : ""}` : row.statusNote}
+                  </span>
+                </button>
+              )}
             </div>
           </td>
 
@@ -4829,6 +5145,21 @@ function AgAccountTrackerModalInner({
           </tr>
         ))}
 
+        {editingNoteRowId === row.id && (
+          <tr>
+            <td colSpan={6} style={{ padding: "6px 10px", background: "rgba(14,165,233,0.06)" }}>
+              <AgStatusNoteEditor
+                accountLabel={row.label}
+                reason={row.statusReason || ""}
+                note={row.statusNote || ""}
+                updatedAt={row.statusNoteUpdatedAt}
+                onChange={(next) => handleUpdateRowStatusNote(actualRIdx, next)}
+                onClose={() => setEditingNoteRowId(null)}
+              />
+            </td>
+          </tr>
+        )}
+
         {isExpanded && (
           <tr>
             <td colSpan={6} style={{ padding: "0", background: "rgba(59,130,246,0.04)" }}>
@@ -4854,9 +5185,224 @@ function AgAccountTrackerModalInner({
     )
   }
 
+  const handleConfirmBulkAgentPlan = (plan: BulkAgentPlan, excludedIds: Set<string>) => {
+    const prevRows = currentTracker.rows
+    const prevAgentsSnap: Record<string, string[]> = {}
+    for (const r of prevRows) {
+      prevAgentsSnap[r.id] = getRowAgentNames(r)
+    }
+    setPreviousAgentsByRowId(prevAgentsSnap)
+    setLastBulkUndoRows(prevRows)
+
+    const nextRows = applyBulkAgentPlanToRows(
+      prevRows,
+      plan,
+      excludedIds,
+      () => "l-" + Date.now() + "-" + Math.random().toString(36).substring(2, 6)
+    )
+    updateCurrentTracker((tr) => ({ ...tr, rows: nextRows }))
+
+    const changedCount = plan.rows.filter(
+      (r) => r.willChange && !r.skippedReason && !excludedIds.has(r.rowId)
+    ).length
+    toast(`Updated agents on ${changedCount} account${changedCount === 1 ? "" : "s"}`, {
+      action: {
+        label: "Undo",
+        onClick: () => {
+          updateCurrentTracker((tr) => ({ ...tr, rows: prevRows }))
+          setLastBulkUndoRows(null)
+        },
+      },
+    })
+  }
+
+  const handleUndoLastBulkAgentChange = () => {
+    if (!lastBulkUndoRows) return
+    const restore = lastBulkUndoRows
+    updateCurrentTracker((tr) => ({ ...tr, rows: restore }))
+    setLastBulkUndoRows(null)
+    toast.success("Restored previous agents")
+  }
+
+  const handleUpdateRowStatusNote = (rIdx: number, next: { reason: string; note: string }) => {
+    const nowIso = new Date().toISOString()
+    updateCurrentTracker((tr) => {
+      const nextRows = [...tr.rows]
+      const target = nextRows[rIdx]
+      if (!target) return tr
+      const cleanReason = next.reason.trim()
+      const cleanNote = clampStatusNote(next.note)
+      nextRows[rIdx] = {
+        ...target,
+        statusReason: cleanReason,
+        statusNote: cleanNote,
+        statusNoteUpdatedAt: nowIso,
+        statusChangedWithoutNote: false,
+        updatedAt: nowIso,
+      }
+      return { ...tr, rows: nextRows }
+    })
+  }
+
+  const handleToggleRowLock = (rIdx: number) => {
+    updateCurrentTracker((tr) => {
+      const nextRows = [...tr.rows]
+      const target = nextRows[rIdx]
+      if (!target) return tr
+      nextRows[rIdx] = { ...target, locked: !target.locked, updatedAt: new Date().toISOString() }
+      return { ...tr, rows: nextRows }
+    })
+  }
+
+  const handleMergeBrowserData = async (
+    selectedIds: Set<string>,
+    conflictChoices: Record<string, "mine" | "theirs">
+  ) => {
+    if (!user?.id) return
+    // Keep a 30-day backup copy in localStorage before merging
+    saveMergeBackupCopy(user.id, JSON.stringify(data))
+
+    const remoteMap = new Map(remoteAccountsRef.current.map((r) => [r.id, r]))
+    const toUpload: AgCloudAccountRow[] = []
+
+    for (const c of mergeCandidates) {
+      if (!selectedIds.has(c.accountId)) continue
+      if (c.kind === "new") {
+        toUpload.push(c.localRow)
+      } else {
+        const choice = conflictChoices[c.accountId] || "mine"
+        if (choice === "mine") {
+          toUpload.push(c.localRow)
+        }
+      }
+    }
+
+    const agentsToUpload = toUpload.flatMap((acc) =>
+      getRowAgentNames({ id: acc.id, label: acc.label, lines: acc.lines_json }).map((ag) => ({
+        account_id: acc.id,
+        agent: ag,
+        enabled: true,
+        updated_at: new Date().toISOString(),
+      }))
+    )
+
+    const forceSet = new Set(toUpload.map((a) => a.id))
+    const res = await syncAgTrackerChangesToCloud(
+      user.id,
+      toUpload,
+      agentsToUpload,
+      baseUpdatedAtRef.current,
+      [],
+      forceSet
+    )
+    if (!res.ok) {
+      toast.error(res.error || "Merge failed — please try again")
+      return
+    }
+
+    // Merge remote + uploaded into active state without deleting anything
+    for (const u of toUpload) remoteMap.set(u.id, u)
+    const mergedAccounts = Array.from(remoteMap.values())
+    remoteAccountsRef.current = mergedAccounts
+    const hydrated = cloudRecordsToTrackerData(mergedAccounts, data.options)
+    if (hydrated) {
+      setData(hydrated)
+      try {
+        setActiveLocalItem(STORAGE_KEY, JSON.stringify(hydrated))
+      } catch {}
+    }
+    setMergeCandidates([])
+    setMergeModalOpen(false)
+    setLastSyncedLabel(formatSyncTime())
+    setCloudSyncState("synced")
+    toast.success(`Merged ${toUpload.length} account${toUpload.length === 1 ? "" : "s"} to Supabase. Local backup kept for 30 days.`)
+  }
+
+  const handleResolveConflict = async (accountId: string, resolution: "mine" | "theirs") => {
+    if (!user?.id) return
+    const item = conflicts.find((c) => c.accountId === accountId)
+    if (!item) return
+
+    if (resolution === "mine") {
+      const agents = getRowAgentNames({
+        id: item.localRow.id,
+        label: item.localRow.label,
+        lines: item.localRow.lines_json,
+      }).map((ag) => ({
+        account_id: item.localRow.id,
+        agent: ag,
+        enabled: true,
+        updated_at: new Date().toISOString(),
+      }))
+      const res = await syncAgTrackerChangesToCloud(
+        user.id,
+        [item.localRow],
+        agents,
+        baseUpdatedAtRef.current,
+        [],
+        new Set([accountId])
+      )
+      if (!res.ok) {
+        toast.error(res.error || "Could not save your version")
+        return
+      }
+      baseUpdatedAtRef.current = { ...baseUpdatedAtRef.current, ...res.updatedTimestamps }
+    } else {
+      // Use theirs: apply remoteRow to local state
+      const r = item.remoteRow
+      baseUpdatedAtRef.current = { ...baseUpdatedAtRef.current, [r.id]: r.updated_at }
+      setData((prev) => ({
+        ...prev,
+        trackers: prev.trackers.map((tr) => ({
+          ...tr,
+          rows: tr.rows.map((row) =>
+            row.id === r.id
+              ? {
+                  ...row,
+                  label: r.label,
+                  lines: r.lines_json,
+                  statusReason: r.status_reason,
+                  statusNote: r.status_note,
+                  statusNoteUpdatedAt: r.status_note_updated_at || undefined,
+                  statusChangedWithoutNote: r.status_changed_without_note,
+                  locked: r.locked,
+                  disabled: r.disabled,
+                  updatedAt: r.updated_at,
+                }
+              : row
+          ),
+        })),
+      }))
+    }
+
+    setConflicts((prev) => prev.filter((c) => c.accountId !== accountId))
+    setCloudSyncState("synced")
+    setLastSyncedLabel(formatSyncTime())
+    toast.success(resolution === "mine" ? "Kept your version" : "Updated to version from the other site")
+  }
+
   // ============================================================
   // RENDER
   // ============================================================
+  if (isLocked) {
+    return (
+      <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="max-w-sm w-full bg-[#111827] border border-white/15 rounded-2xl p-6 text-center space-y-3">
+          <Lock className="h-8 w-8 text-amber-400 mx-auto" />
+          <div className="text-sm font-bold text-white">AG Account Tracker is locked</div>
+          <p className="text-xs text-slate-400">Unlock your PIN to view or sync your accounts.</p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <>
       {/* Centered Dialog Backdrop Container */}
@@ -5177,6 +5723,27 @@ function AgAccountTrackerModalInner({
             </div>
           </div>
 
+          {/* CLOUD SYNC STATUS + ENVIRONMENT BADGE BAR */}
+          <AgSyncStatusBar
+            envLabel={envBadgeInfo.env}
+            projectRef={envBadgeInfo.projectRef}
+            syncState={cloudSyncState}
+            lastSyncedLabel={lastSyncedLabel}
+            queuedCount={queuedCount}
+            missingTable={cloudMissingTable}
+            mergeCandidateCount={mergeCandidates.length}
+            backupOlderThan30Days={backupOlderThan30Days}
+            onSyncNow={() => void performCloudPull({ force: true })}
+            onOpenMerge={() => setMergeModalOpen(true)}
+            onRemoveOldBackup={() => {
+              if (confirm("Remove the 30-day pre-merge local backup copy? Your cloud data in Supabase is unaffected.")) {
+                removeMergeBackupCopy(user?.id)
+                setBackupOlderThan30Days(false)
+                toast.success("Removed old local merge backup")
+              }
+            }}
+          />
+
           {/* ══════════════════════════════════════════════════
               ROW 2: PC TOOLBAR (30px sticky)
           ══════════════════════════════════════════════════ */}
@@ -5233,7 +5800,41 @@ function AgAccountTrackerModalInner({
                 <option value="used-oldest">Last used: oldest first</option>
                 <option value="used-newest">Last used: newest first</option>
                 <option value="next-soonest">Next available: soonest first</option>
+                <option value="note-newest">Status note: newest first</option>
               </select>
+              <div style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
+                <Search className="h-3 w-3 text-slate-400" style={{ position: "absolute", left: "7px", pointerEvents: "none" }} />
+                <input
+                  type="text"
+                  value={noteSearchQuery}
+                  onChange={(e) => setNoteSearchQuery(e.target.value)}
+                  placeholder="Search accounts or notes..."
+                  title="Search account labels, status reasons, and notes"
+                  className="ag-tracker-input"
+                  style={{ fontSize: "0.72rem", height: "24px", paddingLeft: "22px", paddingRight: "8px", width: "165px" }}
+                />
+              </div>
+              <label
+                title="Show only accounts that have a status reason or note"
+                style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "0.72rem", color: "#cbd5e1", cursor: "pointer", whiteSpace: "nowrap" }}
+              >
+                <input
+                  type="checkbox"
+                  checked={hasNoteFilter}
+                  onChange={(e) => setHasNoteFilter(e.target.checked)}
+                />
+                <span>Has a note</span>
+              </label>
+              <div style={{ width: "165px" }}>
+                <SmartSelect
+                  fieldKey="ag_status_reason"
+                  value={reasonFilter}
+                  onChange={(val) => setReasonFilter(val)}
+                  placeholder="Filter by reason..."
+                  allowClear
+                  triggerClassName="w-full px-2 py-0.5 h-[24px] rounded bg-[#1e293b] border border-white/15 text-[11px] text-white flex items-center justify-between gap-1 text-left"
+                />
+              </div>
             </div>
           </div>
 
@@ -5363,6 +5964,15 @@ function AgAccountTrackerModalInner({
               </span>
             )}
           </div>
+
+          {/* BULK AGENTS BAR (above account lines) */}
+          <AgBulkAgentsBar
+            rows={currentTracker.rows}
+            previousAgentsByRowId={previousAgentsByRowId}
+            canUndoBulk={Boolean(lastBulkUndoRows)}
+            onConfirmBulkPlan={handleConfirmBulkAgentPlan}
+            onUndoLastBulk={handleUndoLastBulkAgentChange}
+          />
 
           {/* ══════════════════════════════════════════════════
               PC TABLE: 26px header + 16 compact sub-rows
@@ -5660,7 +6270,20 @@ function AgAccountTrackerModalInner({
                   })}
 
                   {/* Expanded editor inside card */}
-                  {isExpanded && (
+                  {editingNoteRowId === row.id && (
+                    <div style={{ marginTop: "8px" }}>
+                      <AgStatusNoteEditor
+                        accountLabel={row.label}
+                        reason={row.statusReason || ""}
+                        note={row.statusNote || ""}
+                        updatedAt={row.statusNoteUpdatedAt}
+                        onChange={(next) => handleUpdateRowStatusNote(actualRIdx, next)}
+                        onClose={() => setEditingNoteRowId(null)}
+                      />
+                    </div>
+                  )}
+
+        {isExpanded && (
                     <div style={{ marginTop: "4px", borderTop: "1px solid rgba(255, 255, 255, 0.1)", paddingTop: "8px" }}>
                       <ExpandedRowSection
                         row={row}
@@ -6258,6 +6881,22 @@ function AgAccountTrackerModalInner({
         isOpen={paidServicesOpen}
         onClose={() => setPaidServicesOpen(false)}
         source="ag-tracker"
+      />
+
+      {/* ONE-TIME BROWSER-TO-CLOUD MERGE MODAL */}
+      <AgTrackerMergeModal
+        isOpen={mergeModalOpen}
+        candidates={mergeCandidates}
+        onDownloadBackup={handleExportJson}
+        onMerge={handleMergeBrowserData}
+        onClose={() => setMergeModalOpen(false)}
+      />
+
+      {/* OPTIMISTIC CONCURRENCY CONFLICT MODAL */}
+      <AgTrackerConflictModal
+        conflicts={conflicts}
+        onResolve={handleResolveConflict}
+        onClose={() => setConflicts([])}
       />
     </>
   )
