@@ -31,6 +31,7 @@ import {
   type MedicationExportOptions,
 } from "@/lib/medication-export"
 import type { InteractionCheckResult } from "@/lib/med-interactions"
+import type { MedDayNote } from "@/lib/med-day-notes"
 
 // ============================================================================
 // 1. REUSABLE CATEGORY SELECT WITH "+ New category..."
@@ -293,6 +294,8 @@ interface MedicationExportModalProps {
   initialPickedIds?: string[]
   interactionReport?: InteractionCheckResult | null
   customInteractionReport?: InteractionCheckResult | null
+  dayNotes?: MedDayNote[]
+  possibleInteractionsSummary?: string[]
 }
 
 export function MedicationExportModal({
@@ -308,6 +311,8 @@ export function MedicationExportModal({
   initialPickedIds = [],
   interactionReport = null,
   customInteractionReport = null,
+  dayNotes = [],
+  possibleInteractionsSummary = [],
 }: MedicationExportModalProps) {
   const [formatType, setFormatType] = useState<"quick" | "full">("quick")
   const [selectionMode, setSelectionMode] = useState<"all" | "by_category" | "pick">("all")
@@ -319,6 +324,8 @@ export function MedicationExportModal({
   const [includePrivateNotes, setIncludePrivateNotes] = useState(false)
   const [includeAdherence, setIncludeAdherence] = useState(true)
   const [includeMedInfo, setIncludeMedInfo] = useState(true)
+  const [includeDoseNotes, setIncludeDoseNotes] = useState(false)
+  const [includeDayNotes, setIncludeDayNotes] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [copied, setCopied] = useState(false)
 
@@ -335,6 +342,8 @@ export function MedicationExportModal({
         if (typeof saved.includePrivateNotes === "boolean") setIncludePrivateNotes(saved.includePrivateNotes)
         if (typeof saved.includeAdherence === "boolean") setIncludeAdherence(saved.includeAdherence)
         if (typeof saved.includeMedInfo === "boolean") setIncludeMedInfo(saved.includeMedInfo)
+        if (typeof saved.includeDoseNotes === "boolean") setIncludeDoseNotes(saved.includeDoseNotes)
+        if (typeof saved.includeDayNotes === "boolean") setIncludeDayNotes(saved.includeDayNotes)
       }
     } catch {
       // ignore
@@ -367,6 +376,8 @@ export function MedicationExportModal({
         includePrivateNotes,
         includeAdherence,
         includeMedInfo,
+        includeDoseNotes,
+        includeDayNotes,
         ...next,
       }
       localStorage.setItem(MED_EXPORT_PREFS_KEY, JSON.stringify(payload))
@@ -480,6 +491,10 @@ export function MedicationExportModal({
     includePrivateNotes,
     includeAdherence,
     includeMedInfo,
+    includeDoseNotes,
+    includeDayNotes,
+    dayNotes,
+    possibleInteractionsSummary: singleMedication ? [] : possibleInteractionsSummary,
     interactionReport: singleMedication ? null : interactionReport,
     customInteractionReport: singleMedication ? null : customInteractionReport,
   })
@@ -800,6 +815,28 @@ export function MedicationExportModal({
                     className="rounded border-gray-600 text-purple-600 focus:ring-0"
                   />
                   <span>Include Med Info text</span>
+                </label>
+              </HealthTooltip>
+              <HealthTooltip content="Include reasons and free-text notes entered on Taken or Skipped doses (off by default)">
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={includeDoseNotes}
+                    onChange={(e) => setIncludeDoseNotes(e.target.checked)}
+                    className="rounded border-gray-600 text-purple-600 focus:ring-0"
+                  />
+                  <span>Include dose reasons and notes</span>
+                </label>
+              </HealthTooltip>
+              <HealthTooltip content="Include calendar day notes (private day notes are included only when 'Include private notes' is also checked)">
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={includeDayNotes}
+                    onChange={(e) => setIncludeDayNotes(e.target.checked)}
+                    className="rounded border-gray-600 text-purple-600 focus:ring-0"
+                  />
+                  <span>Include day notes</span>
                 </label>
               </HealthTooltip>
             </div>

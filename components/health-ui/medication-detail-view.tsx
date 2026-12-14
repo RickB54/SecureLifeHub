@@ -21,9 +21,12 @@ import {
   Printer,
   FileDown,
   Copy,
+  StickyNote,
 } from "lucide-react"
 import type { DoctorOption, FacilityOption } from "./health-field-helpers"
 import { HealthTooltip } from "./health-tooltip"
+import { SmartSelect } from "./smart-select"
+import { MedDoseNotePromptBar, type PendingDoseNoteContext } from "./med-dose-note-editor"
 import type { PillCountEstimate } from "@/lib/pill-count"
 import {
   UNCATEGORIZED_MED_CATEGORY,
@@ -48,8 +51,26 @@ interface MedicationDetailViewProps {
   onLookupDrug?: (name: string, genericName?: string) => void
   onOpenDoctors?: () => void
   onDeleteLogEntry?: (logType: "taken" | "skipped", index: number) => void
-  onEditLogEntry?: (logType: "taken" | "skipped", index: number, newIsoTimestamp: string) => void | Promise<void>
-  onAddLogEntry?: (logType: "taken" | "skipped", isoTimestamp: string) => void | Promise<void>
+  onEditLogEntry?: (
+    logType: "taken" | "skipped",
+    index: number,
+    newIsoTimestamp: string,
+    reason?: string,
+    note?: string
+  ) => void | Promise<void>
+  onAddLogEntry?: (
+    logType: "taken" | "skipped",
+    isoTimestamp: string,
+    reason?: string,
+    note?: string
+  ) => number | void | Promise<number | void>
+  previousReasons?: string[]
+  interactionWarnings?: Array<{
+    text: string
+    excerpt: string
+    reviewedAt?: string
+    reviewedNote?: string
+  }>
 }
 
 function toLocalDateTimeInputValue(isoOrDate?: string | Date): string {
@@ -99,6 +120,8 @@ export default function MedicationDetailView({
   onDeleteLogEntry,
   onEditLogEntry,
   onAddLogEntry,
+  previousReasons = [],
+  interactionWarnings = [],
 }: MedicationDetailViewProps) {
   // Single shared source of fields (identical to Full Details & Quick Reference export)
   const data = extractNormalizedMedicationData(medication, doctors, facilities)
@@ -107,6 +130,9 @@ export default function MedicationDetailView({
   // Inline edit & add-past-dose state for Adherence Log
   const [editingKey, setEditingKey] = useState<string | null>(null)
   const [editDateTime, setEditDateTime] = useState<string>("")
+  const [editReason, setEditReason] = useState<string>("")
+  const [editNote, setEditNote] = useState<string>("")
+  const [pendingNotePrompt, setPendingNotePrompt] = useState<PendingDoseNoteContext | null>(null)
   const [addingDose, setAddingDose] = useState(false)
   const [newDoseType, setNewDoseType] = useState<"taken" | "skipped">("taken")
   const [newDoseDateTime, setNewDoseDateTime] = useState<string>("")
@@ -339,8 +365,18 @@ export default function MedicationDetailView({
                         type="button"
                         onClick={async () => {
                           if (!newDoseDateTime) return
-                          await onAddLogEntry(newDoseType, new Date(newDoseDateTime).toISOString())
+                          const iso = new Date(newDoseDateTime).toISOString()
+                          const savedIdx = await onAddLogEntry(newDoseType, iso)
                           setAddingDose(false)
+                          if (typeof savedIdx === "number" && savedIdx >= 0) {
+                            setPendingNotePrompt({
+                              medId: medication.id,
+                              medTitle: data.name,
+                              logType: newDoseType,
+                              index: savedIdx,
+                              timestamp: iso,
+                            })
+                          }
                         }}
                         className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
                       >
@@ -356,106 +392,159 @@ export default function MedicationDetailView({
                     </div>
                   )}
 
+                  {pendingNotePrompt && onEditLogEntry && (
+                    <MedDoseNotePromptBar
+                      pending={pendingNotePrompt}
+                      previousReasons={previousReasons}
+                      onSave={async (reason, note) => {
+                        await onEditLogEntry(
+                          pendingNotePrompt.logType,
+                          pendingNotePrompt.index,
+                          pendingNotePrompt.timestamp,
+                          reason,
+                          note
+                        )
+                        setPendingNotePrompt(null)
+                      }}
+                      onDismiss={() => setPendingNotePrompt(null)}
+                      compact
+                    />
+                  )}
+
                   {data.adherenceEntries.length > 0 && (
                     <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
                       {data.adherenceEntries.map((entry) => {
                         const rowKey = `${entry.logType}-${entry.index}-${entry.timestamp}`
                         const isEditing = editingKey === rowKey
+                        const hasNoteOrReason = Boolean(entry.reason || entry.note)
                         return (
                           <div
                             key={rowKey}
-                            className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white/[0.03] border border-white/5 text-xs"
+                            className="flex flex-col gap-1.5 px-3 py-2 rounded-lg bg-white/[0.03] border border-white/5 text-xs"
                           >
-                            <div className="flex items-center gap-2 min-w-0 flex-1">
-                              <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-semibold shrink-0 ${
-                                  entry.logType === "taken"
-                                    ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
-                                    : "bg-amber-500/15 text-amber-400 border border-amber-500/30"
-                                }`}
-                              >
-                                {entry.logType === "taken" ? (
-                                  <Check className="h-3 w-3" />
-                                ) : (
-                                  <X className="h-3 w-3" />
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0 flex-1">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-semibold shrink-0 ${
+                                    entry.logType === "taken"
+                                      ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
+                                      : "bg-amber-500/15 text-amber-400 border border-amber-500/30"
+                                  }`}
+                                >
+                                  {entry.logType === "taken" ? (
+                                    <Check className="h-3 w-3" />
+                                  ) : (
+                                    <X className="h-3 w-3" />
+                                  )}
+                                  {entry.logType === "taken" ? "Taken" : "Skipped"}
+                                </span>
+                                <span className="text-gray-200 truncate">{entry.formattedTime}</span>
+                                {hasNoteOrReason && !isEditing && (
+                                  <StickyNote className="h-3.5 w-3.5 text-amber-300 shrink-0" aria-label="Has reason or note" />
                                 )}
-                                {entry.logType === "taken" ? "Taken" : "Skipped"}
-                              </span>
-                              {isEditing ? (
+                              </div>
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                {isEditing ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        if (!editDateTime || !onEditLogEntry) return
+                                        await onEditLogEntry(
+                                          entry.logType,
+                                          entry.index,
+                                          new Date(editDateTime).toISOString(),
+                                          editReason.trim(),
+                                          editNote.trim()
+                                        )
+                                        setEditingKey(null)
+                                      }}
+                                      className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white transition-colors cursor-pointer"
+                                      title="Save dose details"
+                                      aria-label="Save dose details"
+                                    >
+                                      <Check className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingKey(null)}
+                                      className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-gray-300 transition-colors cursor-pointer"
+                                      title="Cancel edit"
+                                      aria-label="Cancel edit"
+                                    >
+                                      <X className="h-3.5 w-3.5" />
+                                    </button>
+                                  </>
+                                ) : (
+                                  <>
+                                    {onEditLogEntry && (
+                                      <HealthTooltip content="Edit date/time, reason, or note">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setEditingKey(rowKey)
+                                            setEditDateTime(toLocalDateTimeInputValue(entry.timestamp))
+                                            setEditReason(entry.reason || "")
+                                            setEditNote(entry.note || "")
+                                          }}
+                                          className="p-1.5 rounded-lg hover:bg-blue-500/20 text-gray-400 hover:text-blue-300 transition-colors cursor-pointer"
+                                          aria-label="Edit date, reason, and note"
+                                        >
+                                          <Pencil className="h-3.5 w-3.5" />
+                                        </button>
+                                      </HealthTooltip>
+                                    )}
+                                    {onDeleteLogEntry && (
+                                      <HealthTooltip content="Delete this adherence log entry">
+                                        <button
+                                          type="button"
+                                          onClick={() => onDeleteLogEntry(entry.logType, entry.index)}
+                                          className="p-1.5 rounded-lg hover:bg-red-500/20 text-gray-400 hover:text-red-400 transition-colors cursor-pointer"
+                                          aria-label="Delete log entry"
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" />
+                                        </button>
+                                      </HealthTooltip>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            </div>
+
+                            {isEditing ? (
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
                                 <input
                                   type="datetime-local"
                                   aria-label="Edit date and time"
                                   value={editDateTime}
                                   onChange={(e) => setEditDateTime(e.target.value)}
-                                  className="h-7 px-2 rounded-lg bg-black/60 border border-cyan-500/50 text-xs text-white flex-1 min-w-[175px]"
+                                  className="h-8 px-2 rounded-lg bg-black/60 border border-cyan-500/50 text-xs text-white"
                                 />
-                              ) : (
-                                <span className="text-gray-200 truncate">{entry.formattedTime}</span>
-                              )}
-                            </div>
-
-                            <div className="flex items-center gap-1 shrink-0">
-                              {isEditing ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={async () => {
-                                      if (!editDateTime || !onEditLogEntry) return
-                                      await onEditLogEntry(
-                                        entry.logType,
-                                        entry.index,
-                                        new Date(editDateTime).toISOString()
-                                      )
-                                      setEditingKey(null)
-                                    }}
-                                    className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white transition-colors cursor-pointer"
-                                    title="Save new date & time"
-                                    aria-label="Save new date and time"
-                                  >
-                                    <Check className="h-3.5 w-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setEditingKey(null)}
-                                    className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-gray-300 transition-colors cursor-pointer"
-                                    title="Cancel edit"
-                                    aria-label="Cancel edit"
-                                  >
-                                    <X className="h-3.5 w-3.5" />
-                                  </button>
-                                </>
-                              ) : (
-                                <>
-                                  {onEditLogEntry && (
-                                    <HealthTooltip content="Edit date & time taken">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setEditingKey(rowKey)
-                                          setEditDateTime(toLocalDateTimeInputValue(entry.timestamp))
-                                        }}
-                                        className="p-1.5 rounded-lg hover:bg-blue-500/20 text-gray-400 hover:text-blue-300 transition-colors cursor-pointer"
-                                        aria-label="Edit date and time"
-                                      >
-                                        <Pencil className="h-3.5 w-3.5" />
-                                      </button>
-                                    </HealthTooltip>
-                                  )}
-                                  {onDeleteLogEntry && (
-                                    <HealthTooltip content="Delete this adherence log entry">
-                                      <button
-                                        type="button"
-                                        onClick={() => onDeleteLogEntry(entry.logType, entry.index)}
-                                        className="p-1.5 rounded-lg hover:bg-red-500/20 text-gray-400 hover:text-red-400 transition-colors cursor-pointer"
-                                        aria-label="Delete log entry"
-                                      >
-                                        <Trash2 className="h-3.5 w-3.5" />
-                                      </button>
-                                    </HealthTooltip>
-                                  )}
-                                </>
-                              )}
-                            </div>
+                                <SmartSelect
+                                  fieldKey="med_dose_reason"
+                                  value={editReason}
+                                  onChange={setEditReason}
+                                  previousValues={previousReasons}
+                                  placeholder="Reason (optional)..."
+                                  compact
+                                  allowClear
+                                />
+                                <input
+                                  type="text"
+                                  aria-label="Edit dose note"
+                                  placeholder="Note (optional)..."
+                                  value={editNote}
+                                  onChange={(e) => setEditNote(e.target.value)}
+                                  className="h-8 px-2.5 rounded-lg bg-black/60 border border-white/15 text-xs text-white"
+                                />
+                              </div>
+                            ) : hasNoteOrReason ? (
+                              <div className="pl-2 border-l-2 border-amber-500/40 text-[11px] text-amber-100/90 space-y-0.5">
+                                {entry.reason && <div className="font-semibold text-amber-200">{entry.reason}</div>}
+                                {entry.note && <div className="text-gray-200 whitespace-pre-wrap">{entry.note}</div>}
+                              </div>
+                            ) : null}
                           </div>
                         )
                       })}
@@ -522,6 +611,27 @@ export default function MedicationDetailView({
           )}
 
           {/* 5. Safety, Instructions & Private Notes */}
+          {interactionWarnings.length > 0 && (
+            <section className="rounded-xl bg-amber-950/25 border border-amber-500/35 p-4 space-y-2">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                <AlertCircle className="h-3.5 w-3.5" /> Possible Interactions to Review
+              </h2>
+              <div className="space-y-2">
+                {interactionWarnings.map((w, idx) => (
+                  <div key={idx} className="p-2.5 rounded-lg bg-black/30 border border-amber-500/25 text-xs space-y-1">
+                    <div className="font-semibold text-amber-200">{w.text}</div>
+                    <div className="text-[11px] text-gray-300">&ldquo;{w.excerpt}&rdquo;</div>
+                    {w.reviewedAt && (
+                      <div className="text-[10px] text-emerald-300 font-semibold">
+                        Reviewed with pharmacist on {w.reviewedAt}{w.reviewedNote ? ` — ${w.reviewedNote}` : ""}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           {(safetyList.length > 0 || data.medInfoText) && (
             <section className="rounded-xl bg-[#1a1a1a] border border-white/10 p-4 space-y-2">
               <h2 className="text-xs font-bold uppercase tracking-wider text-gray-300 flex items-center gap-1.5">

@@ -5,8 +5,8 @@ import { createPortal } from "react-dom"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useAuth } from "@/components/auth-provider"
 import { supabase } from "@/lib/supabase"
-import { Plus, Edit, Trash, Download, Search, Bell, Calendar as CalendarIcon, Clock, Activity, Pill, AlertCircle, Check, X, MessageSquare, Send, ChevronLeft, ChevronRight, ChevronDown, Sparkles, Circle, Droplets, Square, Hexagon, Package, Loader2, FileText, MapPin, Triangle, Wind, Thermometer, Shield, Heart, Printer, FileDown, HelpCircle, Minimize, Info, RotateCcw, FolderCog, Tag, ExternalLink, RefreshCw, Copy } from "lucide-react"
-import { format, addDays, startOfMonth, endOfMonth, startOfWeek, endOfWeek, eachDayOfInterval, isSameMonth, isSameDay, startOfDay, endOfDay, eachHourOfInterval, addWeeks, subWeeks, addMonths, subMonths, parse, addHours } from "date-fns"
+import { Plus, Edit, Trash, Download, Search, Bell, Calendar as CalendarIcon, Clock, Activity, Pill, AlertCircle, AlertTriangle, Check, X, MessageSquare, Send, ChevronLeft, ChevronRight, ChevronDown, Sparkles, Circle, Droplets, Square, Hexagon, Package, Loader2, FileText, MapPin, Triangle, Wind, Thermometer, Shield, Heart, Printer, FileDown, HelpCircle, Minimize, Info, RotateCcw, FolderCog, Tag, ExternalLink, RefreshCw, Copy, StickyNote, Lock } from "lucide-react"
+import { format, addDays, startOfMonth, endOfMonth, startOfWeek, endOfWeek, eachDayOfInterval, isSameMonth, isSameDay, isSameWeek, startOfDay, endOfDay, eachHourOfInterval, addWeeks, subWeeks, addMonths, subMonths, parse, addHours } from "date-fns"
 import { toast } from 'sonner'
 import { fetchOfficialDrugLabels, trimLabelPreview, type OfficialDrugLabel } from '@/lib/drug-database'
 import {
@@ -37,21 +37,53 @@ import { MedicationUsageCalendarModal } from './health-ui/medication-usage-calen
 import { DrugMultiPicker, type PickedDrugItem } from './health-ui/drug-multi-picker'
 import {
     RX_IMPORT_PRESET_GROUPS,
+    doesFlagMatchMedTitle,
+    findDaysWithInteractionPair,
+    findTakeConfirmationConflict,
+    formatPossibleInteractionText,
     isPresetMatchingSavedMed,
+    makeInteractionPairKey,
     normalizeMedBaseName,
     runCachedInteractionCheck,
     runFullInteractionCheck,
     type InteractionCheckResult,
+    type InteractionFlag,
     type InteractionTargetMed,
+    type TakeConfirmationConflict,
 } from '@/lib/med-interactions'
 import {
+    type MedDayNote,
+    type ReviewedInteractionPair,
+    createMedDayNote,
+    deleteMedDayNote,
+    doesMedOverlapDateRange,
+    extractDateOnlyStr,
+    fetchMedDayNotes,
+    firstWordsPreview,
+    isMedEndedAsOf,
+    loadPeriodPanelCollapsed,
+    loadReviewedInteractionPairs,
+    loadWarnBeforeTakingPref,
+    savePeriodPanelCollapsed,
+    saveReviewedInteractionPairs,
+    saveWarnBeforeTakingPref,
+    toLocalDateKeyStr,
+    updateMedDayNote,
+} from '@/lib/med-day-notes'
+import { MedDoseNotePromptBar, type PendingDoseNoteContext } from './health-ui/med-dose-note-editor'
+import { MedDayNotesModal } from './health-ui/med-day-notes-modal'
+import { MedInteractionConfirmModal } from './health-ui/med-interaction-confirm-modal'
+import {
     UNCATEGORIZED_MED_CATEGORY,
+    downloadMedicationTimelinePDF,
     formatMedDateOnly,
     parseMedLocalDate,
     getAllMedicationCategories,
     getMedCategory,
     loadSavedCustomMedCategories,
+    printMedicationTimeline,
     saveCustomMedCategories,
+    type TimelineExportDoseRow,
 } from '@/lib/medication-export'
 import {
     isMedTracked,
@@ -167,7 +199,7 @@ interface MedicationsProps {
 }
 
 export default function Medications({ records, addItem, updateItem, deleteItem, theme, onOpenHelp }: MedicationsProps) {
-    const { user } = useAuth()
+    const { user, isLocked } = useAuth()
     const router = useRouter()
     const searchParams = useSearchParams()
     const activeMedId = searchParams.get("medId")
@@ -248,6 +280,8 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         logType: "taken" | "skipped"
         index: number
         value: string
+        reason: string
+        note: string
     } | null>(null)
     const [cardAddingDose, setCardAddingDose] = useState<{
         medId: string
@@ -272,6 +306,56 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         open: false,
         singleMed: null,
     })
+
+    // Dose notes, Day notes, Warnings & Period panel state
+    const [pendingDoseNote, setPendingDoseNote] = useState<PendingDoseNoteContext | null>(null)
+    const [alarmJustLogged, setAlarmJustLogged] = useState(false)
+    const [dayNotes, setDayNotes] = useState<MedDayNote[]>([])
+    const [dayNotesMissingTable, setDayNotesMissingTable] = useState(false)
+    const [dayNotesModalOpen, setDayNotesModalOpen] = useState(false)
+    const [dayNotesInitialDate, setDayNotesInitialDate] = useState<string | null>(null)
+    const [dayNotesStartCreating, setDayNotesStartCreating] = useState(false)
+    const [dayNotesEditingNote, setDayNotesEditingNote] = useState<MedDayNote | null>(null)
+    const [periodPanelCollapsed, setPeriodPanelCollapsed] = useState(false)
+    const [warnBeforeTaking, setWarnBeforeTaking] = useState(true)
+    const [reviewedPairs, setReviewedPairs] = useState<Record<string, ReviewedInteractionPair>>({})
+    const [interactionLabelVersion, setInteractionLabelVersion] = useState(0)
+    const [showMedWarningsPanel, setShowMedWarningsPanel] = useState(false)
+    const [takeConfirmState, setTakeConfirmState] = useState<{
+        conflict: TakeConfirmationConflict
+        med: any
+        overrideTime?: string
+        fromAlarm?: boolean
+    } | null>(null)
+    const [selectedCalendarDayKey, setSelectedCalendarDayKey] = useState<string | null>(null)
+    const [showTimelineExportModal, setShowTimelineExportModal] = useState(false)
+    const [tlIncludeDoseNotes, setTlIncludeDoseNotes] = useState(false)
+    const [tlIncludeDayNotes, setTlIncludeDayNotes] = useState(false)
+    const [tlIncludePrivateNotes, setTlIncludePrivateNotes] = useState(false)
+
+    // Hydrate per-user preferences & load med_day_notes cleanly in useEffect (respects PIN lock)
+    useEffect(() => {
+        setPeriodPanelCollapsed(loadPeriodPanelCollapsed(user?.id))
+        setWarnBeforeTaking(loadWarnBeforeTakingPref(user?.id))
+        setReviewedPairs(loadReviewedInteractionPairs(user?.id))
+    }, [user?.id])
+
+    useEffect(() => {
+        if (!user?.id || isLocked) {
+            setDayNotes([])
+            setDayNotesModalOpen(false)
+            return
+        }
+        let cancelled = false
+        fetchMedDayNotes(user.id).then((res) => {
+            if (cancelled) return
+            setDayNotes(res.notes)
+            setDayNotesMissingTable(Boolean(res.missingTable))
+        })
+        return () => {
+            cancelled = true
+        }
+    }, [user?.id, isLocked])
 
     useEffect(() => {
         setCustomCategories(loadSavedCustomMedCategories())
@@ -885,18 +969,37 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
     const filteredMeds = useMemo(() => {
         const q = searchQuery.toLowerCase().trim()
         return medRecords.filter(med => {
+            const matchesLogNotes =
+                Boolean(q) &&
+                [...(Array.isArray(med.item_metadata?.takenLog) ? med.item_metadata.takenLog : []),
+                 ...(Array.isArray(med.item_metadata?.skippedLog) ? med.item_metadata.skippedLog : [])]
+                    .some((e: any) => {
+                        const r = String(e?.reason || "").toLowerCase()
+                        const n = String(e?.note || "").toLowerCase()
+                        return r.includes(q) || n.includes(q)
+                    })
+            const matchesDayNote =
+                Boolean(q) &&
+                !isLocked &&
+                dayNotes.some(
+                    (dn) =>
+                        (dn.medication_ids || []).includes(med.id) &&
+                        (dn.title.toLowerCase().includes(q) || dn.text.toLowerCase().includes(q))
+                )
             const matchesSearch = !q ||
                 med.title?.toLowerCase().includes(q) ||
                 med.item_metadata?.dosage?.toLowerCase().includes(q) ||
                 med.item_metadata?.genericName?.toLowerCase().includes(q) ||
                 med.item_metadata?.purpose?.toLowerCase().includes(q) ||
-                getMedCategory(med).toLowerCase().includes(q)
+                getMedCategory(med).toLowerCase().includes(q) ||
+                matchesLogNotes ||
+                matchesDayNote
 
             if (!matchesSearch) return false
             if (activeSelectedCategories.length === 0) return true
             return activeSelectedCategories.includes(getMedCategory(med))
         })
-    }, [medRecords, searchQuery, activeSelectedCategories])
+    }, [medRecords, searchQuery, activeSelectedCategories, dayNotes, isLocked])
 
     // Unsaved Rx Import preview meds for any ticked Rx Import preset groups (never counted in stats, never saved)
     const displayedPreviewMeds = useMemo(() => {
@@ -1110,6 +1213,7 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
                 id: m.id,
                 name: m.title,
                 genericName: m.item_metadata?.genericName,
+                drugClass: m.item_metadata?.drugClass,
                 dosage: m.item_metadata?.dosage,
                 category: getMedCategory(m),
                 isPreview: Boolean(m.isPreview || m.item_metadata?.is_preview),
@@ -1118,6 +1222,75 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         }
         return targets
     }, [activeDisplayedAllMeds])
+
+    // Active non-archived, non-ended medications for cached interaction warnings (never ended/archived meds)
+    const activeNonEndedMeds = useMemo(() => {
+        const todayStr = toLocalDateKeyStr(new Date())
+        return medRecords.filter((m) => !isRecordArchived(m) && !isMedEndedAsOf(m.item_metadata, todayStr))
+    }, [medRecords])
+
+    const activeNonEndedSignature = useMemo(
+        () =>
+            activeNonEndedMeds
+                .map((m) => `${m.id}:${m.title}:${m.item_metadata?.genericName || ""}:${m.item_metadata?.drugClass || ""}:${m.item_metadata?.endDate || ""}`)
+                .join("|"),
+        [activeNonEndedMeds]
+    )
+
+    const activeInteractionReport = useMemo<InteractionCheckResult>(() => {
+        if (activeNonEndedMeds.length < 2) {
+            return {
+                hasRun: true,
+                checkedAt: toLocalDateKeyStr(new Date()),
+                medCount: activeNonEndedMeds.length,
+                verifiedCount: 0,
+                unverifiedMeds: [],
+                flags: [],
+            }
+        }
+        const targets: InteractionTargetMed[] = activeNonEndedMeds.map((m) => ({
+            id: m.id,
+            name: m.title,
+            genericName: m.item_metadata?.genericName,
+            drugClass: m.item_metadata?.drugClass,
+            dosage: m.item_metadata?.dosage,
+            category: getMedCategory(m),
+            isPreview: false,
+            savedInteractionsText: m.item_metadata?.interactions,
+        }))
+        return runCachedInteractionCheck(targets)
+        // Recomputes only when active medication list changes or label cache refreshes
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeNonEndedSignature, interactionLabelVersion])
+
+    const activeWarningsByMedId = useMemo(() => {
+        const map = new Map<string, InteractionFlag[]>()
+        if (activeInteractionReport.flags.length === 0) return map
+        for (const m of activeNonEndedMeds) {
+            const matched = activeInteractionReport.flags.filter((f) => doesFlagMatchMedTitle(f, m.title || ""))
+            if (matched.length > 0) map.set(m.id, matched)
+        }
+        return map
+    }, [activeNonEndedMeds, activeInteractionReport.flags])
+
+    const possibleInteractionsSummary = useMemo(
+        () => activeInteractionReport.flags.map((f) => formatPossibleInteractionText(f)),
+        [activeInteractionReport.flags]
+    )
+
+    const previousDoseReasons = useMemo(() => {
+        const set = new Set<string>()
+        for (const m of medRecords) {
+            for (const arr of [m.item_metadata?.takenLog, m.item_metadata?.skippedLog]) {
+                if (!Array.isArray(arr)) continue
+                for (const e of arr) {
+                    const r = typeof e?.reason === "string" ? e.reason.trim() : ""
+                    if (r && r !== "Skipped") set.add(r)
+                }
+            }
+        }
+        return Array.from(set)
+    }, [medRecords])
 
     const displayedMedsKey = useMemo(
         () => displayedMedsForInteractionCheck.map((m) => m.id).join("|"),
@@ -1164,6 +1337,7 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         try {
             const res = await runFullInteractionCheck(displayedMedsForInteractionCheck)
             setInteractionResult(res)
+            setInteractionLabelVersion((v) => v + 1)
             if (res.flags.length > 0) {
                 toast.warning(`${res.flags.length} potential interaction / red-flag notice${res.flags.length === 1 ? "" : "s"} found`)
             } else {
@@ -1465,8 +1639,26 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         }
     }
 
-    const handleTakeMed = async (med: any, overrideTime?: string) => {
-        const takenLog = med.item_metadata?.takenLog || []
+    const saveReviewedPairRecord = (info?: { pairKey: string; reviewedAt: string; note: string } | null) => {
+        if (!info?.pairKey) return
+        const next = {
+            ...reviewedPairs,
+            [info.pairKey]: {
+                pairKey: info.pairKey,
+                reviewedAt: info.reviewedAt,
+                note: info.note,
+            },
+        }
+        setReviewedPairs(next)
+        saveReviewedInteractionPairs(user?.id, next)
+    }
+
+    const performDirectTake = async (
+        med: any,
+        overrideTime?: string,
+        options?: { fromAlarm?: boolean; skipPrompt?: boolean }
+    ) => {
+        const takenLog = Array.isArray(med.item_metadata?.takenLog) ? med.item_metadata.takenLog : []
         const tracked = isMedTracked(med.item_metadata)
         const asNeeded = isMedAsNeeded(med.item_metadata)
         const quantity = parseFloat(med.item_metadata?.quantity || "0")
@@ -1476,9 +1668,10 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         // Calculate next dose based on the time we took it
         const nextDoseTime = calculateNextDose(med, new Date(timestamp), true)
 
+        const newTakenLog = [...takenLog, { timestamp, dosage: med.item_metadata?.dosage, doseQty }]
         const updatedMeta: any = {
             ...med.item_metadata,
-            takenLog: [...takenLog, { timestamp, dosage: med.item_metadata?.dosage, doseQty }],
+            takenLog: newTakenLog,
             lastTaken: timestamp,
             nextDose: nextDoseTime
         }
@@ -1491,6 +1684,48 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
 
         await updateItem(med.id, { item_metadata: updatedMeta })
         upsertSharedHealthRecord({ ...med, item_metadata: updatedMeta })
+
+        if (!options?.skipPrompt) {
+            setPendingDoseNote({
+                medId: med.id,
+                medTitle: med.title || "Medication",
+                logType: "taken",
+                index: newTakenLog.length - 1,
+                timestamp,
+            })
+        }
+    }
+
+    const handleTakeMed = async (
+        med: any,
+        overrideTime?: string,
+        options?: { fromAlarm?: boolean; bypassConfirm?: boolean }
+    ): Promise<boolean> => {
+        if (
+            !options?.bypassConfirm &&
+            !overrideTime &&
+            warnBeforeTaking &&
+            !isRecordArchived(med) &&
+            !isMedEndedAsOf(med.item_metadata)
+        ) {
+            const conflict = findTakeConfirmationConflict(
+                med,
+                activeNonEndedMeds,
+                activeInteractionReport.flags,
+                reviewedPairs
+            )
+            if (conflict) {
+                setTakeConfirmState({
+                    conflict,
+                    med,
+                    overrideTime,
+                    fromAlarm: options?.fromAlarm,
+                })
+                return false
+            }
+        }
+        await performDirectTake(med, overrideTime, { fromAlarm: options?.fromAlarm })
+        return true
     }
 
     const handleConfirmRefill = async (e: React.FormEvent) => {
@@ -1525,14 +1760,24 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
 
 
     const handleSkipMed = async (med: any) => {
-        const skippedLog = med.item_metadata?.skippedLog || []
+        const skippedLog = Array.isArray(med.item_metadata?.skippedLog) ? med.item_metadata.skippedLog : []
+        const timestamp = new Date().toISOString()
+        const nextSkippedLog = [...skippedLog, { timestamp, reason: "Skipped" }]
         const updatedMeta = {
             ...med.item_metadata,
-            skippedLog: [...skippedLog, { timestamp: new Date().toISOString(), reason: "Skipped" }]
+            skippedLog: nextSkippedLog
         }
 
         await updateItem(med.id, { item_metadata: updatedMeta })
         upsertSharedHealthRecord({ ...med, item_metadata: updatedMeta })
+
+        setPendingDoseNote({
+            medId: med.id,
+            medTitle: med.title || "Medication",
+            logType: "skipped",
+            index: nextSkippedLog.length - 1,
+            timestamp,
+        })
 
         // Visual feedback
         toast.success(`✓ Skipped ${med.title}`)
@@ -1584,7 +1829,9 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         med: any,
         logType: "taken" | "skipped",
         index: number,
-        newIsoTimestamp: string
+        newIsoTimestamp: string,
+        reason?: string,
+        note?: string
     ) => {
         const parsed = new Date(newIsoTimestamp)
         if (isNaN(parsed.getTime())) {
@@ -1594,21 +1841,25 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         const meta = med.item_metadata || {}
         const takenLog = Array.isArray(meta.takenLog) ? [...meta.takenLog] : []
         const skippedLog = Array.isArray(meta.skippedLog) ? [...meta.skippedLog] : []
+        const hasReasonArg = reason !== undefined
+        const hasNoteArg = note !== undefined
 
         if (logType === "taken") {
             if (index < 0 || index >= takenLog.length) return
             const cur = takenLog[index]
-            takenLog[index] =
-                cur && typeof cur === "object"
-                    ? { ...cur, timestamp: parsed.toISOString() }
-                    : { timestamp: parsed.toISOString(), dosage: meta.dosage }
+            const baseObj = cur && typeof cur === "object" ? { ...cur } : { dosage: meta.dosage }
+            baseObj.timestamp = parsed.toISOString()
+            if (hasReasonArg) baseObj.reason = reason.trim()
+            if (hasNoteArg) baseObj.note = note.trim()
+            takenLog[index] = baseObj
         } else {
             if (index < 0 || index >= skippedLog.length) return
             const cur = skippedLog[index]
-            skippedLog[index] =
-                cur && typeof cur === "object"
-                    ? { ...cur, timestamp: parsed.toISOString() }
-                    : { timestamp: parsed.toISOString(), reason: "Skipped" }
+            const baseObj = cur && typeof cur === "object" ? { ...cur } : { reason: "Skipped" }
+            baseObj.timestamp = parsed.toISOString()
+            if (hasReasonArg) baseObj.reason = reason.trim() || "Skipped"
+            if (hasNoteArg) baseObj.note = note.trim()
+            skippedLog[index] = baseObj
         }
 
         const latestTaken = takenLog.length > 0
@@ -1628,14 +1879,16 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
 
         await updateItem(med.id, { item_metadata: updatedMeta })
         upsertSharedHealthRecord({ ...med, item_metadata: updatedMeta })
-        toast.success("Dose date & time updated")
+        toast.success("Dose entry updated")
     }
 
     const handleAddAdherenceLog = async (
         med: any,
         logType: "taken" | "skipped",
-        isoTimestamp: string
-    ) => {
+        isoTimestamp: string,
+        reason?: string,
+        note?: string
+    ): Promise<number | void> => {
         const parsed = new Date(isoTimestamp)
         if (isNaN(parsed.getTime())) {
             toast.error("Please enter a valid date and time")
@@ -1645,12 +1898,25 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         const meta = med.item_metadata || {}
         const takenLog = Array.isArray(meta.takenLog) ? [...meta.takenLog] : []
         const skippedLog = Array.isArray(meta.skippedLog) ? [...meta.skippedLog] : []
+        let savedIndex = -1
 
         if (logType === "taken") {
             const doseQty = getCurrentDoseQuantity(med)
-            takenLog.push({ timestamp: iso, dosage: meta.dosage, doseQty })
+            takenLog.push({
+                timestamp: iso,
+                dosage: meta.dosage,
+                doseQty,
+                ...(reason?.trim() ? { reason: reason.trim() } : {}),
+                ...(note?.trim() ? { note: note.trim() } : {}),
+            })
+            savedIndex = takenLog.length - 1
         } else {
-            skippedLog.push({ timestamp: iso, reason: "Skipped" })
+            skippedLog.push({
+                timestamp: iso,
+                reason: reason?.trim() || "Skipped",
+                ...(note?.trim() ? { note: note.trim() } : {}),
+            })
+            savedIndex = skippedLog.length - 1
         }
 
         const latestTaken = takenLog.length > 0
@@ -1679,6 +1945,7 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         await updateItem(med.id, { item_metadata: updatedMeta })
         upsertSharedHealthRecord({ ...med, item_metadata: updatedMeta })
         toast.success(logType === "taken" ? "Taken dose logged" : "Skipped dose logged")
+        return savedIndex
     }
 
     const handleIgnoreUnloggedSlot = async (med: any, slotKey: string) => {
@@ -1856,9 +2123,16 @@ ${selectedMed ? `
 
             const takenLog = Array.isArray(med.item_metadata?.takenLog) ? med.item_metadata.takenLog : []
             return takenLog
-                .map((log: any) => ({ log, ts: new Date(log?.timestamp || log) }))
+                .map((log: any, logIdx: number) => ({ log, logIdx, ts: new Date(log?.timestamp || log) }))
                 .filter(({ ts }: any) => !isNaN(ts.getTime()) && isSameDay(ts, day))
-                .map(({ ts }: any) => ({ ...med, eventType: 'taken', eventTime: ts }))
+                .map(({ log, logIdx, ts }: any) => ({
+                    ...med,
+                    eventType: 'taken',
+                    eventTime: ts,
+                    logIndex: logIdx,
+                    doseReason: typeof log?.reason === "string" ? log.reason.trim() : "",
+                    doseNote: typeof log?.note === "string" ? log.note.trim() : "",
+                }))
         })
 
         // 2. Get Skipped Logs
@@ -1870,9 +2144,19 @@ ${selectedMed ? `
 
             const skippedLog = Array.isArray(med.item_metadata?.skippedLog) ? med.item_metadata.skippedLog : []
             return skippedLog
-                .map((log: any) => ({ log, ts: new Date(log?.timestamp || log) }))
+                .map((log: any, logIdx: number) => ({ log, logIdx, ts: new Date(log?.timestamp || log) }))
                 .filter(({ ts }: any) => !isNaN(ts.getTime()) && isSameDay(ts, day))
-                .map(({ ts }: any) => ({ ...med, eventType: 'skipped', eventTime: ts }))
+                .map(({ log, logIdx, ts }: any) => {
+                    const rawR = typeof log?.reason === "string" ? log.reason.trim() : ""
+                    return {
+                        ...med,
+                        eventType: 'skipped',
+                        eventTime: ts,
+                        logIndex: logIdx,
+                        doseReason: rawR && rawR !== "Skipped" ? rawR : "",
+                        doseNote: typeof log?.note === "string" ? log.note.trim() : "",
+                    }
+                })
         })
 
         // 3. Get Scheduled Reminders
@@ -1906,25 +2190,20 @@ ${selectedMed ? `
     }
 
     // Timeline Calendar Rendering (follows active category / Pick drugs selection, preserving sections + All Drugs Taken Calendar + Unscheduled/Preview row)
+    // Timeline Calendar Rendering ("Medications in this period" above calendars, Day Notes, Warning Triangles, Accurate Today Nav)
     const renderTimeline = () => {
-        const calendarContent =
-            calendarView === "day"
-                ? renderDayView()
-                : calendarView === "week"
-                    ? renderWeekView()
-                    : calendarView === "month"
-                        ? renderMonthView()
-                        : null
+        const nowToday = new Date()
+        const todayStr = toLocalDateKeyStr(nowToday)
 
-        // Determine active time period [periodStart, periodEnd] for the All-Drugs Taken Calendar
+        // Determine active time period [periodStart, periodEnd]
         let periodStart: Date
         let periodEnd: Date
         if (calendarView === "day") {
             periodStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate(), 0, 0, 0, 0)
             periodEnd = new Date(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate(), 23, 59, 59, 999)
         } else if (calendarView === "week") {
-            periodStart = startOfWeek(currentDate)
-            periodEnd = endOfWeek(currentDate)
+            periodStart = startOfWeek(currentDate, { weekStartsOn: 0 })
+            periodEnd = endOfWeek(currentDate, { weekStartsOn: 0 })
         } else if (calendarView === "month") {
             periodStart = startOfMonth(currentDate)
             periodEnd = endOfMonth(currentDate)
@@ -1937,8 +2216,77 @@ ${selectedMed ? `
             periodEnd = eDate >= sDate ? eDate : sDate
         }
 
-        const toKey = (d: Date) =>
-            `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+        const toKey = toLocalDateKeyStr
+        const periodStartStr = toKey(periodStart)
+        const periodEndStr = toKey(periodEnd)
+
+        // Accurate Period Title & Today-check
+        const periodTitle =
+            calendarView === "day"
+                ? format(periodStart, "EEE, MMM d, yyyy")
+                : calendarView === "week"
+                    ? periodStart.getFullYear() === periodEnd.getFullYear()
+                        ? periodStart.getMonth() === periodEnd.getMonth()
+                            ? `${format(periodStart, "MMM d")} – ${format(periodEnd, "d, yyyy")}`
+                            : `${format(periodStart, "MMM d")} – ${format(periodEnd, "MMM d, yyyy")}`
+                        : `${format(periodStart, "MMM d, yyyy")} – ${format(periodEnd, "MMM d, yyyy")}`
+                    : calendarView === "month"
+                        ? format(periodStart, "MMMM yyyy")
+                        : `${format(periodStart, "MMM d")} – ${format(periodEnd, "MMM d, yyyy")}`
+
+        const isCurrentPeriod =
+            calendarView === "day"
+                ? isSameDay(currentDate, nowToday)
+                : calendarView === "week"
+                    ? isSameWeek(currentDate, nowToday, { weekStartsOn: 0 })
+                    : calendarView === "month"
+                        ? isSameMonth(currentDate, nowToday) && currentDate.getFullYear() === nowToday.getFullYear()
+                        : periodEndStr === todayStr
+
+        const shiftPeriod = (dir: -1 | 1) => {
+            if (calendarView === "day") {
+                setCurrentDate(addDays(currentDate, dir))
+            } else if (calendarView === "week") {
+                setCurrentDate(dir < 0 ? subWeeks(currentDate, 1) : addWeeks(currentDate, 1))
+            } else if (calendarView === "month") {
+                setCurrentDate(dir < 0 ? subMonths(currentDate, 1) : addMonths(currentDate, 1))
+            } else {
+                const diffDays = Math.max(
+                    0,
+                    Math.round((startOfDay(periodEnd).getTime() - startOfDay(periodStart).getTime()) / 86400000)
+                )
+                const step = (diffDays + 1) * dir
+                setRangeStartDate(toKey(addDays(periodStart, step)))
+                setRangeEndDate(toKey(addDays(periodEnd, step)))
+            }
+        }
+
+        const jumpToToday = () => {
+            if (calendarView === "range") {
+                const diffDays = Math.max(
+                    0,
+                    Math.round((startOfDay(periodEnd).getTime() - startOfDay(periodStart).getTime()) / 86400000)
+                )
+                setRangeEndDate(todayStr)
+                setRangeStartDate(toKey(addDays(nowToday, -diffDays)))
+            } else {
+                setCurrentDate(new Date())
+            }
+            setSelectedCalendarDayKey(todayStr)
+        }
+
+        // Day notes for visible period (hidden when locked)
+        const visibleDayNotes = isLocked
+            ? []
+            : dayNotes.filter((n) => n.note_date >= periodStartStr && n.note_date <= periodEndStr)
+        const dayNotesByKey = new Map<string, MedDayNote[]>()
+        if (!isLocked) {
+            for (const n of dayNotes) {
+                const arr = dayNotesByKey.get(n.note_date) || []
+                arr.push(n)
+                dayNotesByKey.set(n.note_date, arr)
+            }
+        }
 
         // Aggregate all Taken doses across ALL currently filtered medications in [periodStart, periodEnd]
         const scopedMedsForTaken =
@@ -1952,7 +2300,10 @@ ${selectedMed ? `
             dosage: string
             timestamp: Date
             dayKey: string
+            reason: string
+            note: string
         }> = []
+        const allPeriodExportRows: TimelineExportDoseRow[] = []
         const takenByDayMap = new Map<string, typeof takenEventsInPeriod>()
 
         for (const m of scopedMedsForTaken) {
@@ -1971,11 +2322,41 @@ ${selectedMed ? `
                         dosage: String(entry?.dosage || m.item_metadata?.dosage || ""),
                         timestamp: d,
                         dayKey: dk,
+                        reason: typeof entry?.reason === "string" ? entry.reason.trim() : "",
+                        note: typeof entry?.note === "string" ? entry.note.trim() : "",
                     }
                     takenEventsInPeriod.push(item)
+                    allPeriodExportRows.push({
+                        dateLabel: format(d, "MMM d, yyyy"),
+                        timeLabel: format(d, "h:mm a"),
+                        medication: item.medTitle,
+                        dosage: item.dosage,
+                        status: "Taken",
+                        reason: item.reason,
+                        note: item.note,
+                    })
                     const arr = takenByDayMap.get(dk) || []
                     arr.push(item)
                     takenByDayMap.set(dk, arr)
+                }
+            }
+            const sLog = Array.isArray(m.item_metadata?.skippedLog) ? m.item_metadata.skippedLog : []
+            for (const entry of sLog) {
+                const rawTs = entry?.timestamp || entry
+                if (!rawTs) continue
+                const d = new Date(rawTs)
+                if (isNaN(d.getTime())) continue
+                if (d.getTime() >= periodStart.getTime() && d.getTime() <= periodEnd.getTime()) {
+                    const rawR = typeof entry?.reason === "string" ? entry.reason.trim() : ""
+                    allPeriodExportRows.push({
+                        dateLabel: format(d, "MMM d, yyyy"),
+                        timeLabel: format(d, "h:mm a"),
+                        medication: String(m.title || "Medication"),
+                        dosage: String(m.item_metadata?.dosage || ""),
+                        status: "Skipped",
+                        reason: rawR && rawR !== "Skipped" ? rawR : "",
+                        note: typeof entry?.note === "string" ? entry.note.trim() : "",
+                    })
                 }
             }
         }
@@ -1989,64 +2370,477 @@ ${selectedMed ? `
         const maxGridEnd = addDays(gridStart, 97)
         const gridEnd = rawGridEnd > maxGridEnd ? maxGridEnd : rawGridEnd
         const calendarGridDays = eachDayOfInterval({ start: gridStart, end: gridEnd })
+        const gridDayKeys = calendarGridDays.map(toKey)
+        const interactionDaysMap = findDaysWithInteractionPair(
+            activeNonEndedMeds,
+            activeInteractionReport.flags,
+            gridDayKeys
+        )
 
         const visibleTakenLog = selectedTakenDayKey
             ? takenEventsInPeriod.filter((ev) => ev.dayKey === selectedTakenDayKey)
             : takenEventsInPeriod
 
-        // Sections in the exact same order as List view
-        const timelineSections: Array<[string, any[]]> =
-            pickedDrugs.length > 0 || activeSelectedCategories.length > 0
-                ? activeDisplayedSections
-                : filteredMeds.length > 0
-                    ? [["My Current Meds", filteredMeds]]
-                    : []
+        // Medications in this period (EVERY active med overlapping [periodStartStr, periodEndStr] — not ended/archived)
+        const activeMedsInPeriod = scopedMedsForTaken.filter((m) => {
+            if (!m) return false
+            if (m.isPreview || m.item_metadata?.is_preview) return true
+            if (isRecordArchived(m)) return false
+            if (isMedEndedAsOf(m.item_metadata, periodStartStr)) return false
+            return doesMedOverlapDateRange(m.item_metadata, periodStartStr, periodEndStr)
+        })
 
-        // Collect unscheduled/as-needed saved meds + all Preview meds grouped by section
-        const unscheduledSections = timelineSections
-            .map(([secName, items]) => {
-                const unscheduledItems = items.filter((m) => {
-                    const isPrev = Boolean(m.isPreview || m.item_metadata?.is_preview)
-                    if (isPrev) return true
-                    const reminders = parseReminderTimes(m.item_metadata?.reminders)
-                    return reminders.length === 0 || isMedAsNeeded(m.item_metadata)
-                })
-                return [secName, unscheduledItems] as [string, any[]]
-            })
-            .filter(([, items]) => items.length > 0)
+        // Group into As needed, Scheduled (with clock times), and Preview templates (a med appears in EVERY group it belongs to)
+        const asNeededPeriodMeds: any[] = []
+        const scheduledPeriodMeds: any[] = []
+        const previewPeriodMeds: any[] = []
+        for (const m of activeMedsInPeriod) {
+            if (m.isPreview || m.item_metadata?.is_preview) {
+                previewPeriodMeds.push(m)
+                continue
+            }
+            const meta = m.item_metadata || {}
+            const isAsNeededMed = isMedAsNeeded(meta)
+            const clockTimes = isAsNeededMed
+                ? parseReminderTimes(meta.reminders)
+                : getEffectiveReminderTimes(meta)
+            if (isAsNeededMed) {
+                asNeededPeriodMeds.push(m)
+            }
+            if (!isAsNeededMed || clockTimes.length > 0) {
+                scheduledPeriodMeds.push(m)
+            }
+        }
+
+        const totalPeriodCount = new Set(activeMedsInPeriod.map((m) => m.id)).size
+
+        const renderPeriodNavBar = () => (
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-white/10">
+                <h2 className="text-lg md:text-2xl font-bold text-white">{periodTitle}</h2>
+                <div className="flex flex-wrap items-center gap-1.5">
+                    <HealthTooltip content={`Previous ${calendarView === "range" ? "range" : calendarView}`}>
+                        <button
+                            type="button"
+                            onClick={() => shiftPeriod(-1)}
+                            aria-label={`Previous ${calendarView}`}
+                            className="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 inline-flex items-center justify-center text-gray-200 cursor-pointer"
+                        >
+                            <ChevronLeft className="h-4 w-4" />
+                        </button>
+                    </HealthTooltip>
+                    <HealthTooltip content={isCurrentPeriod ? "Already on the current period" : "Jump back to today"}>
+                        <button
+                            type="button"
+                            onClick={jumpToToday}
+                            disabled={isCurrentPeriod}
+                            className={`h-8 px-3 rounded-lg text-xs font-bold border transition-colors ${
+                                isCurrentPeriod
+                                    ? "bg-white/5 border-white/10 text-gray-500 cursor-not-allowed opacity-50"
+                                    : "bg-purple-600 hover:bg-purple-500 border-purple-500 text-white cursor-pointer"
+                            }`}
+                        >
+                            Today
+                        </button>
+                    </HealthTooltip>
+                    <HealthTooltip content={`Next ${calendarView === "range" ? "range" : calendarView}`}>
+                        <button
+                            type="button"
+                            onClick={() => shiftPeriod(1)}
+                            aria-label={`Next ${calendarView}`}
+                            className="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 inline-flex items-center justify-center text-gray-200 cursor-pointer"
+                        >
+                            <ChevronRight className="h-4 w-4" />
+                        </button>
+                    </HealthTooltip>
+                    <HealthTooltip content="View, search, filter, or add day notes for this period">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setDayNotesInitialDate(selectedCalendarDayKey || todayStr)
+                                setDayNotesStartCreating(false)
+                                setDayNotesEditingNote(null)
+                                setDayNotesModalOpen(true)
+                            }}
+                            className="h-8 px-2.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                            <StickyNote className="h-3.5 w-3.5 text-amber-300" />
+                            <span>Notes ({visibleDayNotes.length})</span>
+                        </button>
+                    </HealthTooltip>
+                    <HealthTooltip content="Print or export this Timeline view as PDF">
+                        <button
+                            type="button"
+                            onClick={() => setShowTimelineExportModal(true)}
+                            className="h-8 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                            <Printer className="h-3.5 w-3.5" />
+                            <span className="hidden sm:inline">Print / PDF</span>
+                        </button>
+                    </HealthTooltip>
+                </div>
+            </div>
+        )
+
+        const calendarContent =
+            calendarView === "day"
+                ? renderDayView(renderPeriodNavBar)
+                : calendarView === "week"
+                    ? renderWeekView(renderPeriodNavBar, interactionDaysMap, dayNotesByKey)
+                    : calendarView === "month"
+                        ? renderMonthView(renderPeriodNavBar, interactionDaysMap, dayNotesByKey)
+                        : null
+
+        const togglePeriodChipPanel = () => {
+            const next = !periodPanelCollapsed
+            setPeriodPanelCollapsed(next)
+            savePeriodPanelCollapsed(user?.id, next)
+        }
+
+        const renderMedPeriodChip = (m: any, showTimes: boolean) => {
+            const isPrev = Boolean(m.isPreview || m.item_metadata?.is_preview)
+            if (isPrev) {
+                const p = m.presetData || m.item_metadata || {}
+                return (
+                    <div
+                        key={`period-prev-${m.id}`}
+                        className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-amber-950/25 border border-dashed border-amber-500/45 text-xs"
+                    >
+                        {getPillIcon(m, "h-4 w-4")}
+                        <span className="font-bold text-amber-100">{m.title}</span>
+                        {m.item_metadata?.dosage && <span className="text-[11px] text-amber-200/80">{m.item_metadata.dosage}</span>}
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 text-[10px] font-semibold">Preview</span>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setSelectedMed(null)
+                                setPrefillTarget({
+                                    mode: "preset_add",
+                                    fields: {
+                                        name: m.title,
+                                        dosage: p.dosage || m.item_metadata?.dosage || "",
+                                        frequency: p.frequency || m.item_metadata?.frequency || "As directed",
+                                        purpose: p.purpose || m.item_metadata?.purpose || "",
+                                        category: getMedCategory(m),
+                                        pillShape: p.shape || m.item_metadata?.pillShape || "round",
+                                        pillColor: p.color || m.item_metadata?.pillColor || "#FFFFFF",
+                                    },
+                                })
+                                setShowAddModal(true)
+                            }}
+                            className="px-1.5 py-0.5 rounded bg-amber-500/30 hover:bg-amber-500/45 text-amber-100 text-[10px] font-bold cursor-pointer"
+                        >
+                            + Add
+                        </button>
+                    </div>
+                )
+            }
+
+            const tLog = Array.isArray(m.item_metadata?.takenLog) ? m.item_metadata.takenLog : []
+            const sLog = Array.isArray(m.item_metadata?.skippedLog) ? m.item_metadata.skippedLog : []
+            const periodTakenCount = tLog.filter((e: any) => {
+                const d = new Date(e?.timestamp || e)
+                return !isNaN(d.getTime()) && d.getTime() >= periodStart.getTime() && d.getTime() <= periodEnd.getTime()
+            }).length
+            const periodSkippedCount = sLog.filter((e: any) => {
+                const d = new Date(e?.timestamp || e)
+                return !isNaN(d.getTime()) && d.getTime() >= periodStart.getTime() && d.getTime() <= periodEnd.getTime()
+            }).length
+            const statusText =
+                periodTakenCount > 0
+                    ? `Taken ${periodTakenCount}x`
+                    : periodSkippedCount > 0
+                        ? `Skipped ${periodSkippedCount}x`
+                        : "Not logged"
+            const rems = isMedAsNeeded(m.item_metadata)
+                ? parseReminderTimes(m.item_metadata?.reminders)
+                : getEffectiveReminderTimes(m.item_metadata)
+            const clockStr = showTimes && rems.length > 0
+                ? rems.map((r) => formatReminderTime12h(r.hh, r.mm)).join(", ")
+                : ""
+
+            return (
+                <HealthTooltip key={`period-chip-${showTimes ? "s" : "a"}-${m.id}`} content={`Click to open ${m.title} Usage Calendar`}>
+                    <button
+                        type="button"
+                        onClick={() => setUsageCalendarMed(m)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-purple-950/30 hover:bg-purple-900/40 border border-purple-500/30 text-xs transition-colors cursor-pointer"
+                    >
+                        {getPillIcon(m, "h-4 w-4")}
+                        <span className="font-bold text-white">{m.title}</span>
+                        {m.item_metadata?.dosage && (
+                            <span className="text-[11px] text-gray-300">{m.item_metadata.dosage}</span>
+                        )}
+                        {clockStr && (
+                            <span className="text-[10px] text-cyan-300 font-mono">• {clockStr}</span>
+                        )}
+                        <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                periodTakenCount > 0
+                                    ? "bg-emerald-500/20 text-emerald-300"
+                                    : periodSkippedCount > 0
+                                        ? "bg-amber-500/20 text-amber-300"
+                                        : "bg-white/10 text-gray-300"
+                            }`}
+                        >
+                            {statusText}
+                        </span>
+                    </button>
+                </HealthTooltip>
+            )
+        }
+
+        const selectedDayInspectorKey = selectedCalendarDayKey || selectedTakenDayKey
+        const selectedDayObj = (() => {
+            if (!selectedDayInspectorKey) return null
+            const [y, mo, da] = selectedDayInspectorKey.split("-").map(Number)
+            return y && mo && da ? new Date(y, mo - 1, da) : null
+        })()
 
         return (
             <div className="space-y-4">
-                {/* Active sections bar matching List view order */}
-                {timelineSections.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-xl bg-white/[0.03] border border-white/10">
-                        <span className="text-[11px] font-semibold text-gray-400">Timeline sections:</span>
-                        {timelineSections.map(([secName, items]) => {
-                            const prevCount = items.filter((m) => m.isPreview || m.item_metadata?.is_preview).length
-                            const isPreviewOnly = prevCount === items.length
-                            return (
-                                <span
-                                    key={`tl-sec-${secName}`}
-                                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-semibold border ${
-                                        isPreviewOnly
-                                            ? "bg-amber-500/15 border-amber-500/40 text-amber-200"
-                                            : "bg-purple-500/20 border-purple-500/35 text-purple-200"
-                                    }`}
-                                >
-                                    <span>{secName}</span>
-                                    <span className="text-[10px] opacity-80">({items.length})</span>
-                                    {prevCount > 0 && (
-                                        <span className="text-[10px] text-amber-300">
-                                            {isPreviewOnly ? "Preview" : `+${prevCount} preview`}
-                                        </span>
-                                    )}
+                {/* Medications in this period — collapsible strip ABOVE calendars */}
+                <div className="rounded-2xl p-3.5 md:p-4 bg-[#1e1e1e] border border-white/10 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <HealthTooltip content="Shows every active medication overlapping this period (taken, skipped, and hidden doses never remove a medication). Tap any chip to open its Usage Calendar.">
+                            <button
+                                type="button"
+                                onClick={togglePeriodChipPanel}
+                                className="flex flex-wrap items-center gap-2 text-left cursor-pointer"
+                            >
+                                <ChevronDown className={`h-4 w-4 text-purple-300 transition-transform ${periodPanelCollapsed ? "-rotate-90" : ""}`} />
+                                <h3 className="text-sm font-bold text-white">Medications in this period</h3>
+                                <span className="px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-500/35 text-[11px] font-semibold text-purple-200">
+                                    {totalPeriodCount}
                                 </span>
-                            )
-                        })}
+                                {asNeededPeriodMeds.length > 0 && (
+                                    <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-[10px] font-semibold text-cyan-200">
+                                        As needed: {asNeededPeriodMeds.length}
+                                    </span>
+                                )}
+                                {scheduledPeriodMeds.length > 0 && (
+                                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-semibold text-emerald-200">
+                                        Scheduled: {scheduledPeriodMeds.length}
+                                    </span>
+                                )}
+                                {previewPeriodMeds.length > 0 && (
+                                    <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-[10px] font-semibold text-amber-200">
+                                        Preview: {previewPeriodMeds.length}
+                                    </span>
+                                )}
+                            </button>
+                        </HealthTooltip>
+                        <button
+                            type="button"
+                            onClick={togglePeriodChipPanel}
+                            className="text-[11px] text-gray-400 hover:text-white cursor-pointer"
+                        >
+                            {periodPanelCollapsed ? "Expand" : "Collapse"}
+                        </button>
+                    </div>
+
+                    {!periodPanelCollapsed && (
+                        totalPeriodCount === 0 ? (
+                            <p className="text-xs text-gray-400">No active medications overlap {periodTitle}.</p>
+                        ) : (
+                            <div className="space-y-2 pt-1 border-t border-white/10">
+                                {asNeededPeriodMeds.length > 0 && (
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300 mr-1">
+                                            As needed ({asNeededPeriodMeds.length}):
+                                        </span>
+                                        {asNeededPeriodMeds.map((m) => renderMedPeriodChip(m, false))}
+                                    </div>
+                                )}
+                                {scheduledPeriodMeds.length > 0 && (
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 mr-1">
+                                            Scheduled ({scheduledPeriodMeds.length}):
+                                        </span>
+                                        {scheduledPeriodMeds.map((m) => renderMedPeriodChip(m, true))}
+                                    </div>
+                                )}
+                                {previewPeriodMeds.length > 0 && (
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300 mr-1">
+                                            Preview templates ({previewPeriodMeds.length}):
+                                        </span>
+                                        {previewPeriodMeds.map((m) => renderMedPeriodChip(m, false))}
+                                    </div>
+                                )}
+                            </div>
+                        )
+                    )}
+                </div>
+
+                {calendarView === "range" && (
+                    <div className="rounded-2xl p-4 bg-[#1e1e1e] border border-white/10">
+                        {renderPeriodNavBar()}
+                        <p className="text-xs text-gray-400">
+                            Showing custom date range <strong className="text-white">{periodTitle}</strong> in the All Drugs Taken Calendar below.
+                        </p>
                     </div>
                 )}
 
                 {calendarContent}
+
+                {/* Selected Day Panel (Doses + Full Notes + Day Notes + 24h Interaction Triangle Info) */}
+                {selectedDayInspectorKey && selectedDayObj && (() => {
+                    const dayEvents = getEventsForDay(selectedDayObj)
+                    const dayNoteItems = dayNotesByKey.get(selectedDayInspectorKey) || []
+                    const dayWarnings = interactionDaysMap.get(selectedDayInspectorKey) || []
+                    return (
+                        <div className="rounded-2xl p-4 bg-[#1a1a22] border border-purple-500/35 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <div className="flex items-center gap-2">
+                                    <CalendarIcon className="h-4 w-4 text-purple-300" />
+                                    <h3 className="text-sm font-bold text-white">
+                                        {format(selectedDayObj, "EEEE, MMM d, yyyy")}
+                                    </h3>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    {!isLocked && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setDayNotesInitialDate(selectedDayInspectorKey)
+                                                setDayNotesStartCreating(true)
+                                                setDayNotesEditingNote(null)
+                                                setDayNotesModalOpen(true)
+                                            }}
+                                            className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                        >
+                                            <Plus className="h-3 w-3" /> Add note
+                                        </button>
+                                    )}
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setSelectedCalendarDayKey(null)
+                                            setSelectedTakenDayKey(null)
+                                        }}
+                                        className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 text-xs cursor-pointer"
+                                    >
+                                        Close
+                                    </button>
+                                </div>
+                            </div>
+
+                            {dayWarnings.length > 0 && (
+                                <div className="p-2.5 rounded-xl bg-amber-950/35 border border-amber-500/40 space-y-1 text-xs text-amber-100">
+                                    {dayWarnings.map((w) => (
+                                        <div key={w.id} className="space-y-0.5">
+                                            <div className="font-semibold text-amber-300 flex items-center gap-1.5">
+                                                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                                <span>{formatPossibleInteractionText(w)}</span>
+                                            </div>
+                                            <p className="text-[11px] text-gray-200 pl-5">&ldquo;{w.excerpt}&rdquo;</p>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+
+                            <div className="space-y-1.5">
+                                <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
+                                    Doses on this day ({dayEvents.length})
+                                </div>
+                                {dayEvents.length === 0 ? (
+                                    <p className="text-xs text-gray-400">No scheduled or logged doses on this day.</p>
+                                ) : (
+                                    dayEvents.map((ev: any, idx: number) => (
+                                        <div
+                                            key={`day-insp-${ev.id}-${idx}`}
+                                            className="p-2 rounded-xl bg-black/30 border border-white/10 text-xs space-y-1"
+                                        >
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <div className="flex items-center gap-2">
+                                                    <span
+                                                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                                            ev.eventType === "taken"
+                                                                ? "bg-emerald-500/20 text-emerald-300"
+                                                                : ev.eventType === "skipped"
+                                                                    ? "bg-orange-500/20 text-orange-300"
+                                                                    : ev.eventType === "missed"
+                                                                        ? "bg-red-500/20 text-red-300"
+                                                                        : "bg-blue-500/20 text-blue-300"
+                                                        }`}
+                                                    >
+                                                        {ev.eventType === "taken"
+                                                            ? "Taken"
+                                                            : ev.eventType === "skipped"
+                                                                ? "Skipped"
+                                                                : ev.eventType === "missed"
+                                                                    ? "Missed"
+                                                                    : "Scheduled"}
+                                                    </span>
+                                                    <span className="font-bold text-white">{ev.title}</span>
+                                                    {ev.item_metadata?.dosage && (
+                                                        <span className="text-gray-400">{ev.item_metadata.dosage}</span>
+                                                    )}
+                                                </div>
+                                                <div className="flex items-center gap-2">
+                                                    <span className="font-mono text-[11px] text-gray-300">
+                                                        {format(ev.eventTime, "h:mm a")}
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setUsageCalendarMed(ev)}
+                                                        className="px-2 py-0.5 rounded bg-white/5 hover:bg-purple-500/20 text-purple-300 text-[10px] font-semibold cursor-pointer"
+                                                    >
+                                                        Edit
+                                                    </button>
+                                                </div>
+                                            </div>
+                                            {(ev.doseReason || ev.doseNote) && (
+                                                <div className="pl-2 border-l-2 border-amber-500/40 text-[11px] text-amber-100 space-y-0.5">
+                                                    {ev.doseReason && <div className="font-semibold text-amber-200">{ev.doseReason}</div>}
+                                                    {ev.doseNote && <div className="whitespace-pre-wrap text-gray-200">{ev.doseNote}</div>}
+                                                </div>
+                                            )}
+                                        </div>
+                                    ))
+                                )}
+                            </div>
+
+                            {!isLocked && (
+                                <div className="space-y-1.5 pt-1 border-t border-white/10">
+                                    <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                                        Day Notes ({dayNoteItems.length})
+                                    </div>
+                                    {dayNoteItems.length === 0 ? (
+                                        <p className="text-xs text-gray-400">No notes for this date yet.</p>
+                                    ) : (
+                                        dayNoteItems.map((dn) => (
+                                            <div
+                                                key={dn.id}
+                                                className="p-2.5 rounded-xl bg-amber-950/20 border border-amber-500/30 text-xs flex items-start justify-between gap-2"
+                                            >
+                                                <div className="space-y-0.5 min-w-0">
+                                                    <div className="font-bold text-amber-200 flex items-center gap-1.5">
+                                                        <StickyNote className="h-3.5 w-3.5 shrink-0" />
+                                                        <span>{dn.title || "Note"}</span>
+                                                        {dn.private && <Lock className="h-3 w-3 text-purple-300" />}
+                                                    </div>
+                                                    {dn.text && <p className="text-gray-200 whitespace-pre-wrap">{dn.text}</p>}
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setDayNotesEditingNote(dn)
+                                                        setDayNotesStartCreating(false)
+                                                        setDayNotesModalOpen(true)
+                                                    }}
+                                                    className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-amber-200 text-[10px] font-semibold cursor-pointer shrink-0"
+                                                >
+                                                    Edit
+                                                </button>
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    )
+                })()}
 
                 {/* All Medications Taken — Calendar & Log for the Selected Period (Day / Week / Month / Date Range) */}
                 <div className="rounded-2xl p-4 md:p-5 bg-[#1e1e1e] border border-emerald-500/25 space-y-3">
@@ -2054,24 +2848,57 @@ ${selectedMed ? `
                         <div>
                             <h3 className="text-sm font-bold text-emerald-300 flex items-center gap-2">
                                 <CalendarIcon className="h-4 w-4 text-emerald-400" />
-                                <span>
-                                    All Drugs Taken Calendar ({format(periodStart, "MMM d, yyyy")}
-                                    {toKey(periodStart) !== toKey(periodEnd) ? ` – ${format(periodEnd, "MMM d, yyyy")}` : ""})
-                                </span>
+                                <span>All Drugs Taken Calendar ({periodTitle})</span>
                             </h3>
                             <p className="text-[11px] text-gray-400">
-                                {takenEventsInPeriod.length} dose{takenEventsInPeriod.length === 1 ? "" : "s"} taken across {takenByDayMap.size} day{takenByDayMap.size === 1 ? "" : "s"} • Click any day to filter or click a drug to edit its time
+                                {takenEventsInPeriod.length} dose{takenEventsInPeriod.length === 1 ? "" : "s"} taken across {takenByDayMap.size} day{takenByDayMap.size === 1 ? "" : "s"} • Click any day to inspect or add notes
                             </p>
                         </div>
-                        {selectedTakenDayKey && (
-                            <button
-                                type="button"
-                                onClick={() => setSelectedTakenDayKey(null)}
-                                className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-200 text-xs font-bold cursor-pointer"
-                            >
-                                Showing {selectedTakenDayKey} ×
-                            </button>
-                        )}
+                        <div className="flex items-center gap-1.5">
+                            <HealthTooltip content={`Previous ${calendarView === "range" ? "range" : calendarView}`}>
+                                <button
+                                    type="button"
+                                    onClick={() => shiftPeriod(-1)}
+                                    aria-label="Previous period in All Drugs Taken Calendar"
+                                    className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 inline-flex items-center justify-center text-gray-200 cursor-pointer"
+                                >
+                                    <ChevronLeft className="h-3.5 w-3.5" />
+                                </button>
+                            </HealthTooltip>
+                            <HealthTooltip content={isCurrentPeriod ? "Already on the current period" : "Jump back to today"}>
+                                <button
+                                    type="button"
+                                    onClick={jumpToToday}
+                                    disabled={isCurrentPeriod}
+                                    className={`h-7 px-2.5 rounded-lg text-[11px] font-bold border transition-colors ${
+                                        isCurrentPeriod
+                                            ? "bg-white/5 border-white/10 text-gray-500 cursor-not-allowed opacity-50"
+                                            : "bg-emerald-600 hover:bg-emerald-500 border-emerald-500 text-white cursor-pointer"
+                                    }`}
+                                >
+                                    Today
+                                </button>
+                            </HealthTooltip>
+                            <HealthTooltip content={`Next ${calendarView === "range" ? "range" : calendarView}`}>
+                                <button
+                                    type="button"
+                                    onClick={() => shiftPeriod(1)}
+                                    aria-label="Next period in All Drugs Taken Calendar"
+                                    className="h-7 w-7 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 inline-flex items-center justify-center text-gray-200 cursor-pointer"
+                                >
+                                    <ChevronRight className="h-3.5 w-3.5" />
+                                </button>
+                            </HealthTooltip>
+                            {selectedTakenDayKey && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedTakenDayKey(null)}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-200 text-xs font-bold cursor-pointer"
+                                >
+                                    Showing {selectedTakenDayKey} ×
+                                </button>
+                            )}
+                        </div>
                     </div>
 
                     {/* Real Calendar Grid of All Drugs Taken (Week columns / Month grid / Custom Range consecutive weeks) */}
@@ -2082,10 +2909,15 @@ ${selectedMed ? `
                                 const evs = takenByDayMap.get(dk) || []
                                 const isSel = selectedTakenDayKey === dk
                                 const isTodayCell = isSameDay(dayObj, new Date())
+                                const hasDayNotes = (dayNotesByKey.get(dk)?.length || 0) > 0
+                                const hasWarnTri = (interactionDaysMap.get(dk)?.length || 0) > 0
                                 return (
                                     <div
                                         key={`all-taken-wk-${dk}`}
-                                        onClick={() => setSelectedTakenDayKey(isSel ? null : dk)}
+                                        onClick={() => {
+                                            setSelectedTakenDayKey(isSel ? null : dk)
+                                            setSelectedCalendarDayKey(isSel ? null : dk)
+                                        }}
                                         className={`p-2.5 rounded-xl border transition-colors cursor-pointer min-h-[120px] flex flex-col gap-1.5 ${
                                             isSel
                                                 ? "bg-emerald-500/20 border-emerald-400 ring-1 ring-emerald-400/50"
@@ -2098,28 +2930,42 @@ ${selectedMed ? `
                                             <span className={`text-[11px] font-bold ${isTodayCell ? "text-purple-300" : "text-gray-200"}`}>
                                                 {format(dayObj, "EEE d")}
                                             </span>
-                                            {evs.length > 0 && (
-                                                <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 text-[10px] font-black">
-                                                    {evs.length}
-                                                </span>
-                                            )}
+                                            <span className="inline-flex items-center gap-1">
+                                                {hasWarnTri && (
+                                                    <AlertTriangle className="h-3 w-3 text-amber-400" aria-label="Possible interaction within 24h" />
+                                                )}
+                                                {hasDayNotes && (
+                                                    <span className="h-2 w-2 rounded-full bg-amber-400 inline-block" title="Day note attached" />
+                                                )}
+                                                {evs.length > 0 && (
+                                                    <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 text-[10px] font-black">
+                                                        {evs.length}
+                                                    </span>
+                                                )}
+                                            </span>
                                         </div>
                                         <div className="flex flex-col gap-1 flex-1">
                                             {evs.length === 0 ? (
                                                 <span className="text-[10px] text-gray-500 italic">No doses</span>
                                             ) : (
-                                                evs.map((ev, i) => (
-                                                    <div
-                                                        key={`${ev.med.id}-${ev.timestamp.getTime()}-${i}`}
-                                                        className="px-1.5 py-1 rounded-md bg-emerald-500/20 border border-emerald-500/30 text-[10px] text-emerald-100 leading-tight"
-                                                        title={`${ev.medTitle}${ev.dosage ? ` ${ev.dosage}` : ""} — ${format(ev.timestamp, "h:mm a")}`}
-                                                    >
-                                                        <div className="font-bold truncate">{ev.medTitle}</div>
-                                                        <div className="text-[9px] text-emerald-300/90 font-mono">
-                                                            {format(ev.timestamp, "h:mm a")}
+                                                evs.map((ev, i) => {
+                                                    const notePreview = firstWordsPreview([ev.reason, ev.note].filter(Boolean).join(": "))
+                                                    return (
+                                                        <div
+                                                            key={`${ev.med.id}-${ev.timestamp.getTime()}-${i}`}
+                                                            className="px-1.5 py-1 rounded-md bg-emerald-500/20 border border-emerald-500/30 text-[10px] text-emerald-100 leading-tight"
+                                                            title={`${ev.medTitle}${ev.dosage ? ` ${ev.dosage}` : ""} — ${format(ev.timestamp, "h:mm a")}${notePreview ? ` • ${notePreview}` : ""}`}
+                                                        >
+                                                            <div className="font-bold truncate flex items-center gap-1">
+                                                                <span className="truncate">{ev.medTitle}</span>
+                                                                {notePreview && <StickyNote className="h-2.5 w-2.5 text-amber-300 shrink-0" />}
+                                                            </div>
+                                                            <div className="text-[9px] text-emerald-300/90 font-mono">
+                                                                {format(ev.timestamp, "h:mm a")}
+                                                            </div>
                                                         </div>
-                                                    </div>
-                                                ))
+                                                    )
+                                                })
                                             )}
                                         </div>
                                     </div>
@@ -2146,6 +2992,8 @@ ${selectedMed ? `
                                         const evs = takenByDayMap.get(dk) || []
                                         const isSel = selectedTakenDayKey === dk
                                         const isTodayCell = isSameDay(dayObj, new Date())
+                                        const hasDayNotes = (dayNotesByKey.get(dk)?.length || 0) > 0
+                                        const hasWarnTri = (interactionDaysMap.get(dk)?.length || 0) > 0
                                         const inPeriod =
                                             calendarView === "month"
                                                 ? isSameMonth(dayObj, periodStartFloor)
@@ -2156,7 +3004,11 @@ ${selectedMed ? `
                                             <button
                                                 key={`all-taken-cal-${dk}`}
                                                 type="button"
-                                                onClick={() => inPeriod && setSelectedTakenDayKey(isSel ? null : dk)}
+                                                onClick={() => {
+                                                    if (!inPeriod) return
+                                                    setSelectedTakenDayKey(isSel ? null : dk)
+                                                    setSelectedCalendarDayKey(isSel ? null : dk)
+                                                }}
                                                 className={`p-1.5 rounded-xl border text-left transition-colors min-h-[78px] flex flex-col gap-1 ${
                                                     !inPeriod
                                                         ? "bg-white/[0.01] border-white/5 opacity-30 cursor-default"
@@ -2179,23 +3031,37 @@ ${selectedMed ? `
                                                     >
                                                         {showMonthPrefix ? format(dayObj, "MMM d") : format(dayObj, "d")}
                                                     </span>
-                                                    {inPeriod && evs.length > 0 && (
-                                                        <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 text-[9px] font-black leading-none">
-                                                            {evs.length}
+                                                    {inPeriod && (
+                                                        <span className="inline-flex items-center gap-1">
+                                                            {hasWarnTri && (
+                                                                <AlertTriangle className="h-2.5 w-2.5 text-amber-400" aria-label="Possible interaction within 24h" />
+                                                            )}
+                                                            {hasDayNotes && (
+                                                                <span className="h-1.5 w-1.5 rounded-full bg-amber-400 inline-block" title="Day note attached" />
+                                                            )}
+                                                            {evs.length > 0 && (
+                                                                <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 text-[9px] font-black leading-none">
+                                                                    {evs.length}
+                                                                </span>
+                                                            )}
                                                         </span>
                                                     )}
                                                 </div>
                                                 {inPeriod && evs.length > 0 && (
                                                     <div className="flex flex-col gap-0.5 w-full">
-                                                        {evs.slice(0, 3).map((ev, i) => (
-                                                            <span
-                                                                key={`${ev.med.id}-${ev.timestamp.getTime()}-${i}`}
-                                                                className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/30 text-[9px] text-emerald-100 font-semibold truncate block w-full"
-                                                                title={`${ev.medTitle} — ${format(ev.timestamp, "h:mm a")}`}
-                                                            >
-                                                                {ev.medTitle} • {format(ev.timestamp, "h:mm a")}
-                                                            </span>
-                                                        ))}
+                                                        {evs.slice(0, 3).map((ev, i) => {
+                                                            const notePrev = firstWordsPreview([ev.reason, ev.note].filter(Boolean).join(": "))
+                                                            return (
+                                                                <span
+                                                                    key={`${ev.med.id}-${ev.timestamp.getTime()}-${i}`}
+                                                                    className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/30 text-[9px] text-emerald-100 font-semibold truncate flex items-center justify-between gap-1 w-full"
+                                                                    title={`${ev.medTitle} — ${format(ev.timestamp, "h:mm a")}${notePrev ? ` • ${notePrev}` : ""}`}
+                                                                >
+                                                                    <span className="truncate">{ev.medTitle} • {format(ev.timestamp, "h:mm a")}</span>
+                                                                    {notePrev && <StickyNote className="h-2.5 w-2.5 text-amber-300 shrink-0" />}
+                                                                </span>
+                                                            )
+                                                        })}
                                                         {evs.length > 3 && (
                                                             <span className="text-[9px] text-emerald-300 font-bold pl-1">
                                                                 +{evs.length - 3} more
@@ -2211,7 +3077,7 @@ ${selectedMed ? `
                         </div>
                     )}
 
-                    {/* Chronological Taken Doses List with 1-click Edit via Usage Calendar */}
+                    {/* Chronological Taken Doses List with full reason/note + 1-click Edit via Usage Calendar */}
                     {visibleTakenLog.length === 0 ? (
                         <p className="text-xs text-gray-400 py-2">
                             No medications logged as taken in this {calendarView === "range" ? "date range" : calendarView}.
@@ -2221,169 +3087,142 @@ ${selectedMed ? `
                             {visibleTakenLog.map((ev, idx) => (
                                 <div
                                     key={`${ev.med.id}-${ev.timestamp.getTime()}-${idx}`}
-                                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-black/30 border border-white/5 text-xs"
+                                    className="flex flex-col gap-1 px-3 py-2 rounded-xl bg-black/30 border border-white/5 text-xs"
                                 >
-                                    <div className="flex items-center gap-2 min-w-0">
-                                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-bold text-[10px] shrink-0">
-                                            Taken
-                                        </span>
-                                        <span className="font-bold text-white truncate">{ev.medTitle}</span>
-                                        {ev.dosage && <span className="text-gray-400 text-[11px] shrink-0">{ev.dosage}</span>}
+                                    <div className="flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2 min-w-0">
+                                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-bold text-[10px] shrink-0">
+                                                Taken
+                                            </span>
+                                            <span className="font-bold text-white truncate">{ev.medTitle}</span>
+                                            {ev.dosage && <span className="text-gray-400 text-[11px] shrink-0">{ev.dosage}</span>}
+                                            {(ev.reason || ev.note) && (
+                                                <StickyNote className="h-3.5 w-3.5 text-amber-300 shrink-0" aria-label="Has reason or note" />
+                                            )}
+                                        </div>
+                                        <div className="flex items-center gap-2 shrink-0">
+                                            <span className="text-gray-300 font-mono text-[11px]">
+                                                {format(ev.timestamp, "MMM d, h:mm a")}
+                                            </span>
+                                            <HealthTooltip content="Open Usage Calendar to edit this dose time, reason, or note">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setUsageCalendarMed(ev.med)}
+                                                    className="px-2 py-1 rounded-lg bg-white/5 hover:bg-emerald-500/20 border border-white/10 text-emerald-300 text-[11px] font-semibold cursor-pointer"
+                                                >
+                                                    Edit
+                                                </button>
+                                            </HealthTooltip>
+                                        </div>
                                     </div>
-                                    <div className="flex items-center gap-2 shrink-0">
-                                        <span className="text-gray-300 font-mono text-[11px]">
-                                            {format(ev.timestamp, "MMM d, h:mm a")}
-                                        </span>
-                                        <HealthTooltip content="Open Usage Calendar to edit this dose time">
-                                            <button
-                                                type="button"
-                                                onClick={() => setUsageCalendarMed(ev.med)}
-                                                className="px-2 py-1 rounded-lg bg-white/5 hover:bg-emerald-500/20 border border-white/10 text-emerald-300 text-[11px] font-semibold cursor-pointer"
-                                            >
-                                                Edit
-                                            </button>
-                                        </HealthTooltip>
-                                    </div>
+                                    {(ev.reason || ev.note) && (
+                                        <div className="pl-2 border-l-2 border-amber-500/40 text-[11px] text-amber-100/90 space-y-0.5">
+                                            {ev.reason && <div className="font-semibold text-amber-200">{ev.reason}</div>}
+                                            {ev.note && <div className="text-gray-200 whitespace-pre-wrap">{ev.note}</div>}
+                                        </div>
+                                    )}
                                 </div>
                             ))}
                         </div>
                     )}
                 </div>
 
-                {/* Unscheduled / as needed & Preview meds grouped by section in List order */}
-                {unscheduledSections.length > 0 && (
-                    <div className="rounded-2xl p-4 md:p-5 bg-[#1e1e1e] border border-white/10 space-y-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
-                            <h3 className="text-sm font-bold text-gray-200">
-                                Unscheduled / As Needed &amp; Preview Medications
-                            </h3>
-                            <span className="text-[11px] text-gray-400">
-                                Medications without fixed clock times or preview templates
-                            </span>
+                {/* Timeline Print / PDF Options Modal */}
+                {showTimelineExportModal && (
+                    <div
+                        className="fixed inset-0 z-[140] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+                        onClick={() => setShowTimelineExportModal(false)}
+                    >
+                        <div
+                            className="w-full max-w-md bg-[#1a1a20] border border-white/15 rounded-2xl p-5 shadow-2xl text-white space-y-4"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
+                                <h3 className="text-sm font-bold text-white">Timeline Print / PDF — {periodTitle}</h3>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowTimelineExportModal(false)}
+                                    className="p-1 text-gray-400 hover:text-white cursor-pointer"
+                                >
+                                    <X className="h-4 w-4" />
+                                </button>
+                            </div>
+                            <div className="space-y-2 text-xs text-gray-200">
+                                <label className="flex items-center gap-2 cursor-pointer select-none">
+                                    <input
+                                        type="checkbox"
+                                        checked={tlIncludeDoseNotes}
+                                        onChange={(e) => setTlIncludeDoseNotes(e.target.checked)}
+                                        className="rounded border-gray-600 text-purple-600"
+                                    />
+                                    <span>Include dose reasons and notes</span>
+                                </label>
+                                <label className="flex items-center gap-2 cursor-pointer select-none">
+                                    <input
+                                        type="checkbox"
+                                        checked={tlIncludeDayNotes}
+                                        onChange={(e) => setTlIncludeDayNotes(e.target.checked)}
+                                        className="rounded border-gray-600 text-purple-600"
+                                    />
+                                    <span>Include day notes</span>
+                                </label>
+                                <label className="flex items-center gap-2 cursor-pointer select-none">
+                                    <input
+                                        type="checkbox"
+                                        checked={tlIncludePrivateNotes}
+                                        onChange={(e) => setTlIncludePrivateNotes(e.target.checked)}
+                                        className="rounded border-gray-600 text-purple-600"
+                                    />
+                                    <span>Include private day notes</span>
+                                </label>
+                            </div>
+                            <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        printMedicationTimeline({
+                                            periodTitle,
+                                            doses: allPeriodExportRows,
+                                            dayNotes: visibleDayNotes,
+                                            includeDoseNotes: tlIncludeDoseNotes,
+                                            includeDayNotes: tlIncludeDayNotes,
+                                            includePrivateNotes: tlIncludePrivateNotes,
+                                            possibleInteractionsSummary,
+                                        })
+                                        setShowTimelineExportModal(false)
+                                    }}
+                                    className="h-9 px-3 rounded-lg bg-blue-500/20 hover:bg-blue-500/30 border border-blue-500/35 text-blue-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                                >
+                                    <Printer className="h-3.5 w-3.5" /> Print
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        downloadMedicationTimelinePDF({
+                                            periodTitle,
+                                            doses: allPeriodExportRows,
+                                            dayNotes: visibleDayNotes,
+                                            includeDoseNotes: tlIncludeDoseNotes,
+                                            includeDayNotes: tlIncludeDayNotes,
+                                            includePrivateNotes: tlIncludePrivateNotes,
+                                            possibleInteractionsSummary,
+                                        })
+                                        setShowTimelineExportModal(false)
+                                        toast.success("Timeline PDF downloaded")
+                                    }}
+                                    className="h-9 px-3.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                                >
+                                    <FileDown className="h-3.5 w-3.5" /> Download PDF
+                                </button>
+                            </div>
                         </div>
-                        {unscheduledSections.map(([secName, items]) => {
-                            const prevCount = items.filter((m) => m.isPreview || m.item_metadata?.is_preview).length
-                            const isPreviewOnly = prevCount === items.length
-                            return (
-                                <div key={`tl-unsched-${secName}`} className="space-y-2">
-                                    <div className="flex items-center gap-2">
-                                        <Tag className={`h-3.5 w-3.5 ${isPreviewOnly ? "text-amber-300" : "text-purple-300"}`} />
-                                        <h4 className={`text-xs font-bold ${isPreviewOnly ? "text-amber-200" : "text-purple-200"}`}>
-                                            {secName}
-                                        </h4>
-                                        <span className="px-1.5 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-gray-300">
-                                            {items.length}
-                                        </span>
-                                        {prevCount > 0 && (
-                                            <span className="px-1.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-[10px] font-semibold text-amber-200">
-                                                From Rx Import (Preview)
-                                            </span>
-                                        )}
-                                    </div>
-                                    <div className="grid gap-2.5" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))" }}>
-                                        {items.map((med) => {
-                                            const isPrev = Boolean(med.isPreview || med.item_metadata?.is_preview)
-                                            if (isPrev) {
-                                                const p = med.presetData || med.item_metadata || {}
-                                                return (
-                                                    <div
-                                                        key={med.id}
-                                                        className="p-3 rounded-xl bg-amber-950/15 border border-dashed border-amber-500/45 flex flex-col justify-between gap-2"
-                                                    >
-                                                        <div className="space-y-1">
-                                                            <div className="flex items-start justify-between gap-2">
-                                                                <div className="flex items-center gap-2 min-w-0">
-                                                                    {getPillIcon(med, "h-6 w-6")}
-                                                                    <div className="min-w-0">
-                                                                        <div className="text-xs font-bold text-amber-100 truncate">{med.title}</div>
-                                                                        {med.item_metadata?.dosage && (
-                                                                            <div className="text-[11px] text-amber-200/70">{med.item_metadata.dosage}</div>
-                                                                        )}
-                                                                    </div>
-                                                                </div>
-                                                                <HealthTooltip content="Preview — not saved to your medication list, no schedule or dose history, and not counted in stats.">
-                                                                    <span className="px-1.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10px] font-bold shrink-0">
-                                                                        Preview — not in my med list
-                                                                    </span>
-                                                                </HealthTooltip>
-                                                            </div>
-                                                            <div className="text-[11px] text-gray-300 flex items-center gap-1.5">
-                                                                <Clock className="h-3 w-3 text-amber-300/80 shrink-0" />
-                                                                <span>{med.item_metadata?.frequency || "As directed"}</span>
-                                                            </div>
-                                                        </div>
-                                                        <div className="flex items-center justify-between pt-1.5 border-t border-amber-500/20">
-                                                            <span className="text-[10px] text-gray-400 truncate">{med.item_metadata?.purpose || getMedCategory(med)}</span>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => {
-                                                                    setSelectedMed(null)
-                                                                    setPrefillTarget({
-                                                                        mode: "preset_add",
-                                                                        fields: {
-                                                                            name: med.title,
-                                                                            dosage: p.dosage || med.item_metadata?.dosage || "",
-                                                                            frequency: p.frequency || med.item_metadata?.frequency || "As directed",
-                                                                            purpose: p.purpose || med.item_metadata?.purpose || "",
-                                                                            category: getMedCategory(med),
-                                                                            pillShape: p.shape || med.item_metadata?.pillShape || "round",
-                                                                            pillColor: p.color || med.item_metadata?.pillColor || "#FFFFFF",
-                                                                        },
-                                                                    })
-                                                                    setShowAddModal(true)
-                                                                }}
-                                                                className="h-6 px-2 rounded-md bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 text-amber-100 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
-                                                            >
-                                                                <Plus className="h-3 w-3" /> Add to my meds
-                                                            </button>
-                                                        </div>
-                                                    </div>
-                                                )
-                                            }
-                                            const est = calculatePillCountEstimate(med.item_metadata)
-                                            return (
-                                                <div
-                                                    key={med.id}
-                                                    className="p-3 rounded-xl bg-purple-950/20 border border-purple-500/25 flex items-center justify-between gap-2"
-                                                >
-                                                    <div className="flex items-center gap-2 min-w-0">
-                                                        {getPillIcon(med, "h-6 w-6")}
-                                                        <div className="min-w-0">
-                                                            <div className="text-xs font-bold text-white truncate">{med.title}</div>
-                                                            <div className="text-[11px] text-gray-400 truncate">
-                                                                {[med.item_metadata?.dosage, med.item_metadata?.frequency || "As needed"].filter(Boolean).join(" • ")}
-                                                            </div>
-                                                            {est?.tracked && (
-                                                                <div className="text-[10px] text-emerald-300">
-                                                                    Est. left: {est.remaining}{est.runOutDateStr ? ` • Runs out ${est.runOutDateStr}` : ""}
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                    <HealthTooltip content="View medication usage calendar and dose history">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setUsageCalendarMed(med)}
-                                                            aria-label={`Usage calendar for ${med.title}`}
-                                                            className="h-7 w-7 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 inline-flex items-center justify-center shrink-0 cursor-pointer"
-                                                        >
-                                                            <CalendarIcon className="h-3.5 w-3.5" />
-                                                        </button>
-                                                    </HealthTooltip>
-                                                </div>
-                                            )
-                                        })}
-                                    </div>
-                                </div>
-                            )
-                        })}
                     </div>
                 )}
             </div>
         )
     }
 
-    const renderDayView = () => {
+    const renderDayView = (renderHeader?: () => React.ReactNode) => {
         const hours = eachHourOfInterval({ start: startOfDay(currentDate), end: endOfDay(currentDate) })
         const allEvents = getEventsForDay(currentDate)
 
@@ -2397,19 +3236,12 @@ ${selectedMed ? `
         const displayHours = showFullTimeline ? hours : hoursWithMeds
 
         return (
-            <div className={`rounded-2xl p-6 border w-full ${theme === 'light' ? 'bg-white border-gray-200' : 'bg-[#1e1e1e] border-white/10'}`}>
-                <div className="flex justify-between items-center mb-6">
-                    <h2 className="text-2xl font-bold">{format(currentDate, 'EEEE, MMMM d, yyyy')}</h2>
-                    <div className="flex gap-2">
-                        <button onClick={() => setCurrentDate(addDays(currentDate, -1))} className="p-2 hover:bg-white/10 rounded-lg">
-                            <ChevronLeft className="h-5 w-5" />
-                        </button>
-                        <button onClick={() => setCurrentDate(new Date())} className="px-4 py-2 bg-purple-600 hover:bg-purple-500 rounded-lg text-sm text-white font-bold">Today</button>
-                        <button onClick={() => setCurrentDate(addDays(currentDate, 1))} className="p-2 hover:bg-white/10 rounded-lg">
-                            <ChevronRight className="h-5 w-5" />
-                        </button>
+            <div className={`rounded-2xl p-4 md:p-6 border w-full ${theme === 'light' ? 'bg-white border-gray-200' : 'bg-[#1e1e1e] border-white/10'}`}>
+                {renderHeader ? renderHeader() : (
+                    <div className="flex justify-between items-center mb-6">
+                        <h2 className="text-2xl font-bold">{format(currentDate, 'EEEE, MMMM d, yyyy')}</h2>
                     </div>
-                </div>
+                )}
 
                 {/* Toggle Full Timeline Button */}
                 <div className="mb-4 flex justify-between items-center">
@@ -2537,29 +3369,50 @@ ${selectedMed ? `
         )
     }
 
-    const renderWeekView = () => {
-        const weekDays = eachDayOfInterval({ start: startOfWeek(currentDate), end: endOfWeek(currentDate) })
+    const renderWeekView = (
+        renderHeader?: () => React.ReactNode,
+        interactionDaysMap?: Map<string, InteractionFlag[]>,
+        dayNotesByKey?: Map<string, MedDayNote[]>
+    ) => {
+        const weekDays = eachDayOfInterval({ start: startOfWeek(currentDate, { weekStartsOn: 0 }), end: endOfWeek(currentDate, { weekStartsOn: 0 }) })
 
         return (
             <div className="bg-[#1e1e1e] rounded-2xl p-4 md:p-6 border border-white/10 w-full">
-                <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
-                    <h2 className="text-xl md:text-2xl font-bold">Week of {format(weekDays[0], 'MMM d')} - {format(weekDays[6], 'MMM d')}</h2>
-                    <div className="flex gap-2 w-full md:w-auto">
-                        <button onClick={() => setCurrentDate(subWeeks(currentDate, 1))} className="flex-1 md:flex-none p-2 hover:bg-white/10 rounded-lg flex justify-center"><ChevronLeft className="h-5 w-5" /></button>
-                        <button onClick={() => setCurrentDate(new Date())} className="flex-1 md:flex-none px-4 py-2 bg-purple-600 hover:bg-purple-500 rounded-lg text-xs md:text-sm font-bold">This Week</button>
-                        <button onClick={() => setCurrentDate(addWeeks(currentDate, 1))} className="flex-1 md:flex-none p-2 hover:bg-white/10 rounded-lg flex justify-center"><ChevronRight className="h-5 w-5" /></button>
-                    </div>
-                </div>
+                {renderHeader ? renderHeader() : null}
                 <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-2 md:gap-3">
                     {weekDays.map((day, i) => {
+                        const dk = toLocalDateKeyStr(day)
                         const dayEvents = getEventsForDay(day)
                         const isToday = isSameDay(day, new Date())
+                        const isSelected = selectedCalendarDayKey === dk
+                        const hasWarnTri = (interactionDaysMap?.get(dk)?.length || 0) > 0
+                        const hasNoteDot = (dayNotesByKey?.get(dk)?.length || 0) > 0
 
                         return (
-                            <div key={i} className={`p-2 rounded-xl border flex flex-col ${isToday ? 'border-purple-500 bg-purple-500/5 shadow-[0_0_15px_-5px_rgba(168,85,247,0.2)]' : 'border-white/5 bg-black/20'} min-h-[140px] md:min-h-[220px]`}>
-                                <div className={`text-center mb-2 pb-1 border-b border-white/5 ${isToday ? 'text-purple-400 font-extrabold' : 'text-gray-400'}`}>
-                                    <div className="text-[8px] uppercase tracking-widest opacity-60">{format(day, 'EEE')}</div>
-                                    <div className="text-lg font-bold">{format(day, 'd')}</div>
+                            <div
+                                key={i}
+                                onClick={() => setSelectedCalendarDayKey(isSelected ? null : dk)}
+                                className={`p-2 rounded-xl border flex flex-col cursor-pointer transition-colors ${
+                                    isSelected
+                                        ? 'border-purple-400 bg-purple-500/15 ring-1 ring-purple-400/50'
+                                        : isToday
+                                            ? 'border-purple-500 bg-purple-500/5 shadow-[0_0_15px_-5px_rgba(168,85,247,0.2)]'
+                                            : 'border-white/5 bg-black/20 hover:bg-white/[0.04]'
+                                } min-h-[140px] md:min-h-[220px]`}
+                            >
+                                <div className={`flex items-center justify-between gap-1 mb-2 pb-1 border-b border-white/5 ${isToday ? 'text-purple-400 font-extrabold' : 'text-gray-400'}`}>
+                                    <div>
+                                        <div className="text-[8px] uppercase tracking-widest opacity-60">{format(day, 'EEE')}</div>
+                                        <div className="text-lg font-bold leading-none">{format(day, 'd')}</div>
+                                    </div>
+                                    <span className="inline-flex items-center gap-1">
+                                        {hasWarnTri && (
+                                            <AlertTriangle className="h-3 w-3 text-amber-400" aria-label="Possible interaction within 24h" />
+                                        )}
+                                        {hasNoteDot && (
+                                            <span className="h-2 w-2 rounded-full bg-amber-400 inline-block" title="Day note attached" />
+                                        )}
+                                    </span>
                                 </div>
                                 <div className="space-y-1 flex-1 overflow-y-auto custom-scrollbar pr-1 max-h-[180px]">
                                     {dayEvents.length === 0 ? (
@@ -2576,15 +3429,22 @@ ${selectedMed ? `
                                                     med.eventType === 'skipped' ? 'bg-orange-500/5' :
                                                         med.eventType === 'missed' ? 'bg-red-500/5' : 'bg-blue-500/5'
 
+                                            const notePreview = firstWordsPreview([med.doseReason, med.doseNote].filter(Boolean).join(": "))
+
                                             return (
-                                                <div key={idx} className={`text-[9px] p-1.5 rounded-lg border ${statusColor} ${bgColor} hover:scale-[1.02] transition-all`}>
+                                                <div
+                                                    key={idx}
+                                                    title={notePreview ? `${med.title}: ${notePreview}` : med.title}
+                                                    className={`text-[9px] p-1.5 rounded-lg border ${statusColor} ${bgColor} hover:scale-[1.02] transition-all`}
+                                                >
                                                     <div className="flex items-center justify-between gap-1 mb-0.5">
                                                         <div className="flex items-center gap-1 font-bold truncate">
-                                                            {med.eventType === 'taken' && <Check className="h-2.5 w-2.5 text-green-400" />}
-                                                            {med.eventType === 'skipped' && <X className="h-2.5 w-2.5 text-orange-400" />}
-                                                            {med.eventType === 'missed' && <AlertCircle className="h-2.5 w-2.5 text-red-400" />}
-                                                            {med.eventType === 'scheduled' && <Clock className="h-2.5 w-2.5 text-blue-400" />}
+                                                            {med.eventType === 'taken' && <Check className="h-2.5 w-2.5 text-green-400 shrink-0" />}
+                                                            {med.eventType === 'skipped' && <X className="h-2.5 w-2.5 text-orange-400 shrink-0" />}
+                                                            {med.eventType === 'missed' && <AlertCircle className="h-2.5 w-2.5 text-red-400 shrink-0" />}
+                                                            {med.eventType === 'scheduled' && <Clock className="h-2.5 w-2.5 text-blue-400 shrink-0" />}
                                                             <span className="truncate">{med.title}</span>
+                                                            {notePreview && <StickyNote className="h-2.5 w-2.5 text-amber-300 shrink-0" />}
                                                         </div>
                                                         <div className="font-mono text-[8px] opacity-40 shrink-0">{format(med.eventTime, 'H:mm')}</div>
                                                     </div>
@@ -2602,43 +3462,70 @@ ${selectedMed ? `
         )
     }
 
-    const renderMonthView = () => {
-        const calendarDays = eachDayOfInterval({ start: startOfWeek(startOfMonth(currentDate)), end: endOfWeek(endOfMonth(currentDate)) })
+    const renderMonthView = (
+        renderHeader?: () => React.ReactNode,
+        interactionDaysMap?: Map<string, InteractionFlag[]>,
+        dayNotesByKey?: Map<string, MedDayNote[]>
+    ) => {
+        const calendarDays = eachDayOfInterval({ start: startOfWeek(startOfMonth(currentDate), { weekStartsOn: 0 }), end: endOfWeek(endOfMonth(currentDate), { weekStartsOn: 0 }) })
 
         return (
-            <div className="bg-[#1e1e1e] rounded-2xl p-6 border border-white/10">
-                <div className="flex justify-between items-center mb-6">
-                    <h2 className="text-2xl font-bold">{format(currentDate, 'MMMM yyyy')}</h2>
-                    <div className="flex gap-2">
-                        <button onClick={() => setCurrentDate(subMonths(currentDate, 1))} className="p-2 hover:bg-white/10 rounded-lg"><ChevronLeft className="h-5 w-5" /></button>
-                        <button onClick={() => setCurrentDate(new Date())} className="px-4 py-2 bg-purple-600 hover:bg-purple-500 rounded-lg text-sm font-bold">This Month</button>
-                        <button onClick={() => setCurrentDate(addMonths(currentDate, 1))} className="p-2 hover:bg-white/10 rounded-lg"><ChevronRight className="h-5 w-5" /></button>
-                    </div>
-                </div>
+            <div className="bg-[#1e1e1e] rounded-2xl p-4 md:p-6 border border-white/10">
+                {renderHeader ? renderHeader() : null}
                 <div className="grid grid-cols-7 gap-1 md:gap-2">
                     {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => <div key={d} className="text-center text-[8px] md:text-[10px] font-bold text-gray-500 mb-1 md:mb-2 uppercase tracking-tight md:tracking-widest">{d}</div>)}
                     {calendarDays.map((day, i) => {
+                        const dk = toLocalDateKeyStr(day)
                         const dayEvents = getEventsForDay(day)
                         const isToday = isSameDay(day, new Date())
+                        const isSelected = selectedCalendarDayKey === dk
                         const isCurrent = isSameMonth(day, currentDate)
+                        const hasWarnTri = (interactionDaysMap?.get(dk)?.length || 0) > 0
+                        const hasNoteDot = (dayNotesByKey?.get(dk)?.length || 0) > 0
 
                         return (
-                            <div key={i} className={`min-h-[80px] md:min-h-[120px] border p-1 md:p-2 rounded-lg transition-all ${!isCurrent ? 'opacity-10' : ''} ${isToday ? 'border-purple-500 bg-purple-500/5' : 'border-white/5 bg-black/20 hover:bg-black/40'}`}>
-                                <div className={`text-right text-[10px] mb-1 ${isToday ? 'text-purple-400 font-extrabold' : 'opacity-30'}`}>{format(day, 'd')}</div>
+                            <div
+                                key={i}
+                                onClick={() => setSelectedCalendarDayKey(isSelected ? null : dk)}
+                                className={`min-h-[80px] md:min-h-[120px] border p-1 md:p-2 rounded-lg transition-all cursor-pointer ${!isCurrent ? 'opacity-20' : ''} ${
+                                    isSelected
+                                        ? 'border-purple-400 bg-purple-500/15 ring-1 ring-purple-400/50'
+                                        : isToday
+                                            ? 'border-purple-500 bg-purple-500/5'
+                                            : 'border-white/5 bg-black/20 hover:bg-black/40'
+                                }`}
+                            >
+                                <div className="flex items-center justify-between gap-1 mb-1">
+                                    <span className="inline-flex items-center gap-1">
+                                        {hasWarnTri && (
+                                            <AlertTriangle className="h-2.5 w-2.5 text-amber-400" aria-label="Possible interaction within 24h" />
+                                        )}
+                                        {hasNoteDot && (
+                                            <span className="h-1.5 w-1.5 rounded-full bg-amber-400 inline-block" title="Day note attached" />
+                                        )}
+                                    </span>
+                                    <span className={`text-[10px] ${isToday ? 'text-purple-400 font-extrabold' : 'opacity-40'}`}>{format(day, 'd')}</span>
+                                </div>
                                 <div className="space-y-0.5 md:space-y-1 max-h-[60px] md:max-h-[85px] overflow-hidden">
                                     {dayEvents.slice(0, 4).map((med: any, idx) => {
                                         const colorClass =
                                             med.eventType === 'taken' ? 'text-green-400' :
                                                 med.eventType === 'skipped' ? 'text-orange-400' :
                                                     med.eventType === 'missed' ? 'text-red-400' : 'text-blue-400'
+                                        const notePreview = firstWordsPreview([med.doseReason, med.doseNote].filter(Boolean).join(": "))
 
                                         return (
-                                            <div key={idx} className={`text-[8px] md:text-[9px] p-0.5 md:p-1 rounded flex items-center gap-0.5 md:gap-1 bg-white/5 truncate`}>
+                                            <div
+                                                key={idx}
+                                                title={notePreview ? `${med.title}: ${notePreview}` : med.title}
+                                                className={`text-[8px] md:text-[9px] p-0.5 md:p-1 rounded flex items-center gap-0.5 md:gap-1 bg-white/5 truncate`}
+                                            >
                                                 {med.eventType === 'taken' && <Check className={`h-2 w-2 md:h-2.5 md:w-2.5 ${colorClass} shrink-0`} />}
                                                 {med.eventType === 'skipped' && <X className={`h-2 w-2 md:h-2.5 md:w-2.5 ${colorClass} shrink-0`} />}
                                                 {med.eventType === 'missed' && <AlertCircle className={`h-2 w-2 md:h-2.5 md:w-2.5 ${colorClass} shrink-0`} />}
                                                 {med.eventType === 'scheduled' && <Clock className={`h-2 w-2 md:h-2.5 md:w-2.5 ${colorClass} shrink-0`} />}
                                                 <span className={`truncate ${med.eventType === 'taken' ? 'opacity-40' : 'font-medium'}`}>{med.title}</span>
+                                                {notePreview && <StickyNote className="h-2 w-2 text-amber-300 shrink-0 ml-auto" />}
                                             </div>
                                         )
                                     })}
@@ -2755,17 +3642,55 @@ ${selectedMed ? `
                     </div>
                 </div>
 
-                {/* Row 2: Search, Category Filter, Manage Categories, Pill Library, Import Rx, List / Timeline */}
-                <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative flex-1 min-w-[180px]">
-                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 h-4 w-4" />
-                        <input
-                            type="text"
-                            placeholder="Search medications..."
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            className="w-full h-9 pl-9 pr-3 bg-[#1e1e1e] border border-white/10 rounded-lg text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-purple-500 transition-colors"
-                        />
+                {/* Row 2: Search (50–60% on desktop) + Timeline sections chips on same line */}
+                <div className="space-y-2">
+                    <div className="flex flex-col md:flex-row md:items-center gap-2">
+                        <div className="relative w-full md:w-[55%] md:max-w-[58%] shrink-0">
+                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 h-4 w-4" />
+                            <input
+                                type="text"
+                                placeholder="Search medications, dose notes, or day notes..."
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                className="w-full h-9 pl-9 pr-3 bg-[#1e1e1e] border border-white/10 rounded-lg text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-purple-500 transition-colors"
+                            />
+                        </div>
+                        {viewMode === "timeline" && (() => {
+                            const headerSections: Array<[string, any[]]> =
+                                pickedDrugs.length > 0 || activeSelectedCategories.length > 0
+                                    ? activeDisplayedSections
+                                    : filteredMeds.length > 0
+                                        ? [["My Current Meds", filteredMeds]]
+                                        : []
+                            if (headerSections.length === 0) return null
+                            return (
+                                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                    <span className="text-[11px] font-semibold text-gray-400 shrink-0">Timeline sections:</span>
+                                    {headerSections.map(([secName, items]) => {
+                                        const prevCount = items.filter((m) => m.isPreview || m.item_metadata?.is_preview).length
+                                        const isPreviewOnly = prevCount === items.length
+                                        return (
+                                            <span
+                                                key={`tl-hdr-sec-${secName}`}
+                                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                                                    isPreviewOnly
+                                                        ? "bg-amber-500/15 border-amber-500/40 text-amber-200"
+                                                        : "bg-purple-500/20 border-purple-500/35 text-purple-200"
+                                                }`}
+                                            >
+                                                <span>{secName}</span>
+                                                <span className="text-[10px] opacity-80">({items.length})</span>
+                                                {prevCount > 0 && (
+                                                    <span className="text-[10px] text-amber-300">
+                                                        {isPreviewOnly ? "Preview" : `+${prevCount} preview`}
+                                                    </span>
+                                                )}
+                                            </span>
+                                        )
+                                    })}
+                                </div>
+                            )
+                        })()}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                         <div className="relative">
@@ -3008,6 +3933,35 @@ ${selectedMed ? `
                                 <span>Check interactions</span>
                             </button>
                         </HealthTooltip>
+                        <HealthTooltip content="View cached official FDA / DailyMed medication warnings across your active medications and pharmacist review status">
+                            <button
+                                type="button"
+                                onClick={() => setShowMedWarningsPanel((v) => !v)}
+                                className={`h-9 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                                    activeInteractionReport.flags.length > 0
+                                        ? "bg-amber-500/20 hover:bg-amber-500/30 border-amber-500/45 text-amber-200"
+                                        : "bg-[#1e1e1e] hover:bg-white/10 border-white/10 text-gray-300"
+                                }`}
+                            >
+                                <AlertTriangle className={`h-3.5 w-3.5 shrink-0 ${activeInteractionReport.flags.length > 0 ? "text-amber-400" : "text-gray-400"}`} />
+                                <span>Medication warnings ({activeInteractionReport.flags.length})</span>
+                            </button>
+                        </HealthTooltip>
+                        <HealthTooltip content="Warn before taking a medication if an interacting medication was taken within 12 hours or is scheduled within 4 hours">
+                            <label className="h-9 px-2.5 rounded-lg bg-[#1e1e1e] border border-white/10 text-xs text-gray-200 inline-flex items-center gap-1.5 cursor-pointer select-none">
+                                <input
+                                    type="checkbox"
+                                    checked={warnBeforeTaking}
+                                    onChange={(e) => {
+                                        const next = e.target.checked
+                                        setWarnBeforeTaking(next)
+                                        saveWarnBeforeTakingPref(user?.id, next)
+                                    }}
+                                    className="rounded border-gray-600 text-amber-500 focus:ring-0"
+                                />
+                                <span>Warn before taking</span>
+                            </label>
+                        </HealthTooltip>
                         <ShowArchivedToggle
                             showArchived={showArchivedMeds}
                             archivedCount={countArchivedRecords(allMedRecords)}
@@ -3065,6 +4019,70 @@ ${selectedMed ? `
                         </div>
                     </div>
                 </div>
+
+                {/* Active Medication Warnings Panel (DailyMed / openFDA cached check on active meds) */}
+                {showMedWarningsPanel && (
+                    <div className="mt-2 p-3.5 rounded-xl bg-amber-950/25 border border-amber-500/40 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 text-xs font-bold text-amber-200">
+                                <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+                                <span>Medication Warnings ({activeInteractionReport.flags.length} active label mention{activeInteractionReport.flags.length === 1 ? "" : "s"})</span>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowMedWarningsPanel(false)}
+                                className="p-1 rounded hover:bg-white/10 text-gray-400 hover:text-white cursor-pointer"
+                            >
+                                <X className="h-3.5 w-3.5" />
+                            </button>
+                        </div>
+                        {activeInteractionReport.flags.length === 0 ? (
+                            <p className="text-xs text-gray-300">
+                                No cached DailyMed / openFDA label interaction mentions found across your active medications. Tap &ldquo;Check interactions&rdquo; to fetch labels for any uncached meds.
+                            </p>
+                        ) : (
+                            <div className="space-y-2">
+                                {activeInteractionReport.flags.map((flag) => {
+                                    const pKey = makeInteractionPairKey(flag.medA, flag.medB)
+                                    const rev = reviewedPairs[pKey]
+                                    return (
+                                        <div key={flag.id} className="p-2.5 rounded-xl bg-black/35 border border-amber-500/30 space-y-1.5 text-xs">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <span className="font-bold text-amber-200">
+                                                    {flag.medA} + {flag.medB}
+                                                </span>
+                                                <label className="inline-flex items-center gap-1.5 text-[11px] text-gray-200 cursor-pointer select-none">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={Boolean(rev)}
+                                                        onChange={(e) => {
+                                                            if (e.target.checked) {
+                                                                saveReviewedPairRecord({
+                                                                    pairKey: pKey,
+                                                                    reviewedAt: toLocalDateKeyStr(new Date()),
+                                                                    note: "",
+                                                                })
+                                                            } else {
+                                                                const copy = { ...reviewedPairs }
+                                                                delete copy[pKey]
+                                                                setReviewedPairs(copy)
+                                                                saveReviewedInteractionPairs(user?.id, copy)
+                                                            }
+                                                        }}
+                                                        className="rounded border-gray-600 text-emerald-500 focus:ring-0"
+                                                    />
+                                                    <span>I reviewed this with my pharmacist{rev?.reviewedAt ? ` (${rev.reviewedAt})` : ""}</span>
+                                                </label>
+                                            </div>
+                                            <p className="text-amber-100 font-medium">{formatPossibleInteractionText(flag)}</p>
+                                            <p className="text-[11px] text-gray-300">&ldquo;{flag.excerpt}&rdquo;</p>
+                                        </div>
+                                    )
+                                })}
+                            </div>
+                        )}
+                    </div>
+                )}
 
                 {/* Active Pick Drugs or Category Filter Chips */}
                 {pickedDrugs.length > 0 ? (
@@ -3571,6 +4589,7 @@ ${selectedMed ? `
                                 const endDate = String(med.item_metadata?.endDate || "").trim()
                                 const todayIso = format(today, "yyyy-MM-dd")
                                 const isEndedMed = Boolean(endDate && endDate < todayIso)
+                                const cardWarnings = !isRecordArchived(med) && !isEndedMed ? (activeWarningsByMedId.get(med.id) || []) : []
 
                                 return (
                                 <div
@@ -3705,18 +4724,35 @@ ${selectedMed ? `
                                                 <Check className="h-3 w-3" /> Taken {takenLog.length}x
                                             </span>
                                         )}
-                                        {hasLogs && (
-                                            <HealthTooltip content="Undo today's logged dose status back to Not taken">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleResetDoseStatus(med)}
-                                                    className="px-1.5 py-0.5 bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white text-[10px] rounded-md border border-white/10 inline-flex items-center gap-0.5 transition-colors cursor-pointer"
-                                                >
-                                                    <RotateCcw className="h-2.5 w-2.5" /> Reset
-                                                </button>
-                                            </HealthTooltip>
-                                        )}
-                                    </div>
+                                            {hasLogs && (
+                                                <HealthTooltip content="Undo today's logged dose status back to Not taken">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleResetDoseStatus(med)}
+                                                        className="px-1.5 py-0.5 bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white text-[10px] rounded-md border border-white/10 inline-flex items-center gap-0.5 transition-colors cursor-pointer"
+                                                    >
+                                                        <RotateCcw className="h-2.5 w-2.5" /> Reset
+                                                    </button>
+                                                </HealthTooltip>
+                                            )}
+                                            {cardWarnings.length > 0 && (() => {
+                                                const w0 = cardWarnings[0]
+                                                const pKey = makeInteractionPairKey(w0.medA, w0.medB)
+                                                const rev = reviewedPairs[pKey]
+                                                return (
+                                                    <HealthTooltip content={`${formatPossibleInteractionText(w0)} Trigger sentence: "${w0.excerpt}"`}>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setShowMedWarningsPanel(true)}
+                                                            className="px-1.5 py-0.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-[10px] rounded-md border border-amber-500/40 inline-flex items-center gap-1 font-semibold cursor-pointer"
+                                                        >
+                                                            <AlertTriangle className="h-3 w-3 text-amber-400 shrink-0" />
+                                                            <span>{rev ? "Interaction (Reviewed)" : "Interaction"}</span>
+                                                        </button>
+                                                    </HealthTooltip>
+                                                )
+                                            })()}
+                                        </div>
 
                                     {/* Line 3: Reminder (if explicitly set) + Next scheduled dose */}
                                     {(hasReminder || liveNextDose) && (
@@ -3782,14 +4818,36 @@ ${selectedMed ? `
                                                             <div className="flex items-center gap-1">
                                                                 <button
                                                                     type="button"
-                                                                    onClick={() => handleAddAdherenceLog(med, "taken", slot.dateIso)}
+                                                                    onClick={async () => {
+                                                                        const idx = await handleAddAdherenceLog(med, "taken", slot.dateIso)
+                                                                        if (typeof idx === "number" && idx >= 0) {
+                                                                            setPendingDoseNote({
+                                                                                medId: med.id,
+                                                                                medTitle: med.title || "Medication",
+                                                                                logType: "taken",
+                                                                                index: idx,
+                                                                                timestamp: slot.dateIso,
+                                                                            })
+                                                                        }
+                                                                    }}
                                                                     className="px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/35 text-emerald-300 font-semibold text-[10px] cursor-pointer"
                                                                 >
                                                                     Taken
                                                                 </button>
                                                                 <button
                                                                     type="button"
-                                                                    onClick={() => handleAddAdherenceLog(med, "skipped", slot.dateIso)}
+                                                                    onClick={async () => {
+                                                                        const idx = await handleAddAdherenceLog(med, "skipped", slot.dateIso)
+                                                                        if (typeof idx === "number" && idx >= 0) {
+                                                                            setPendingDoseNote({
+                                                                                medId: med.id,
+                                                                                medTitle: med.title || "Medication",
+                                                                                logType: "skipped",
+                                                                                index: idx,
+                                                                                timestamp: slot.dateIso,
+                                                                            })
+                                                                        }
+                                                                    }}
                                                                     className="px-2 py-0.5 rounded bg-red-500/20 hover:bg-red-500/30 border border-red-500/35 text-red-300 font-semibold text-[10px] cursor-pointer"
                                                                 >
                                                                     Skipped
@@ -3818,6 +4876,8 @@ ${selectedMed ? `
                                             index: number
                                             date: Date
                                             dosage: string
+                                            reason: string
+                                            note: string
                                         }> = []
                                         takenLog.forEach((e: any, index: number) => {
                                             const rawTs = e?.timestamp || e
@@ -3829,6 +4889,8 @@ ${selectedMed ? `
                                                     index,
                                                     date: d,
                                                     dosage: String(e?.dosage || med.item_metadata?.dosage || ""),
+                                                    reason: typeof e?.reason === "string" ? e.reason.trim() : "",
+                                                    note: typeof e?.note === "string" ? e.note.trim() : "",
                                                 })
                                             }
                                         })
@@ -3836,12 +4898,15 @@ ${selectedMed ? `
                                             const rawTs = e?.timestamp || e
                                             const d = rawTs ? new Date(rawTs) : null
                                             if (d && !isNaN(d.getTime())) {
+                                                const rawR = typeof e?.reason === "string" ? e.reason.trim() : ""
                                                 mergedLogs.push({
                                                     key: `s-${index}-${d.getTime()}`,
                                                     logType: "skipped",
                                                     index,
                                                     date: d,
-                                                    dosage: String(e?.reason || ""),
+                                                    dosage: rawR,
+                                                    reason: rawR && rawR !== "Skipped" ? rawR : "",
+                                                    note: typeof e?.note === "string" ? e.note.trim() : "",
                                                 })
                                             }
                                         })
@@ -3959,12 +5024,21 @@ ${selectedMed ? `
                                                             <button
                                                                 type="button"
                                                                 onClick={async () => {
-                                                                    await handleAddAdherenceLog(
+                                                                    const idx = await handleAddAdherenceLog(
                                                                         med,
                                                                         cardAddingDose.logType,
                                                                         cardAddingDose.value
                                                                     )
                                                                     setCardAddingDose(null)
+                                                                    if (typeof idx === "number" && idx >= 0) {
+                                                                        setPendingDoseNote({
+                                                                            medId: med.id,
+                                                                            medTitle: med.title || "Medication",
+                                                                            logType: cardAddingDose.logType,
+                                                                            index: idx,
+                                                                            timestamp: new Date(cardAddingDose.value).toISOString(),
+                                                                        })
+                                                                    }
                                                                 }}
                                                                 className="px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold cursor-pointer"
                                                             >
@@ -3972,6 +5046,26 @@ ${selectedMed ? `
                                                             </button>
                                                         </div>
                                                     </div>
+                                                )}
+
+                                                {pendingDoseNote && pendingDoseNote.medId === med.id && (
+                                                    <MedDoseNotePromptBar
+                                                        pending={pendingDoseNote}
+                                                        previousReasons={previousDoseReasons}
+                                                        onSave={async (reason, note) => {
+                                                            await handleEditAdherenceLog(
+                                                                med,
+                                                                pendingDoseNote.logType,
+                                                                pendingDoseNote.index,
+                                                                pendingDoseNote.timestamp,
+                                                                reason,
+                                                                note
+                                                            )
+                                                            setPendingDoseNote(null)
+                                                        }}
+                                                        onDismiss={() => setPendingDoseNote(null)}
+                                                        compact
+                                                    />
                                                 )}
 
                                                 {isExpanded && (
@@ -4006,6 +5100,33 @@ ${selectedMed ? `
                                                                                 className="w-full px-2 py-1 rounded bg-[#2a2a2a] border border-gray-700 text-white text-[11px]"
                                                                                 style={{ colorScheme: "dark" }}
                                                                             />
+                                                                            <SmartSelect
+                                                                                fieldKey="med_dose_reason"
+                                                                                value={cardEditingDose.reason}
+                                                                                onChange={(r) =>
+                                                                                    setCardEditingDose({
+                                                                                        ...cardEditingDose,
+                                                                                        reason: r,
+                                                                                    })
+                                                                                }
+                                                                                previousValues={previousDoseReasons}
+                                                                                placeholder="Reason (optional or + Custom...)"
+                                                                                compact
+                                                                                allowClear
+                                                                            />
+                                                                            <input
+                                                                                type="text"
+                                                                                aria-label="Edit dose note"
+                                                                                placeholder="Note (optional)..."
+                                                                                value={cardEditingDose.note}
+                                                                                onChange={(e) =>
+                                                                                    setCardEditingDose({
+                                                                                        ...cardEditingDose,
+                                                                                        note: e.target.value,
+                                                                                    })
+                                                                                }
+                                                                                className="w-full px-2 py-1 rounded bg-[#2a2a2a] border border-gray-700 text-white text-[11px]"
+                                                                            />
                                                                             <div className="flex items-center justify-end gap-1.5">
                                                                                 <button
                                                                                     type="button"
@@ -4021,56 +5142,65 @@ ${selectedMed ? `
                                                                                             med,
                                                                                             entry.logType,
                                                                                             entry.index,
-                                                                                            cardEditingDose.value
+                                                                                            cardEditingDose.value,
+                                                                                            cardEditingDose.reason,
+                                                                                            cardEditingDose.note
                                                                                         )
                                                                                         setCardEditingDose(null)
                                                                                     }}
                                                                                     className="px-2.5 py-0.5 rounded bg-purple-600 hover:bg-purple-500 text-white text-[10px] font-bold cursor-pointer"
                                                                                 >
-                                                                                    Save time
+                                                                                    Save dose
                                                                                 </button>
                                                                             </div>
                                                                         </div>
                                                                     )
                                                                 }
 
+                                                                const hasDoseNote = Boolean(entry.reason || entry.note)
                                                                 return (
                                                                     <div
                                                                         key={entry.key}
-                                                                        className="flex flex-wrap items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-black/25 border border-white/5 text-[11px]"
+                                                                        className="flex flex-col gap-1 px-2 py-1 rounded-lg bg-black/25 border border-white/5 text-[11px]"
                                                                     >
-                                                                        <div className="flex items-center gap-1.5 min-w-0">
-                                                                            <span
-                                                                                className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase ${
-                                                                                    entry.logType === "taken"
-                                                                                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                                                                                        : "bg-red-500/20 text-red-300 border border-red-500/30"
-                                                                                }`}
-                                                                            >
-                                                                                {entry.logType === "taken" ? "Taken" : "Skipped"}
-                                                                            </span>
-                                                                            <span className="text-gray-200 font-medium truncate">
-                                                                                {format(entry.date, "EEE, MMM d • h:mm a")}
-                                                                            </span>
-                                                                        </div>
-                                                                        <div className="flex items-center gap-1 shrink-0">
-                                                                            <HealthTooltip content="Edit this dose's date and time">
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={() =>
-                                                                                        setCardEditingDose({
-                                                                                            medId: med.id,
-                                                                                            logType: entry.logType,
-                                                                                            index: entry.index,
-                                                                                            value: format(entry.date, "yyyy-MM-dd'T'HH:mm"),
-                                                                                        })
-                                                                                    }
-                                                                                    aria-label="Edit dose date and time"
-                                                                                    className="p-1 rounded bg-purple-500/15 hover:bg-purple-500/30 text-purple-300 cursor-pointer"
+                                                                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                                                            <div className="flex items-center gap-1.5 min-w-0">
+                                                                                <span
+                                                                                    className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase ${
+                                                                                        entry.logType === "taken"
+                                                                                            ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                                                                                            : "bg-red-500/20 text-red-300 border border-red-500/30"
+                                                                                    }`}
                                                                                 >
-                                                                                    <Edit className="h-3 w-3" />
-                                                                                </button>
-                                                                            </HealthTooltip>
+                                                                                    {entry.logType === "taken" ? "Taken" : "Skipped"}
+                                                                                </span>
+                                                                                <span className="text-gray-200 font-medium truncate">
+                                                                                    {format(entry.date, "EEE, MMM d • h:mm a")}
+                                                                                </span>
+                                                                                {hasDoseNote && (
+                                                                                    <StickyNote className="h-3 w-3 text-amber-300 shrink-0" aria-label="Has reason or note" />
+                                                                                )}
+                                                                            </div>
+                                                                            <div className="flex items-center gap-1 shrink-0">
+                                                                                <HealthTooltip content="Edit date, time, reason, or note">
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={() =>
+                                                                                            setCardEditingDose({
+                                                                                                medId: med.id,
+                                                                                                logType: entry.logType,
+                                                                                                index: entry.index,
+                                                                                                value: format(entry.date, "yyyy-MM-dd'T'HH:mm"),
+                                                                                                reason: entry.reason || "",
+                                                                                                note: entry.note || "",
+                                                                                            })
+                                                                                        }
+                                                                                        aria-label="Edit dose date, reason, and note"
+                                                                                        className="p-1 rounded bg-purple-500/15 hover:bg-purple-500/30 text-purple-300 cursor-pointer"
+                                                                                    >
+                                                                                        <Edit className="h-3 w-3" />
+                                                                                    </button>
+                                                                                </HealthTooltip>
                                                                             <HealthTooltip content="Remove this dose log entry">
                                                                                 <button
                                                                                     type="button"
@@ -4088,6 +5218,13 @@ ${selectedMed ? `
                                                                                 </button>
                                                                             </HealthTooltip>
                                                                         </div>
+                                                                        </div>
+                                                                        {hasDoseNote && (
+                                                                            <div className="pl-2 border-l-2 border-amber-500/40 text-[10px] text-amber-100 space-y-0.5">
+                                                                                {entry.reason && <div className="font-semibold text-amber-200">{entry.reason}</div>}
+                                                                                {entry.note && <div className="text-gray-200 whitespace-pre-wrap">{entry.note}</div>}
+                                                                            </div>
+                                                                        )}
                                                                     </div>
                                                                 )
                                                             })}
@@ -4352,43 +5489,85 @@ ${selectedMed ? `
                             )}
                         </div>
 
-                        <div className="flex flex-wrap sm:flex-nowrap items-stretch gap-3">
-                            <HealthTooltip content="Log this scheduled dose as taken right now">
+                        {alarmJustLogged && pendingDoseNote && pendingDoseNote.medId === activeReminder.id ? (
+                            <div className="space-y-3 text-left">
+                                <MedDoseNotePromptBar
+                                    pending={pendingDoseNote}
+                                    previousReasons={previousDoseReasons}
+                                    onSave={async (reason, note) => {
+                                        const currentPending = pendingDoseNote
+                                        await handleEditAdherenceLog(
+                                            activeReminder,
+                                            currentPending.logType,
+                                            currentPending.index,
+                                            currentPending.timestamp,
+                                            reason,
+                                            note
+                                        )
+                                        setPendingDoseNote(null)
+                                        setAlarmJustLogged(false)
+                                        setActiveReminder(null)
+                                    }}
+                                    onDismiss={() => {
+                                        setPendingDoseNote(null)
+                                        setAlarmJustLogged(false)
+                                        setActiveReminder(null)
+                                    }}
+                                />
                                 <button
                                     type="button"
                                     onClick={() => {
-                                        handleTakeMed(activeReminder)
+                                        setPendingDoseNote(null)
+                                        setAlarmJustLogged(false)
                                         setActiveReminder(null)
                                     }}
-                                    className="flex-1 min-w-[130px] py-3.5 px-4 bg-green-600 hover:bg-green-500 text-white rounded-xl font-bold text-base shadow-lg shadow-green-900/20 transition-all transform hover:scale-[1.02] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                    className="w-full py-2.5 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-sm font-bold cursor-pointer"
                                 >
-                                    <Check className="h-5 w-5 shrink-0" />
-                                    <span>TAKE NOW</span>
+                                    Done
                                 </button>
-                            </HealthTooltip>
-                            <HealthTooltip content="Record this scheduled dose as skipped (not subtracted from pill count)">
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        handleSkipMed(activeReminder)
-                                        setActiveReminder(null)
-                                    }}
-                                    className="py-3.5 px-4 bg-red-500/20 hover:bg-red-500/30 border border-red-500/35 text-red-300 hover:text-red-200 rounded-xl font-bold text-base transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                                >
-                                    <X className="h-5 w-5 shrink-0" />
-                                    <span>Skip</span>
-                                </button>
-                            </HealthTooltip>
-                            <HealthTooltip content="Dismiss reminder notice without logging Take or Skip">
-                                <button
-                                    type="button"
-                                    onClick={() => setActiveReminder(null)}
-                                    className="py-3.5 px-4 bg-gray-700 hover:bg-gray-600 text-white rounded-xl font-bold text-base transition-all inline-flex items-center justify-center cursor-pointer"
-                                >
-                                    Snooze
-                                </button>
-                            </HealthTooltip>
-                        </div>
+                            </div>
+                        ) : (
+                            <div className="flex flex-wrap sm:flex-nowrap items-stretch gap-3">
+                                <HealthTooltip content="Log this scheduled dose as taken right now">
+                                    <button
+                                        type="button"
+                                        onClick={async () => {
+                                            const saved = await handleTakeMed(activeReminder, undefined, { fromAlarm: true })
+                                            if (saved) setAlarmJustLogged(true)
+                                        }}
+                                        className="flex-1 min-w-[130px] py-3.5 px-4 bg-green-600 hover:bg-green-500 text-white rounded-xl font-bold text-base shadow-lg shadow-green-900/20 transition-all transform hover:scale-[1.02] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                    >
+                                        <Check className="h-5 w-5 shrink-0" />
+                                        <span>TAKE NOW</span>
+                                    </button>
+                                </HealthTooltip>
+                                <HealthTooltip content="Record this scheduled dose as skipped (not subtracted from pill count)">
+                                    <button
+                                        type="button"
+                                        onClick={async () => {
+                                            await handleSkipMed(activeReminder)
+                                            setAlarmJustLogged(true)
+                                        }}
+                                        className="py-3.5 px-4 bg-red-500/20 hover:bg-red-500/30 border border-red-500/35 text-red-300 hover:text-red-200 rounded-xl font-bold text-base transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                    >
+                                        <X className="h-5 w-5 shrink-0" />
+                                        <span>Skip</span>
+                                    </button>
+                                </HealthTooltip>
+                                <HealthTooltip content="Dismiss reminder notice without logging Take or Skip">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setAlarmJustLogged(false)
+                                            setActiveReminder(null)
+                                        }}
+                                        className="py-3.5 px-4 bg-gray-700 hover:bg-gray-600 text-white rounded-xl font-bold text-base transition-all inline-flex items-center justify-center cursor-pointer"
+                                    >
+                                        Snooze
+                                    </button>
+                                </HealthTooltip>
+                            </div>
+                        )}
                     </div>
                 </div>
             )}
@@ -4454,8 +5633,19 @@ ${selectedMed ? `
                         onLookupDrug={(name, gen) => handleDrugLookup(name, gen || detailMed.item_metadata?.genericName || "", detailMed)}
                         onOpenDoctors={() => router.push("/?page=type-health-records&tab=doctors", { scroll: false })}
                         onDeleteLogEntry={(logType, idx) => handleDeleteAdherenceLog(detailMed, logType, idx)}
-                        onEditLogEntry={(logType, idx, newIso) => handleEditAdherenceLog(detailMed, logType, idx, newIso)}
-                        onAddLogEntry={(logType, iso) => handleAddAdherenceLog(detailMed, logType, iso)}
+                        onEditLogEntry={(logType, idx, newIso, reason, note) => handleEditAdherenceLog(detailMed, logType, idx, newIso, reason, note)}
+                        onAddLogEntry={(logType, iso, reason, note) => handleAddAdherenceLog(detailMed, logType, iso, reason, note)}
+                        previousReasons={previousDoseReasons}
+                        interactionWarnings={(activeWarningsByMedId.get(detailMed.id) || []).map((f) => {
+                            const pKey = makeInteractionPairKey(f.medA, f.medB)
+                            const rev = reviewedPairs[pKey]
+                            return {
+                                text: formatPossibleInteractionText(f),
+                                excerpt: f.excerpt,
+                                reviewedAt: rev?.reviewedAt,
+                                reviewedNote: rev?.note,
+                            }
+                        })}
                         onExport={() => setExportModalState({ open: true, singleMed: detailMed })}
                     />
                 )
@@ -4489,6 +5679,8 @@ ${selectedMed ? `
                     initialPickedIds={pickedDrugs.length > 0 ? activeDisplayedAllMeds.map((m) => m.id) : []}
                     interactionReport={interactionResult}
                     customInteractionReport={customInteractionResult}
+                    dayNotes={isLocked ? [] : dayNotes}
+                    possibleInteractionsSummary={possibleInteractionsSummary}
                 />
             )}
 
@@ -4560,13 +5752,100 @@ ${selectedMed ? `
                         isOpen={Boolean(liveUsageCalMed)}
                         medication={liveUsageCalMed}
                         onClose={() => setUsageCalendarMed(null)}
-                        onAddLogEntry={(logType, iso) => handleAddAdherenceLog(liveUsageCalMed, logType, iso)}
-                        onEditLogEntry={(logType, idx, newIso) => handleEditAdherenceLog(liveUsageCalMed, logType, idx, newIso)}
+                        onAddLogEntry={(logType, iso, reason, note) => handleAddAdherenceLog(liveUsageCalMed, logType, iso, reason, note)}
+                        onEditLogEntry={(logType, idx, newIso, reason, note) => handleEditAdherenceLog(liveUsageCalMed, logType, idx, newIso, reason, note)}
                         onDeleteLogEntry={(logType, idx) => handleDeleteAdherenceLog(liveUsageCalMed, logType, idx)}
                         onIgnoreSlot={(slotKey) => handleIgnoreUnloggedSlot(liveUsageCalMed, slotKey)}
+                        previousReasons={previousDoseReasons}
                     />
                 )
             })()}
+
+            {/* Calendar Day Notes Modal */}
+            <MedDayNotesModal
+                isOpen={dayNotesModalOpen}
+                onClose={() => setDayNotesModalOpen(false)}
+                notes={dayNotes}
+                medications={medRecords}
+                periodStartStr={(() => {
+                    if (calendarView === "day") return toLocalDateKeyStr(currentDate)
+                    if (calendarView === "week") return toLocalDateKeyStr(startOfWeek(currentDate, { weekStartsOn: 0 }))
+                    if (calendarView === "month") return toLocalDateKeyStr(startOfMonth(currentDate))
+                    return rangeStartDate || toLocalDateKeyStr(new Date())
+                })()}
+                periodEndStr={(() => {
+                    if (calendarView === "day") return toLocalDateKeyStr(currentDate)
+                    if (calendarView === "week") return toLocalDateKeyStr(endOfWeek(currentDate, { weekStartsOn: 0 }))
+                    if (calendarView === "month") return toLocalDateKeyStr(endOfMonth(currentDate))
+                    return rangeEndDate || toLocalDateKeyStr(new Date())
+                })()}
+                initialDateStr={dayNotesInitialDate}
+                initialEditingNote={dayNotesEditingNote}
+                startCreating={dayNotesStartCreating}
+                missingTable={dayNotesMissingTable}
+                isLocked={isLocked}
+                onCreateNote={async (payload) => {
+                    if (!user?.id) return null
+                    const res = await createMedDayNote(user.id, payload)
+                    if (res.note) {
+                        setDayNotes((prev) => [res.note!, ...prev])
+                        toast.success("Day note saved")
+                        return res.note
+                    }
+                    toast.error(res.error || "Could not save day note")
+                    return null
+                }}
+                onUpdateNote={async (noteId, payload) => {
+                    if (!user?.id) return null
+                    const res = await updateMedDayNote(user.id, noteId, payload)
+                    if (res.note) {
+                        setDayNotes((prev) => prev.map((n) => (n.id === noteId ? res.note! : n)))
+                        toast.success("Day note updated")
+                        return res.note
+                    }
+                    toast.error(res.error || "Could not update day note")
+                    return null
+                }}
+                onDeleteNote={async (noteId) => {
+                    if (!user?.id) return false
+                    const res = await deleteMedDayNote(user.id, noteId)
+                    if (res.ok) {
+                        setDayNotes((prev) => prev.filter((n) => n.id !== noteId))
+                        toast.success("Day note deleted")
+                        return true
+                    }
+                    toast.error(res.error || "Could not delete day note")
+                    return false
+                }}
+            />
+
+            {/* Confirm Before Taking Modal (12h taken / 4h scheduled overlap with cached FDA label interaction) */}
+            <MedInteractionConfirmModal
+                conflict={takeConfirmState?.conflict || null}
+                targetMedTitle={takeConfirmState?.med?.title || ""}
+                onTakeAnyway={async (reviewedInfo) => {
+                    saveReviewedPairRecord(reviewedInfo)
+                    const st = takeConfirmState
+                    setTakeConfirmState(null)
+                    if (st) {
+                        await performDirectTake(st.med, st.overrideTime, { fromAlarm: st.fromAlarm })
+                        if (st.fromAlarm) setAlarmJustLogged(true)
+                    }
+                }}
+                onSkipAndAddNote={async (reviewedInfo) => {
+                    saveReviewedPairRecord(reviewedInfo)
+                    const st = takeConfirmState
+                    setTakeConfirmState(null)
+                    if (st) {
+                        await handleSkipMed(st.med)
+                        if (st.fromAlarm) setAlarmJustLogged(true)
+                    }
+                }}
+                onCancel={() => {
+                    setTakeConfirmState(null)
+                    setAlarmJustLogged(false)
+                }}
+            />
 
             {/* Refill Modal */}
             {refillMed && (

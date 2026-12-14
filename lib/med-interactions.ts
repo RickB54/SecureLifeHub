@@ -1,6 +1,8 @@
 "use client"
 
 import { fetchOfficialDrugLabels, type OfficialDrugLabel } from "./drug-database"
+import { getDayIntervalFromFrequency, getEffectiveReminderTimes, isMedAsNeeded, parseReminderTimes } from "./pill-count"
+import { extractDateOnlyStr, toLocalDateKeyStr, type ReviewedInteractionPair } from "./med-day-notes"
 
 // ============================================================================
 // 1. SHARED RX QUICK IMPORT PRESET GROUPS (Single Source of Truth)
@@ -119,6 +121,7 @@ export interface InteractionTargetMed {
   id: string
   name: string
   genericName?: string
+  drugClass?: string
   dosage?: string
   category?: string
   isPreview: boolean
@@ -281,7 +284,8 @@ function extractDrugSearchTerms(med: InteractionTargetMed, label: OfficialDrugLa
   if (parens) addExact(parens[1])
   addExact(med.genericName)
 
-  // From official FDA label
+  // From official FDA label + optional saved drugClass
+  const classBlobParts = [med.drugClass || ""]
   if (label) {
     if (label.genericName) {
       addExact(label.genericName)
@@ -295,17 +299,17 @@ function extractDrugSearchTerms(med: InteractionTargetMed, label: OfficialDrugLa
     if (Array.isArray(label.brandNames)) {
       for (const b of label.brandNames.slice(0, 6)) addExact(b)
     }
-
-    // Extract pharmacological class keywords ONLY from official FDA label class fields
-    const classBlob = [
+    classBlobParts.push(
       label.drugClass || "",
       ...(label.pharmClassEpc || []),
       ...(label.pharmClassMoa || []),
-      ...(label.pharmClassCs || []),
-    ]
-      .join(" ")
-      .toLowerCase()
+      ...(label.pharmClassCs || [])
+    )
+  }
 
+  // Extract pharmacological class keywords from official FDA label / saved class fields
+  const classBlob = classBlobParts.join(" ").toLowerCase()
+  if (classBlob.trim()) {
     const knownFdaClassPatterns: Array<{ detect: RegExp; searchTerms: string[] }> = [
       { detect: /nonsteroidal anti-inflammatory|nsaid/i, searchTerms: ["nsaid", "nsaids", "nonsteroidal anti-inflammatory"] },
       { detect: /corticosteroid|glucocorticoid/i, searchTerms: ["corticosteroid", "corticosteroids", "steroid"] },
@@ -559,4 +563,217 @@ export async function runFullInteractionCheck(meds: InteractionTargetMed[]): Pro
 
   await Promise.all(workers)
   return analyzePairwiseInteractions(uniqueMeds, map)
+}
+
+export function makeInteractionPairKey(nameA: string, nameB: string): string {
+  const a = normalizeMedBaseName(nameA) || nameA.trim().toLowerCase()
+  const b = normalizeMedBaseName(nameB) || nameB.trim().toLowerCase()
+  return [a, b].sort().join("::")
+}
+
+export function formatPossibleInteractionText(flag: InteractionFlag): string {
+  return `Possible interaction: the label for ${flag.sourceDrug} mentions ${flag.matchedTerm}. Ask your pharmacist.`
+}
+
+export function doesFlagMatchMedTitle(flag: InteractionFlag, medTitle: string): boolean {
+  const target = normalizeMedBaseName(medTitle) || medTitle.trim().toLowerCase()
+  if (!target) return false
+  const a = normalizeMedBaseName(flag.medA) || flag.medA.trim().toLowerCase()
+  const b = normalizeMedBaseName(flag.medB) || flag.medB.trim().toLowerCase()
+  return target === a || target === b
+}
+
+function getMedTimestampPointsInWindow(med: any, windowStartMs: number, windowEndMs: number): number[] {
+  const meta = med?.item_metadata || {}
+  const points: number[] = []
+
+  const takenLog = Array.isArray(meta.takenLog) ? meta.takenLog : []
+  for (const e of takenLog) {
+    const ts = e?.timestamp || e
+    if (!ts) continue
+    const t = new Date(ts).getTime()
+    if (!isNaN(t) && t >= windowStartMs && t <= windowEndMs) {
+      points.push(t)
+    }
+  }
+
+  // Include scheduled slots on active non-as-needed meds (or explicit reminders on as-needed)
+  const rems = isMedAsNeeded(meta) ? parseReminderTimes(meta.reminders) : getEffectiveReminderTimes(meta)
+  if (rems.length > 0) {
+    const startStr = extractDateOnlyStr(meta.startDate)
+    const endStr = extractDateOnlyStr(meta.endDate)
+    const interval = getDayIntervalFromFrequency(meta.frequency)
+
+    const startD = new Date(windowStartMs)
+    const cur = new Date(startD.getFullYear(), startD.getMonth(), startD.getDate(), 0, 0, 0, 0)
+    const endD = new Date(windowEndMs)
+    const limit = new Date(endD.getFullYear(), endD.getMonth(), endD.getDate(), 23, 59, 59, 999)
+
+    let guard = 0
+    while (cur.getTime() <= limit.getTime() && guard < 120) {
+      guard++
+      const dk = toLocalDateKeyStr(cur)
+      const inBounds = (!startStr || dk >= startStr) && (!endStr || dk <= endStr)
+      let matchesInterval = true
+      if (inBounds && interval > 1 && startStr) {
+        const [sy, sm, sd] = startStr.split("-").map(Number)
+        const anchor = new Date(sy, (sm || 1) - 1, sd || 1, 0, 0, 0, 0)
+        const diffDays = Math.round((cur.getTime() - anchor.getTime()) / 86400000)
+        matchesInterval = diffDays >= 0 && diffDays % interval === 0
+      }
+      if (inBounds && matchesInterval) {
+        for (const r of rems) {
+          const slotMs = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate(), r.hh, r.mm, 0, 0).getTime()
+          if (slotMs >= windowStartMs && slotMs <= windowEndMs) {
+            points.push(slotMs)
+          }
+        }
+      }
+      cur.setDate(cur.getDate() + 1)
+    }
+  }
+
+  return points
+}
+
+export interface TakeConfirmationConflict {
+  flag: InteractionFlag
+  pairKey: string
+  partnerMed: any
+  relation: "taken" | "scheduled"
+  atTimeLabel: string
+}
+
+/**
+ * Checks whether `targetMed` has an unreviewed interaction flag with any active medication
+ * taken in the last 12 hours or scheduled within the next 4 hours.
+ */
+export function findTakeConfirmationConflict(
+  targetMed: any,
+  activeMeds: any[],
+  flags: InteractionFlag[],
+  reviewedMap: Record<string, ReviewedInteractionPair>,
+  now: Date = new Date()
+): TakeConfirmationConflict | null {
+  if (!targetMed || flags.length === 0) return null
+  const targetTitle = String(targetMed.title || "")
+  const targetNorm = normalizeMedBaseName(targetTitle) || targetTitle.trim().toLowerCase()
+  const nowMs = now.getTime()
+  const lookback12h = nowMs - 12 * 3600 * 1000
+  const lookahead4h = nowMs + 4 * 3600 * 1000
+
+  for (const flag of flags) {
+    if (!doesFlagMatchMedTitle(flag, targetTitle)) continue
+    const pairKey = makeInteractionPairKey(flag.medA, flag.medB)
+    if (reviewedMap[pairKey]) continue
+
+    const partnerNorm =
+      (normalizeMedBaseName(flag.medA) || flag.medA.trim().toLowerCase()) === targetNorm
+        ? normalizeMedBaseName(flag.medB) || flag.medB.trim().toLowerCase()
+        : normalizeMedBaseName(flag.medA) || flag.medA.trim().toLowerCase()
+
+    for (const m of activeMeds) {
+      if (!m || m.id === targetMed.id) continue
+      const mNorm = normalizeMedBaseName(m.title) || String(m.title || "").trim().toLowerCase()
+      if (mNorm !== partnerNorm) continue
+
+      // Check taken in last 12h first
+      const takenLog = Array.isArray(m.item_metadata?.takenLog) ? m.item_metadata.takenLog : []
+      for (const e of takenLog) {
+        const ts = e?.timestamp || e
+        if (!ts) continue
+        const d = new Date(ts)
+        if (!isNaN(d.getTime()) && d.getTime() >= lookback12h && d.getTime() <= nowMs) {
+          const atTimeLabel = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+          return { flag, pairKey, partnerMed: m, relation: "taken", atTimeLabel }
+        }
+      }
+
+      // Check scheduled in next 4h
+      const meta = m.item_metadata || {}
+      const rems = isMedAsNeeded(meta) ? parseReminderTimes(meta.reminders) : getEffectiveReminderTimes(meta)
+      for (let dayOffset = 0; dayOffset <= 1; dayOffset++) {
+        const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset)
+        for (const r of rems) {
+          const slot = new Date(day.getFullYear(), day.getMonth(), day.getDate(), r.hh, r.mm, 0, 0)
+          if (slot.getTime() >= nowMs - 60000 && slot.getTime() <= lookahead4h) {
+            const atTimeLabel = slot.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+            return { flag, pairKey, partnerMed: m, relation: "scheduled", atTimeLabel }
+          }
+        }
+      }
+    }
+  }
+
+  return null
+}
+
+/**
+ * Returns a map from YYYY-MM-DD to interaction flags where BOTH drugs in the pair
+ * are scheduled or taken within 24 hours of each other overlapping that calendar day.
+ */
+export function findDaysWithInteractionPair(
+  activeMeds: any[],
+  flags: InteractionFlag[],
+  dayKeys: string[]
+): Map<string, InteractionFlag[]> {
+  const result = new Map<string, InteractionFlag[]>()
+  if (flags.length === 0 || dayKeys.length === 0 || activeMeds.length === 0) return result
+
+  const sortedDays = [...dayKeys].sort()
+  const firstParts = sortedDays[0].split("-").map(Number)
+  const lastParts = sortedDays[sortedDays.length - 1].split("-").map(Number)
+  const windowStart = new Date(firstParts[0], firstParts[1] - 1, firstParts[2] - 1, 0, 0, 0, 0).getTime()
+  const windowEnd = new Date(lastParts[0], lastParts[1] - 1, lastParts[2] + 1, 23, 59, 59, 999).getTime()
+
+  // Map normalized med name -> sorted timestamp points
+  const pointsByMed = new Map<string, number[]>()
+  for (const m of activeMeds) {
+    const key = normalizeMedBaseName(m.title) || String(m.title || "").trim().toLowerCase()
+    if (!key) continue
+    const pts = getMedTimestampPointsInWindow(m, windowStart, windowEnd)
+    const existing = pointsByMed.get(key) || []
+    pointsByMed.set(key, [...existing, ...pts])
+  }
+
+  const dayBounds = dayKeys.map((dk) => {
+    const [y, mo, d] = dk.split("-").map(Number)
+    return {
+      dk,
+      start: new Date(y, mo - 1, d, 0, 0, 0, 0).getTime(),
+      end: new Date(y, mo - 1, d, 23, 59, 59, 999).getTime(),
+    }
+  })
+
+  for (const flag of flags) {
+    const keyA = normalizeMedBaseName(flag.medA) || flag.medA.trim().toLowerCase()
+    const keyB = normalizeMedBaseName(flag.medB) || flag.medB.trim().toLowerCase()
+    const ptsA = pointsByMed.get(keyA) || []
+    const ptsB = pointsByMed.get(keyB) || []
+    if (ptsA.length === 0 || ptsB.length === 0) continue
+
+    for (const db of dayBounds) {
+      let matched = false
+      for (const ta of ptsA) {
+        for (const tb of ptsB) {
+          if (Math.abs(ta - tb) <= 24 * 3600 * 1000) {
+            const minT = Math.min(ta, tb)
+            const maxT = Math.max(ta, tb)
+            if (maxT >= db.start && minT <= db.end) {
+              matched = true
+              break
+            }
+          }
+        }
+        if (matched) break
+      }
+      if (matched) {
+        const arr = result.get(db.dk) || []
+        if (!arr.some((x) => x.id === flag.id)) arr.push(flag)
+        result.set(db.dk, arr)
+      }
+    }
+  }
+
+  return result
 }

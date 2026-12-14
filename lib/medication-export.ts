@@ -6,6 +6,7 @@ import { format } from "date-fns"
 import type { DoctorOption, FacilityOption } from "@/components/health-ui/health-field-helpers"
 import { resolveDoctorInfo, resolveFacilityInfo } from "@/lib/health-store"
 import { RX_PRESET_GROUP_LABELS, type InteractionCheckResult } from "@/lib/med-interactions"
+import type { MedDayNote } from "@/lib/med-day-notes"
 import {
   calculatePillCountEstimate,
   formatReminderTime12h,
@@ -177,6 +178,8 @@ export interface AdherenceDisplayEntry {
   index: number
   timestamp: string
   formattedTime: string
+  reason?: string
+  note?: string
 }
 
 /**
@@ -382,15 +385,20 @@ export function extractNormalizedMedicationData(
         index,
         timestamp: ts,
         formattedTime: ts ? formatMedDateTime(ts) : "Unknown time",
+        reason: typeof e?.reason === "string" ? e.reason.trim() : "",
+        note: typeof e?.note === "string" ? e.note.trim() : "",
       }
     }),
     ...skippedArr.map((e: any, index: number) => {
       const ts = e?.timestamp || (typeof e === "string" ? e : "")
+      const rawReason = typeof e?.reason === "string" ? e.reason.trim() : ""
       return {
         logType: "skipped" as const,
         index,
         timestamp: ts,
         formattedTime: ts ? formatMedDateTime(ts) : "Unknown time",
+        reason: rawReason && rawReason !== "Skipped" ? rawReason : "",
+        note: typeof e?.note === "string" ? e.note.trim() : "",
       }
     }),
   ].sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime())
@@ -530,8 +538,24 @@ export interface MedicationExportOptions {
   includePrivateNotes: boolean
   includeAdherence: boolean
   includeMedInfo: boolean
+  includeDoseNotes?: boolean
+  includeDayNotes?: boolean
+  dayNotes?: MedDayNote[]
+  possibleInteractionsSummary?: string[]
   interactionReport?: InteractionCheckResult | null
   customInteractionReport?: InteractionCheckResult | null
+}
+
+function formatAdherenceEntryLine(e: AdherenceDisplayEntry, includeDoseNotes?: boolean): string {
+  const base = `${e.logType === "taken" ? "Taken" : "Skipped"} — ${e.formattedTime}`
+  if (!includeDoseNotes) return base
+  const extras = [e.reason ? `Reason: ${e.reason}` : "", e.note ? `Note: ${e.note}` : ""].filter(Boolean)
+  return extras.length > 0 ? `${base} (${extras.join(" • ")})` : base
+}
+
+function getVisibleExportDayNotes(options: MedicationExportOptions): MedDayNote[] {
+  if (!options.includeDayNotes || !Array.isArray(options.dayNotes)) return []
+  return options.dayNotes.filter((n) => !n.private || options.includePrivateNotes)
 }
 
 function groupSingleBucket(
@@ -784,6 +808,9 @@ export function buildMedicationPlainText(
         if (rxMeta.length > 0) lines.push(`  Rx Info: ${rxMeta.join(" | ")}`)
       }
     }
+    if (options.possibleInteractionsSummary && options.possibleInteractionsSummary.length > 0) {
+      lines.push(`\nPossible interactions to review: ${options.possibleInteractionsSummary.join(" | ")}`)
+    }
     lines.push("\n------------------------------------------------------------")
     lines.push(`Prepared ${todayStr} • Verify with your pharmacist or doctor`)
     return lines.join("\n")
@@ -813,13 +840,24 @@ export function buildMedicationPlainText(
       if (options.includeAdherence && (m.takenCount > 0 || m.skippedCount > 0)) {
         lines.push(`  Adherence: Taken ${m.takenCount}x, Skipped ${m.skippedCount}x`)
         for (const entry of m.adherenceEntries.slice(0, 20)) {
-          lines.push(`    - ${entry.logType === "taken" ? "Taken" : "Skipped"}: ${entry.formattedTime}`)
+          lines.push(`    - ${formatAdherenceEntryLine(entry, options.includeDoseNotes)}`)
         }
       }
       if (options.includeMedInfo && m.medInfoText) {
         lines.push(`  Medication Info:\n    ${m.medInfoText.replace(/\n/g, "\n    ")}`)
       }
     }
+  }
+  const visibleDayNotes = getVisibleExportDayNotes(options)
+  if (visibleDayNotes.length > 0) {
+    lines.push("\n=== MEDICATION DAY NOTES ===")
+    for (const dn of visibleDayNotes) {
+      lines.push(`• ${formatMedDateOnly(dn.note_date)}${dn.title ? ` — ${dn.title}` : ""}${dn.private ? " [Private]" : ""}`)
+      if (dn.text) lines.push(`  ${dn.text}`)
+    }
+  }
+  if (options.possibleInteractionsSummary && options.possibleInteractionsSummary.length > 0) {
+    lines.push(`\nPossible interactions to review: ${options.possibleInteractionsSummary.join(" | ")}`)
   }
   appendInteractionLinesPlainText(lines, options.interactionReport)
   appendInteractionLinesPlainText(lines, options.customInteractionReport, "SPECIFIC DRUG CHECK")
@@ -936,6 +974,23 @@ export function downloadMedicationPDF(
 
     appendInteractionSectionPdf(doc, marginX, contentWidth, options.interactionReport)
     appendInteractionSectionPdf(doc, marginX, contentWidth, options.customInteractionReport, "Specific drug check")
+
+    if (options.possibleInteractionsSummary && options.possibleInteractionsSummary.length > 0) {
+      const lastY = (doc as any).lastAutoTable?.finalY || 720
+      let sumY = lastY + 14
+      if (sumY > pageHeight - 60) {
+        doc.addPage()
+        sumY = 44
+      }
+      doc.setFont("helvetica", "bold")
+      doc.setFontSize(9.5)
+      doc.setTextColor(146, 64, 14)
+      const wrapped = doc.splitTextToSize(
+        `Possible interactions to review: ${options.possibleInteractionsSummary.join(" • ")}`,
+        contentWidth
+      ) as string[]
+      doc.text(wrapped, marginX, sumY)
+    }
 
     // Footers & page numbers
     const pageCount = (doc as any).internal.getNumberOfPages()
@@ -1183,7 +1238,7 @@ export function downloadMedicationPDF(
           label: "Logged Doses",
           value: med.adherenceEntries
             .slice(0, 25)
-            .map((e) => `${e.logType === "taken" ? "Taken" : "Skipped"} — ${e.formattedTime}`)
+            .map((e) => formatAdherenceEntryLine(e, options.includeDoseNotes))
             .join("\n"),
         })
       }
@@ -1196,6 +1251,39 @@ export function downloadMedicationPDF(
       ])
     }
   })
+
+  const visibleFullDayNotes = getVisibleExportDayNotes(options)
+  if (visibleFullDayNotes.length > 0) {
+    doc.addPage()
+    autoTable(doc, {
+      startY: 44,
+      margin: { left: marginX, right: marginX, bottom: 48 },
+      head: [["Date", "Title", "Day Note"]],
+      body: visibleFullDayNotes.map((dn) => [
+        formatMedDateOnly(dn.note_date),
+        `${dn.title || "—"}${dn.private ? " [Private]" : ""}`,
+        dn.text || "—",
+      ]),
+      styles: { fontSize: 10, cellPadding: 5, textColor: [17, 24, 39], lineColor: [209, 213, 219], lineWidth: 0.5 },
+      headStyles: { fillColor: [146, 64, 14], textColor: [255, 255, 255], fontStyle: "bold" },
+    })
+  }
+
+  if (options.possibleInteractionsSummary && options.possibleInteractionsSummary.length > 0) {
+    const lastY = (doc as any).lastAutoTable?.finalY
+    let sumY = typeof lastY === "number" && lastY < pageHeight - 70 ? lastY + 18 : 44
+    if (typeof lastY !== "number" || lastY >= pageHeight - 70) {
+      doc.addPage()
+    }
+    doc.setFont("helvetica", "bold")
+    doc.setFontSize(10)
+    doc.setTextColor(146, 64, 14)
+    const wrapped = doc.splitTextToSize(
+      `Possible interactions to review: ${options.possibleInteractionsSummary.join(" • ")}`,
+      contentWidth
+    ) as string[]
+    doc.text(wrapped, marginX, sumY)
+  }
 
   appendInteractionSectionPdf(doc, marginX, contentWidth, options.interactionReport)
   appendInteractionSectionPdf(doc, marginX, contentWidth, options.customInteractionReport, "Specific drug check")
@@ -1316,6 +1404,7 @@ export function printMedicationReport(
         <thead><tr>${cols.map((c) => `<th>${escapeHtml(c.header)}</th>`).join("")}</tr></thead>
         <tbody>${rowsHtml}</tbody>
       </table>
+      ${options.possibleInteractionsSummary && options.possibleInteractionsSummary.length > 0 ? `<div class="sec" style="border-color:#fbbf24;margin-top:10px;"><div class="kv" style="background:#fffbeb;"><div class="kv-v" style="font-size:10pt;color:#92400e;"><strong>Possible interactions to review:</strong> ${escapeHtml(options.possibleInteractionsSummary.join(" • "))}</div></div></div>` : ""}
       ${buildInteractionHtmlSection(options.interactionReport)}
       ${buildInteractionHtmlSection(options.customInteractionReport, "Specific drug check")}
       <div class="footer">
@@ -1404,7 +1493,7 @@ export function printMedicationReport(
                         label: "Logged Doses",
                         value: m.adherenceEntries
                           .slice(0, 25)
-                          .map((e) => `${e.logType === "taken" ? "Taken" : "Skipped"} — ${e.formattedTime}`)
+                          .map((e) => formatAdherenceEntryLine(e, options.includeDoseNotes))
                           .join("\n"),
                       },
                     ]
@@ -1452,7 +1541,22 @@ export function printMedicationReport(
       })
       .join("")
 
-    bodyHtml = summaryHtml + buildInteractionHtmlSection(options.interactionReport) + buildInteractionHtmlSection(options.customInteractionReport, "Specific drug check") + sheetsHtml
+    const visiblePrintDayNotes = getVisibleExportDayNotes(options)
+    const dayNotesHtml =
+      visiblePrintDayNotes.length > 0
+        ? `<div class="sec" style="margin-top:14px;"><div class="sec-h">Medication Day Notes (${visiblePrintDayNotes.length})</div>${visiblePrintDayNotes
+            .map(
+              (dn) =>
+                `<div class="kv"><div class="kv-l">${escapeHtml(formatMedDateOnly(dn.note_date))}${dn.private ? " [Private]" : ""}</div><div class="kv-v">${dn.title ? `<strong>${escapeHtml(dn.title)}</strong><br/>` : ""}${escapeHtml(dn.text || "—")}</div></div>`
+            )
+            .join("")}</div>`
+        : ""
+    const reviewSummaryHtml =
+      options.possibleInteractionsSummary && options.possibleInteractionsSummary.length > 0
+        ? `<div class="sec" style="border-color:#fbbf24;margin-top:12px;"><div class="kv" style="background:#fffbeb;"><div class="kv-v" style="font-size:10pt;color:#92400e;"><strong>Possible interactions to review:</strong> ${escapeHtml(options.possibleInteractionsSummary.join(" • "))}</div></div></div>`
+        : ""
+
+    bodyHtml = summaryHtml + reviewSummaryHtml + buildInteractionHtmlSection(options.interactionReport) + buildInteractionHtmlSection(options.customInteractionReport, "Specific drug check") + sheetsHtml + dayNotesHtml
   }
 
   printWin.document.write(`
@@ -1474,4 +1578,168 @@ export function printMedicationReport(
     </html>
   `)
   printWin.document.close()
+}
+
+export interface TimelineExportDoseRow {
+  dateLabel: string
+  timeLabel: string
+  medication: string
+  dosage: string
+  status: "Taken" | "Skipped"
+  reason?: string
+  note?: string
+}
+
+export interface TimelineExportOptions {
+  periodTitle: string
+  doses: TimelineExportDoseRow[]
+  dayNotes: MedDayNote[]
+  includeDoseNotes: boolean
+  includeDayNotes: boolean
+  includePrivateNotes: boolean
+  possibleInteractionsSummary?: string[]
+}
+
+export function downloadMedicationTimelinePDF(opts: TimelineExportOptions) {
+  const doc = new jsPDF({ unit: "pt", format: "letter", orientation: "portrait" })
+  const marginX = 36
+  const pageWidth = doc.internal.pageSize.getWidth()
+  const pageHeight = doc.internal.pageSize.getHeight()
+  const contentWidth = pageWidth - marginX * 2
+  const todayStr = format(new Date(), "MMM d, yyyy")
+
+  doc.setFont("helvetica", "bold")
+  doc.setFontSize(16)
+  doc.setTextColor(17, 24, 39)
+  doc.text(`Medication Timeline — ${opts.periodTitle}`, marginX, 42)
+
+  doc.setFont("helvetica", "normal")
+  doc.setFontSize(10.5)
+  doc.setTextColor(55, 65, 81)
+  doc.text(`Prepared ${todayStr} • ${opts.doses.length} logged dose(s)`, marginX, 58)
+
+  let nextY = 72
+  if (opts.doses.length > 0) {
+    autoTable(doc, {
+      startY: nextY,
+      margin: { left: marginX, right: marginX, bottom: 48 },
+      head: opts.includeDoseNotes
+        ? [["Date & Time", "Medication", "Status", "Reason / Note"]]
+        : [["Date & Time", "Medication", "Status"]],
+      body: opts.doses.map((d) => {
+        const medCol = d.dosage ? `${d.medication} (${d.dosage})` : d.medication
+        const dtCol = `${d.dateLabel}\n${d.timeLabel}`
+        if (!opts.includeDoseNotes) return [dtCol, medCol, d.status]
+        const extra = [d.reason ? `Reason: ${d.reason}` : "", d.note ? `Note: ${d.note}` : ""].filter(Boolean).join("\n")
+        return [dtCol, medCol, d.status, extra || "—"]
+      }),
+      styles: { fontSize: 9.5, cellPadding: 5, textColor: [17, 24, 39], lineColor: [209, 213, 219], lineWidth: 0.5 },
+      headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: "bold" },
+    })
+    nextY = ((doc as any).lastAutoTable?.finalY || 120) + 16
+  } else {
+    doc.setFontSize(10.5)
+    doc.text("No logged doses in this period.", marginX, nextY + 10)
+    nextY += 28
+  }
+
+  const visibleNotes = opts.includeDayNotes
+    ? opts.dayNotes.filter((n) => !n.private || opts.includePrivateNotes)
+    : []
+  if (visibleNotes.length > 0) {
+    if (nextY > pageHeight - 100) {
+      doc.addPage()
+      nextY = 44
+    }
+    autoTable(doc, {
+      startY: nextY,
+      margin: { left: marginX, right: marginX, bottom: 48 },
+      head: [["Date", "Title", "Day Note"]],
+      body: visibleNotes.map((n) => [
+        formatMedDateOnly(n.note_date),
+        `${n.title || "—"}${n.private ? " [Private]" : ""}`,
+        n.text || "—",
+      ]),
+      styles: { fontSize: 9.5, cellPadding: 5, textColor: [17, 24, 39], lineColor: [209, 213, 219], lineWidth: 0.5 },
+      headStyles: { fillColor: [146, 64, 14], textColor: [255, 255, 255], fontStyle: "bold" },
+    })
+    nextY = ((doc as any).lastAutoTable?.finalY || nextY) + 16
+  }
+
+  if (opts.possibleInteractionsSummary && opts.possibleInteractionsSummary.length > 0) {
+    if (nextY > pageHeight - 60) {
+      doc.addPage()
+      nextY = 44
+    }
+    doc.setFont("helvetica", "bold")
+    doc.setFontSize(9.5)
+    doc.setTextColor(146, 64, 14)
+    const wrapped = doc.splitTextToSize(
+      `Possible interactions to review: ${opts.possibleInteractionsSummary.join(" • ")}`,
+      contentWidth
+    ) as string[]
+    doc.text(wrapped, marginX, nextY)
+  }
+
+  doc.save(`Medication_Timeline_${format(new Date(), "yyyy-MM-dd")}.pdf`)
+}
+
+export function printMedicationTimeline(opts: TimelineExportOptions) {
+  const win = window.open("", "_blank")
+  if (!win) return
+  const todayStr = format(new Date(), "MMM d, yyyy")
+  const visibleNotes = opts.includeDayNotes
+    ? opts.dayNotes.filter((n) => !n.private || opts.includePrivateNotes)
+    : []
+  const doseRowsHtml = opts.doses
+    .map((d) => {
+      const extra = opts.includeDoseNotes
+        ? `<td>${escapeHtml([d.reason ? `Reason: ${d.reason}` : "", d.note ? `Note: ${d.note}` : ""].filter(Boolean).join(" • ") || "—")}</td>`
+        : ""
+      return `<tr><td>${escapeHtml(d.dateLabel)} ${escapeHtml(d.timeLabel)}</td><td><strong>${escapeHtml(d.medication)}</strong>${d.dosage ? ` (${escapeHtml(d.dosage)})` : ""}</td><td>${escapeHtml(d.status)}</td>${extra}</tr>`
+    })
+    .join("")
+  const notesHtml =
+    visibleNotes.length > 0
+      ? `<h2 style="font-size:13pt;margin:16px 0 6px;">Day Notes (${visibleNotes.length})</h2><table><thead><tr><th>Date</th><th>Title</th><th>Note</th></tr></thead><tbody>${visibleNotes
+          .map(
+            (n) =>
+              `<tr><td>${escapeHtml(formatMedDateOnly(n.note_date))}</td><td>${escapeHtml(n.title || "—")}${n.private ? " [Private]" : ""}</td><td>${escapeHtml(n.text || "—")}</td></tr>`
+          )
+          .join("")}</tbody></table>`
+      : ""
+  const interHtml =
+    opts.possibleInteractionsSummary && opts.possibleInteractionsSummary.length > 0
+      ? `<p style="margin-top:12px;padding:8px;border:1px solid #fbbf24;background:#fffbeb;color:#92400e;font-size:10pt;"><strong>Possible interactions to review:</strong> ${escapeHtml(opts.possibleInteractionsSummary.join(" • "))}</p>`
+      : ""
+
+  win.document.write(`
+    <!DOCTYPE html>
+    <html>
+      <head><meta charset="utf-8" /><title>Medication Timeline - ${escapeHtml(opts.periodTitle)}</title>
+        <style>
+          @page { size: letter portrait; margin: 0.5in; }
+          body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #111827; font-size: 10.5pt; }
+          h1 { font-size: 16pt; margin: 0 0 4px; }
+          .sub { font-size: 10pt; color: #4b5563; margin-bottom: 12px; }
+          table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+          th { background: #1e293b; color: #fff; text-align: left; padding: 6px 8px; border: 1px solid #1e293b; }
+          td { padding: 6px 8px; border: 1px solid #cbd5e1; vertical-align: top; }
+        </style>
+      </head>
+      <body>
+        <h1>Medication Timeline — ${escapeHtml(opts.periodTitle)}</h1>
+        <div class="sub">Prepared ${escapeHtml(todayStr)} • ${opts.doses.length} logged dose(s)</div>
+        ${
+          opts.doses.length > 0
+            ? `<table><thead><tr><th>Date &amp; Time</th><th>Medication</th><th>Status</th>${opts.includeDoseNotes ? "<th>Reason / Note</th>" : ""}</tr></thead><tbody>${doseRowsHtml}</tbody></table>`
+            : `<p>No logged doses in this period.</p>`
+        }
+        ${notesHtml}
+        ${interHtml}
+        <script>window.onload = function() { window.print(); };</script>
+      </body>
+    </html>
+  `)
+  win.document.close()
 }

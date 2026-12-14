@@ -19,6 +19,7 @@ export type SmartFieldKey =
   | "medication_form"
   | "medication_frequency"
   | "medication_category"
+  | "med_dose_reason"
   | "letter_direction"
   | "letter_status"
   | "note_type"
@@ -185,6 +186,15 @@ export const SMART_FIELD_DEFAULTS: Record<SmartFieldKey, SmartOptionInput[]> = {
     "Cholesterol",
     "Sleep",
     "Cold & Flu",
+  ],
+  med_dose_reason: [
+    "Possible interaction with another medication",
+    "Side effects",
+    "Felt unwell",
+    "Out of medicine",
+    "Doctor or pharmacist advised",
+    "Forgot",
+    "Other",
   ],
   letter_direction: [
     { value: "received", label: "Received" },

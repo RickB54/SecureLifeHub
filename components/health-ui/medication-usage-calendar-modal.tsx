@@ -15,6 +15,7 @@ import {
   Pencil,
   Plus,
   Trash2,
+  StickyNote,
 } from "lucide-react"
 import {
   addDays,
@@ -28,6 +29,7 @@ import {
   isBefore,
   isSameDay,
   isSameMonth,
+  isSameWeek,
   startOfDay,
   startOfMonth,
   startOfWeek,
@@ -36,6 +38,8 @@ import {
   subYears,
 } from "date-fns"
 import { HealthTooltip } from "./health-tooltip"
+import { SmartSelect } from "./smart-select"
+import { MedDoseNotePromptBar, type PendingDoseNoteContext } from "./med-dose-note-editor"
 import {
   getDayIntervalFromFrequency,
   getEffectiveReminderTimes,
@@ -52,6 +56,7 @@ interface DoseEntry {
   dosage?: string
   doseQty?: string | number
   reason?: string
+  note?: string
 }
 
 export interface DayDoseSlot {
@@ -79,10 +84,22 @@ interface MedicationUsageCalendarModalProps {
   isOpen: boolean
   medication: any | null
   onClose: () => void
-  onAddLogEntry?: (logType: "taken" | "skipped", isoTimestamp: string) => void | Promise<void>
-  onEditLogEntry?: (logType: "taken" | "skipped", index: number, newIsoTimestamp: string) => void | Promise<void>
+  onAddLogEntry?: (
+    logType: "taken" | "skipped",
+    isoTimestamp: string,
+    reason?: string,
+    note?: string
+  ) => number | void | Promise<number | void>
+  onEditLogEntry?: (
+    logType: "taken" | "skipped",
+    index: number,
+    newIsoTimestamp: string,
+    reason?: string,
+    note?: string
+  ) => void | Promise<void>
   onDeleteLogEntry?: (logType: "taken" | "skipped", index: number) => void | Promise<void>
   onIgnoreSlot?: (slotKey: string) => void | Promise<void>
+  previousReasons?: string[]
 }
 
 function toLocalDateTimeInput(d: Date): string {
@@ -113,6 +130,7 @@ function parseLogEntries(raw: any): DoseEntry[] {
       dosage: typeof item === "object" ? item?.dosage : undefined,
       doseQty: typeof item === "object" ? item?.doseQty : undefined,
       reason: typeof item === "object" ? item?.reason : undefined,
+      note: typeof item === "object" ? item?.note : undefined,
     })
   }
   return out.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime())
@@ -162,6 +180,7 @@ export function MedicationUsageCalendarModal({
   onEditLogEntry,
   onDeleteLogEntry,
   onIgnoreSlot,
+  previousReasons = [],
 }: MedicationUsageCalendarModalProps) {
   const [viewMode, setViewMode] = useState<UsageViewMode>("month")
   const [anchorDate, setAnchorDate] = useState<Date>(() => startOfDay(new Date()))
@@ -171,6 +190,9 @@ export function MedicationUsageCalendarModal({
   const [newLogTime, setNewLogTime] = useState<string>(() => toLocalTimeInput(new Date()))
   const [editingEntryKey, setEditingEntryKey] = useState<string | null>(null)
   const [editDateTimeVal, setEditDateTimeVal] = useState<string>("")
+  const [editReasonVal, setEditReasonVal] = useState<string>("")
+  const [editNoteVal, setEditNoteVal] = useState<string>("")
+  const [pendingNotePrompt, setPendingNotePrompt] = useState<PendingDoseNoteContext | null>(null)
   const [showCalendarHelp, setShowCalendarHelp] = useState(false)
   const [showAllUnlogged, setShowAllUnlogged] = useState(false)
 
@@ -473,10 +495,44 @@ export function MedicationUsageCalendarModal({
 
   const periodTitle =
     viewMode === "week"
-      ? `${format(weekDays[0], "MMM d")} – ${format(weekDays[6], "MMM d, yyyy")}`
+      ? weekDays[0].getFullYear() === weekDays[6].getFullYear()
+        ? weekDays[0].getMonth() === weekDays[6].getMonth()
+          ? `${format(weekDays[0], "MMM d")} – ${format(weekDays[6], "d, yyyy")}`
+          : `${format(weekDays[0], "MMM d")} – ${format(weekDays[6], "MMM d, yyyy")}`
+        : `${format(weekDays[0], "MMM d, yyyy")} – ${format(weekDays[6], "MMM d, yyyy")}`
       : viewMode === "month"
         ? format(anchorDate, "MMMM yyyy")
         : String(yearNum)
+
+  const isCurrentUsagePeriod =
+    viewMode === "week"
+      ? isSameWeek(anchorDate, today, { weekStartsOn: 0 })
+      : viewMode === "month"
+        ? isSameMonth(anchorDate, today) && anchorDate.getFullYear() === today.getFullYear()
+        : yearNum === today.getFullYear()
+
+  const doseNotesByDay = useMemo(() => {
+    const map = new Map<string, string[]>()
+    const meta = medication?.item_metadata || {}
+    const collect = (arr: any[]) => {
+      for (const e of arr) {
+        const ts = e?.timestamp || e
+        const d = ts ? new Date(ts) : null
+        if (!d || isNaN(d.getTime())) continue
+        const r = typeof e?.reason === "string" && e.reason !== "Skipped" ? e.reason.trim() : ""
+        const n = typeof e?.note === "string" ? e.note.trim() : ""
+        const txt = [r, n].filter(Boolean).join(": ")
+        if (!txt) continue
+        const k = toDateKey(d)
+        const list = map.get(k) || []
+        list.push(txt)
+        map.set(k, list)
+      }
+    }
+    if (Array.isArray(meta.takenLog)) collect(meta.takenLog)
+    if (Array.isArray(meta.skippedLog)) collect(meta.skippedLog)
+    return map
+  }, [medication])
 
   const selectedSummary = getDaySummary(selectedDate)
 
@@ -653,12 +709,17 @@ export function MedicationUsageCalendarModal({
                 <ChevronRight className="h-4 w-4" />
               </button>
             </HealthTooltip>
-            <HealthTooltip content="Jump back to today">
+            <HealthTooltip content={isCurrentUsagePeriod ? "Already on the current period" : "Jump back to today"}>
               <button
                 type="button"
                 onClick={handleToday}
+                disabled={isCurrentUsagePeriod}
                 aria-label="Jump to today"
-                className="h-8 px-2.5 rounded-lg bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/30 text-purple-200 text-xs font-semibold cursor-pointer"
+                className={`h-8 px-2.5 rounded-lg border text-xs font-semibold transition-colors ${
+                  isCurrentUsagePeriod
+                    ? "bg-white/5 border-white/10 text-gray-500 cursor-not-allowed opacity-50"
+                    : "bg-purple-500/15 hover:bg-purple-500/25 border-purple-500/30 text-purple-200 cursor-pointer"
+                }`}
               >
                 Today
               </button>
@@ -704,14 +765,36 @@ export function MedicationUsageCalendarModal({
                         <>
                           <button
                             type="button"
-                            onClick={() => onAddLogEntry("taken", slot.dateIso)}
+                            onClick={async () => {
+                              const idx = await onAddLogEntry("taken", slot.dateIso)
+                              if (typeof idx === "number" && idx >= 0 && onEditLogEntry) {
+                                setPendingNotePrompt({
+                                  medId: medication.id,
+                                  medTitle: medication.title || "Medication",
+                                  logType: "taken",
+                                  index: idx,
+                                  timestamp: slot.dateIso,
+                                })
+                              }
+                            }}
                             className="px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/35 text-emerald-300 font-semibold text-[11px] cursor-pointer"
                           >
                             Taken
                           </button>
                           <button
                             type="button"
-                            onClick={() => onAddLogEntry("skipped", slot.dateIso)}
+                            onClick={async () => {
+                              const idx = await onAddLogEntry("skipped", slot.dateIso)
+                              if (typeof idx === "number" && idx >= 0 && onEditLogEntry) {
+                                setPendingNotePrompt({
+                                  medId: medication.id,
+                                  medTitle: medication.title || "Medication",
+                                  logType: "skipped",
+                                  index: idx,
+                                  timestamp: slot.dateIso,
+                                })
+                              }
+                            }}
                             className="px-2 py-0.5 rounded bg-red-500/20 hover:bg-red-500/30 border border-red-500/35 text-red-300 font-semibold text-[11px] cursor-pointer"
                           >
                             Skipped
@@ -736,6 +819,25 @@ export function MedicationUsageCalendarModal({
         })()}
 
         {/* Summary Banner */}
+        {pendingNotePrompt && onEditLogEntry && (
+          <MedDoseNotePromptBar
+            pending={pendingNotePrompt}
+            previousReasons={previousReasons}
+            onSave={async (reason, note) => {
+              await onEditLogEntry(
+                pendingNotePrompt.logType,
+                pendingNotePrompt.index,
+                pendingNotePrompt.timestamp,
+                reason,
+                note
+              )
+              setPendingNotePrompt(null)
+            }}
+            onDismiss={() => setPendingNotePrompt(null)}
+            compact
+          />
+        )}
+
         <div className="px-3 py-2 rounded-xl bg-white/[0.04] border border-white/10 flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs sm:text-sm font-semibold text-emerald-300">{periodSummary}</span>
           <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-gray-300">
@@ -846,11 +948,16 @@ export function MedicationUsageCalendarModal({
                 const summary = getDaySummary(day)
                 const isSelected = isSameDay(day, selectedDate)
                 const isTodayDay = isSameDay(day, today)
+                const dayNotePreviews = doseNotesByDay.get(summary.dateKey) || []
+                const previewTitle = dayNotePreviews.length > 0
+                  ? dayNotePreviews[0].split(/\s+/).slice(0, 10).join(" ")
+                  : ""
                 return (
                   <button
                     key={summary.dateKey}
                     type="button"
                     onClick={() => setSelectedDate(day)}
+                    title={previewTitle ? `Note: ${previewTitle}` : undefined}
                     aria-label={`${format(day, "MMMM d, yyyy")}: ${
                       summary.status === "partial"
                         ? `${summary.takenCount} of ${summary.scheduledCount} taken`
@@ -862,7 +969,7 @@ export function MedicationUsageCalendarModal({
                       isSelected ? "ring-2 ring-purple-400 ring-offset-1 ring-offset-[#18181b]" : ""
                     }`}
                   >
-                    <div className="w-full flex items-center justify-between">
+                    <div className="w-full flex items-center justify-between gap-1">
                       <span
                         className={`text-xs font-bold ${
                           isTodayDay ? "text-purple-300 underline" : ""
@@ -870,11 +977,16 @@ export function MedicationUsageCalendarModal({
                       >
                         {format(day, "d")}
                       </span>
-                      {summary.status === "taken" && <Check className="h-3 w-3 text-emerald-300" />}
-                      {summary.status === "skipped" && <Ban className="h-3 w-3 text-red-300" />}
-                      {summary.status === "missed" && (
-                        <AlertCircle className="h-3 w-3 text-amber-300/80" />
-                      )}
+                      <span className="inline-flex items-center gap-0.5 shrink-0">
+                        {dayNotePreviews.length > 0 && (
+                          <StickyNote className="h-2.5 w-2.5 text-amber-300" aria-label="Has dose note" />
+                        )}
+                        {summary.status === "taken" && <Check className="h-3 w-3 text-emerald-300" />}
+                        {summary.status === "skipped" && <Ban className="h-3 w-3 text-red-300" />}
+                        {summary.status === "missed" && (
+                          <AlertCircle className="h-3 w-3 text-amber-300/80" />
+                        )}
+                      </span>
                     </div>
                     <div className="text-[10px] leading-tight truncate w-full text-left opacity-90">
                       {summary.status === "partial"
@@ -1024,8 +1136,17 @@ export function MedicationUsageCalendarModal({
                     Number.isNaN(mm) ? 0 : mm,
                     0
                   )
-                  await onAddLogEntry(newLogType, dt.toISOString())
+                  const idx = await onAddLogEntry(newLogType, dt.toISOString())
                   setAddingOnDay(false)
+                  if (typeof idx === "number" && idx >= 0 && onEditLogEntry) {
+                    setPendingNotePrompt({
+                      medId: medication.id,
+                      medTitle: medication.title || "Medication",
+                      logType: newLogType,
+                      index: idx,
+                      timestamp: dt.toISOString(),
+                    })
+                  }
                 }}
                 className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
               >
@@ -1109,13 +1230,27 @@ export function MedicationUsageCalendarModal({
           {(() => {
             const meta = medication?.item_metadata || {}
             const dayKey = toDateKey(selectedDate)
-            const dayLogs: Array<{ logType: "taken" | "skipped"; index: number; timestamp: string; dateObj: Date }> = []
+            const dayLogs: Array<{
+              logType: "taken" | "skipped"
+              index: number
+              timestamp: string
+              dateObj: Date
+              reason?: string
+              note?: string
+            }> = []
             ;(Array.isArray(meta.takenLog) ? meta.takenLog : []).forEach((e: any, index: number) => {
               const ts = e?.timestamp || e
               if (!ts) return
               const d = new Date(ts)
               if (!Number.isNaN(d.getTime()) && toDateKey(d) === dayKey) {
-                dayLogs.push({ logType: "taken", index, timestamp: String(ts), dateObj: d })
+                dayLogs.push({
+                  logType: "taken",
+                  index,
+                  timestamp: String(ts),
+                  dateObj: d,
+                  reason: typeof e?.reason === "string" ? e.reason.trim() : "",
+                  note: typeof e?.note === "string" ? e.note.trim() : "",
+                })
               }
             })
             ;(Array.isArray(meta.skippedLog) ? meta.skippedLog : []).forEach((e: any, index: number) => {
@@ -1123,7 +1258,15 @@ export function MedicationUsageCalendarModal({
               if (!ts) return
               const d = new Date(ts)
               if (!Number.isNaN(d.getTime()) && toDateKey(d) === dayKey) {
-                dayLogs.push({ logType: "skipped", index, timestamp: String(ts), dateObj: d })
+                const rawR = typeof e?.reason === "string" ? e.reason.trim() : ""
+                dayLogs.push({
+                  logType: "skipped",
+                  index,
+                  timestamp: String(ts),
+                  dateObj: d,
+                  reason: rawR && rawR !== "Skipped" ? rawR : "",
+                  note: typeof e?.note === "string" ? e.note.trim() : "",
+                })
               }
             })
             if (dayLogs.length === 0 || (!onEditLogEntry && !onDeleteLogEntry)) return null
@@ -1135,89 +1278,126 @@ export function MedicationUsageCalendarModal({
                 {dayLogs.map((entry) => {
                   const key = `${entry.logType}-${entry.index}-${entry.timestamp}`
                   const isEditing = editingEntryKey === key
+                  const hasNote = Boolean(entry.reason || entry.note)
                   return (
                     <div
                       key={key}
-                      className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-black/30 border border-white/10 text-xs"
+                      className="flex flex-col gap-1.5 px-2.5 py-1.5 rounded-lg bg-black/30 border border-white/10 text-xs"
                     >
-                      <div className="flex items-center gap-2 min-w-0 flex-1">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            entry.logType === "taken"
-                              ? "bg-emerald-500/20 text-emerald-300"
-                              : "bg-red-500/20 text-red-300"
-                          }`}
-                        >
-                          {entry.logType === "taken" ? "Taken" : "Skipped"}
-                        </span>
-                        {isEditing ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                              entry.logType === "taken"
+                                ? "bg-emerald-500/20 text-emerald-300"
+                                : "bg-red-500/20 text-red-300"
+                            }`}
+                          >
+                            {entry.logType === "taken" ? "Taken" : "Skipped"}
+                          </span>
+                          <span className="text-gray-200">{format(entry.dateObj, "MMM d, yyyy 'at' h:mm a")}</span>
+                          {hasNote && !isEditing && (
+                            <StickyNote className="h-3 w-3 text-amber-300 shrink-0" aria-label="Has reason or note" />
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {isEditing ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!editDateTimeVal || !onEditLogEntry) return
+                                  await onEditLogEntry(
+                                    entry.logType,
+                                    entry.index,
+                                    new Date(editDateTimeVal).toISOString(),
+                                    editReasonVal.trim(),
+                                    editNoteVal.trim()
+                                  )
+                                  setEditingEntryKey(null)
+                                }}
+                                className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
+                                title="Save dose entry"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingEntryKey(null)}
+                                className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-gray-300 cursor-pointer"
+                                title="Cancel"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              {onEditLogEntry && (
+                                <HealthTooltip content="Edit date, time, reason, or note (keeps pill count accurate)">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingEntryKey(key)
+                                      setEditDateTimeVal(toLocalDateTimeInput(entry.dateObj))
+                                      setEditReasonVal(entry.reason || "")
+                                      setEditNoteVal(entry.note || "")
+                                    }}
+                                    className="p-1.5 rounded-lg hover:bg-blue-500/20 text-gray-400 hover:text-blue-300 cursor-pointer"
+                                    aria-label="Edit date, reason, and note"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </button>
+                                </HealthTooltip>
+                              )}
+                              {onDeleteLogEntry && (
+                                <HealthTooltip content="Delete this dose entry and restore pill count">
+                                  <button
+                                    type="button"
+                                    onClick={() => onDeleteLogEntry(entry.logType, entry.index)}
+                                    className="p-1.5 rounded-lg hover:bg-red-500/20 text-gray-400 hover:text-red-400 cursor-pointer"
+                                    aria-label="Delete log entry"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </HealthTooltip>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      {isEditing ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 pt-1">
                           <input
                             type="datetime-local"
                             aria-label="Edit dose date and time"
                             value={editDateTimeVal}
                             onChange={(e) => setEditDateTimeVal(e.target.value)}
-                            className="h-7 px-2 rounded-lg bg-black/60 border border-cyan-500/50 text-xs text-white flex-1 min-w-[175px]"
+                            className="h-8 px-2 rounded-lg bg-black/60 border border-cyan-500/50 text-xs text-white"
                           />
-                        ) : (
-                          <span className="text-gray-200">{format(entry.dateObj, "MMM d, yyyy 'at' h:mm a")}</span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        {isEditing ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                if (!editDateTimeVal || !onEditLogEntry) return
-                                await onEditLogEntry(entry.logType, entry.index, new Date(editDateTimeVal).toISOString())
-                                setEditingEntryKey(null)
-                              }}
-                              className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
-                              title="Save date & time"
-                            >
-                              <Check className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingEntryKey(null)}
-                              className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-gray-300 cursor-pointer"
-                              title="Cancel"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            {onEditLogEntry && (
-                              <HealthTooltip content="Edit the exact date & time this dose was taken (keeps pill count accurate)">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingEntryKey(key)
-                                    setEditDateTimeVal(toLocalDateTimeInput(entry.dateObj))
-                                  }}
-                                  className="p-1.5 rounded-lg hover:bg-blue-500/20 text-gray-400 hover:text-blue-300 cursor-pointer"
-                                  aria-label="Edit date and time"
-                                >
-                                  <Pencil className="h-3.5 w-3.5" />
-                                </button>
-                              </HealthTooltip>
-                            )}
-                            {onDeleteLogEntry && (
-                              <HealthTooltip content="Delete this dose entry and restore pill count">
-                                <button
-                                  type="button"
-                                  onClick={() => onDeleteLogEntry(entry.logType, entry.index)}
-                                  className="p-1.5 rounded-lg hover:bg-red-500/20 text-gray-400 hover:text-red-400 cursor-pointer"
-                                  aria-label="Delete log entry"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </HealthTooltip>
-                            )}
-                          </>
-                        )}
-                      </div>
+                          <SmartSelect
+                            fieldKey="med_dose_reason"
+                            value={editReasonVal}
+                            onChange={setEditReasonVal}
+                            previousValues={previousReasons}
+                            placeholder="Reason (optional)..."
+                            compact
+                            allowClear
+                          />
+                          <input
+                            type="text"
+                            aria-label="Edit dose note"
+                            placeholder="Note (optional)..."
+                            value={editNoteVal}
+                            onChange={(e) => setEditNoteVal(e.target.value)}
+                            className="h-8 px-2.5 rounded-lg bg-black/60 border border-white/15 text-xs text-white"
+                          />
+                        </div>
+                      ) : hasNote ? (
+                        <div className="pl-2 border-l-2 border-amber-500/40 text-[11px] text-amber-100/90 space-y-0.5">
+                          {entry.reason && <div className="font-semibold text-amber-200">{entry.reason}</div>}
+                          {entry.note && <div className="text-gray-200 whitespace-pre-wrap">{entry.note}</div>}
+                        </div>
+                      ) : null}
                     </div>
                   )
                 })}
