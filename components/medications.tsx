@@ -241,6 +241,19 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
     }>({ isMobile: false, top: 0, left: 8, width: 320, maxHeight: 420 })
     const [usageCalendarMed, setUsageCalendarMed] = useState<any>(null)
     const [showAllUnloggedByMed, setShowAllUnloggedByMed] = useState<Record<string, boolean>>({})
+    const [showAllDoseLogByMed, setShowAllDoseLogByMed] = useState<Record<string, boolean>>({})
+    const [expandedDoseLogByMed, setExpandedDoseLogByMed] = useState<Record<string, boolean>>({})
+    const [cardEditingDose, setCardEditingDose] = useState<{
+        medId: string
+        logType: "taken" | "skipped"
+        index: number
+        value: string
+    } | null>(null)
+    const [cardAddingDose, setCardAddingDose] = useState<{
+        medId: string
+        logType: "taken" | "skipped"
+        value: string
+    } | null>(null)
     const [pickedDrugs, setPickedDrugs] = useState<PickedDrugItem[]>([])
     const [showPickDrugsModal, setShowPickDrugsModal] = useState(false)
     const [dismissedDupWarningDrugs, setDismissedDupWarningDrugs] = useState<string[]>([])
@@ -3548,7 +3561,7 @@ ${selectedMed ? `
                                     const d = new Date(ts)
                                     return !isNaN(d.getTime()) && isSameDay(d, today)
                                 })
-                                const isDueMed = !isMedAsNeeded(med.item_metadata)
+                                const isDueMed = !isMedAsNeeded(med.item_metadata) || hasReminder
                                 const rxType = getMedPrescriptionType(med)
                                 const prescribedBy = String(med.item_metadata?.prescribedBy || "").trim()
                                 const prescribedDate = String(med.item_metadata?.prescribedDate || "").trim()
@@ -3792,6 +3805,295 @@ ${selectedMed ? `
                                                         </div>
                                                     ))}
                                                 </div>
+                                            </div>
+                                        )
+                                    })()}
+
+                                    {/* Dose times / logged history right on the card (always shown for As-Needed or logged meds) */}
+                                    {(() => {
+                                        const isAsNeededMed = isMedAsNeeded(med.item_metadata)
+                                        const mergedLogs: Array<{
+                                            key: string
+                                            logType: "taken" | "skipped"
+                                            index: number
+                                            date: Date
+                                            dosage: string
+                                        }> = []
+                                        takenLog.forEach((e: any, index: number) => {
+                                            const rawTs = e?.timestamp || e
+                                            const d = rawTs ? new Date(rawTs) : null
+                                            if (d && !isNaN(d.getTime())) {
+                                                mergedLogs.push({
+                                                    key: `t-${index}-${d.getTime()}`,
+                                                    logType: "taken",
+                                                    index,
+                                                    date: d,
+                                                    dosage: String(e?.dosage || med.item_metadata?.dosage || ""),
+                                                })
+                                            }
+                                        })
+                                        skippedLog.forEach((e: any, index: number) => {
+                                            const rawTs = e?.timestamp || e
+                                            const d = rawTs ? new Date(rawTs) : null
+                                            if (d && !isNaN(d.getTime())) {
+                                                mergedLogs.push({
+                                                    key: `s-${index}-${d.getTime()}`,
+                                                    logType: "skipped",
+                                                    index,
+                                                    date: d,
+                                                    dosage: String(e?.reason || ""),
+                                                })
+                                            }
+                                        })
+                                        mergedLogs.sort((a, b) => b.date.getTime() - a.date.getTime())
+
+                                        if (!isAsNeededMed && mergedLogs.length === 0) return null
+
+                                        const hasUnloggedBanner = getUnloggedScheduledSlots(med.item_metadata).length > 0
+                                        const isExpanded =
+                                            med.id in expandedDoseLogByMed
+                                                ? Boolean(expandedDoseLogByMed[med.id])
+                                                : isAsNeededMed || !hasUnloggedBanner
+                                        const showAllLogs = Boolean(showAllDoseLogByMed[med.id])
+                                        const visibleLogs = showAllLogs ? mergedLogs : mergedLogs.slice(0, 3)
+                                        const isAddingHere = cardAddingDose?.medId === med.id
+
+                                        return (
+                                            <div className="p-2.5 rounded-xl bg-emerald-500/8 border border-emerald-500/25 space-y-1.5">
+                                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                                    <HealthTooltip content="Exact dates and times you logged this medication as Taken or Skipped (works for both Scheduled and As-needed meds).">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setExpandedDoseLogByMed((prev) => ({
+                                                                    ...prev,
+                                                                    [med.id]: !isExpanded,
+                                                                }))
+                                                            }
+                                                            className="text-[11px] font-bold text-emerald-300 inline-flex items-center gap-1.5 cursor-pointer hover:text-emerald-200"
+                                                        >
+                                                            <Clock className="h-3.5 w-3.5 shrink-0" />
+                                                            <span>Dose times ({mergedLogs.length})</span>
+                                                            <ChevronDown
+                                                                className={`h-3 w-3 transition-transform ${isExpanded ? "rotate-180" : ""}`}
+                                                            />
+                                                        </button>
+                                                    </HealthTooltip>
+                                                    <div className="flex items-center gap-2">
+                                                        {isExpanded && mergedLogs.length > 3 && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    setShowAllDoseLogByMed((prev) => ({
+                                                                        ...prev,
+                                                                        [med.id]: !prev[med.id],
+                                                                    }))
+                                                                }
+                                                                className="text-[10px] font-semibold text-emerald-200 hover:text-white underline cursor-pointer"
+                                                            >
+                                                                {showAllLogs ? "Show fewer" : `Show all ${mergedLogs.length}`}
+                                                            </button>
+                                                        )}
+                                                        <HealthTooltip content="Log a Taken or Skipped dose with an exact date and time right on this card">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setExpandedDoseLogByMed((prev) => ({ ...prev, [med.id]: true }))
+                                                                    setCardAddingDose(
+                                                                        isAddingHere
+                                                                            ? null
+                                                                            : {
+                                                                                medId: med.id,
+                                                                                logType: "taken",
+                                                                                value: format(new Date(), "yyyy-MM-dd'T'HH:mm"),
+                                                                            }
+                                                                    )
+                                                                }}
+                                                                className="px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/35 text-emerald-200 font-semibold text-[10px] inline-flex items-center gap-1 cursor-pointer"
+                                                            >
+                                                                <Plus className="h-2.5 w-2.5" /> Log time
+                                                            </button>
+                                                        </HealthTooltip>
+                                                    </div>
+                                                </div>
+
+                                                {isExpanded && isAddingHere && cardAddingDose && (
+                                                    <div className="p-2 rounded-lg bg-black/35 border border-emerald-500/30 space-y-1.5 text-[11px]">
+                                                        <div className="flex flex-wrap items-center gap-1.5">
+                                                            <select
+                                                                aria-label="Log entry type"
+                                                                value={cardAddingDose.logType}
+                                                                onChange={(e) =>
+                                                                    setCardAddingDose({
+                                                                        ...cardAddingDose,
+                                                                        logType: e.target.value as "taken" | "skipped",
+                                                                    })
+                                                                }
+                                                                className="px-2 py-1 rounded bg-[#2a2a2a] border border-gray-700 text-white text-[11px]"
+                                                            >
+                                                                <option value="taken">Taken</option>
+                                                                <option value="skipped">Skipped</option>
+                                                            </select>
+                                                            <input
+                                                                type="datetime-local"
+                                                                aria-label="Dose date and time"
+                                                                value={cardAddingDose.value}
+                                                                onChange={(e) =>
+                                                                    setCardAddingDose({
+                                                                        ...cardAddingDose,
+                                                                        value: e.target.value,
+                                                                    })
+                                                                }
+                                                                className="flex-1 min-w-[155px] px-2 py-1 rounded bg-[#2a2a2a] border border-gray-700 text-white text-[11px]"
+                                                                style={{ colorScheme: "dark" }}
+                                                            />
+                                                        </div>
+                                                        <div className="flex items-center justify-end gap-1.5">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setCardAddingDose(null)}
+                                                                className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-gray-300 text-[10px] font-semibold cursor-pointer"
+                                                            >
+                                                                Cancel
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={async () => {
+                                                                    await handleAddAdherenceLog(
+                                                                        med,
+                                                                        cardAddingDose.logType,
+                                                                        cardAddingDose.value
+                                                                    )
+                                                                    setCardAddingDose(null)
+                                                                }}
+                                                                className="px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold cursor-pointer"
+                                                            >
+                                                                Save dose
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                )}
+
+                                                {isExpanded && (
+                                                    mergedLogs.length === 0 ? (
+                                                        <div className="text-[11px] text-gray-400 italic px-1">
+                                                            No doses logged yet — tap Take above or + Log time to record exact date &amp; time.
+                                                        </div>
+                                                    ) : (
+                                                        <div className="space-y-1">
+                                                            {visibleLogs.map((entry) => {
+                                                                const isEditingThis =
+                                                                    cardEditingDose?.medId === med.id &&
+                                                                    cardEditingDose?.logType === entry.logType &&
+                                                                    cardEditingDose?.index === entry.index
+
+                                                                if (isEditingThis && cardEditingDose) {
+                                                                    return (
+                                                                        <div
+                                                                            key={entry.key}
+                                                                            className="p-2 rounded-lg bg-black/35 border border-purple-500/35 space-y-1.5 text-[11px]"
+                                                                        >
+                                                                            <input
+                                                                                type="datetime-local"
+                                                                                aria-label="Edit logged dose date and time"
+                                                                                value={cardEditingDose.value}
+                                                                                onChange={(e) =>
+                                                                                    setCardEditingDose({
+                                                                                        ...cardEditingDose,
+                                                                                        value: e.target.value,
+                                                                                    })
+                                                                                }
+                                                                                className="w-full px-2 py-1 rounded bg-[#2a2a2a] border border-gray-700 text-white text-[11px]"
+                                                                                style={{ colorScheme: "dark" }}
+                                                                            />
+                                                                            <div className="flex items-center justify-end gap-1.5">
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => setCardEditingDose(null)}
+                                                                                    className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/15 text-gray-300 text-[10px] font-semibold cursor-pointer"
+                                                                                >
+                                                                                    Cancel
+                                                                                </button>
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={async () => {
+                                                                                        await handleEditAdherenceLog(
+                                                                                            med,
+                                                                                            entry.logType,
+                                                                                            entry.index,
+                                                                                            cardEditingDose.value
+                                                                                        )
+                                                                                        setCardEditingDose(null)
+                                                                                    }}
+                                                                                    className="px-2.5 py-0.5 rounded bg-purple-600 hover:bg-purple-500 text-white text-[10px] font-bold cursor-pointer"
+                                                                                >
+                                                                                    Save time
+                                                                                </button>
+                                                                            </div>
+                                                                        </div>
+                                                                    )
+                                                                }
+
+                                                                return (
+                                                                    <div
+                                                                        key={entry.key}
+                                                                        className="flex flex-wrap items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-black/25 border border-white/5 text-[11px]"
+                                                                    >
+                                                                        <div className="flex items-center gap-1.5 min-w-0">
+                                                                            <span
+                                                                                className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase ${
+                                                                                    entry.logType === "taken"
+                                                                                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                                                                                        : "bg-red-500/20 text-red-300 border border-red-500/30"
+                                                                                }`}
+                                                                            >
+                                                                                {entry.logType === "taken" ? "Taken" : "Skipped"}
+                                                                            </span>
+                                                                            <span className="text-gray-200 font-medium truncate">
+                                                                                {format(entry.date, "EEE, MMM d • h:mm a")}
+                                                                            </span>
+                                                                        </div>
+                                                                        <div className="flex items-center gap-1 shrink-0">
+                                                                            <HealthTooltip content="Edit this dose's date and time">
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() =>
+                                                                                        setCardEditingDose({
+                                                                                            medId: med.id,
+                                                                                            logType: entry.logType,
+                                                                                            index: entry.index,
+                                                                                            value: format(entry.date, "yyyy-MM-dd'T'HH:mm"),
+                                                                                        })
+                                                                                    }
+                                                                                    aria-label="Edit dose date and time"
+                                                                                    className="p-1 rounded bg-purple-500/15 hover:bg-purple-500/30 text-purple-300 cursor-pointer"
+                                                                                >
+                                                                                    <Edit className="h-3 w-3" />
+                                                                                </button>
+                                                                            </HealthTooltip>
+                                                                            <HealthTooltip content="Remove this dose log entry">
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() =>
+                                                                                        handleDeleteAdherenceLog(
+                                                                                            med,
+                                                                                            entry.logType,
+                                                                                            entry.index
+                                                                                        )
+                                                                                    }
+                                                                                    aria-label="Delete dose log entry"
+                                                                                    className="p-1 rounded bg-red-500/15 hover:bg-red-500/30 text-red-300 cursor-pointer"
+                                                                                >
+                                                                                    <Trash className="h-3 w-3" />
+                                                                                </button>
+                                                                            </HealthTooltip>
+                                                                        </div>
+                                                                    </div>
+                                                                )
+                                                            })}
+                                                        </div>
+                                                    )
+                                                )}
                                             </div>
                                         )
                                     })()}

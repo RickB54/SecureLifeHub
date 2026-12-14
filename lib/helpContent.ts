@@ -566,7 +566,7 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       },
       {
         heading: "Fix a dose time or log a missed dose",
-        body: "To fix a wrong date or time on a logged dose, open the medication's Usage Calendar (green calendar icon on the card) or Info (i) detail sheet, tap the day, and click the Pencil icon next to the entry — editing a dose time never double-counts pills unless you move it across your count-baseline date. To log a missed or unlogged scheduled dose in one tap, use the amber 'N doses not logged' banner right on the medication card or inside the Usage Calendar and tap Taken, Skipped, or Ignore, or click '+ Log Dose' on any date. Deleting a dose reverses its pill-count effect exactly, and the Timeline's All Drugs Taken Calendar shows a real calendar grid (Week columns, Month grid, or consecutive weeks for any custom Date Range) with a chronological log below.",
+        body: "Every medication card (including As needed medications) shows a Dose times panel with the exact date and time of logged Taken and Skipped doses — use + Log time, the Pencil icon to change a date/time, or the Trash icon to remove an entry directly on the card. You can also edit dose times in the Usage Calendar (green calendar icon) or Info (i) detail sheet — editing a dose time never double-counts pills unless you move it across your count-baseline date. For scheduled meds, use the amber 'N doses not logged' banner to mark Taken, Skipped, or Ignore in one tap, and view the Timeline's All Drugs Taken Calendar across Week, Month, or custom Date Range views.",
       },
       {
         heading: "Recording a Refill or Correcting the Count",

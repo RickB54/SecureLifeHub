@@ -153,7 +153,7 @@ export function getScheduledNextDose(
   isTakeAction = false
 ): string | null {
   if (!meta) return null
-  if (isMedAsNeeded(meta)) return null
+  if (isMedAsNeeded(meta) && parseReminderTimes(meta.reminders).length === 0) return null
 
   const reminderTimes = getEffectiveReminderTimes(meta)
   const dayInterval = getDayIntervalFromFrequency(meta.frequency)
@@ -407,7 +407,8 @@ export function getUnloggedScheduledSlots(
   now: Date = new Date(),
   lookbackDays = 14
 ): UnloggedScheduledSlot[] {
-  if (!meta || isMedAsNeeded(meta)) return []
+  if (!meta) return []
+  if (isMedAsNeeded(meta) && parseReminderTimes(meta.reminders).length === 0) return []
   const validReminders = getEffectiveReminderTimes(meta)
   if (validReminders.length === 0) return []
 
