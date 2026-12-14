@@ -73,6 +73,16 @@ import {
 import { MedDoseNotePromptBar, type PendingDoseNoteContext } from './health-ui/med-dose-note-editor'
 import { MedDayNotesModal } from './health-ui/med-day-notes-modal'
 import { MedInteractionConfirmModal } from './health-ui/med-interaction-confirm-modal'
+import { PillBoxModal } from './health-ui/pillbox-modal'
+import { PillDesignPicker, PillSvg } from './health-ui/pill-svg'
+import {
+    PILLBOX_COLOR_PALETTE,
+    PILLBOX_SHAPES,
+    getPillVisualFromMed,
+    isMedActiveForPillBox,
+    normalizePillShapeId,
+} from '@/lib/pillbox'
+import { removeMedicationsFromPillBox } from '@/lib/pillbox-api'
 import {
     UNCATEGORIZED_MED_CATEGORY,
     downloadMedicationTimelinePDF,
@@ -170,9 +180,7 @@ export const PILL_SHAPES = [
 ]
 
 export const normalizePillShape = (shape?: string): string => {
-    if (!shape) return 'round'
-    if (shape === 'oblong') return 'oval'
-    return shape
+    return normalizePillShapeId(shape)
 }
 
 // Common pill colors
@@ -213,6 +221,10 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
     const [selectedMed, setSelectedMed] = useState<any>(null)
     const [showQuickAI, setShowQuickAI] = useState(false)
     const [showPillLibrary, setShowPillLibrary] = useState(false)
+    const [pillBoxState, setPillBoxState] = useState<{ open: boolean; initialSubView: "organizer" | "setup" }>({
+        open: false,
+        initialSubView: "organizer",
+    })
     const [showMockDrugs, setShowMockDrugs] = useState(false)
     const [showMedSummary, setShowMedSummary] = useState(false) // NEW: Medication summary for doctor
     const [showRescheduleModal, setShowRescheduleModal] = useState(false) // NEW: Reschedule modal
@@ -1508,6 +1520,8 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
                     nextDose: calculateNextDose({ item_metadata: formData }),
                     pillShape: normalizePillShape(formData.pillShape),
                     pillColor: formData.pillColor || "#FFFFFF",
+                    pillSecondaryColor: formData.pillSecondaryColor || null,
+                    pillImprint: formData.pillImprint?.trim() || null,
                     trackInventory: Boolean(formData.trackInventory),
                     pillsPerDose: parseFloat(formData.pillsPerDose) || 1,
                     lowStockThreshold: isNaN(parseInt(String(formData.lowStockThreshold), 10)) ? 5 : parseInt(String(formData.lowStockThreshold), 10),
@@ -1596,6 +1610,8 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             nextDose: calculateNextDose({ item_metadata: formData }),
             pillShape: normalizePillShape(formData.pillShape),
             pillColor: formData.pillColor || "#FFFFFF",
+            pillSecondaryColor: formData.pillSecondaryColor || null,
+            pillImprint: formData.pillImprint?.trim() || null,
             trackInventory: Boolean(formData.trackInventory),
             pillsPerDose: parseFloat(String(formData.pillsPerDose)) || 1,
             lowStockThreshold: isNaN(parsedLowStock) ? 5 : parsedLowStock,
@@ -1623,6 +1639,12 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             }
             if (user?.id && selectedMed?.id && Array.isArray(formData.relatedIssueIds)) {
                 await syncItemIssueLinks(user.id, "medication", selectedMed.id, formData.relatedIssueIds).catch(() => {})
+            }
+            if (user?.id && selectedMed?.id && !isMedActiveForPillBox({ ...selectedMed, item_metadata: updatedMeta })) {
+                const rm = await removeMedicationsFromPillBox(user.id, [selectedMed.id])
+                if (rm.removedCount > 0) {
+                    toast.info("Removed ended medication from your Pill Box.")
+                }
             }
             upsertSharedHealthRecord({
                 ...selectedMed,
@@ -2088,15 +2110,25 @@ ${selectedMed ? `
         setAiQuestion("")
     }
 
-    // Get pill icon and color
+    // Get pill icon and color (SVG in exact shape, primary & secondary colors)
     const getPillIcon = (med: any, sizeClass = "h-7 w-7") => {
-        const shapeId = normalizePillShape(med.item_metadata?.pillShape)
-        const colorHex = med.item_metadata?.pillColor || '#FFFFFF'
-        const PillIcon = PILL_SHAPES.find(s => s.id === shapeId)?.icon || Circle
+        const visual = getPillVisualFromMed(med)
+        const px = sizeClass.includes("h-5") ? 22 : sizeClass.includes("h-6") ? 26 : 30
 
         return (
-            <div className="relative shrink-0" style={{ color: colorHex }}>
-                <PillIcon className={sizeClass} fill="currentColor" stroke={theme === 'dark' ? '#333' : '#ccc'} strokeWidth={1} />
+            <div className="relative shrink-0 flex flex-col items-center">
+                <PillSvg
+                    shape={visual.shape}
+                    primaryColor={visual.primaryColor}
+                    secondaryColor={visual.secondaryColor}
+                    imprint={visual.imprint}
+                    size={px}
+                />
+                {visual.needsDesignHint && (
+                    <span className="text-[8px] leading-none text-amber-300/80 mt-0.5 whitespace-nowrap">
+                        set shape/color
+                    </span>
+                )}
             </div>
         )
     }
@@ -3572,6 +3604,16 @@ ${selectedMed ? `
                                 <FileDown className="h-4 w-4" />
                             </button>
                         </HealthTooltip>
+                        <HealthTooltip content="Open the interactive weekly Pill Box View (Sun–Sat compartments, Fill Guide, and separate Another Person box)">
+                            <button
+                                type="button"
+                                onClick={() => setPillBoxState({ open: true, initialSubView: "organizer" })}
+                                className="h-8 px-3 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-sky-200 text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                            >
+                                <Pill className="h-4 w-4 shrink-0" />
+                                <span>Pill Box View</span>
+                            </button>
+                        </HealthTooltip>
                         <HealthTooltip content="Open a quick read-only medication summary for doctor visits">
                             <button
                                 type="button"
@@ -3975,6 +4017,16 @@ ${selectedMed ? `
                             >
                                 <FolderCog className="h-3.5 w-3.5 shrink-0" />
                                 <span>Manage categories</span>
+                            </button>
+                        </HealthTooltip>
+                        <HealthTooltip content="Configure which medications go into each day and Morning/Afternoon/Night slot of your Pill Box">
+                            <button
+                                type="button"
+                                onClick={() => setPillBoxState({ open: true, initialSubView: "setup" })}
+                                className="h-9 px-3 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-400/30 text-sky-200 text-sm font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                            >
+                                <Pill className="h-4 w-4 shrink-0" />
+                                <span>Pill Setup</span>
                             </button>
                         </HealthTooltip>
                         <HealthTooltip content="Preview pill shapes & colors and quick-add a medication">
@@ -5327,13 +5379,35 @@ ${selectedMed ? `
                                             <ArchiveActionButton
                                                 item={med}
                                                 kind="med"
-                                                updateItem={updateItem}
+                                                updateItem={async (id: string, updates: any) => {
+                                                    const res = await updateItem(id, updates)
+                                                    const willBeArchived = Boolean(updates?.is_archived || updates?.item_metadata?.archived)
+                                                    if (willBeArchived && user?.id) {
+                                                        const rm = await removeMedicationsFromPillBox(user.id, [id])
+                                                        if (rm.removedCount > 0) {
+                                                            toast.info("Removed archived medication from your Pill Box.")
+                                                        }
+                                                    }
+                                                    return res
+                                                }}
                                                 compact
                                             />
                                             <HealthTooltip content="Delete medication">
                                                 <button
                                                     type="button"
-                                                    onClick={async () => { if (confirm(`Delete ${med.title}?`)) { await deleteItem(med.id); removeSharedHealthRecord(med.id); toast.success("Medication deleted") } }}
+                                                    onClick={async () => {
+                                                        if (confirm(`Delete ${med.title}?`)) {
+                                                            if (user?.id) {
+                                                                const rm = await removeMedicationsFromPillBox(user.id, [med.id])
+                                                                if (rm.removedCount > 0) {
+                                                                    toast.info("Also removed from your Pill Box.")
+                                                                }
+                                                            }
+                                                            await deleteItem(med.id)
+                                                            removeSharedHealthRecord(med.id)
+                                                            toast.success("Medication deleted")
+                                                        }
+                                                    }}
                                                     className="h-8 w-8 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-400 inline-flex items-center justify-center transition-colors cursor-pointer"
                                                     aria-label="Delete medication"
                                                 >
@@ -5874,6 +5948,28 @@ ${selectedMed ? `
                         </form>
                     </div>
                 </div>
+            )}
+
+            {/* Weekly Pill Box View Modal (My Pill Box + Isolated Another Person Pill Box) */}
+            {pillBoxState.open && (
+                <PillBoxModal
+                    isOpen={pillBoxState.open}
+                    initialSubView={pillBoxState.initialSubView}
+                    onClose={() => setPillBoxState((prev) => ({ ...prev, open: false }))}
+                    userId={user?.id}
+                    isLocked={isLocked}
+                    allMedRecords={allMedRecords}
+                    onOpenAddMed={() => {
+                        setSelectedMed(null)
+                        setShowEditModal(false)
+                        setShowAddModal(true)
+                    }}
+                    onOpenEditMed={(med) => {
+                        setShowAddModal(false)
+                        setSelectedMed(med)
+                        setShowEditModal(true)
+                    }}
+                />
             )}
 
             {/* Modals */}
@@ -6574,6 +6670,8 @@ function MedicationModal({
         nextDose: medication?.item_metadata?.nextDose || "",
         pillShape: normalizePillShape(medication?.item_metadata?.pillShape),
         pillColor: medication?.item_metadata?.pillColor || "#FFFFFF",
+        pillSecondaryColor: (medication?.item_metadata?.pillSecondaryColor as string | null) || null,
+        pillImprint: medication?.item_metadata?.pillImprint || "",
         trackInventory: medication ? isMedTracked(medication.item_metadata) : false,
         pillsPerDose: String(Number(medication?.item_metadata?.pillsPerDose ?? 1) || 1),
         lowStockThreshold: String(isNaN(Number(medication?.item_metadata?.lowStockThreshold)) ? 5 : Number(medication?.item_metadata?.lowStockThreshold)),
@@ -7001,20 +7099,26 @@ function MedicationModal({
                         <button
                             type="button"
                             onClick={() => setIsStyleExpanded(!isStyleExpanded)}
-                            className="w-full flex items-center justify-between"
+                            className="w-full flex items-center justify-between cursor-pointer"
                         >
                             <div className="flex items-center gap-3">
-                                <div className="p-2 rounded-lg bg-gray-800 border border-gray-700">
-                                    {(() => {
-                                        const ShapeIcon = PILL_SHAPES.find(s => s.id === normalizePillShape(formData.pillShape))?.icon || Circle
-                                        return <ShapeIcon className="h-5 w-5" style={{ color: formData.pillColor }} />
-                                    })()}
+                                <div className="p-1.5 rounded-lg bg-gray-800 border border-gray-700 flex items-center justify-center">
+                                    <PillSvg
+                                        shape={formData.pillShape}
+                                        primaryColor={formData.pillColor}
+                                        secondaryColor={formData.pillSecondaryColor}
+                                        imprint={formData.pillImprint}
+                                        size={28}
+                                    />
                                 </div>
                                 <div className="text-left">
-                                    <div className="text-sm font-bold text-white">Pill Design</div>
+                                    <div className="text-sm font-bold text-white">Pill Shape, Color &amp; Imprint</div>
                                     {!isStyleExpanded && (
-                                        <div className="text-xs text-gray-400 capitalize">
-                                            {PILL_COLORS.find(c => c.hex === formData.pillColor)?.label || 'Selected'} {PILL_SHAPES.find(s => s.id === normalizePillShape(formData.pillShape))?.label || 'Oval Tablet'}
+                                        <div className="text-xs text-gray-400">
+                                            {PILLBOX_COLOR_PALETTE.find(c => c.hex.toLowerCase() === (formData.pillColor || '').toLowerCase())?.label || formData.pillColor || 'White'}
+                                            {formData.pillSecondaryColor ? ` / ${PILLBOX_COLOR_PALETTE.find(c => c.hex.toLowerCase() === formData.pillSecondaryColor?.toLowerCase())?.label || formData.pillSecondaryColor}` : ''}{' '}
+                                            {PILLBOX_SHAPES.find(s => s.id === normalizePillShape(formData.pillShape))?.label || formData.pillShape || 'Round'}
+                                            {formData.pillImprint ? ` • ${formData.pillImprint}` : ''}
                                         </div>
                                     )}
                                 </div>
@@ -7023,45 +7127,22 @@ function MedicationModal({
                         </button>
 
                         {isStyleExpanded && (
-                            <div className="mt-6 space-y-6 animate-in slide-in-from-top-2 duration-200">
-                                {/* Pill Shape Selection */}
-                                <div>
-                                    <label className="text-[10px] font-black text-purple-400 uppercase mb-3 block tracking-widest">Select Pill Shape</label>
-                                    <div className="grid grid-cols-3 md:grid-cols-6 gap-3">
-                                        {PILL_SHAPES.map(shape => {
-                                            const Icon = shape.icon
-                                            return (
-                                                <button
-                                                    key={shape.id}
-                                                    type="button"
-                                                    onClick={() => setFormData({ ...formData, pillShape: shape.id })}
-                                                    className={`p-4 rounded-xl border-2 transition-all ${normalizePillShape(formData.pillShape) === shape.id ? 'border-purple-500 bg-purple-500/20' : 'border-gray-700 hover:border-gray-600'}`}
-                                                >
-                                                    <Icon className="h-6 w-6 mx-auto mb-2" />
-                                                    <div className="text-[10px] text-center font-bold uppercase tracking-tighter">{shape.label}</div>
-                                                </button>
-                                            )
-                                        })}
-                                    </div>
-                                </div>
-
-                                {/* Pill Color Selection */}
-                                <div>
-                                    <label className="text-[10px] font-black text-purple-400 uppercase mb-3 block tracking-widest">Select Pill Color</label>
-                                    <div className="grid grid-cols-5 md:grid-cols-10 gap-3">
-                                        {PILL_COLORS.map(color => (
-                                            <button
-                                                key={color.id}
-                                                type="button"
-                                                onClick={() => setFormData({ ...formData, pillColor: color.hex })}
-                                                className={`p-2 rounded-xl border-2 transition-all ${formData.pillColor === color.hex ? 'border-purple-500 bg-white/5' : 'border-gray-700 hover:border-gray-600'}`}
-                                            >
-                                                <div className="w-6 h-6 rounded-full mx-auto shadow-inner" style={{ backgroundColor: color.hex, border: '1px solid #333' }}></div>
-                                                <div className="text-[9px] text-center mt-1 font-bold">{color.label}</div>
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
+                            <div className="mt-5 animate-in slide-in-from-top-2 duration-200">
+                                <PillDesignPicker
+                                    shape={formData.pillShape}
+                                    primaryColor={formData.pillColor}
+                                    secondaryColor={formData.pillSecondaryColor}
+                                    imprint={formData.pillImprint}
+                                    onChange={(next) =>
+                                        setFormData({
+                                            ...formData,
+                                            pillShape: next.shape,
+                                            pillColor: next.primaryColor,
+                                            pillSecondaryColor: next.secondaryColor,
+                                            pillImprint: next.imprint,
+                                        })
+                                    }
+                                />
                             </div>
                         )}
                     </div>
