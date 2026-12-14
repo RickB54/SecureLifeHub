@@ -5,6 +5,7 @@ import {
   FAVORITABLE_PAGES,
   getFavoritablePageById,
   getGroupedFavoritablePages,
+  getSubPagesForParent,
   migrateFavoritesList,
   normalizeFavoriteId,
   resolveCurrentPageFavoriteId,
@@ -123,4 +124,27 @@ test("getGroupedFavoritablePages groups parent apps with their sub-pages", () =>
     healthGroup.items.some((item) => item.id === "type-medications"),
     "Health group must include Meds"
   )
+})
+
+test("Auto is a top-level app with Registration & Docs and Maintenance Logs; Travel has no vehicle sub-pages", () => {
+  const auto = resolveFavoriteItem("type-vehicles")
+  assert.equal(auto.isUnavailable, false)
+  assert.equal(auto.isSubPage, false)
+  assert.equal(auto.label, "Auto")
+
+  const autoSubs = getSubPagesForParent("type-vehicles").map((p) => p.id)
+  assert.deepEqual(autoSubs, ["type-vehicle-docs", "type-maintenance"])
+
+  const docs = resolveFavoriteItem("type-vehicle-docs")
+  assert.equal(docs.parentId, "type-vehicles")
+  assert.equal(docs.parentLabel, "Auto")
+  assert.equal(docs.tooltip, "Auto > Registration & Docs")
+
+  const maint = resolveFavoriteItem("type-maintenance")
+  assert.equal(maint.parentId, "type-vehicles")
+  assert.equal(maint.parentLabel, "Auto")
+  assert.equal(maint.tooltip, "Auto > Maintenance Logs")
+
+  const travelSubs = getSubPagesForParent("type-travel")
+  assert.equal(travelSubs.length, 0, "Travel must no longer contain vehicle sub-pages")
 })

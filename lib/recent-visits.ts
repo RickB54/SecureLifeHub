@@ -38,7 +38,7 @@ const PAGE_LABELS: Record<string, string> = {
   contacts: "Contacts",
   "type-goals": "Goals",
   "type-habits": "Habit Stack",
-  "type-vehicles": "Vehicles",
+  "type-vehicles": "Auto",
   "type-bills": "Smart Bills",
   "type-assets": "Asset Ledger",
   "type-diary": "Diary",

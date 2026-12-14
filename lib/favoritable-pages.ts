@@ -125,11 +125,13 @@ export const FAVORITABLE_PAGES: FavoritablePage[] = [
   app("type-business", "Business", "/?page=type-business", ["projects", "work"]),
   sub("type-clients", "Clients", "type-business", "Business", "/?page=type-clients", "type-clients", ["customers", "crm"]),
 
-  // --- TRAVEL & VEHICLES ---
-  app("type-travel", "Travel", "/?page=type-travel", ["trips", "flights"]),
-  sub("type-vehicles", "Vehicles", "type-travel", "Travel", "/?page=type-vehicles", "type-vehicles", ["cars", "auto"]),
-  sub("type-vehicle-docs", "Registration & Docs", "type-travel", "Travel", "/?page=type-vehicle-docs", "type-vehicle-docs", ["registration"]),
-  sub("type-maintenance", "Maintenance Logs", "type-travel", "Travel", "/?page=type-maintenance", "type-maintenance", ["service", "oil"]),
+  // --- TRAVEL ---
+  app("type-travel", "Travel", "/?page=type-travel", ["trips", "flights", "itinerary"]),
+
+  // --- AUTO ---
+  app("type-vehicles", "Auto", "/?page=type-vehicles", ["vehicles", "cars", "auto", "family vehicle records"]),
+  sub("type-vehicle-docs", "Registration & Docs", "type-vehicles", "Auto", "/?page=type-vehicle-docs", "type-vehicle-docs", ["registration", "auto", "insurance"]),
+  sub("type-maintenance", "Maintenance Logs", "type-vehicles", "Auto", "/?page=type-maintenance", "type-maintenance", ["service", "oil", "auto"]),
 
   // --- STICKY NOTES ---
   app("type-sticky-notes", "Sticky Notes", "/?page=type-sticky-notes", ["notes", "stickies"]),

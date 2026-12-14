@@ -74,7 +74,7 @@ const MODULE_ICON_REGISTRY: Record<string, ModuleIconDef> = {
   "financial-cards": { icon: CreditCard, accent: "text-emerald-400", tintBg: "bg-emerald-500/15 border-emerald-500/30" },
   "type-payment-cards": { icon: CreditCard, accent: "text-emerald-400", tintBg: "bg-emerald-500/15 border-emerald-500/30" },
   "type-subscriptions": { icon: Zap, accent: "text-amber-400", tintBg: "bg-amber-500/15 border-amber-500/30" },
-  "type-vehicles": { icon: Car, accent: "text-blue-400", tintBg: "bg-blue-500/15 border-blue-500/30" },
+  "type-vehicles": { icon: Car, accent: "text-sky-400", tintBg: "bg-sky-500/15 border-sky-500/30" },
   "type-vehicle-docs": { icon: FileText, accent: "text-sky-400", tintBg: "bg-sky-500/15 border-sky-500/30" },
   "type-maintenance": { icon: Wrench, accent: "text-amber-400", tintBg: "bg-amber-500/15 border-amber-500/30" },
   "type-travel": { icon: Plane, accent: "text-indigo-400", tintBg: "bg-indigo-500/15 border-indigo-500/30" },

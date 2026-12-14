@@ -56,10 +56,13 @@ export const getRecordsForItem = (itemId: string, records: any[]) => {
             return type === "business" || cat === "business" || cat === "business hub" || type === "client" || cat === "clients" || cat === "client records";
         }
         if (itemId === "type-travel") {
+            return type === "travel" || cat === "travel" || cat === "travel hub";
+        }
+        if (itemId === "type-vehicles") {
             return (
-                type === "travel" || cat === "travel" || cat === "travel hub" ||
-                type === "vehicle" || type === "maintenance" ||
-                cat === "vehicles" || cat === "vehicle profiles" || cat === "registration & docs" || cat === "maintenance logs"
+                type === "vehicle" || type === "maintenance" || type === "maintenance-log" || type === "vehicle-doc" ||
+                cat === "vehicles" || cat === "vehicle profiles" || cat === "vehicle documentation" || cat === "registration & docs" ||
+                cat === "vehicle maintenance" || cat === "maintenance logs" || cat === "auto"
             );
         }
         if (itemId === "type-sticky-notes" || itemId === "type-secure-notes") {

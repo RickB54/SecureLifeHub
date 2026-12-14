@@ -86,7 +86,7 @@ const TILE_VISUALS: Record<
   passwords: { icon: <Key className="h-5 w-5" />, accent: "text-purple-400", badgeBg: "bg-purple-500/15 text-purple-300 border-purple-500/30", helpId: "passwords" },
   "financial-cards": { icon: <CreditCard className="h-5 w-5" />, accent: "text-emerald-400", badgeBg: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30", helpId: "finance" },
   "type-subscriptions": { icon: <Zap className="h-5 w-5" />, accent: "text-amber-400", badgeBg: "bg-amber-500/15 text-amber-300 border-amber-500/30", helpId: "subscriptions" },
-  "type-vehicles": { icon: <Car className="h-5 w-5" />, accent: "text-blue-400", badgeBg: "bg-blue-500/15 text-blue-300 border-blue-500/30", helpId: "mobility" },
+  "type-vehicles": { icon: <Car className="h-5 w-5" />, accent: "text-sky-400", badgeBg: "bg-sky-500/15 text-sky-300 border-sky-500/30", helpId: "auto" },
   "type-business": { icon: <Briefcase className="h-5 w-5" />, accent: "text-orange-400", badgeBg: "bg-orange-500/15 text-orange-300 border-orange-500/30", helpId: "finance" },
   "type-clients": { icon: <Users className="h-5 w-5" />, accent: "text-indigo-400", badgeBg: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30", helpId: "finance" },
   "type-digital-life": { icon: <Globe className="h-5 w-5" />, accent: "text-pink-400", badgeBg: "bg-pink-500/15 text-pink-300 border-pink-500/30", helpId: "social" },
@@ -160,11 +160,10 @@ const TILE_SUBMENU_ITEMS: Partial<Record<VisibleDashboardTileId, TileSubmenuItem
     { id: "type-sticky-notes", label: "Sticky Notes", icon: <StickyNote className="h-3.5 w-3.5 text-amber-300" /> },
     { id: "type-secure-notes", label: "Secure Notes", icon: <FileText className="h-3.5 w-3.5 text-purple-300" />, isMergedApp: true },
   ],
-  "type-travel": [
-    { id: "type-travel", label: "Travel Hub", icon: <Plane className="h-3.5 w-3.5 text-indigo-400" /> },
-    { id: "type-vehicles", label: "Vehicles", icon: <Car className="h-3.5 w-3.5 text-blue-400" />, isMergedApp: true },
-    { id: "type-vehicle-docs", label: "Registration & Docs", icon: <FileText className="h-3.5 w-3.5 text-sky-400" /> },
-    { id: "type-maintenance", label: "Maintenance Logs", icon: <Wrench className="h-3.5 w-3.5 text-amber-400" /> },
+  "type-vehicles": [
+    { id: "type-vehicles", label: "Vehicles", icon: <Car className="h-3.5 w-3.5 text-sky-400" />, showCount: true },
+    { id: "type-vehicle-docs", label: "Registration & Docs", icon: <FileText className="h-3.5 w-3.5 text-sky-400" />, showCount: true },
+    { id: "type-maintenance", label: "Maintenance Logs", icon: <Wrench className="h-3.5 w-3.5 text-amber-400" />, showCount: true },
   ],
   "type-digital-life": [
     { id: "type-digital-life", label: "Online Presence", icon: <Globe className="h-3.5 w-3.5 text-pink-400" /> },
@@ -370,6 +369,13 @@ export function DashboardTileGrid({
       (r) => r.type === "social-security" || r.category === "Social Security" || Boolean(r.item_metadata?.ssKind)
     )
     const countKind = (kind: string) => ss.filter((r) => r.item_metadata?.ssKind === kind).length
+    const active = records.filter((r) => !r.is_deleted)
+    const vehicleDocsCount = active.filter(
+      (r) => r.category === "Vehicle Documentation" || r.type === "vehicle-doc" || r.item_metadata?.is_vehicle_doc
+    ).length
+    const maintenanceCount = active.filter(
+      (r) => r.category === "Vehicle Maintenance" || r.type === "maintenance-log" || r.item_metadata?.is_maintenance_log
+    ).length
     return {
       "ss:change-ledger": countKind("ledger"),
       "ss:deposit-log": countKind("deposit"),
@@ -380,6 +386,8 @@ export function DashboardTileGrid({
       "ss:links": countKind("link"),
       "ss:tasks": ss.filter((r) => r.item_metadata?.ssKind === "task" && !r.item_metadata?.task?.done).length,
       "ss:notes": countKind("note"),
+      "type-vehicle-docs": vehicleDocsCount,
+      "type-maintenance": maintenanceCount,
     } as Record<string, number>
   }, [records])
 

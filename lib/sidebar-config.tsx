@@ -80,12 +80,19 @@ export const sidebarSections = [
     },
     {
         id: "vehicles",
-        title: "Vehicles & Transport",
-        color: "amber",
+        title: "Auto",
+        color: "sky",
         items: [
-            { id: "type-vehicles", label: "Vehicle Profiles", icon: <Car className="h-4 w-4" /> },
+            { id: "type-vehicles", label: "Vehicles", icon: <Car className="h-4 w-4" /> },
             { id: "type-vehicle-docs", label: "Registration & Docs", icon: <FileText className="h-4 w-4" /> },
             { id: "type-maintenance", label: "Maintenance Logs", icon: <Wrench className="h-4 w-4" /> },
+        ]
+    },
+    {
+        id: "travel",
+        title: "Travel",
+        color: "indigo",
+        items: [
             { id: "type-travel", label: "Travel Hub", icon: <Plane className="h-4 w-4" /> },
         ]
     },

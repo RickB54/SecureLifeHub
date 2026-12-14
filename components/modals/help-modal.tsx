@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useMemo } from "react"
-import { X, ChevronLeft, ChevronRight, BookOpen, Shield, Heart, Activity, Briefcase, Car, Plane, Target, Settings, HelpCircle, LayoutDashboard, Database, Key, CreditCard, User, Globe, FileText, Smartphone, AlertCircle, Image, Pill, Clock, Sun, RotateCcw, Trash, Lock, DollarSign, Sparkles, Maximize2, Printer, Archive, LayoutGrid, ListTodo, TrendingUp, CheckCircle2, Zap, StickyNote, Pin, Tag, Folder, ChevronDown, ChevronUp, ChevronsDownUp, ChevronsUpDown, Search, RefreshCw, Palette, Calendar } from "lucide-react"
+import { X, ChevronLeft, ChevronRight, BookOpen, Shield, Heart, Activity, Briefcase, Car, Plane, Target, Settings, HelpCircle, LayoutDashboard, Database, Key, CreditCard, User, Globe, FileText, Smartphone, AlertCircle, Image, Pill, Clock, Sun, RotateCcw, Trash, Lock, DollarSign, Sparkles, Maximize2, Printer, Archive, LayoutGrid, ListTodo, TrendingUp, CheckCircle2, Zap, StickyNote, Pin, Tag, Folder, ChevronDown, ChevronUp, ChevronsDownUp, ChevronsUpDown, Search, RefreshCw, Palette, Calendar, Wrench } from "lucide-react"
 import Logo from "../logo"
 import { HEALTH_HUB_GUIDE_INTRO, HEALTH_HUB_HELP_SECTIONS } from "@/lib/helpContent"
 import { resolveHelpTarget, MODULE_HELP_SECTIONS, EXTRA_HELP_ALIASES } from "@/lib/module-registry"
@@ -843,23 +843,43 @@ const HELP_PAGES: HelpPage[] = [
         )
     },
     {
+        id: "auto",
+        title: "Auto & Family Vehicle Records",
+        icon: Car,
+        content: (
+            <div className="space-y-4">
+                <p className="text-gray-300">Keep every family vehicle, registration, insurance card, and maintenance log organized under Quick Tools &rarr; Auto.</p>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="p-4 rounded-xl bg-sky-500/5 border border-white/5">
+                        <Car className="h-5 w-5 text-sky-400 mb-2" />
+                        <h5 className="font-bold text-sm">Vehicles</h5>
+                        <p className="text-xs text-gray-400">Make, model, year, VIN, license plate, mileage, and upcoming service dates.</p>
+                    </div>
+                    <div className="p-4 rounded-xl bg-sky-500/5 border border-white/5">
+                        <FileText className="h-5 w-5 text-sky-400 mb-2" />
+                        <h5 className="font-bold text-sm">Registration &amp; Docs</h5>
+                        <p className="text-xs text-gray-400">Registration renewals, titles, insurance cards, and roadside assistance docs.</p>
+                    </div>
+                    <div className="p-4 rounded-xl bg-amber-500/5 border border-white/5">
+                        <Wrench className="h-5 w-5 text-amber-400 mb-2" />
+                        <h5 className="font-bold text-sm">Maintenance Logs</h5>
+                        <p className="text-xs text-gray-400">Oil changes, tire rotations, repairs, service providers, mileage, and costs.</p>
+                    </div>
+                </div>
+            </div>
+        )
+    },
+    {
         id: "mobility",
-        title: "Travel & Mobility",
+        title: "Travel Hub",
         icon: Plane,
         content: (
             <div className="space-y-4">
-                <p className="text-gray-300">Keep your documents ready for the road or the runway.</p>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="p-4 rounded-xl bg-blue-500/5 border border-white/5">
-                        <Car className="h-6 w-6 text-blue-400 mb-2" />
-                        <h5 className="font-bold text-sm">Vehicle Hub</h5>
-                        <p className="text-xs text-gray-400">Maintenance logs, registration renewals, and insurance cards.</p>
-                    </div>
-                    <div className="p-4 rounded-xl bg-purple-500/5 border border-white/5">
-                        <Plane className="h-6 w-6 text-purple-400 mb-2" />
-                        <h5 className="font-bold text-sm">Travel Documents</h5>
-                        <p className="text-xs text-gray-400">Passports, Visas, Frequent Flyer numbers, and Trip itineraries.</p>
-                    </div>
+                <p className="text-gray-300">Keep your trips, itineraries, and travel documents ready for the runway.</p>
+                <div className="p-4 rounded-xl bg-purple-500/5 border border-white/5">
+                    <Plane className="h-6 w-6 text-purple-400 mb-2" />
+                    <h5 className="font-bold text-sm">Travel Documents &amp; Itineraries</h5>
+                    <p className="text-xs text-gray-400">Passports, Visas, Frequent Flyer numbers, bookings, and upcoming trip schedules.</p>
                 </div>
             </div>
         )
@@ -1007,7 +1027,7 @@ const HELP_PAGES: HelpPage[] = [
                 </p>
                 <div className="p-4 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 text-xs text-gray-300 space-y-1.5">
                     <div>• <strong>Move between sections:</strong> Tap the switch button on any app to move it between Core Apps and Quick Tools (saved per user).</div>
-                    <div>• <strong>Merged &amp; shortcut Menu apps:</strong> Financial Cards (shortcut) &amp; Security Audit live in Vault&apos;s Menu, Clients in Business, Habit Stack in Goals, Vehicles in Travel, Secure Notes in Sticky Notes, Smart Bills &amp; Asset Ledger in Budget Manager, and all Social Security &amp; Medicare sections (Today, My Benefits, Deposit Log, Medicare, Paperwork, Contacts &amp; Links, Help, Tools) in Social Security&apos;s Menu.</div>
+                    <div>• <strong>Merged &amp; shortcut Menu apps:</strong> Financial Cards (shortcut) &amp; Security Audit live in Vault&apos;s Menu, Clients in Business, Habit Stack in Goals, Vehicles / Registration &amp; Docs / Maintenance Logs in Auto&apos;s Menu, Secure Notes in Sticky Notes, Smart Bills &amp; Asset Ledger in Budget Manager, and all Social Security &amp; Medicare sections (Today, My Benefits, Deposit Log, Medicare, Paperwork, Contacts &amp; Links, Help, Tools) in Social Security&apos;s Menu.</div>
                     <div>• <strong>Hide without deleting:</strong> Tapping the eye icon hides a tile from your Dashboard without deleting any data inside that app.</div>
                     <div>• <strong>Reorder:</strong> Use the Up/Down arrows to put your daily apps at the top.</div>
                 </div>
@@ -1026,7 +1046,7 @@ const HELP_PAGES: HelpPage[] = [
                 <div className="space-y-3 text-xs text-gray-300">
                     <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/25 space-y-1.5">
                         <div className="font-bold text-amber-300">Default Access &amp; Three Levels</div>
-                        <div>• <strong>16 of 20 Dashboard apps allowed by default (Full control of own data):</strong> Vault (incl. Security Audit), Budget Manager (incl. Smart Bills &amp; Asset Ledger), Health, Calendar, Business (incl. Clients), Goals (incl. Habit Stack), Database, Gym Day Fit Tracker, Sticky Notes (incl. Secure Notes), Financial Cards, Subscriptions, Social, Diary, Travel (incl. Vehicles), Contacts, and ToDo.</div>
+                        <div>• <strong>17 of 21 Dashboard apps allowed by default (Full control of own data):</strong> Vault (incl. Security Audit), Budget Manager (incl. Smart Bills &amp; Asset Ledger), Health, Calendar, Business (incl. Clients), Goals (incl. Habit Stack), Database, Gym Day Fit Tracker, Sticky Notes (incl. Secure Notes), Financial Cards, Subscriptions, Social, Diary, Travel, Auto, Contacts, and ToDo.</div>
                         <div>• <strong>Restricted by default (No access):</strong> Media, Social Security &amp; Medicare, App Dev Journal, AG Account Tracker, <strong>Google Calendar connection</strong>, <strong>Bank import (Budget Manager)</strong>, and any new app added in the future.</div>
                         <div>• <strong>Bank import (optional add-on, OFF by default):</strong> Even when permitted, Bank import stays OFF for every user until toggled ON in <strong>Settings → Automation → Bank import (Budget Manager)</strong>. Supports CSV &amp; QFX/OFX files parsed in-browser with duplicate protection, batch Undo, and optional Social Security Deposit Log detection.</div>
                         <div>• <strong>Google Calendar connection (separate from Calendar):</strong> Users can use the Calendar app for their own SLH events by default, while connecting a Google account defaults to <strong>No access</strong>. When not granted, Connect Google is hidden and all Google OAuth/sync API routes are blocked on the server. Revoking permission immediately deletes that user&apos;s stored Google token and stops syncing.</div>

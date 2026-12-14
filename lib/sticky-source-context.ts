@@ -258,11 +258,11 @@ export function resolveStickySourceContext(
     case "type-travel":
       return { source_app: "Travel", source_screen: null, source_route: route, source_record_id: recordId }
     case "type-vehicles":
-      return { source_app: "Travel", source_screen: "Vehicles", source_route: route, source_record_id: recordId }
+      return { source_app: "Auto", source_screen: "Vehicles", source_route: route, source_record_id: recordId }
     case "type-vehicle-docs":
-      return { source_app: "Travel", source_screen: "Vehicle Docs", source_route: route, source_record_id: recordId }
+      return { source_app: "Auto", source_screen: "Registration & Docs", source_route: route, source_record_id: recordId }
     case "type-maintenance":
-      return { source_app: "Travel", source_screen: "Maintenance Logs", source_route: route, source_record_id: recordId }
+      return { source_app: "Auto", source_screen: "Maintenance Logs", source_route: route, source_record_id: recordId }
     case "type-knowledge":
       return { source_app: "Knowledge", source_screen: null, source_route: route, source_record_id: recordId }
     case "personal-info":

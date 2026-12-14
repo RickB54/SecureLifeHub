@@ -265,14 +265,45 @@ export function computeTileQuickView(
 
   if (tileId === "type-vehicles") {
     const vehicles = all.filter((r) => r.category === "Vehicles" || r.type === "vehicle")
-    const lines = vehicles.slice(0, 3).map((v) => `${v.title}${v.item_metadata?.nextServiceDate ? ` · svc ${fmtShortDate(v.item_metadata.nextServiceDate)}` : ""}`)
+    const vehicleDocs = all.filter(
+      (r) => r.category === "Vehicle Documentation" || r.type === "vehicle-doc" || r.item_metadata?.is_vehicle_doc
+    )
+    const maintLogs = all.filter(
+      (r) => r.category === "Vehicle Maintenance" || r.type === "maintenance-log" || r.item_metadata?.is_maintenance_log
+    )
+    const lines: string[] = []
+    if (vehicles.length > 0) {
+      lines.push(`${vehicles.length} ${vehicles.length === 1 ? "vehicle" : "vehicles"} saved`)
+    }
+    const dueCandidates: Array<{ label: string; iso: string }> = []
+    for (const v of vehicles) {
+      const regIso = v.item_metadata?.registrationExpiry || v.item_metadata?.registration_expiry || v.item_metadata?.expiryDate
+      if (regIso) dueCandidates.push({ label: "Reg. due", iso: String(regIso).slice(0, 10) })
+      const svcIso = v.item_metadata?.nextServiceDate || v.item_metadata?.next_service_date || v.item_metadata?.maintenanceDue
+      if (svcIso) dueCandidates.push({ label: "Next service", iso: String(svcIso).slice(0, 10) })
+    }
+    for (const d of vehicleDocs) {
+      const expIso = d.item_metadata?.expiryDate || d.item_metadata?.expirationDate || d.item_metadata?.dueDate
+      if (expIso) dueCandidates.push({ label: "Reg. due", iso: String(expIso).slice(0, 10) })
+    }
+    for (const m of maintLogs) {
+      const nextIso = m.item_metadata?.nextServiceDate || m.item_metadata?.nextDueDate || m.item_metadata?.dueDate
+      if (nextIso) dueCandidates.push({ label: "Next service", iso: String(nextIso).slice(0, 10) })
+    }
+    const upcomingDue = dueCandidates
+      .map((c) => ({ ...c, days: daysUntilDate(c.iso) }))
+      .filter((c) => c.days !== null && c.days >= 0)
+      .sort((a, b) => (a.days ?? 99999) - (b.days ?? 99999))[0]
+    if (upcomingDue) {
+      lines.push(`${upcomingDue.label}: ${fmtShortDate(upcomingDue.iso)}`)
+    }
     return {
-      badge: `${vehicles.length} FLEET`,
-      sectionLabel: "FLEET & SERVICE",
+      badge: `${vehicles.length} ${vehicles.length === 1 ? "VEHICLE" : "VEHICLES"}`,
+      sectionLabel: "FAMILY VEHICLE RECORDS",
       subheading: "VEHICLES & DUE DATES",
       bigNumber: vehicles.length,
       lines: hideAllDetails ? ["Details hidden"] : lines,
-      emptyText: "No vehicles added",
+      emptyText: "No vehicles saved",
     }
   }
 
@@ -484,7 +515,7 @@ export function computeTileQuickView(
     ? [`Next: ${nextTrip.title}${days !== null ? ` (in ${days}d)` : ""}`, `${trips.length} trip(s) saved`]
     : []
   return {
-    badge: `${trips.length} TRIPS`,
+    badge: `${trips.length} ${trips.length === 1 ? "TRIP" : "TRIPS"}`,
     sectionLabel: "ITINERARY",
     subheading: "UPCOMING TRAVEL",
     bigNumber: trips.length,
