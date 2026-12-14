@@ -8,6 +8,7 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsToolti
 import { toast } from "sonner"
 import Lightbox from "./media/lightbox"
 import Medications, { PillLibraryModal } from "./medications"
+import { PillBoxModal } from "./health-ui/pillbox-modal"
 import HealthAI from "./health-ai"
 import GoogleCalendarIntegration from "./google-calendar-integration"
 import { MOCKED_HEALTH } from "../lib/mock-data"
@@ -130,7 +131,7 @@ interface HealthDashboardProps {
     setRecords?: any
     onOpenHelp?: (targetId?: string) => void
     setActivePage?: (page: string) => void
-    initialTab?: "dashboard" | "issues" | "conditions" | "records" | "meds" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors"
+    initialTab?: "dashboard" | "issues" | "conditions" | "records" | "meds" | "pillbox" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors"
     mockSettings?: Record<string, boolean>
 }
 
@@ -156,6 +157,9 @@ export const normalizeHealthTab = (tabStr?: string | null): any => {
         "appointments": "appointments",
         "meds": "meds",
         "medications": "meds",
+        "pillbox": "pillbox",
+        "pill-box": "pillbox",
+        "weekly-pill-box": "pillbox",
         "vitals": "vitals",
         "labs": "labs",
         "lab-results": "labs",
@@ -1392,6 +1396,20 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                             icon: <Pill className="h-5 w-5" />,
                             lines: medRecords.slice(0, 3).map((m) => `${m.title}${m.item_metadata?.dosage ? ` · ${m.item_metadata.dosage}` : ""}`),
                             empty: "No medications logged yet",
+                        },
+                        {
+                            key: "pillbox",
+                            tab: "pillbox" as const,
+                            title: "Pill Box",
+                            sectionLabel: "WEEKLY ORGANIZER",
+                            badge: "SUN–SAT",
+                            subheading: "ORGANIZER & FILL GUIDE",
+                            bigNumber: medRecords.length,
+                            accent: "text-sky-400",
+                            badgeBg: "bg-sky-500/15 text-sky-300 border-sky-500/30",
+                            icon: <Pill className="h-5 w-5" />,
+                            lines: ["Open Today's compartments", "Morning, Afternoon & Night rows", "Printable Fill Guide & Another Person"],
+                            empty: "Open Pill Box",
                         },
                         {
                             key: "records",
@@ -3510,6 +3528,26 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                     <div className="px-3 md:px-6 pb-6">
                         <Medications records={effectiveRecords} addItem={addItem} updateItem={updateItem} deleteItem={deleteItem} theme={theme} />
                         {showPillLibrary && <PillLibraryModal isOpen={showPillLibrary} onClose={() => setShowPillLibrary(false)} theme={theme} addItem={addItem} />}
+                    </div>
+                )}
+                {activeTab === 'pillbox' && (
+                    <div className="px-3 md:px-6 pb-8">
+                        <PillBoxModal
+                            mode="page"
+                            isOpen
+                            highlightDoorParam={searchParams?.get("door") || null}
+                            onClose={() => router.push("/?page=type-health-records&tab=meds", { scroll: false })}
+                            userId={user?.id}
+                            isLocked={false}
+                            allMedRecords={medRecords}
+                            onOpenAddMed={() => router.push("/?page=type-health-records&tab=meds", { scroll: false })}
+                            onOpenEditMed={(med) =>
+                                router.push(
+                                    `/?page=type-health-records&tab=meds${med?.id ? `&medId=${encodeURIComponent(med.id)}` : ""}`,
+                                    { scroll: false }
+                                )
+                            }
+                        />
                     </div>
                 )}
 

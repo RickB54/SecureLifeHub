@@ -23,6 +23,7 @@ import {
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
+  Check,
   ChevronDown,
   ChevronRight,
   Eye,
@@ -37,6 +38,13 @@ import {
 } from "lucide-react"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import { ModuleIcon } from "@/components/module-icon"
+import {
+  FAVORITABLE_PAGES,
+  getGroupedFavoritablePages,
+  getSubPagesForParent,
+  normalizeFavoriteId,
+  resolveFavoriteItem,
+} from "@/lib/favoritable-pages"
 import {
   ALL_DASHBOARD_TILE_IDS,
   CORE_TILE_IDS,
@@ -54,85 +62,178 @@ import {
 const SETTINGS_SECTIONS_LS_KEY = "slh_dash_settings_sections_v1"
 
 interface SortableFavoriteRowProps {
-  id: DashboardTileId
+  id: string
   idx: number
   total: number
+  favoriteSet: Set<string>
   onMove: (idx: number, dir: -1 | 1) => void
-  onRemove: (id: DashboardTileId) => void
+  onRemove: (id: string) => void
+  onToggleFavorite: (id: string) => void
 }
 
 function SortableFavoriteRow({
   id,
   idx,
   total,
+  favoriteSet,
   onMove,
   onRemove,
+  onToggleFavorite,
 }: SortableFavoriteRowProps) {
+  const [subOpen, setSubOpen] = useState(false)
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id })
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
     transition,
     zIndex: isDragging ? 30 : undefined,
   }
-  const label = DASHBOARD_TILE_LABELS[id]
+  const fav = resolveFavoriteItem(id)
+  const label = fav.label
+  const subPages = useMemo(
+    () => (!fav.isSubPage && !fav.isUnavailable ? getSubPagesForParent(fav.id) : []),
+    [fav.id, fav.isSubPage, fav.isUnavailable]
+  )
+  const starredSubCount = useMemo(
+    () => subPages.filter((sp) => favoriteSet.has(sp.id)).length,
+    [subPages, favoriteSet]
+  )
 
   return (
     <div
       ref={setNodeRef}
       style={style}
-      className={`p-2 rounded-xl border flex items-center justify-between gap-2 text-xs transition-colors ${
+      className={`rounded-xl border text-xs transition-colors overflow-hidden ${
         isDragging
           ? "bg-slate-800 border-amber-400/60 shadow-xl"
-          : "bg-slate-950 border-slate-800"
+          : fav.isUnavailable
+            ? "bg-rose-950/30 border-rose-500/35"
+            : "bg-slate-950 border-slate-800"
       }`}
     >
-      <div className="flex items-center gap-2 min-w-0 flex-1">
-        <button
-          type="button"
-          {...attributes}
-          {...listeners}
-          aria-label={`Drag to reorder ${label}`}
-          className="h-9 w-8 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white inline-flex items-center justify-center touch-none cursor-grab active:cursor-grabbing shrink-0"
-        >
-          <GripVertical className="h-4 w-4" />
-        </button>
-        <ModuleIcon id={id} size={18} />
-        <span className="font-semibold text-white truncate">{label}</span>
+      <div className="p-2 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <button
+            type="button"
+            {...attributes}
+            {...listeners}
+            aria-label={`Drag to reorder ${fav.tooltip}`}
+            className="h-9 w-8 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white inline-flex items-center justify-center touch-none cursor-grab active:cursor-grabbing shrink-0"
+          >
+            <GripVertical className="h-4 w-4" />
+          </button>
+          <ModuleIcon id={fav.iconId} size={18} />
+          <div className="min-w-0 flex-1">
+            <div className={`font-semibold truncate ${fav.isUnavailable ? "text-rose-200" : "text-white"}`}>
+              {label}
+            </div>
+            {fav.isSubPage && fav.parentLabel && (
+              <div className="text-[10px] text-slate-400 truncate">{fav.parentLabel} &gt; {label}</div>
+            )}
+            {fav.isUnavailable && (
+              <div className="text-[10px] text-rose-300 truncate">Removed or renamed ({id})</div>
+            )}
+          </div>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          {subPages.length > 0 && (
+            <HealthTooltip
+              content={
+                subOpen
+                  ? `Hide ${label} sub-items`
+                  : `Show ${subPages.length} ${label} sub-items to individually favorite`
+              }
+            >
+              <button
+                type="button"
+                onClick={() => setSubOpen((v) => !v)}
+                aria-expanded={subOpen}
+                aria-label={`${subOpen ? "Hide" : "Show"} ${label} sub-items`}
+                className={`h-8 px-2 rounded-lg border inline-flex items-center gap-1 text-[10px] font-semibold transition-colors cursor-pointer ${
+                  subOpen
+                    ? "bg-amber-500/15 border-amber-500/40 text-amber-200"
+                    : starredSubCount > 0
+                      ? "bg-slate-800/90 border-amber-500/30 text-amber-200 hover:bg-slate-700"
+                      : "bg-slate-800/80 border-slate-700/80 text-slate-300 hover:bg-slate-700 hover:text-white"
+                }`}
+              >
+                {subOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span className="hidden sm:inline">Sub-items</span>
+                <span className="text-[10px] opacity-85">
+                  {starredSubCount > 0 ? `${starredSubCount}/${subPages.length}` : subPages.length}
+                </span>
+              </button>
+            </HealthTooltip>
+          )}
+          <HealthTooltip content={`Move ${label} up`}>
+            <button
+              type="button"
+              disabled={idx === 0}
+              onClick={() => onMove(idx, -1)}
+              aria-label={`Move ${label} up`}
+              className="h-8 w-8 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-30 inline-flex items-center justify-center text-slate-200 cursor-pointer"
+            >
+              <ArrowUp className="h-3.5 w-3.5" />
+            </button>
+          </HealthTooltip>
+          <HealthTooltip content={`Move ${label} down`}>
+            <button
+              type="button"
+              disabled={idx === total - 1}
+              onClick={() => onMove(idx, 1)}
+              aria-label={`Move ${label} down`}
+              className="h-8 w-8 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-30 inline-flex items-center justify-center text-slate-200 cursor-pointer"
+            >
+              <ArrowDown className="h-3.5 w-3.5" />
+            </button>
+          </HealthTooltip>
+          <HealthTooltip content={`Remove ${label} from Favorites`}>
+            <button
+              type="button"
+              onClick={() => onRemove(id)}
+              aria-label={`Remove ${label} from Favorites`}
+              className="h-8 w-8 rounded-lg bg-amber-500/15 hover:bg-rose-500/20 border border-amber-500/30 hover:border-rose-500/40 inline-flex items-center justify-center cursor-pointer"
+            >
+              <Star className="h-3.5 w-3.5 text-amber-400 fill-amber-400" />
+            </button>
+          </HealthTooltip>
+        </div>
       </div>
-      <div className="flex items-center gap-1 shrink-0">
-        <HealthTooltip content={`Move ${label} up`}>
-          <button
-            type="button"
-            disabled={idx === 0}
-            onClick={() => onMove(idx, -1)}
-            aria-label={`Move ${label} up`}
-            className="h-8 w-8 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-30 inline-flex items-center justify-center text-slate-200 cursor-pointer"
-          >
-            <ArrowUp className="h-3.5 w-3.5" />
-          </button>
-        </HealthTooltip>
-        <HealthTooltip content={`Move ${label} down`}>
-          <button
-            type="button"
-            disabled={idx === total - 1}
-            onClick={() => onMove(idx, 1)}
-            aria-label={`Move ${label} down`}
-            className="h-8 w-8 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-30 inline-flex items-center justify-center text-slate-200 cursor-pointer"
-          >
-            <ArrowDown className="h-3.5 w-3.5" />
-          </button>
-        </HealthTooltip>
-        <HealthTooltip content={`Remove ${label} from Favorites`}>
-          <button
-            type="button"
-            onClick={() => onRemove(id)}
-            aria-label={`Remove ${label} from Favorites`}
-            className="h-8 w-8 rounded-lg bg-amber-500/15 hover:bg-rose-500/20 border border-amber-500/30 hover:border-rose-500/40 inline-flex items-center justify-center cursor-pointer"
-          >
-            <Star className="h-3.5 w-3.5 text-amber-400 fill-amber-400" />
-          </button>
-        </HealthTooltip>
-      </div>
+
+      {subOpen && subPages.length > 0 && (
+        <div className="border-t border-slate-800/80 bg-slate-900/50 px-3 py-2 pl-10">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            {subPages.map((sp) => {
+              const isStarred = favoriteSet.has(sp.id)
+              return (
+                <button
+                  key={sp.id}
+                  type="button"
+                  onClick={() => onToggleFavorite(sp.id)}
+                  className={`px-2 py-1.5 rounded-lg border flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                    isStarred
+                      ? "bg-amber-500/10 border-amber-500/35 text-amber-100 hover:bg-amber-500/15"
+                      : "bg-slate-950/70 border-slate-800/80 text-slate-300 hover:bg-slate-800/70 hover:text-white"
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <ModuleIcon id={sp.iconId} size={14} badge={false} />
+                    <span className="text-[11px] font-medium truncate">{sp.label}</span>
+                  </span>
+                  <Star
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      isStarred ? "text-amber-400 fill-amber-400" : "text-slate-500"
+                    }`}
+                  />
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -234,33 +335,28 @@ export function DashboardSettingsPanel({
   }
 
   const favoriteTiles = useMemo(
-    () =>
-      (settings.favorites || []).filter((id): id is DashboardTileId =>
-        (ALL_DASHBOARD_TILE_IDS as readonly string[]).includes(id)
-      ),
+    () => (settings.favorites || []).filter((id): id is string => typeof id === "string" && id.trim().length > 0),
     [settings.favorites]
   )
 
   const favoriteSet = useMemo(() => new Set<string>(favoriteTiles), [favoriteTiles])
 
-  const availableToAdd = useMemo(() => {
+  const groupedAddablePages = useMemo(() => {
     const q = addSearch.trim().toLowerCase()
-    const coreSet = new Set<string>(settings.coreOrder)
-    const coreIds: DashboardTileId[] = []
-    const quickIds: DashboardTileId[] = []
-    for (const id of ALL_DASHBOARD_TILE_IDS) {
-      if (favoriteSet.has(id)) continue
-      if (q && !DASHBOARD_TILE_LABELS[id].toLowerCase().includes(q)) continue
-      const parent = MERGED_APP_PARENT_MAP[id]
-      const targetId = parent || id
-      if (coreSet.has(targetId) || (CORE_TILE_IDS as readonly string[]).includes(targetId)) {
-        coreIds.push(id)
-      } else {
-        quickIds.push(id)
-      }
-    }
-    return { core: coreIds, quick: quickIds }
-  }, [favoriteSet, addSearch, settings.coreOrder])
+    const groups = getGroupedFavoritablePages()
+    if (!q) return groups
+    return groups
+      .map((g) => ({
+        ...g,
+        items: g.items.filter(
+          (p) =>
+            p.label.toLowerCase().includes(q) ||
+            p.tooltip.toLowerCase().includes(q) ||
+            p.keywords.some((k) => k.includes(q))
+        ),
+      }))
+      .filter((g) => g.items.length > 0)
+  }, [addSearch])
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -271,8 +367,8 @@ export function DashboardSettingsPanel({
   const handleFavoriteDragEnd = (event: DragEndEvent) => {
     const { active, over } = event
     if (!over || active.id === over.id) return
-    const oldIndex = favoriteTiles.indexOf(active.id as DashboardTileId)
-    const newIndex = favoriteTiles.indexOf(over.id as DashboardTileId)
+    const oldIndex = favoriteTiles.indexOf(String(active.id))
+    const newIndex = favoriteTiles.indexOf(String(over.id))
     if (oldIndex < 0 || newIndex < 0) return
     const reordered = arrayMove(favoriteTiles, oldIndex, newIndex)
     updateSettings((prev) => ({ ...prev, favorites: reordered }))
@@ -287,26 +383,28 @@ export function DashboardSettingsPanel({
     updateSettings((prev) => ({ ...prev, favorites: next }))
   }
 
-  const removeFavorite = (id: DashboardTileId) => {
+  const removeFavorite = (id: string) => {
     updateSettings((prev) => ({
       ...prev,
       favorites: (prev.favorites || []).filter((x) => x !== id),
     }))
   }
 
-  const addFavorite = (id: DashboardTileId) => {
+  const toggleFavoriteId = (id: string) => {
+    const norm = normalizeFavoriteId(id)
+    if (!norm) return
     updateSettings((prev) => {
       const cur = prev.favorites || []
-      if (cur.includes(id)) return prev
-      return { ...prev, favorites: [...cur, id] }
+      const exists = cur.includes(norm)
+      return { ...prev, favorites: exists ? cur.filter((x) => x !== norm) : [...cur, norm] }
     })
   }
 
   const resetFavoriteOrder = () => {
     const defaultRank = new Map<string, number>()
-    ALL_DASHBOARD_TILE_IDS.forEach((id, i) => defaultRank.set(id, i))
+    FAVORITABLE_PAGES.forEach((p, i) => defaultRank.set(p.id, i))
     const sorted = [...favoriteTiles].sort(
-      (a, b) => (defaultRank.get(a) ?? 999) - (defaultRank.get(b) ?? 999)
+      (a, b) => (defaultRank.get(a) ?? 9999) - (defaultRank.get(b) ?? 9999)
     )
     updateSettings((prev) => ({ ...prev, favorites: sorted }))
   }
@@ -508,18 +606,29 @@ export function DashboardSettingsPanel({
               ) : (
                 <div className="flex flex-wrap items-center gap-1.5">
                   {favoriteTiles.map((fid) => {
-                    const label = DASHBOARD_TILE_LABELS[fid]
+                    const fav = resolveFavoriteItem(fid)
                     return (
-                      <HealthTooltip key={`mini-${fid}`} content={label}>
+                      <HealthTooltip key={`mini-${fid}`} content={fav.tooltip}>
                         <span
-                          className={`${
+                          className={`relative ${
                             previewCompact
                               ? "h-10 w-10 rounded-full"
                               : "min-h-[38px] px-2.5 rounded-xl"
                           } bg-white/5 border border-white/15 inline-flex items-center justify-center gap-1.5 text-[11px] font-bold text-white`}
                         >
-                          <ModuleIcon id={fid} size={18} badge={false} />
-                          {!previewCompact && <span>{label}</span>}
+                          <ModuleIcon id={fav.iconId} size={18} badge={false} />
+                          {!previewCompact && <span>{fav.label}</span>}
+                          {fav.isSubPage && fav.parentId && (
+                            <span
+                              className={
+                                previewCompact
+                                  ? "absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full bg-slate-950 border border-white/25 inline-flex items-center justify-center"
+                                  : "h-4 w-4 rounded-full bg-slate-900 border border-white/15 inline-flex items-center justify-center"
+                              }
+                            >
+                              <ModuleIcon id={fav.parentId} size={10} badge={false} />
+                            </span>
+                          )}
                         </span>
                       </HealthTooltip>
                     )
@@ -600,48 +709,41 @@ export function DashboardSettingsPanel({
                   </button>
                 </div>
 
-                {availableToAdd.core.length === 0 && availableToAdd.quick.length === 0 ? (
+                {groupedAddablePages.length === 0 ? (
                   <p className="text-[11px] text-slate-500 py-1">
-                    {addSearch ? "No matching unstarred apps." : "All apps are already in Favorites."}
+                    No matching pages found.
                   </p>
                 ) : (
-                  <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
-                    {availableToAdd.core.length > 0 && (
-                      <div className="space-y-1">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-blue-300">Core Apps</div>
+                  <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
+                    {groupedAddablePages.map((group) => (
+                      <div key={`add-grp-${group.groupId}`} className="space-y-1">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-blue-300">
+                          {group.groupLabel}
+                        </div>
                         <div className="flex flex-wrap gap-1.5">
-                          {availableToAdd.core.map((id) => (
-                            <button
-                              key={`add-${id}`}
-                              type="button"
-                              onClick={() => addFavorite(id)}
-                              className="min-h-[36px] px-2.5 rounded-lg bg-white/5 hover:bg-amber-500/20 border border-white/10 hover:border-amber-400/50 text-xs font-semibold text-slate-200 hover:text-white inline-flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <ModuleIcon id={id} size={16} badge={false} />
-                              <span>{DASHBOARD_TILE_LABELS[id]}</span>
-                            </button>
-                          ))}
+                          {group.items.map((page) => {
+                            const isFav = favoriteSet.has(page.id)
+                            return (
+                              <button
+                                key={`add-${page.id}`}
+                                type="button"
+                                onClick={() => toggleFavoriteId(page.id)}
+                                title={page.tooltip}
+                                className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                                  isFav
+                                    ? "bg-amber-500/20 border-amber-400/50 text-amber-100"
+                                    : "bg-white/5 hover:bg-amber-500/15 border-white/10 hover:border-amber-400/40 text-slate-200 hover:text-white"
+                                }`}
+                              >
+                                <ModuleIcon id={page.iconId} size={15} badge={false} />
+                                <span>{page.label}</span>
+                                {isFav && <Check className="h-3.5 w-3.5 text-amber-300 shrink-0" />}
+                              </button>
+                            )
+                          })}
                         </div>
                       </div>
-                    )}
-                    {availableToAdd.quick.length > 0 && (
-                      <div className="space-y-1">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Quick Tools</div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {availableToAdd.quick.map((id) => (
-                            <button
-                              key={`add-${id}`}
-                              type="button"
-                              onClick={() => addFavorite(id)}
-                              className="min-h-[36px] px-2.5 rounded-lg bg-white/5 hover:bg-amber-500/20 border border-white/10 hover:border-amber-400/50 text-xs font-semibold text-slate-200 hover:text-white inline-flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <ModuleIcon id={id} size={16} badge={false} />
-                              <span>{DASHBOARD_TILE_LABELS[id]}</span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                    ))}
                   </div>
                 )}
               </div>
@@ -662,8 +764,10 @@ export function DashboardSettingsPanel({
                         id={fid}
                         idx={idx}
                         total={favoriteTiles.length}
+                        favoriteSet={favoriteSet}
                         onMove={moveFavorite}
                         onRemove={removeFavorite}
+                        onToggleFavorite={toggleFavoriteId}
                       />
                     ))}
                   </div>

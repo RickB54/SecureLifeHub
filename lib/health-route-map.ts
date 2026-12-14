@@ -12,6 +12,7 @@ export const HEALTH_STANDALONE_PAGE_IDS = new Set<string>([
   "type-medical-snapshot",
   "type-vitals",
   "type-medications",
+  "type-pillbox",
   "type-health-ai",
   "type-doctors",
   "type-health-diary",
@@ -62,6 +63,7 @@ export const HEALTH_ROUTE_MAP: HealthRouteEntry[] = [
 
   // Meds
   { id: "meds", label: "Meds", categoryId: "meds", href: "/?page=type-health-records&tab=meds", tabId: "meds", keywords: ["meds", "medications", "rx", "prescriptions", "refills"] },
+  { id: "pillbox", label: HEALTH_LABELS.PILL_BOX, categoryId: "meds", href: "/?page=type-health-records&tab=pillbox", tabId: "pillbox", standalonePageId: "type-pillbox", keywords: ["pill box", "pillbox", "weekly", "organizer", "fill guide", "meds", "morning", "night"] },
 
   // Care Team
   { id: "doctors", label: "My Doctors", categoryId: "care-team", href: "/?page=type-health-records&tab=doctors", tabId: "doctors", keywords: ["doctors", "providers", "facilities", "specialists"] },

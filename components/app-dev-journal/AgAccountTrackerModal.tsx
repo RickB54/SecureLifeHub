@@ -37,7 +37,7 @@ import {
   Unlock,
   Search,
 } from "lucide-react"
-import { toast } from "sonner"
+import { toast as sonnerToast } from "sonner"
 import { SmartSelect } from "@/components/health-ui/smart-select"
 import {
   applyBulkAgentPlanToRows,
@@ -3180,7 +3180,7 @@ function AgAccountTrackerModalInner({
       if (flushed.conflicts.length > 0) {
         setConflicts(flushed.conflicts)
       } else if (flushed.flushed > 0) {
-        toast.success(`Synced ${flushed.flushed} queued change${flushed.flushed === 1 ? "" : "s"}`)
+        sonnerToast.success(`Synced ${flushed.flushed} queued change${flushed.flushed === 1 ? "" : "s"}`)
         void performCloudPull({ force: true })
       }
     }
@@ -5205,7 +5205,7 @@ function AgAccountTrackerModalInner({
     const changedCount = plan.rows.filter(
       (r) => r.willChange && !r.skippedReason && !excludedIds.has(r.rowId)
     ).length
-    toast(`Updated agents on ${changedCount} account${changedCount === 1 ? "" : "s"}`, {
+    sonnerToast(`Updated agents on ${changedCount} account${changedCount === 1 ? "" : "s"}`, {
       action: {
         label: "Undo",
         onClick: () => {
@@ -5221,7 +5221,7 @@ function AgAccountTrackerModalInner({
     const restore = lastBulkUndoRows
     updateCurrentTracker((tr) => ({ ...tr, rows: restore }))
     setLastBulkUndoRows(null)
-    toast.success("Restored previous agents")
+    sonnerToast.success("Restored previous agents")
   }
 
   const handleUpdateRowStatusNote = (rIdx: number, next: { reason: string; note: string }) => {
@@ -5296,7 +5296,7 @@ function AgAccountTrackerModalInner({
       forceSet
     )
     if (!res.ok) {
-      toast.error(res.error || "Merge failed — please try again")
+      sonnerToast.error(res.error || "Merge failed — please try again")
       return
     }
 
@@ -5315,7 +5315,7 @@ function AgAccountTrackerModalInner({
     setMergeModalOpen(false)
     setLastSyncedLabel(formatSyncTime())
     setCloudSyncState("synced")
-    toast.success(`Merged ${toUpload.length} account${toUpload.length === 1 ? "" : "s"} to Supabase. Local backup kept for 30 days.`)
+    sonnerToast.success(`Merged ${toUpload.length} account${toUpload.length === 1 ? "" : "s"} to Supabase. Local backup kept for 30 days.`)
   }
 
   const handleResolveConflict = async (accountId: string, resolution: "mine" | "theirs") => {
@@ -5343,7 +5343,7 @@ function AgAccountTrackerModalInner({
         new Set([accountId])
       )
       if (!res.ok) {
-        toast.error(res.error || "Could not save your version")
+        sonnerToast.error(res.error || "Could not save your version")
         return
       }
       baseUpdatedAtRef.current = { ...baseUpdatedAtRef.current, ...res.updatedTimestamps }
@@ -5378,7 +5378,7 @@ function AgAccountTrackerModalInner({
     setConflicts((prev) => prev.filter((c) => c.accountId !== accountId))
     setCloudSyncState("synced")
     setLastSyncedLabel(formatSyncTime())
-    toast.success(resolution === "mine" ? "Kept your version" : "Updated to version from the other site")
+    sonnerToast.success(resolution === "mine" ? "Kept your version" : "Updated to version from the other site")
   }
 
   // ============================================================
@@ -5739,7 +5739,7 @@ function AgAccountTrackerModalInner({
               if (confirm("Remove the 30-day pre-merge local backup copy? Your cloud data in Supabase is unaffected.")) {
                 removeMergeBackupCopy(user?.id)
                 setBackupOlderThan30Days(false)
-                toast.success("Removed old local merge backup")
+                sonnerToast.success("Removed old local merge backup")
               }
             }}
           />

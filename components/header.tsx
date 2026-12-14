@@ -1,8 +1,10 @@
 "use client"
 
 import { useState } from "react"
-import { Lock, Clock, Moon, Sun, User, Menu, ChevronDown, ArrowLeft, Settings, Maximize, Minimize, HelpCircle, Shield, LayoutDashboard } from "lucide-react"
+import { Lock, Clock, Moon, Sun, User, Menu, ChevronDown, ArrowLeft, Settings, Maximize, Minimize, HelpCircle, Shield, LayoutDashboard, Star } from "lucide-react"
 import { HealthTooltip } from "./health-ui/health-tooltip"
+import { useUnifiedFavorites } from "@/lib/dashboard-settings"
+import { resolveCurrentPageFavoriteId } from "@/lib/favoritable-pages"
 
 import { useAuth } from "./auth-provider"
 import Logo from "./logo"
@@ -37,6 +39,9 @@ export default function Header({
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const [imgError, setImgError] = useState(false)
   const { user, timeLeft } = useAuth()
+  const { isFavorite, toggleFavorite } = useUnifiedFavorites(user?.id)
+  const currentFavId = resolveCurrentPageFavoriteId(activePage)
+  const currentIsFav = isFavorite(currentFavId)
 
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60)
@@ -103,7 +108,7 @@ export default function Header({
                 type="button"
                 onClick={() => onNavigate("dashboard")}
                 aria-label="Dashboard"
-                className={`mr-2.5 min-h-[38px] px-2.5 sm:px-3 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
+                className={`mr-1.5 min-h-[38px] px-2.5 sm:px-3 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
                   theme === "light"
                     ? "bg-blue-50 hover:bg-blue-100 border-blue-200 text-blue-700"
                     : "bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/35 text-cyan-200 hover:text-white"
@@ -111,6 +116,25 @@ export default function Header({
               >
                 <LayoutDashboard className="h-4 w-4 shrink-0" />
                 <span>Dashboard</span>
+              </button>
+            </HealthTooltip>
+          )}
+
+          {currentFavId && (
+            <HealthTooltip content={currentIsFav ? "Remove this page from Favorites" : "Add this page to Favorites"}>
+              <button
+                type="button"
+                onClick={() => toggleFavorite(currentFavId)}
+                aria-label={currentIsFav ? "Remove from Favorites" : "Add to Favorites"}
+                className={`mr-2 min-h-[38px] min-w-[38px] rounded-xl border inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                  currentIsFav
+                    ? "bg-amber-500/20 border-amber-400/50 text-amber-300"
+                    : theme === "light"
+                      ? "bg-gray-100 hover:bg-gray-200 border-gray-300 text-gray-600"
+                      : "bg-white/5 hover:bg-white/10 border-white/15 text-gray-300 hover:text-amber-300"
+                }`}
+              >
+                <Star className={`h-4 w-4 ${currentIsFav ? "fill-amber-400 text-amber-400" : ""}`} />
               </button>
             </HealthTooltip>
           )}

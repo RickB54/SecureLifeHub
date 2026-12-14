@@ -18,6 +18,7 @@ export const ALL_HEALTH_PAGE_DEFS = [
   { id: "labs", label: "Lab Results", defaultCategory: "my-health" },
   { id: "calendar", label: "Timeline", defaultCategory: "my-health" },
   { id: "meds", label: "Meds", defaultCategory: "meds" },
+  { id: "pillbox", label: HEALTH_LABELS.PILL_BOX, defaultCategory: "meds" },
   { id: "doctors", label: "My Doctors", defaultCategory: "care-team" },
   { id: "appointments", label: "Appointments", defaultCategory: "care-team" },
   { id: "correspondence", label: HEALTH_LABELS.CORRESPONDENCE, defaultCategory: "care-team" },

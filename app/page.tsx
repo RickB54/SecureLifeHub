@@ -201,6 +201,7 @@ function HomeContent() {
         (activePage === "type-health-records" && currentTab && currentTab !== "dashboard") ||
         activePage === "type-vitals" ||
         activePage === "type-medications" ||
+        activePage === "type-pillbox" ||
         activePage === "type-health-ai" ||
         activePage === "doctor-visit-hub" ||
         activePage.startsWith("type-visit-hub-")
@@ -669,6 +670,8 @@ function HomeContent() {
         return <HealthVoiceScope><HealthRecords key="type-lab-results" {...commonProps} initialTab="labs" /></HealthVoiceScope>
       case "type-medications":
         return <HealthVoiceScope><HealthRecords key="type-medications" {...commonProps} initialTab="meds" /></HealthVoiceScope>
+      case "type-pillbox":
+        return <HealthVoiceScope><HealthRecords key="type-pillbox" {...commonProps} initialTab="pillbox" /></HealthVoiceScope>
       case "type-health-ai":
         return <HealthVoiceScope><HealthRecords key="type-health-ai" {...commonProps} initialTab="ai" /></HealthVoiceScope>
       case "type-health-diary":

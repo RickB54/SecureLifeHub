@@ -1,8 +1,13 @@
 "use client"
 
 import { useState, useEffect, useRef } from "react"
+import { useRouter } from "next/navigation"
 import { ChevronsDown, ChevronsUp, Home, Key, Wand2, CreditCard, User, Settings, ChevronDown, ChevronRight, FileText, Shield, Star, Car, Wrench, Briefcase, Users, Box, Globe, Smartphone, Book, Plane, Target, Image, Trash, HelpCircle } from "lucide-react"
 import { sidebarSections } from "@/lib/sidebar-config"
+import { useAuth } from "./auth-provider"
+import { useUnifiedFavorites } from "@/lib/dashboard-settings"
+import { resolveFavoriteItem } from "@/lib/favoritable-pages"
+import { ModuleIcon } from "./module-icon"
 import DeleteConfirmationModal from "./delete-confirmation-modal"
 import { toast } from "@/hooks/use-toast"
 import { ToastAction } from "@/components/ui/toast"
@@ -43,15 +48,10 @@ export default function Sidebar({ activePage, setActivePage, isOpen, setIsOpen, 
     settings: false,
   })
 
-  // Quick Shortcuts State
-  const [pinnedItems, setPinnedItems] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem("hub_pinned_shortcuts")
-      return saved ? JSON.parse(saved) : ["type-medications", "passwords"] // Default pins
-    } catch (e) {
-      return ["type-medications", "passwords"]
-    }
-  })
+  const { user } = useAuth()
+  const router = useRouter()
+  // Unified Favorites (single source of truth synced with Dashboard Favorites Bar & Settings)
+  const { favorites: pinnedItems, toggleFavorite } = useUnifiedFavorites(user?.id)
 
   const [isMobile, setIsMobile] = useState(false)
   const [pendingUnpin, setPendingUnpin] = useState<string | null>(null)
@@ -187,11 +187,7 @@ export default function Sidebar({ activePage, setActivePage, isOpen, setIsOpen, 
 
   const togglePin = (e: React.MouseEvent | null, id: string) => {
     if (e) e.stopPropagation()
-    const newPins = pinnedItems.includes(id)
-      ? pinnedItems.filter((p: string) => p !== id)
-      : [...pinnedItems, id]
-    setPinnedItems(newPins)
-    localStorage.setItem("hub_pinned_shortcuts", JSON.stringify(newPins))
+    toggleFavorite(id)
   }
 
   const startLongPress = (id: string) => {
@@ -213,7 +209,23 @@ export default function Sidebar({ activePage, setActivePage, isOpen, setIsOpen, 
 
   const handleShortcutClick = (id: string) => {
     if (!isLongPressActive.current) {
-      handleNavigation(id)
+      const fav = resolveFavoriteItem(id)
+      if (fav.isUnavailable) {
+        isLongPressActive.current = false
+        return
+      }
+      if (fav.isSubPage && fav.href) {
+        if (fav.href.startsWith("/doctor-visit-hub")) {
+          if (typeof window !== "undefined") {
+            window.location.href = fav.href
+          }
+        } else {
+          router.push(fav.href, { scroll: false })
+        }
+        setIsOpen(false)
+      } else {
+        handleNavigation(fav.id)
+      }
     }
     isLongPressActive.current = false
   }
@@ -303,9 +315,9 @@ export default function Sidebar({ activePage, setActivePage, isOpen, setIsOpen, 
               <div className="grid grid-cols-4 gap-2">
                 {pinnedItems.map(id => {
                   const data = findItemById(id)
-                  if (!data) return null
-                  const { item, section } = data
-                  const sectionColor = (section as any).color || "blue"
+                  const fav = resolveFavoriteItem(id)
+                  if (!data && fav.isUnavailable) return null
+                  const sectionColor = (data?.section as any)?.color || "blue"
 
                   const iconColorClasses: Record<string, string> = {
                     blue: "bg-blue-500/20 text-blue-400",
@@ -338,13 +350,13 @@ export default function Sidebar({ activePage, setActivePage, isOpen, setIsOpen, 
                         onPointerUp={endLongPress}
                         onPointerLeave={endLongPress}
                         onClick={() => handleShortcutClick(id)}
-                        title={item.label}
+                        title={fav.tooltip}
                         className={`aspect-square w-full flex flex-col items-center justify-center rounded-2xl transition-all relative ${isActive
                           ? (activeItemClasses[sectionColor] || "ring-2 ring-blue-500/50 bg-blue-500/40 text-white")
                           : (iconColorClasses[sectionColor] || "bg-blue-500/20 text-blue-400 hover:scale-105 active:scale-95")
                           }`}
                       >
-                        {item.icon}
+                        {data?.item?.icon || <ModuleIcon id={fav.iconId} size={18} badge={false} />}
                       </button>
                     </div>
                   )

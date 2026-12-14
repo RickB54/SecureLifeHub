@@ -14,6 +14,7 @@ export const HEALTH_LABELS = {
   LETTERS_FROM_DOCTORS_SUBTITLE: "Letters, results and records you receive from doctors and facilities.",
   MY_NOTES: "My Notes",
   MY_NOTES_SUBTITLE: "Your notes and the letters you write to give to doctors.",
+  PILL_BOX: "Pill Box",
 
   // Snapshot built-in section names
   SNAPSHOT_ACTIVE_ISSUES: "Active health issues",

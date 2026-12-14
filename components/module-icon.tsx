@@ -106,6 +106,8 @@ const MODULE_ICON_REGISTRY: Record<string, ModuleIconDef> = {
   "type-visit-hub-questions": { icon: HelpCircle, accent: "text-violet-400", tintBg: "bg-violet-500/15 border-violet-500/30" },
   "type-visit-hub-summary": { icon: FileCheck2, accent: "text-emerald-400", tintBg: "bg-emerald-500/15 border-emerald-500/30" },
   "type-medications": { icon: Pill, accent: "text-purple-400", tintBg: "bg-purple-500/15 border-purple-500/30" },
+  "type-pillbox": { icon: Pill, accent: "text-sky-400", tintBg: "bg-sky-500/15 border-sky-500/30" },
+  pillbox: { icon: Pill, accent: "text-sky-400", tintBg: "bg-sky-500/15 border-sky-500/30" },
   "type-health-ai": { icon: Sparkles, accent: "text-amber-300", tintBg: "bg-amber-500/15 border-amber-500/30" },
   "type-vitals": { icon: Heart, accent: "text-rose-400", tintBg: "bg-rose-500/15 border-rose-500/30" },
   "type-lab-results": { icon: FlaskConical, accent: "text-emerald-400", tintBg: "bg-emerald-500/15 border-emerald-500/30" },

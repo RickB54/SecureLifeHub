@@ -17,11 +17,14 @@ import {
   Menu,
   Search,
   Settings,
+  Star,
   Stethoscope,
   User,
   X,
 } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
+import { useUnifiedFavorites } from "@/lib/dashboard-settings"
+import { resolveCurrentPageFavoriteId } from "@/lib/favoritable-pages"
 import { HealthTooltip } from "./health-tooltip"
 import { CollapseAllToggle } from "./collapse-all-toggle"
 import { HealthHubSettingsModal, type SettingsSectionKey } from "./health-hub-settings-modal"
@@ -253,6 +256,16 @@ export function HealthAppShell({
 
   const allGroupsOpen = groupedMenu.some((g) => openGroups[g.id] === true)
   const displayTitle = pageTitle || getHealthPageLabel(activeItemId)
+  const { isFavorite, toggleFavorite } = useUnifiedFavorites(user?.id)
+  const currentHealthFavId = resolveCurrentPageFavoriteId("type-health-records", activeItemId)
+  const currentHealthIsFav = isFavorite(currentHealthFavId)
+  const resolveEntryFavId = (entry: HealthRouteEntry): string | null => {
+    if (entry.isSettings) return null
+    if (entry.standalonePageId) return entry.standalonePageId
+    if (entry.isVisitHub) return "type-doctor-visit-hub"
+    if (entry.id === "health-calendar") return "calendar"
+    return resolveCurrentPageFavoriteId("type-health-records", entry.tabId || entry.id)
+  }
 
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
@@ -298,6 +311,23 @@ export function HealthAppShell({
                 )}
               </button>
             </HealthTooltip>
+
+            {currentHealthFavId && (
+              <HealthTooltip content={currentHealthIsFav ? `Remove ${displayTitle} from Favorites` : `Add ${displayTitle} to Favorites`}>
+                <button
+                  type="button"
+                  onClick={() => toggleFavorite(currentHealthFavId)}
+                  aria-label={currentHealthIsFav ? `Remove ${displayTitle} from Favorites` : `Add ${displayTitle} to Favorites`}
+                  className={`min-h-[40px] min-w-[36px] sm:min-w-[40px] rounded-xl border inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                    currentHealthIsFav
+                      ? "bg-amber-500/20 border-amber-400/50 text-amber-300"
+                      : "bg-white/5 hover:bg-white/10 border-white/10 text-gray-300 hover:text-amber-300"
+                  }`}
+                >
+                  <Star className={`h-4 w-4 ${currentHealthIsFav ? "fill-amber-400 text-amber-400" : ""}`} />
+                </button>
+              </HealthTooltip>
+            )}
           </div>
 
           {/* Right: Search + Calendar + Help + Settings + Exit + Green DOCTOR VISIT HUB */}
@@ -632,21 +662,40 @@ export function HealthAppShell({
                 </button>
               </div>
               <div className="max-h-80 overflow-y-auto p-2 space-y-1">
-                {searchResults.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleNavigateEntry(item)}
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl text-left flex items-center justify-between gap-2 hover:bg-white/10 text-gray-200 text-xs font-semibold cursor-pointer"
-                  >
-                    <span className="truncate">{item.label}</span>
-                    {hiddenPageSet.has(item.id) && (
-                      <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-200">
-                        Hidden
-                      </span>
-                    )}
-                  </button>
-                ))}
+                {searchResults.map((item) => {
+                  const favId = resolveEntryFavId(item)
+                  const favOn = isFavorite(favId)
+                  return (
+                    <div key={item.id} className="flex items-center gap-1 rounded-xl hover:bg-white/10">
+                      <button
+                        type="button"
+                        onClick={() => handleNavigateEntry(item)}
+                        className="flex-1 min-w-0 min-h-[42px] px-3 py-2 text-left flex items-center justify-between gap-2 text-gray-200 text-xs font-semibold cursor-pointer"
+                      >
+                        <span className="truncate">{item.label}</span>
+                        {hiddenPageSet.has(item.id) && (
+                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-200">
+                            Hidden
+                          </span>
+                        )}
+                      </button>
+                      {favId && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            toggleFavorite(favId)
+                          }}
+                          aria-label={favOn ? `Remove ${item.label} from Favorites` : `Add ${item.label} to Favorites`}
+                          title={favOn ? "Remove from Favorites" : "Add to Favorites"}
+                          className="p-2 mr-1 rounded-lg hover:bg-white/10 shrink-0 cursor-pointer"
+                        >
+                          <Star className={`h-4 w-4 ${favOn ? "fill-amber-400 text-amber-400" : "text-gray-400 hover:text-amber-300"}`} />
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
             </div>
           </div>,

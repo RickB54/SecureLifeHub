@@ -89,7 +89,9 @@ import { PillBoxOtherPersonTab } from "./pillbox-other-person-tab"
 
 export interface PillBoxModalProps {
   isOpen: boolean
+  mode?: "modal" | "page"
   initialSubView?: "organizer" | "setup" | "grid"
+  highlightDoorParam?: string | null
   onClose: () => void
   userId?: string | null
   isLocked?: boolean
@@ -108,7 +110,9 @@ const GROUP_ORDER: MedGroupKey[] = [
 
 export function PillBoxModal({
   isOpen,
+  mode = "modal",
   initialSubView = "organizer",
+  highlightDoorParam = null,
   onClose,
   userId,
   isLocked = false,
@@ -250,11 +254,11 @@ export function PillBoxModal({
     }
   }, [isOpen, initialSubView, userId])
 
-  // Keyboard shortcuts: Esc, Ctrl+Z, Ctrl+Y
+  // Keyboard shortcuts: Esc (modal only), Ctrl+Z, Ctrl+Y
   useEffect(() => {
     if (!isOpen) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && mode === "modal") {
         e.preventDefault()
         handleRequestClose()
         return
@@ -892,18 +896,17 @@ export function PillBoxModal({
 
   if (!isOpen) return null
 
-  return (
-    <div
-      className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) handleRequestClose()
-      }}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Weekly Pill Box View"
-    >
-      <div className="w-full max-w-[96vw] xl:max-w-7xl max-h-[92vh] bg-[#121520] border border-white/15 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
-        {/* Top Modal Header */}
+  const isPageMode = mode === "page"
+
+  const innerContent = (
+      <div
+        className={
+          isPageMode
+            ? "w-full max-w-7xl mx-auto bg-[#121520] border border-white/15 rounded-2xl shadow-xl flex flex-col overflow-hidden"
+            : "w-full max-w-[96vw] xl:max-w-7xl max-h-[92vh] bg-[#121520] border border-white/15 rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+        }
+      >
+        {/* Top Header */}
         <div className="px-4 sm:px-6 py-3 border-b border-white/10 bg-[#171b29] flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5">
             <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-sky-500 to-purple-600 flex items-center justify-center shadow">
@@ -911,7 +914,7 @@ export function PillBoxModal({
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-black text-white leading-tight">
-                Weekly Pill Box View
+                Weekly Pill Box {isPageMode ? "" : "View"}
               </h2>
               <p className="text-[11px] text-slate-400">
                 Sun–Sat organizer, Grid &amp; Setup, Layouts, and printable Fill Guide
@@ -945,14 +948,16 @@ export function PillBoxModal({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={handleRequestClose}
-            aria-label="Close Pill Box View"
-            className="h-9 w-9 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          {!isPageMode && (
+            <button
+              type="button"
+              onClick={handleRequestClose}
+              aria-label="Close Pill Box View"
+              className="h-9 w-9 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          )}
         </div>
 
         {/* Disclaimer Banner */}
@@ -1673,6 +1678,7 @@ export function PillBoxModal({
                     includeAfternoon={includeAfternoon}
                     rowOrder={rowOrder}
                     editMode={editMode}
+                    highlightDoorParam={highlightDoorParam}
                     compartmentMap={compartmentMap}
                     takenMap={takenMap}
                     onToggleTaken={handleToggleTaken}
@@ -2089,6 +2095,21 @@ export function PillBoxModal({
           )}
         </div>
       </div>
+  )
+
+  if (isPageMode) return innerContent
+
+  return (
+    <div
+      className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleRequestClose()
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Weekly Pill Box View"
+    >
+      {innerContent}
     </div>
   )
 }

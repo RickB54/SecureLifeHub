@@ -53,6 +53,8 @@ export interface PillBoxOrganizerProps {
   onEditCompartment?: (day: DayOfWeek, slot: PillBoxTimeSlot) => void
   onClickSetDesign?: (itemId: string) => void
   todayDayIndex?: DayOfWeek
+  /** Optional deep-link ?door=today to highlight and open today's first compartment */
+  highlightDoorParam?: string | null
   /** Door-level label-based interaction warnings (when optional setting is ON) */
   doorWarnings?: Record<string, Array<{ message: string; excerpt?: string }>>
   /** Edit-mode callbacks */
@@ -148,6 +150,7 @@ export function PillBoxOrganizer({
   onEditCompartment,
   onClickSetDesign,
   todayDayIndex = new Date().getDay() as DayOfWeek,
+  highlightDoorParam = null,
   doorWarnings = {},
   allAddableMeds = [],
   recentMedIds = [],
@@ -162,7 +165,13 @@ export function PillBoxOrganizer({
   onAddPillToDoor,
   onClearDoor,
 }: PillBoxOrganizerProps) {
-  const [openDoorKey, setOpenDoorKey] = useState<string | null>(null)
+  const [openDoorKey, setOpenDoorKey] = useState<string | null>(() => {
+    if (highlightDoorParam === "today") {
+      const firstRow = getVisibleRows(includeAfternoon, rowOrder)[0] || "morning"
+      return `${todayDayIndex}:${firstRow}`
+    }
+    return null
+  })
   const [activeTooltipPillKey, setActiveTooltipPillKey] = useState<string | null>(null)
   const [dragOverKey, setDragOverKey] = useState<string | null>(null)
 

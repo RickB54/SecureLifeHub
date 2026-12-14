@@ -3600,7 +3600,7 @@ ${selectedMed ? `
                                 <FileDown className="h-4 w-4" />
                             </button>
                         </HealthTooltip>
-                        <HealthTooltip content="Open the interactive weekly Pill Box View (Sun–Sat compartments, Fill Guide, and separate Another Person box)">
+                        <HealthTooltip content="Open the interactive weekly Pill Box View modal (Sun–Sat compartments, Fill Guide, and separate Another Person box)">
                             <button
                                 type="button"
                                 onClick={() => setPillBoxState({ open: true, initialSubView: "organizer" })}
@@ -3608,6 +3608,16 @@ ${selectedMed ? `
                             >
                                 <Pill className="h-4 w-4 shrink-0" />
                                 <span>Pill Box View</span>
+                            </button>
+                        </HealthTooltip>
+                        <HealthTooltip content="Open Pill Box as a full page with today's compartments highlighted">
+                            <button
+                                type="button"
+                                onClick={() => router.push("/?page=type-health-records&tab=pillbox&door=today", { scroll: false })}
+                                className="h-8 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-sky-200 text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            >
+                                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                                <span className="hidden sm:inline">Pill Box Page</span>
                             </button>
                         </HealthTooltip>
                         <HealthTooltip content="Open a quick read-only medication summary for doctor visits">

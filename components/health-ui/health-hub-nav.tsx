@@ -38,6 +38,7 @@ export type HealthNavTabId =
   | "conditions"
   | "records"
   | "meds"
+  | "pillbox"
   | "vitals"
   | "labs"
   | "calendar"
@@ -171,6 +172,14 @@ export const HEALTH_NAV_CATEGORIES: HealthNavCategory[] = [
         tab: "meds",
         tooltip: "Manage saved medications, schedules, and interactions",
         keywords: ["meds", "medications", "prescriptions", "rx", "pills", "refills"],
+      },
+      {
+        id: "pillbox",
+        label: HEALTH_LABELS.PILL_BOX,
+        icon: Pill,
+        tab: "pillbox",
+        tooltip: "Weekly Pill Box organizer (Sun–Sat Morning, Afternoon, Night)",
+        keywords: ["pillbox", "pill box", "weekly", "organizer", "fill guide", "morning", "night"],
       },
     ],
   },

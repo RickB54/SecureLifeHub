@@ -6,6 +6,7 @@ export type HealthHubPageId =
   | "conditions"
   | "records"
   | "meds"
+  | "pillbox"
   | "vitals"
   | "labs"
   | "calendar"
@@ -33,6 +34,7 @@ export const ALL_HEALTH_HUB_PAGE_IDS: readonly HealthHubPageId[] = [
   "calendar",
   "snapshot",
   "meds",
+  "pillbox",
   "doctors",
   "appointments",
   "correspondence",
@@ -72,6 +74,10 @@ const HEALTH_PAGE_ALIASES: Record<string, HealthHubPageId> = {
   meds: "meds",
   medications: "meds",
   "type-medications": "meds",
+  pillbox: "pillbox",
+  "pill-box": "pillbox",
+  "weekly-pill-box": "pillbox",
+  "type-pillbox": "pillbox",
   doctors: "doctors",
   "my-doctors": "doctors",
   "type-doctors": "doctors",

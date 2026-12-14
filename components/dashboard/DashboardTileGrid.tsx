@@ -1,6 +1,9 @@
 "use client"
 
 import React, { useState, useEffect, useMemo, useRef } from "react"
+import { useRouter } from "next/navigation"
+import { ModuleIcon } from "@/components/module-icon"
+import { normalizeFavoriteId, resolveFavoriteItem } from "@/lib/favoritable-pages"
 import {
   Activity,
   ArrowLeft,
@@ -179,6 +182,7 @@ const TILE_SUBMENU_ITEMS: Partial<Record<VisibleDashboardTileId, TileSubmenuItem
     { id: "type-visit-hub-questions", label: "Questions", icon: <HelpCircle className="h-3.5 w-3.5 text-violet-400" /> },
     { id: "type-visit-hub-summary", label: "Visit Summary", icon: <FileCheck2 className="h-3.5 w-3.5 text-emerald-400" /> },
     { id: "type-medications", label: "Medications", icon: <Pill className="h-3.5 w-3.5 text-purple-400" /> },
+    { id: "type-pillbox", label: HEALTH_LABELS.PILL_BOX, icon: <Pill className="h-3.5 w-3.5 text-sky-400" /> },
     { id: "type-health-ai", label: "Dr. AI", icon: <Sparkles className="h-3.5 w-3.5 text-amber-300" /> },
     { id: "type-vitals", label: "Vitals", icon: <Heart className="h-3.5 w-3.5 text-rose-400" /> },
     { id: "type-lab-results", label: "Lab Results", icon: <FlaskConical className="h-3.5 w-3.5 text-emerald-400" /> },
@@ -291,6 +295,7 @@ export function DashboardTileGrid({
     } catch {}
   }, [settings.rememberCollapse, user?.id])
 
+  const router = useRouter()
   const favorites = useMemo(() => settings.favorites || [], [settings.favorites])
 
   const toggleHideAll = () => {
@@ -319,9 +324,11 @@ export function DashboardTileGrid({
 
   const toggleFavorite = (id: string, e: React.MouseEvent) => {
     e.stopPropagation()
+    const norm = normalizeFavoriteId(id)
+    if (!norm) return
     updateSettings((prev) => {
       const cur = prev.favorites || []
-      const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]
+      const next = cur.includes(norm) ? cur.filter((x) => x !== norm) : [...cur, norm]
       return { ...prev, favorites: next }
     })
   }
@@ -392,19 +399,22 @@ export function DashboardTileGrid({
     return map
   }, [visibleCore, visibleQuick, records, settings, hideAllDetails, calendarNext7, calendarCacheLoaded, dbCount, journalCount, contactsCount, todoOpenCount])
 
-  const favoriteTiles = useMemo(
-    () => favorites.filter((id): id is DashboardTileId => id in TILE_VISUALS && canAccessItem(id)),
+  const favoriteItems = useMemo(
+    () =>
+      favorites
+        .map((id) => resolveFavoriteItem(id))
+        .filter((item) => item.isUnavailable || canAccessItem(item.parentId || item.id)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [favorites, getAppAccess]
   )
   // Smart Auto: compact 40px round icon-only chips on narrow screens (<640px) or when named chips would exceed 1 row
   const estimatedNamesWidth = useMemo(
     () =>
-      favoriteTiles.reduce(
-        (acc, fid) => acc + Math.max(92, DASHBOARD_TILE_LABELS[fid].length * 7.5 + 48) + 6,
+      favoriteItems.reduce(
+        (acc, fav) => acc + Math.max(92, fav.label.length * 7.5 + (fav.isSubPage ? 62 : 48)) + 6,
         0
       ),
-    [favoriteTiles]
+    [favoriteItems]
   )
   const favIconOnly =
     settings.favoritesStyle === "icons" ||
@@ -590,8 +600,8 @@ export function DashboardTileGrid({
                   : (item.isMergedApp || item.showCount) && quickViews[item.id]
                   ? quickViews[item.id].bigNumber
                   : undefined
-              const isItemFav = favorites.includes(item.id)
-              const canFav = isMergedDashboardApp(item.id) || item.id === "financial-cards"
+              const isItemFav = favorites.includes(normalizeFavoriteId(item.id))
+              const canFav = true
               return (
                 <React.Fragment key={item.id}>
                   {item.groupLabel && (
@@ -694,29 +704,69 @@ export function DashboardTileGrid({
           </span>
         </div>
 
-        {/* Favorites chips row (max 2 rows on phone with 6 favorites; 40px round colored chips in compact mode) */}
+        {/* Favorites chips row (supports any app OR sub-page; compact 40px round chips in icons mode) */}
         <div className="flex items-center gap-1.5 flex-wrap">
-          {favoriteTiles.length === 0 ? (
-            <span className="text-[11px] text-slate-500">Tap the star on any tile or open Settings to add favorites.</span>
+          {favoriteItems.length === 0 ? (
+            <span className="text-[11px] text-slate-500">Tap the star on any page, tile, or Menu item to add favorites.</span>
           ) : (
-            favoriteTiles.map((fid) => (
-              <HealthTooltip key={fid} content={DASHBOARD_TILE_LABELS[fid]}>
-                <button
-                  type="button"
-                  onClick={() => onOpenTile(fid)}
-                  title={DASHBOARD_TILE_LABELS[fid]}
-                  aria-label={DASHBOARD_TILE_LABELS[fid]}
-                  className={
-                    favIconOnly
-                      ? `h-10 w-10 rounded-full bg-white/[0.06] hover:bg-white/15 border border-white/15 inline-flex items-center justify-center cursor-pointer transition-transform active:scale-95`
-                      : `min-h-[40px] px-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors`
-                  }
-                >
-                  <span className={TILE_VISUALS[fid].accent}>{TILE_VISUALS[fid].icon}</span>
-                  {!favIconOnly && <span>{DASHBOARD_TILE_LABELS[fid]}</span>}
-                </button>
-              </HealthTooltip>
-            ))
+            favoriteItems.map((fav) => {
+              if (fav.isUnavailable) {
+                return (
+                  <HealthTooltip key={fav.id} content={fav.tooltip}>
+                    <span className="min-h-[36px] px-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-[11px] font-semibold text-rose-200 inline-flex items-center gap-1.5">
+                      <span>Unavailable</span>
+                      <button
+                        type="button"
+                        onClick={(e) => toggleFavorite(fav.id, e)}
+                        aria-label="Remove unavailable favorite"
+                        className="p-0.5 rounded hover:bg-rose-500/30 cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  </HealthTooltip>
+                )
+              }
+
+              const handleOpenFav = () => {
+                if (fav.isSubPage && fav.href) {
+                  router.push(fav.href, { scroll: false })
+                  return
+                }
+                onOpenTile(fav.id)
+              }
+
+              return (
+                <HealthTooltip key={fav.id} content={fav.tooltip}>
+                  <button
+                    type="button"
+                    onClick={handleOpenFav}
+                    title={fav.tooltip}
+                    aria-label={fav.tooltip}
+                    className={
+                      favIconOnly
+                        ? "relative h-10 w-10 rounded-full bg-white/[0.06] hover:bg-white/15 border border-white/15 inline-flex items-center justify-center cursor-pointer transition-transform active:scale-95"
+                        : "min-h-[40px] px-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                    }
+                  >
+                    <ModuleIcon id={fav.iconId} size={18} badge={false} />
+                    {!favIconOnly && <span>{fav.label}</span>}
+                    {fav.isSubPage && fav.parentId && (
+                      <span
+                        className={
+                          favIconOnly
+                            ? "absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full bg-slate-950 border border-white/25 inline-flex items-center justify-center"
+                            : "inline-flex items-center justify-center h-4 w-4 rounded-full bg-slate-900/90 border border-white/15 shrink-0"
+                        }
+                        aria-hidden="true"
+                      >
+                        <ModuleIcon id={fav.parentId} size={10} badge={false} />
+                      </span>
+                    )}
+                  </button>
+                </HealthTooltip>
+              )
+            })
           )}
         </div>
       </div>

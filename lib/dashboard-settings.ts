@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { supabase } from "@/lib/supabase"
+import { migrateFavoritesList, normalizeFavoriteId } from "./favoritable-pages"
 
 export const NATIVE_TILE_IDS = [
   "passwords",
@@ -379,8 +380,9 @@ export function sanitizeDashboardSettings(raw: unknown): DashboardSettings {
     }
   }
 
+  // Allow ANY registered app or sub-page ID (plus unknown IDs so removed/renamed pages render as "Unavailable" with Remove)
   const favorites = Array.isArray(r.favorites)
-    ? Array.from(new Set(r.favorites.filter((id): id is string => typeof id === "string" && allValid.has(id))))
+    ? migrateFavoritesList(r.favorites, null)
     : undefined
 
   const defaultCoreOpen =
@@ -524,5 +526,49 @@ export function useDashboardSettings(userId?: string | null) {
     settings,
     updateSettings: (updater: (prev: DashboardSettings) => DashboardSettings) =>
       updateDashboardSettings(updater, userId),
+  }
+}
+
+/**
+ * Single source of truth for Favorites across Dashboard Favorites Bar, Sidebar Quick Access,
+ * Page Headers, Dashboard tile Menu dropdowns, Search pages, and Dashboard Settings.
+ * Uses existing dashboard-settings storage & sync with zero extra Supabase queries.
+ */
+export function useUnifiedFavorites(userId?: string | null) {
+  const { settings, updateSettings } = useDashboardSettings(userId)
+  const favorites = Array.isArray(settings.favorites) ? settings.favorites : []
+
+  const isFavorite = (id: string | null | undefined): boolean => {
+    if (!id) return false
+    const norm = normalizeFavoriteId(id)
+    return favorites.includes(norm)
+  }
+
+  const toggleFavorite = (id: string) => {
+    const norm = normalizeFavoriteId(id)
+    if (!norm) return
+    updateSettings((prev) => {
+      const current = Array.isArray(prev.favorites) ? prev.favorites : []
+      const exists = current.includes(norm)
+      return {
+        ...prev,
+        favorites: exists ? current.filter((x) => x !== norm) : [...current, norm],
+      }
+    })
+  }
+
+  const setFavorites = (next: string[]) => {
+    updateSettings((prev) => ({
+      ...prev,
+      favorites: migrateFavoritesList(next, null),
+    }))
+  }
+
+  return {
+    favorites,
+    favoritesStyle: settings.favoritesStyle,
+    isFavorite,
+    toggleFavorite,
+    setFavorites,
   }
 }

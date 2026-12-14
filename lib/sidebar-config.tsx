@@ -66,6 +66,7 @@ export const sidebarSections = [
             { id: "type-visit-hub-questions", label: "Questions", icon: <HelpCircle className="h-4 w-4" /> },
             { id: "type-visit-hub-summary", label: "Visit Summary", icon: <FileCheck2 className="h-4 w-4" /> },
             { id: "type-medications", label: "Medications", icon: <Pill className="h-4 w-4" /> },
+            { id: "type-pillbox", label: HEALTH_LABELS.PILL_BOX, icon: <Pill className="h-4 w-4" /> },
             { id: "type-health-ai", label: "Dr. AI", icon: <Sparkles className="h-4 w-4" /> },
             { id: "type-vitals", label: "Vitals", icon: <FileText className="h-4 w-4" /> },
             { id: "type-lab-results", label: "Lab Results", icon: <FlaskConical className="h-4 w-4" /> },
