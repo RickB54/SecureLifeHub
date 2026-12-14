@@ -20,6 +20,7 @@ import {
   Trash2,
   Printer,
   FileDown,
+  Copy,
 } from "lucide-react"
 import type { DoctorOption, FacilityOption } from "./health-field-helpers"
 import { HealthTooltip } from "./health-tooltip"
@@ -41,6 +42,7 @@ interface MedicationDetailViewProps {
   currentDose: string
   onBack: () => void
   onEdit: () => void
+  onDuplicate?: () => void
   onRefill?: () => void
   onExport?: () => void
   onLookupDrug?: (name: string, genericName?: string) => void
@@ -89,6 +91,7 @@ export default function MedicationDetailView({
   pillIcon,
   onBack,
   onEdit,
+  onDuplicate,
   onRefill,
   onExport,
   onLookupDrug,
@@ -158,6 +161,18 @@ export default function MedicationDetailView({
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Med Info</span>
+              </button>
+            </HealthTooltip>
+          )}
+          {onDuplicate && (
+            <HealthTooltip content="Duplicate this medication to create another entry you can customize without changing the original">
+              <button
+                type="button"
+                onClick={onDuplicate}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-200 text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Duplicate</span>
               </button>
             </HealthTooltip>
           )}

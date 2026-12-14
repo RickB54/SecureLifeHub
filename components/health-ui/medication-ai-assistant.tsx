@@ -57,6 +57,7 @@ import {
   parseMedQaBackupJson,
 } from "@/lib/medication-qa-export"
 import { HealthTooltip, FieldHelpPopover } from "./health-tooltip"
+import { normalizeMedBaseName } from "@/lib/med-interactions"
 
 export interface AddMedicationPrefillPayload {
   name: string
@@ -170,7 +171,7 @@ export function MedicationAiAssistantPanel({
     for (const m of medRecords) {
       const name = String(m?.title || "").trim()
       if (!name) continue
-      const key = name.toLowerCase()
+      const key = normalizeMedBaseName(name) || name.toLowerCase()
       if (!seen.has(key)) {
         seen.add(key)
         list.push(name)

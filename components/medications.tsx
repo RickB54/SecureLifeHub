@@ -5,7 +5,7 @@ import { createPortal } from "react-dom"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useAuth } from "@/components/auth-provider"
 import { supabase } from "@/lib/supabase"
-import { Plus, Edit, Trash, Download, Search, Bell, Calendar as CalendarIcon, Clock, Activity, Pill, AlertCircle, Check, X, MessageSquare, Send, ChevronLeft, ChevronRight, ChevronDown, Sparkles, Circle, Droplets, Square, Hexagon, Package, Loader2, FileText, MapPin, Triangle, Wind, Thermometer, Shield, Heart, Printer, FileDown, HelpCircle, Minimize, Info, RotateCcw, FolderCog, Tag, ExternalLink, RefreshCw } from "lucide-react"
+import { Plus, Edit, Trash, Download, Search, Bell, Calendar as CalendarIcon, Clock, Activity, Pill, AlertCircle, Check, X, MessageSquare, Send, ChevronLeft, ChevronRight, ChevronDown, Sparkles, Circle, Droplets, Square, Hexagon, Package, Loader2, FileText, MapPin, Triangle, Wind, Thermometer, Shield, Heart, Printer, FileDown, HelpCircle, Minimize, Info, RotateCcw, FolderCog, Tag, ExternalLink, RefreshCw, Copy } from "lucide-react"
 import { format, addDays, startOfMonth, endOfMonth, startOfWeek, endOfWeek, eachDayOfInterval, isSameMonth, isSameDay, startOfDay, endOfDay, eachHourOfInterval, addWeeks, subWeeks, addMonths, subMonths, parse, addHours } from "date-fns"
 import { toast } from 'sonner'
 import { fetchOfficialDrugLabels, trimLabelPreview, type OfficialDrugLabel } from '@/lib/drug-database'
@@ -38,6 +38,7 @@ import { DrugMultiPicker, type PickedDrugItem } from './health-ui/drug-multi-pic
 import {
     RX_IMPORT_PRESET_GROUPS,
     isPresetMatchingSavedMed,
+    normalizeMedBaseName,
     runCachedInteractionCheck,
     runFullInteractionCheck,
     type InteractionCheckResult,
@@ -242,6 +243,7 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
     const [showAllUnloggedByMed, setShowAllUnloggedByMed] = useState<Record<string, boolean>>({})
     const [pickedDrugs, setPickedDrugs] = useState<PickedDrugItem[]>([])
     const [showPickDrugsModal, setShowPickDrugsModal] = useState(false)
+    const [dismissedDupWarningDrugs, setDismissedDupWarningDrugs] = useState<string[]>([])
     const [interactionResult, setInteractionResult] = useState<InteractionCheckResult | null>(null)
     const [checkingInteractions, setCheckingInteractions] = useState(false)
     const [interactionBannerDismissed, setInteractionBannerDismissed] = useState(false)
@@ -1202,6 +1204,85 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         const today = new Date()
         return isSameDay(nextDose, today)
     })
+
+    const activeDuplicateMedGroups = useMemo(() => {
+        const todayIso = format(new Date(), "yyyy-MM-dd")
+        const groups = new Map<string, { key: string; label: string; count: number }>()
+        for (const m of medRecords) {
+            if (isRecordArchived(m)) continue
+            const endDate = String(m.item_metadata?.endDate || "").trim()
+            if (endDate && endDate < todayIso) continue
+            const rawTitle = String(m.title || "").trim()
+            const baseKey = normalizeMedBaseName(rawTitle) || rawTitle.toLowerCase()
+            if (!baseKey) continue
+            const existing = groups.get(baseKey)
+            if (existing) {
+                existing.count += 1
+            } else {
+                groups.set(baseKey, { key: baseKey, label: rawTitle, count: 1 })
+            }
+        }
+        return Array.from(groups.values()).filter(
+            (g) => g.count >= 2 && !dismissedDupWarningDrugs.includes(g.key)
+        )
+    }, [medRecords, dismissedDupWarningDrugs])
+
+    const handleDuplicateMed = (med: any) => {
+        if (!med) return
+        const meta = med.item_metadata || {}
+        const todayStr = format(new Date(), "yyyy-MM-dd")
+        const rxType = getMedPrescriptionType(med)
+        setSelectedMed(null)
+        setShowEditModal(false)
+        setPrefillTarget({
+            mode: "duplicate",
+            sourceTitle: med.title || "Medication",
+            fields: {
+                name: med.title || "",
+                category: meta.category || "",
+                genericName: meta.genericName || "",
+                drugClass: meta.drugClass || "",
+                dosage: meta.dosage || "",
+                dosageForm: meta.dosageForm || "",
+                frequency: meta.frequency || "",
+                prescriptionType: rxType,
+                prescribedBy: rxType === "otc" ? "" : (meta.prescribedBy || ""),
+                prescribedDate: rxType === "otc" ? "" : todayStr,
+                doctor_id: rxType === "otc" ? null : (meta.doctor_id || null),
+                facility_id: rxType === "otc" ? null : (meta.facility_id || null),
+                facility_name: rxType === "otc" ? "" : (meta.facility_name || ""),
+                pharmacy: meta.pharmacy || "",
+                pharmacyPhone: meta.pharmacyPhone || "",
+                pharmacyAddress: meta.pharmacyAddress || "",
+                rxNumber: "",
+                refillsRemaining: "",
+                lastFilledDate: "",
+                purpose: meta.purpose || "",
+                sideEffects: meta.sideEffects || "",
+                interactions: meta.interactions || "",
+                rxInstructions: meta.rxInstructions || "",
+                refillDate: "",
+                nextDose: "",
+                pillShape: normalizePillShape(meta.pillShape),
+                pillColor: meta.pillColor || "#FFFFFF",
+                trackInventory: isMedTracked(meta),
+                pillsPerDose: String(Number(meta.pillsPerDose ?? 1) || 1),
+                lowStockThreshold: String(isNaN(Number(meta.lowStockThreshold)) ? 5 : Number(meta.lowStockThreshold)),
+                quantity: String(Number(meta.totalQuantity ?? meta.quantity ?? 0) || 0),
+                totalQuantity: String(Number(meta.totalQuantity ?? 0) || 0),
+                countStartOption: "now",
+                countMethod: getMedCountMethod(meta),
+                notes: meta.notes || "",
+                doseSchedule: Array.isArray(meta.doseSchedule) ? meta.doseSchedule : [],
+                startDate: todayStr,
+                endDate: "",
+                scheduleStartDate: todayStr,
+                dosesPerDay: meta.dosesPerDay || "1",
+                reminders: [],
+            },
+        })
+        setShowAddModal(true)
+    }
 
     const handleAddMed = async (formData: any) => {
         try {
@@ -3327,6 +3408,37 @@ ${selectedMed ? `
                     )
                 })()}
 
+                {activeDuplicateMedGroups.length > 0 && (
+                    <div className="space-y-2">
+                        {activeDuplicateMedGroups.map((g) => (
+                            <div
+                                key={g.key}
+                                role="status"
+                                className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-amber-500/12 border border-amber-500/40 text-amber-100 text-xs"
+                            >
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <AlertCircle className="h-4 w-4 text-amber-400 shrink-0" />
+                                    <span>
+                                        {g.count === 2
+                                            ? `Two active prescriptions of ${g.label}. Do not take both.`
+                                            : `${g.count} active prescriptions of ${g.label}. Do not take more than one at once.`}
+                                    </span>
+                                </div>
+                                <HealthTooltip content="Dismiss this active duplicate reminder for this session">
+                                    <button
+                                        type="button"
+                                        onClick={() => setDismissedDupWarningDrugs((prev) => [...prev, g.key])}
+                                        className="p-1 rounded-lg hover:bg-amber-500/20 text-amber-300 hover:text-amber-100 transition-colors shrink-0 cursor-pointer"
+                                        aria-label={`Dismiss duplicate warning for ${g.label}`}
+                                    >
+                                        <X className="h-3.5 w-3.5" />
+                                    </button>
+                                </HealthTooltip>
+                            </div>
+                        ))}
+                    </div>
+                )}
+
                 {viewMode === "list" ? (() => {
                     const renderPreviewMedCard = (med: any) => {
                         const p = med.presetData || med.item_metadata || {}
@@ -3430,6 +3542,12 @@ ${selectedMed ? `
                                 const rxType = getMedPrescriptionType(med)
                                 const prescribedBy = String(med.item_metadata?.prescribedBy || "").trim()
                                 const prescribedDate = String(med.item_metadata?.prescribedDate || "").trim()
+                                const facilityName = String(med.item_metadata?.facility_name || "").trim()
+                                const rxNumber = String(med.item_metadata?.rxNumber || "").trim()
+                                const startDate = String(med.item_metadata?.startDate || "").trim()
+                                const endDate = String(med.item_metadata?.endDate || "").trim()
+                                const todayIso = format(today, "yyyy-MM-dd")
+                                const isEndedMed = Boolean(endDate && endDate < todayIso)
 
                                 return (
                                 <div
@@ -3483,17 +3601,45 @@ ${selectedMed ? `
                                                     </span>
                                                 </HealthTooltip>
                                             )}
+                                            {isEndedMed && (
+                                                <HealthTooltip content={`Ended on ${formatMedDateOnly(endDate)}`}>
+                                                    <span className="px-2 py-0.5 rounded-full bg-gray-500/20 border border-gray-500/35 text-gray-300 text-[10px] font-bold">
+                                                        Ended
+                                                    </span>
+                                                </HealthTooltip>
+                                            )}
                                             <span className="px-2 py-0.5 rounded-full bg-purple-500/15 border border-purple-500/30 text-purple-200 text-[10px] font-semibold max-w-[130px] truncate" title={getMedCategory(med)}>
                                                 {getMedCategory(med)}
                                             </span>
                                         </div>
                                     </div>
-                                    {rxType === "prescribed" && (prescribedBy || prescribedDate) && (
+                                    {(prescribedBy || facilityName || rxNumber || startDate || endDate || prescribedDate) && (
                                         <div className="text-[11px] text-blue-200/80 flex items-center gap-1.5 flex-wrap">
-                                            <span className="font-semibold text-blue-300">Rx:</span>
+                                            {rxType === "prescribed" && (
+                                                <span className="font-semibold text-blue-300">Rx:</span>
+                                            )}
                                             {prescribedBy && <span>{prescribedBy}</span>}
-                                            {prescribedBy && prescribedDate && <span className="text-gray-500">•</span>}
-                                            {prescribedDate && <span className="text-gray-400">{formatMedDateOnly(prescribedDate)}</span>}
+                                            {facilityName && (
+                                                <span className="text-gray-300">
+                                                    {prescribedBy ? `• ${facilityName}` : facilityName}
+                                                </span>
+                                            )}
+                                            {rxNumber && (
+                                                <span className="text-gray-400">
+                                                    {(prescribedBy || facilityName) ? `• #${rxNumber}` : `Rx #${rxNumber}`}
+                                                </span>
+                                            )}
+                                            {(startDate || prescribedDate) && (
+                                                <span className="text-gray-400">
+                                                    {(prescribedBy || facilityName || rxNumber) ? "• " : ""}
+                                                    {startDate ? `Start ${formatMedDateOnly(startDate)}` : formatMedDateOnly(prescribedDate)}
+                                                </span>
+                                            )}
+                                            {endDate && (
+                                                <span className={isEndedMed ? "text-gray-400" : "text-amber-300/90"}>
+                                                    • End {formatMedDateOnly(endDate)}
+                                                </span>
+                                            )}
                                         </div>
                                     )}
 
@@ -3707,6 +3853,16 @@ ${selectedMed ? `
                                                     aria-label="Official FDA Drug Info lookup"
                                                 >
                                                     <Sparkles className="h-4 w-4" />
+                                                </button>
+                                            </HealthTooltip>
+                                            <HealthTooltip content="Duplicate this medication to create another entry with customizable settings without changing the original">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleDuplicateMed(med)}
+                                                    className="h-8 w-8 rounded-lg bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                                    aria-label="Duplicate medication"
+                                                >
+                                                    <Copy className="h-4 w-4" />
                                                 </button>
                                             </HealthTooltip>
                                             <HealthTooltip content="Edit medication details, schedule, or category">
@@ -3978,6 +4134,7 @@ ${selectedMed ? `
                             setSelectedMed(detailMed)
                             setShowEditModal(true)
                         }}
+                        onDuplicate={() => handleDuplicateMed(detailMed)}
                         onRefill={() => {
                             setRefillMed(detailMed)
                             setRefillCount(String(detailMed.item_metadata?.totalQuantity || 30))
@@ -4131,7 +4288,7 @@ ${selectedMed ? `
             {/* Modals */}
             {(showAddModal || showEditModal) && (
                 <MedicationModal
-                    key={selectedMed?.id || "new-medication"}
+                    key={selectedMed?.id || (prefillTarget?.mode === "duplicate" ? `dup-${prefillTarget.sourceTitle}` : "new-medication")}
                     isOpen={showAddModal || showEditModal}
                     onClose={() => { setShowAddModal(false); setShowEditModal(false); setSelectedMed(null); setPrefillTarget(null) }}
                     onSave={showAddModal ? handleAddMed : handleEditMed}
@@ -4851,26 +5008,37 @@ function MedicationModal({
     const [scanningQR, setScanningQR] = useState(false)
     const [confirmedDuplicateKey, setConfirmedDuplicateKey] = useState<string | null>(null)
 
-    // Duplicate check when adding a NEW medication (not editing)
+    // Duplicate check when adding a NEW medication (not editing or explicitly duplicating)
+    const isDuplicatePrefill = !medication && prefillData?.mode === "duplicate"
     const normalizedInputName = formData.name.trim().toLowerCase()
     const normalizedInputDose = (formData.dosage.trim() || "as directed").toLowerCase()
     const currentDuplicateKey = `${normalizedInputName}__${normalizedInputDose}`
 
     const duplicateExistingMed = useMemo(() => {
-        if (medication || !normalizedInputName) return null
+        if (medication || isDuplicatePrefill || !normalizedInputName) return null
         return existingMedications.find((m: any) => {
             const mName = (m.title || "").trim().toLowerCase()
             if (mName !== normalizedInputName) return false
             const mDose = ((m.item_metadata?.dosage || "").trim() || "as directed").toLowerCase()
             return mDose === normalizedInputDose || (formData.dosage.trim() === "" && (m.item_metadata?.dosage || "").trim() === "")
         }) || null
-    }, [medication, existingMedications, normalizedInputName, normalizedInputDose, formData.dosage])
+    }, [medication, isDuplicatePrefill, existingMedications, normalizedInputName, normalizedInputDose, formData.dosage])
 
-    // Apply ONLY user-approved fields from Official FDA Label Lookup
-    // NEVER touch dosage, quantity, schedule, reminder times, or notes, and NEVER auto-save
+    // Apply ONLY user-approved fields from Official FDA Label Lookup or explicit Duplicate prefill
+    // NEVER alter existing records on save
     useEffect(() => {
         if (prefillData?.fields) {
             const f = prefillData.fields
+            if (prefillData.mode === "duplicate") {
+                setFormData(prev => ({
+                    ...prev,
+                    ...f,
+                    pillShape: f.pillShape ? normalizePillShape(f.pillShape) : prev.pillShape,
+                    reminders: Array.isArray(f.reminders) ? f.reminders : [],
+                    doseSchedule: Array.isArray(f.doseSchedule) ? f.doseSchedule : prev.doseSchedule,
+                }))
+                return
+            }
             setFormData(prev => ({
                 ...prev,
                 ...(f.name !== undefined && !prev.name ? { name: f.name } : {}),
@@ -4929,7 +5097,7 @@ function MedicationModal({
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
-        if (!medication && duplicateExistingMed && confirmedDuplicateKey !== currentDuplicateKey) {
+        if (!medication && !isDuplicatePrefill && duplicateExistingMed && confirmedDuplicateKey !== currentDuplicateKey) {
             toast.warning(`"${duplicateExistingMed.title}" (${duplicateExistingMed.item_metadata?.dosage || "As directed"}) is already in your list. Choose "Open existing" or "Add anyway".`)
             return
         }
@@ -5120,8 +5288,19 @@ function MedicationModal({
                         }
                     />
 
+                    {/* Info Banner when duplicating an existing medication */}
+                    {isDuplicatePrefill && (
+                        <div className="p-3.5 rounded-xl bg-blue-500/10 border border-blue-500/35 flex items-start gap-2.5 text-xs text-blue-100">
+                            <Copy className="h-4 w-4 text-blue-400 shrink-0 mt-0.5" />
+                            <div>
+                                <span className="font-bold text-blue-300">Duplicating {prefillData?.sourceTitle || "medication"}: </span>
+                                <span>Customize dose, prescriber, facility, Rx #, dates, quantity, or reminders below. Your original record stays unchanged.</span>
+                            </div>
+                        </div>
+                    )}
+
                     {/* Duplicate Warning Banner when adding a new medication */}
-                    {!medication && duplicateExistingMed && confirmedDuplicateKey !== currentDuplicateKey && (
+                    {!medication && !isDuplicatePrefill && duplicateExistingMed && confirmedDuplicateKey !== currentDuplicateKey && (
                         <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                             <div className="flex items-start gap-2.5 text-amber-200">
                                 <AlertCircle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />

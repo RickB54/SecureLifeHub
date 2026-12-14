@@ -557,8 +557,8 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
     ],
     steps: [
       {
-        heading: "Adding a Medication, Duplicate Check & Pill Library",
-        body: "Tap + Add Med to save a medication's name, strength/dosage, form (tablet, capsule, inhaler, etc.), category, schedule, prescriber, pharmacy details, Rx number, and pill shape/color. If a medication with the same name and strength is already in your list, an 'Already in your list' banner lets you choose Open existing (to edit it instead of creating a copy) or Add anyway. You can also use Pill Library to preview pill shapes/colors and quick-add a drug.",
+        heading: "Adding, Duplicating Medications, Duplicate Check & Pill Library",
+        body: "Tap + Add Med to save a medication's name, strength/dosage, form (tablet, capsule, inhaler, etc.), category, schedule, prescriber, facility, pharmacy details, Rx number, dates, and pill shape/color. To add another prescription or strength of an existing drug without changing the original, tap the blue Duplicate (copy) button on any medication card or inside its Info (i) detail view — this opens Add Med prefilled with that medication's details (with Rx number, end date, and reminders cleared so you can customize any setting freely). Each copy keeps its own adherence log, pill count, and reminders, and when two or more active (non-archived, non-ended) entries share the same drug name, a dismissible warning reminds you not to take both; interaction checks and the AI Assistant still treat the drug once. If you tap + Add Med normally for an already-listed drug, an 'Already in your list' banner lets you choose Open existing or Add anyway. You can also use Pill Library to preview pill shapes/colors and quick-add a drug.",
       },
       {
         heading: "Track Pill Count & Count Method (Schedule vs Logged Doses Only)",

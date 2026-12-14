@@ -513,19 +513,35 @@ export function analyzePairwiseInteractions(
   }
 }
 
+function dedupeInteractionMeds(meds: InteractionTargetMed[]): InteractionTargetMed[] {
+  const byKey = new Map<string, InteractionTargetMed>()
+  for (const med of meds) {
+    const base = normalizeMedBaseName(med.name) || med.name.trim().toLowerCase() || med.id
+    const existing = byKey.get(base)
+    if (!existing) {
+      byKey.set(base, med)
+    } else if (existing.isPreview && !med.isPreview) {
+      byKey.set(base, med)
+    }
+  }
+  return Array.from(byKey.values())
+}
+
 /** Synchronous pairwise check using ONLY already-loaded or 30-day cached localStorage labels */
 export function runCachedInteractionCheck(meds: InteractionTargetMed[]): InteractionCheckResult {
+  const uniqueMeds = dedupeInteractionMeds(meds)
   const map = new Map<string, CachedInteractionLabel | null>()
-  for (const med of meds) {
+  for (const med of uniqueMeds) {
     map.set(med.id, readCachedInteractionLabel(med.name, med.genericName))
   }
-  return analyzePairwiseInteractions(meds, map)
+  return analyzePairwiseInteractions(uniqueMeds, map)
 }
 
 /** Full pairwise check: uses 30-day cache first, fetches official FDA/DailyMed labels for uncached meds */
 export async function runFullInteractionCheck(meds: InteractionTargetMed[]): Promise<InteractionCheckResult> {
+  const uniqueMeds = dedupeInteractionMeds(meds)
   const map = new Map<string, CachedInteractionLabel | null>()
-  const queue = [...meds]
+  const queue = [...uniqueMeds]
   const concurrency = 4
 
   const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
@@ -542,5 +558,5 @@ export async function runFullInteractionCheck(meds: InteractionTargetMed[]): Pro
   })
 
   await Promise.all(workers)
-  return analyzePairwiseInteractions(meds, map)
+  return analyzePairwiseInteractions(uniqueMeds, map)
 }
