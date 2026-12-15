@@ -252,10 +252,10 @@ export default function AgAccountTrackerHelpModal({
                 <div className="p-3 rounded-lg border border-border bg-card">
                   <div className="flex items-center gap-2 font-bold text-sm text-sky-400 mb-1">
                     <CheckCircle2 className="h-4 w-4" />
-                    <span>Status Mode (Phone &amp; Desktop)</span>
+                    <span>Clean Top Bar, More ⋯ Menu &amp; Status Mode</span>
                   </div>
                   <p className="text-gray-400">
-                    Tap <strong>Status</strong> (phone) or <strong>Status Mode</strong> (desktop) in the header to open a clutter-free full-screen table showing every account in your manual order with one tappable status pill per active AI agent. Press <strong>Exit</strong>, <strong>Esc</strong>, or Android <strong>Back</strong> to return to the normal view.
+                    The tracker uses one 3-item top bar: <strong>Status</strong> (full-screen status-only grid with Exit, agent chips, and More ⋯), <strong>+ Add account</strong>, and <strong>More ⋯</strong> (containing Agents/Bulk Agents, View Filter/Sort/Days, Data/Sync/Reports/Paid/Backup, Quick Log, and Help). Status Mode stays active across refreshes; press <strong>Exit</strong>, <strong>Esc</strong>, or Android <strong>Back</strong> to return.
                   </p>
                 </div>
 

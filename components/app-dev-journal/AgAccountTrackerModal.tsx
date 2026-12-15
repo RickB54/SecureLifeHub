@@ -40,6 +40,7 @@ import {
   Filter,
   ArrowUpDown,
   RefreshCw,
+  MoreHorizontal,
 } from "lucide-react"
 import { toast as sonnerToast } from "sonner"
 import { SmartSelect } from "@/components/health-ui/smart-select"
@@ -3027,20 +3028,23 @@ function AgAccountTrackerModalInner({
   const mobileCardsRef = useRef<HTMLDivElement>(null)
   const pcTableWrapRef = useRef<HTMLDivElement>(null)
 
-  // True full-screen Status Mode (phone AND desktop, portaled to document.body)
+  // True full-screen Status Mode (phone AND desktop, portaled to document.body, persisted across refresh)
   const [statusModeOpen, setStatusModeOpen] = useState<boolean>(false)
-  const [statusModePopover, setStatusModePopover] = useState<
-    null | "bulk" | "filter" | "sort" | "sync" | "addAgent" | "reports" | "help"
-  >(null)
+  const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false)
+  const [statusModeHelpOpen, setStatusModeHelpOpen] = useState<boolean>(false)
   const [statusModeSelectedAgents, setStatusModeSelectedAgents] = useState<string[] | null>(null)
-  const [statusModeAddAgentChoice, setStatusModeAddAgentChoice] = useState<string>("Gemini")
-  const [statusModeAddAgentCustom, setStatusModeAddAgentCustom] = useState<string>("")
-  const [statusModeAddAgentTarget, setStatusModeAddAgentTarget] = useState<string>("__all__")
   const statusModeHistoryPushedRef = useRef<boolean>(false)
   const savedScrollRef = useRef<{ winY: number; mobileY: number; pcY: number }>({ winY: 0, mobileY: 0, pcY: 0 })
 
   useEffect(() => {
     try {
+      if (window.localStorage.getItem("slh_ag_status_mode_open_v1") === "1") {
+        setStatusModeOpen(true)
+        try {
+          window.history.pushState({ ...(window.history.state || {}), agStatusMode: true }, "")
+          statusModeHistoryPushedRef.current = true
+        } catch {}
+      }
       const raw = window.localStorage.getItem("slh_ag_status_mode_agents_v1")
       if (raw) {
         const parsed = JSON.parse(raw)
@@ -3050,6 +3054,43 @@ function AgAccountTrackerModalInner({
       }
     } catch {}
   }, [])
+
+  const handleAddAccountRow = () => {
+    const rawName = typeof window !== "undefined" ? window.prompt("New account name:") : ""
+    if (rawName === null) return
+    let addedLabel = ""
+    updateCurrentTracker((tr) => {
+      const label = rawName.trim() || `Account ${(tr.rows?.length || 0) + 1}`
+      addedLabel = label
+      const nowIso = new Date().toISOString()
+      const existingAgents = new Set<string>()
+      for (const r of tr.rows || []) {
+        for (const ag of getRowAgents(r)) existingAgents.add(ag)
+      }
+      const seedAgents = existingAgents.size > 0 ? Array.from(existingAgents) : ["Gemini"]
+      return {
+        ...tr,
+        rows: [
+          ...tr.rows,
+          {
+            id: "r-" + Date.now() + "-" + Math.random().toString(36).substring(2, 6),
+            label,
+            updatedAt: nowIso,
+            lines: seedAgents.map((ag) => ({
+              id: "l-" + Date.now() + "-" + Math.random().toString(36).substring(2, 7),
+              googleAccount: label,
+              usedOn: "",
+              nextAvailable: "",
+              status: "",
+              notes: "",
+              agent: ag,
+            })),
+          },
+        ],
+      }
+    })
+    if (addedLabel) sonnerToast.success(`Added account "${addedLabel}"`)
+  }
 
   const toggleStatusModeAgentChip = useCallback((agent: string, allAvailable: string[]) => {
     setStatusModeSelectedAgents((prev) => {
@@ -3079,7 +3120,7 @@ function AgAccountTrackerModalInner({
     })
   }, [])
 
-  const handleAddAgentToAllAccounts = useCallback((agentName: string) => {
+  const handleAddAgentToAllAccounts = (agentName: string) => {
     const trimmed = agentName.trim()
     if (!trimmed) return
     let addedCount = 0
@@ -3112,12 +3153,14 @@ function AgAccountTrackerModalInner({
     } else {
       sonnerToast(`${trimmed} is already on all accounts`)
     }
-  }, [updateCurrentTracker])
+  }
 
   const exitStatusMode = useCallback((fromPopState = false) => {
     setStatusMenu(null)
-    setStatusModePopover(null)
+    setMoreMenuOpen(false)
+    setStatusModeHelpOpen(false)
     setStatusModeOpen(false)
+    try { window.localStorage.setItem("slh_ag_status_mode_open_v1", "0") } catch {}
     if (typeof document !== "undefined" && document.fullscreenElement) {
       document.exitFullscreen?.().catch(() => {})
     }
@@ -3137,6 +3180,7 @@ function AgAccountTrackerModalInner({
   }, [])
 
   const enterStatusMode = useCallback(() => {
+    setMoreMenuOpen(false)
     if (typeof window !== "undefined") {
       savedScrollRef.current = {
         winY: window.scrollY || 0,
@@ -3144,6 +3188,7 @@ function AgAccountTrackerModalInner({
         pcY: pcTableWrapRef.current?.scrollTop || 0,
       }
       try {
+        window.localStorage.setItem("slh_ag_status_mode_open_v1", "1")
         window.history.pushState({ ...(window.history.state || {}), agStatusMode: true }, "")
         statusModeHistoryPushedRef.current = true
       } catch {}
@@ -3174,10 +3219,16 @@ function AgAccountTrackerModalInner({
       if (e.key === "Escape") {
         // If the status picker popup is open, let its Escape listener close it first
         if (document.querySelector(".ag-status-popup-menu")) return
-        if (document.querySelector(".ag-status-mode-popover")) {
+        if (document.querySelector(".ag-more-menu-backdrop")) {
           e.preventDefault()
           e.stopPropagation()
-          setStatusModePopover(null)
+          setMoreMenuOpen(false)
+          return
+        }
+        if (document.querySelector(".ag-status-mode-help-layer")) {
+          e.preventDefault()
+          e.stopPropagation()
+          setStatusModeHelpOpen(false)
           return
         }
         e.preventDefault()
@@ -5617,597 +5668,106 @@ function AgAccountTrackerModalInner({
           )}
 
           {/* ══════════════════════════════════════════════════
-              ROW 1: PC HEADER (44px)
+              CLEAN 3-ITEM TOP BAR (Phone & Desktop): Status | + Add account | More ⋯
           ══════════════════════════════════════════════════ */}
-          <header className="ag-tracker-header ag-tracker-pc-only" style={{ height: "44px", minHeight: "44px", maxHeight: "44px", flexShrink: 0, padding: "0 0.5rem", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", minWidth: 0, flex: "1 1 auto" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "0.35rem", flexShrink: 0 }}>
-                <FileSpreadsheet className="h-4 w-4 text-blue-400" />
-                <span style={{ fontSize: "0.875rem", fontWeight: 700, color: "var(--foreground, #ffffff)", whiteSpace: "nowrap" }}>
-                  AG Tracker
-                </span>
-              </div>
-
-              {/* Day dropdown: lists all tabs as "MM-DD-YYYY – App name", newest first, with per-day delete + Delete all dates */}
-              <AgDayPickerDropdown
-                options={sortedDayOptions}
-                activeIndex={activeIndex}
-                onSelectDay={(idx) => updateData((prev) => ({ ...prev, activeTrackerIndex: idx }))}
-                onDeleteDay={handleDeleteTracker}
-                onDeleteAllDays={handleDeleteAllTrackers}
-              />
-
-              {/* ✎ Day details button */}
-              <button
-                ref={detailsBtnRef}
-                type="button"
-                className="ag-tracker-btn"
-                onClick={(e) => handleOpenDayDetails(e.currentTarget)}
-                title="Day details (App name, date, delete)"
-                style={{ fontSize: "0.75rem", padding: "0.15rem 0.45rem", height: "26px", flexShrink: 0 }}
-              >
-                <Pencil className="h-3.5 w-3.5" />
-              </button>
-
-              {/* + Add tracker day button */}
-              <button
-                type="button"
-                className="ag-tracker-btn"
-                onClick={handleAddTracker}
-                title="Add a new tracker day"
-                style={{ fontSize: "0.75rem", padding: "0.15rem 0.45rem", height: "26px", flexShrink: 0 }}
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </button>
-
-              {/* Trash: Delete current day button */}
-              <button
-                type="button"
-                className="ag-tracker-btn ag-tracker-btn-danger"
-                onClick={(e) => handleDeleteTracker(activeIndex, e)}
-                title="Delete this day"
-                aria-label="Delete this day"
-                style={{ fontSize: "0.75rem", padding: "0.15rem 0.45rem", height: "26px", flexShrink: 0 }}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-
-              <span
-                className={`ag-tracker-save-badge ${saveStatus === "saving" ? "saving" : "saved"}`}
-                style={{ fontSize: "0.7rem", padding: "0.1rem 0.4rem", flexShrink: 0 }}
-                title={saveStatus === "saving" ? "Saving changes..." : "All changes saved locally"}
-              >
-                {saveStatus === "saving" ? <>Saving...</> : <><Check className="h-3 w-3" /> Saved</>}
-              </span>
-            </div>
-
-            {/* PC Header action buttons: Status Mode | Quick Log | Agents | Reports | Current App | Data ▾ | Paid | Help */}
-            <div style={{ display: "flex", alignItems: "center", gap: "4px", flexShrink: 0, whiteSpace: "nowrap" }}>
-              <button
-                type="button"
-                className="ag-tracker-btn"
-                onClick={toggleStatusMode}
-                aria-pressed={statusModeOpen}
-                title={statusModeOpen ? "Exit Status Mode" : "Status Mode: full-screen status-only view"}
-                style={{
-                  fontSize: "0.75rem",
-                  padding: "0.2rem 0.5rem",
-                  height: "26px",
-                  background: statusModeOpen ? "rgba(14, 165, 233, 0.25)" : "rgba(56, 189, 248, 0.12)",
-                  borderColor: statusModeOpen ? "rgba(56, 189, 248, 0.75)" : "rgba(56, 189, 248, 0.35)",
-                  color: "#bae6fd",
-                  fontWeight: 700,
-                }}
-              >
-                <Activity className="h-3.5 w-3.5 text-sky-400" />
-                <span>{statusModeOpen ? "Exit" : "Status Mode"}</span>
-              </button>
-              <button
-                type="button"
-                className="ag-tracker-btn font-bold text-amber-300 border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20"
-                onClick={() => setQuickLogOpen(true)}
-                title="Quick Log"
-                style={{ fontSize: "0.75rem", padding: "0.2rem 0.45rem", height: "26px" }}
-              >
-                <Zap className="h-3.5 w-3.5 text-amber-400 fill-amber-400" />
-                <span>Quick Log</span>
-              </button>
-              <button
-                type="button"
-                className="ag-tracker-btn"
-                onClick={() => setAgentsModalOpen(true)}
-                title="Manage agents for all accounts"
-                style={{ fontSize: "0.75rem", padding: "0.2rem 0.45rem", height: "26px", borderColor: "rgba(139, 92, 246, 0.35)", color: "#ddd6fe" }}
-              >
-                <Bot className="h-3.5 w-3.5 text-violet-400" />
-                <span>Agents</span>
-              </button>
-              <button
-                type="button"
-                className="ag-tracker-btn"
-                onClick={() => setReportsOpen(true)}
-                title="Reports"
-                style={{ fontSize: "0.75rem", padding: "0.2rem 0.45rem", height: "26px" }}
-              >
-                <BarChart3 className="h-3.5 w-3.5" />
-                <span>Reports</span>
-                <span className="ag-report-count-badge" style={{ fontSize: "0.65rem", padding: "0 4px" }}>
-                  {readyCount} ready
-                </span>
-              </button>
-              <button
-                type="button"
-                className="ag-tracker-btn ag-btn-utility ag-btn-current-app"
-                onClick={() => setCurrentAppOpen(true)}
-                title="Show the app I'm working on"
-                style={{ fontSize: "0.75rem", padding: "0.2rem 0.4rem", height: "26px" }}
-              >
-                <AppWindow className="h-3.5 w-3.5 text-sky-400" />
-                <span>Current App</span>
-              </button>
-              <button
-                ref={dataBtnRef}
-                type="button"
-                className="ag-tracker-btn ag-btn-utility"
-                onClick={(e) => handleOpenDataMenu(e.currentTarget)}
-                title="Data & Backup Options"
-                style={{ fontSize: "0.75rem", padding: "0.2rem 0.4rem", height: "26px" }}
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>Data ▾</span>
-              </button>
-              <button
-                type="button"
-                className="ag-tracker-btn ag-btn-utility"
-                onClick={() => router.push("/?page=type-subscriptions&add=1&returnTo=type-ag-tracker&category=AI%20Agents%20%26%20Platforms", { scroll: false })}
-                title="Open Subscriptions (Paid Accounts & Services)"
-                aria-label="Open Subscriptions"
-                style={{ fontSize: "0.75rem", padding: "0.2rem 0.4rem", height: "26px" }}
-              >
-                <CreditCard className="h-3.5 w-3.5 text-emerald-400" />
-                <span>Paid</span>
-              </button>
-              <button
-                type="button"
-                className="ag-tracker-btn font-semibold text-emerald-400 border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20"
-                onClick={() => setHelpOpen(true)}
-                title="Help"
-                style={{ fontSize: "0.75rem", padding: "0.2rem 0.4rem", height: "26px" }}
-              >
-                <HelpCircle className="h-3.5 w-3.5 text-emerald-400" />
-                <span>Help</span>
-              </button>
-            </div>
-          </header>
-
-          {/* ══════════════════════════════════════════════════
-              ROW 1: MOBILE HEADER (below 768px, 2 compact rows)
-          ══════════════════════════════════════════════════ */}
-          <div className="ag-tracker-header-mobile ag-tracker-mobile-only" style={{ flexShrink: 0, display: "flex", flexDirection: "column", backgroundColor: "#0b1120", borderBottom: "1px solid rgba(255, 255, 255, 0.08)" }}>
-            {/* Mobile Row 1: [Day dropdown] [✎ details] [+ add] [🗑 delete] [Saved dot] */}
-            <div style={{ display: "flex", alignItems: "center", gap: "6px", width: "100%", padding: "6px 8px 3px" }}>
-              <AgDayPickerDropdown
-                options={sortedDayOptions}
-                activeIndex={activeIndex}
-                onSelectDay={(idx) => updateData((prev) => ({ ...prev, activeTrackerIndex: idx }))}
-                onDeleteDay={handleDeleteTracker}
-                onDeleteAllDays={handleDeleteAllTrackers}
-                isMobile
-              />
-
-              <button
-                type="button"
-                className="ag-tracker-btn"
-                onClick={toggleStatusMode}
-                title={
-                  statusModeOpen
-                    ? "Exit Status Mode and return to full tracker view"
-                    : "Status Mode: full-screen status-only view"
-                }
-                aria-pressed={statusModeOpen}
-                style={{
-                  height: "36px",
-                  padding: "0 8px",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: "4px",
-                  flexShrink: 0,
-                  fontSize: "0.72rem",
-                  fontWeight: 700,
-                  borderRadius: "8px",
-                  background: statusModeOpen ? "rgba(14, 165, 233, 0.25)" : "rgba(56, 189, 248, 0.12)",
-                  border: statusModeOpen ? "1px solid rgba(56, 189, 248, 0.7)" : "1px solid rgba(56, 189, 248, 0.35)",
-                  color: statusModeOpen ? "#bae6fd" : "#7dd3fc",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                <Activity className="h-3.5 w-3.5 shrink-0" />
-                <span>{statusModeOpen ? "Exit" : "Status"}</span>
-              </button>
-
-              <button
-                type="button"
-                className="ag-tracker-btn"
-                onClick={(e) => handleOpenDayDetails(e.currentTarget)}
-                title="Day details"
-                style={{ width: "32px", height: "36px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
-              >
-                <Pencil className="h-3.5 w-3.5" />
-              </button>
-
-              <button
-                type="button"
-                className="ag-tracker-btn"
-                onClick={handleAddTracker}
-                title="Add tracker day"
-                style={{ width: "32px", height: "36px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </button>
-
-              <button
-                type="button"
-                className="ag-tracker-btn ag-tracker-btn-danger"
-                onClick={(e) => handleDeleteTracker(activeIndex, e)}
-                title="Delete this day"
-                aria-label="Delete this day"
-                style={{ width: "32px", height: "36px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-
-              <span
-                style={{
-                  width: "10px",
-                  height: "10px",
-                  borderRadius: "50%",
-                  backgroundColor: saveStatus === "saving" ? "#f59e0b" : "#10b981",
-                  flexShrink: 0,
-                  boxShadow: saveStatus === "saving" ? "0 0 6px #f59e0b" : "0 0 6px #10b981",
-                }}
-                title={saveStatus === "saving" ? "Saving..." : "Saved locally"}
-              />
-            </div>
-
-            {/* Mobile Row 2: Compact icon buttons (>= 44px height, no overflow): Log, Agents, Reports, App, Paid, Data, Help */}
-            <div style={{ display: "flex", alignItems: "center", gap: "3px", width: "100%", padding: "3px 6px 6px", boxSizing: "border-box", overflow: "hidden" }}>
-              <button
-                type="button"
-                className="ag-tracker-btn font-bold text-amber-300 border-amber-500/30 bg-amber-500/10"
-                style={{ flex: 1, minWidth: 0, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
-                onClick={() => setQuickLogOpen(true)}
-                title="Quick Log"
-              >
-                <Zap className="h-4 w-4 text-amber-400 fill-amber-400" />
-                <span style={{ fontSize: "9px", lineHeight: 1 }}>Log</span>
-              </button>
-
-              <button
-                type="button"
-                className="ag-tracker-btn ag-btn-utility"
-                style={{ flex: 1, minWidth: 0, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
-                onClick={() => setAgentsModalOpen(true)}
-                title="Manage agents for all accounts"
-              >
-                <Bot className="h-4 w-4 text-violet-400" />
-                <span style={{ fontSize: "9px", lineHeight: 1 }}>Agents</span>
-              </button>
-
-              <button
-                type="button"
-                className="ag-tracker-btn relative"
-                style={{ flex: 1, minWidth: 0, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
-                onClick={() => setReportsOpen(true)}
-                title="Reports"
-              >
-                <BarChart3 className="h-4 w-4 text-blue-400" />
-                <span style={{ fontSize: "9px", lineHeight: 1 }}>Reports</span>
-                <span className="ag-report-count-badge" style={{ position: "absolute", top: "2px", right: "2px", fontSize: "0.55rem", padding: "0 3px" }}>
-                  {readyCount}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                className="ag-tracker-btn ag-btn-utility"
-                style={{ flex: 1, minWidth: 0, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
-                onClick={() => setCurrentAppOpen(true)}
-                title="Current App"
-              >
-                <AppWindow className="h-4 w-4 text-sky-400" />
-                <span style={{ fontSize: "9px", lineHeight: 1 }}>App</span>
-              </button>
-
-              <button
-                type="button"
-                className="ag-tracker-btn ag-btn-utility"
-                style={{ flex: 1, minWidth: 0, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
-                onClick={() => router.push("/?page=type-subscriptions&add=1&returnTo=type-ag-tracker&category=AI%20Agents%20%26%20Platforms", { scroll: false })}
-                title="Open Subscriptions (Paid Accounts & Services)"
-                aria-label="Open Subscriptions"
-              >
-                <CreditCard className="h-4 w-4 text-emerald-400" />
-                <span style={{ fontSize: "9px", lineHeight: 1 }}>Paid</span>
-              </button>
-
-              <button
-                ref={mobileDataBtnRef}
-                type="button"
-                className="ag-tracker-btn ag-btn-utility"
-                style={{ flex: 1, minWidth: 0, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
-                onClick={(e) => handleOpenDataMenu(e.currentTarget)}
-                title="Data & Backup Options"
-              >
-                <Download className="h-4 w-4 text-indigo-400" />
-                <span style={{ fontSize: "9px", lineHeight: 1 }}>Data</span>
-              </button>
-
-              <button
-                type="button"
-                className="ag-tracker-btn text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
-                style={{ flex: 1, minWidth: 0, minHeight: "44px", height: "44px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2px", padding: "2px" }}
-                onClick={() => setHelpOpen(true)}
-                title="Help"
-              >
-                <HelpCircle className="h-4 w-4 text-emerald-400" />
-                <span style={{ fontSize: "9px", lineHeight: 1 }}>Help</span>
-              </button>
-            </div>
-          </div>
-
-          {/* CLOUD SYNC STATUS + ENVIRONMENT BADGE BAR */}
-          <AgSyncStatusBar
-            envLabel={envBadgeInfo.env}
-            projectRef={envBadgeInfo.projectRef}
-            syncState={cloudSyncState}
-            lastSyncedLabel={lastSyncedLabel}
-            queuedCount={queuedCount}
-            missingTable={cloudMissingTable}
-            mergeCandidateCount={mergeCandidates.length}
-            backupOlderThan30Days={backupOlderThan30Days}
-            onSyncNow={() => void performCloudPull({ force: true })}
-            onOpenMerge={() => setMergeModalOpen(true)}
-            onRemoveOldBackup={() => {
-              if (confirm("Remove the 30-day pre-merge local backup copy? Your cloud data in Supabase is unaffected.")) {
-                removeMergeBackupCopy(user?.id)
-                setBackupOlderThan30Days(false)
-                sonnerToast.success("Removed old local merge backup")
-              }
-            }}
-          />
-
-          {/* ══════════════════════════════════════════════════
-              ROW 2: PC TOOLBAR (30px sticky)
-          ══════════════════════════════════════════════════ */}
-          <div
-            className="ag-tracker-table-toolbar ag-tracker-pc-only"
+          <header
+            className="ag-tracker-header"
             style={{
-              height: "30px",
-              minHeight: "30px",
-              maxHeight: "30px",
+              minHeight: "50px",
               flexShrink: 0,
+              padding: "6px 10px",
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
-              gap: "0.5rem",
-              padding: "0 0.75rem",
-              position: "sticky",
-              top: 0,
-              zIndex: 15,
+              gap: "8px",
               backgroundColor: "#0b1120",
-              borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
-              <button
-                type="button"
-                className="ag-tracker-btn"
-                style={{ fontSize: "0.75rem", padding: "0.15rem 0.5rem", height: "24px" }}
-                onClick={handleToggleExpandAll}
-                title={allExpanded ? "Collapse all accounts" : "Expand all accounts"}
-              >
-                {allExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-                <span>{allExpanded ? "Collapse all" : "Expand all"}</span>
-              </button>
-              <select
-                className="ag-tracker-select"
-                style={{ fontSize: "0.75rem", padding: "0.1rem 0.4rem", height: "24px", width: "auto" }}
-                value={dayFilter}
-                onChange={(e) => setDayFilter(e.target.value)}
-                title="Filter accounts by day status"
-              >
-                <option value="all">Day filter: All</option>
-                <option value="used-today">Used today</option>
-                <option value="not-used-today">Not used today</option>
-                <option value="finish-today">Finish today</option>
-              </select>
-              <select
-                className="ag-tracker-select"
-                style={{ fontSize: "0.75rem", padding: "0.1rem 0.4rem", height: "24px", width: "auto" }}
-                value={sortMode}
-                onChange={(e) => setSortMode(e.target.value)}
-                title="Order accounts by when they were last used or when they're ready again."
-              >
-                <option value="manual">Sort: Manual order</option>
-                <option value="used-oldest">Last used: oldest first</option>
-                <option value="used-newest">Last used: newest first</option>
-                <option value="next-soonest">Next available: soonest first</option>
-                <option value="note-newest">Status note: newest first</option>
-              </select>
-              <div style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
-                <Search className="h-3 w-3 text-slate-400" style={{ position: "absolute", left: "7px", pointerEvents: "none" }} />
-                <input
-                  type="text"
-                  value={noteSearchQuery}
-                  onChange={(e) => setNoteSearchQuery(e.target.value)}
-                  placeholder="Search accounts or notes..."
-                  title="Search account labels, status reasons, and notes"
-                  className="ag-tracker-input"
-                  style={{ fontSize: "0.72rem", height: "24px", paddingLeft: "22px", paddingRight: "8px", width: "165px" }}
-                />
-              </div>
-              <label
-                title="Show only accounts that have a status reason or note"
-                style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "0.72rem", color: "#cbd5e1", cursor: "pointer", whiteSpace: "nowrap" }}
-              >
-                <input
-                  type="checkbox"
-                  checked={hasNoteFilter}
-                  onChange={(e) => setHasNoteFilter(e.target.checked)}
-                />
-                <span>Has a note</span>
-              </label>
-              <div style={{ width: "165px" }}>
-                <SmartSelect
-                  fieldKey="ag_status_reason"
-                  value={reasonFilter}
-                  onChange={(val) => setReasonFilter(val)}
-                  placeholder="Filter by reason..."
-                  allowClear
-                  triggerClassName="w-full px-2 py-0.5 h-[24px] rounded bg-[#1e293b] border border-white/15 text-[11px] text-white flex items-center justify-between gap-1 text-left"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* ══════════════════════════════════════════════════
-              ROW 2: MOBILE TOOLBAR (40px, one row)
-          ══════════════════════════════════════════════════ */}
-          <div
-            className="ag-tracker-toolbar-mobile ag-tracker-mobile-only ag-status-mode-hide-mobile"
-            style={{
-              height: "44px",
-              minHeight: "44px",
-              flexShrink: 0,
-              display: "flex",
-              alignItems: "center",
-              gap: "6px",
-              padding: "0 0.5rem",
-              position: "sticky",
-              top: 0,
-              zIndex: 15,
-              backgroundColor: "#0b1120",
-              borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
+              borderBottom: "1px solid rgba(255, 255, 255, 0.1)",
+              boxSizing: "border-box",
             }}
           >
             <button
               type="button"
-              className="ag-tracker-btn"
-              style={{ width: "40px", height: "40px", minWidth: "40px", minHeight: "40px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center" }}
-              onClick={handleToggleExpandAll}
-              title={allExpanded ? "Collapse all accounts" : "Expand all accounts"}
+              onClick={enterStatusMode}
+              title="Open full-screen Status Mode"
+              aria-label="Open Status Mode"
+              style={{
+                flex: "1 1 auto",
+                maxWidth: "240px",
+                minHeight: "40px",
+                padding: "0 16px",
+                borderRadius: "10px",
+                background: "linear-gradient(135deg, rgba(14, 165, 233, 0.3), rgba(59, 130, 246, 0.25))",
+                border: "1px solid rgba(56, 189, 248, 0.7)",
+                color: "#e0f2fe",
+                fontSize: "0.9rem",
+                fontWeight: 800,
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "6px",
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
             >
-              {allExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+              <Activity className="h-4 w-4 text-sky-300 shrink-0" />
+              <span>Status</span>
             </button>
-            <select
-              className="ag-tracker-select"
-              style={{ height: "40px", fontSize: "0.8125rem", padding: "0 0.4rem", flex: 1, minWidth: 0 }}
-              value={dayFilter}
-              onChange={(e) => setDayFilter(e.target.value)}
-              title="Filter accounts"
-            >
-              <option value="all">Filter: All</option>
-              <option value="used-today">Used</option>
-              <option value="not-used-today">Not used</option>
-              <option value="finish-today">Finish</option>
-            </select>
-            <select
-              className="ag-tracker-select"
-              style={{ height: "40px", fontSize: "0.8125rem", padding: "0 0.4rem", flex: 1, minWidth: 0 }}
-              value={sortMode}
-              onChange={(e) => setSortMode(e.target.value)}
-              title="Sort accounts"
-            >
-              <option value="manual">Sort: Manual</option>
-              <option value="used-oldest">Oldest</option>
-              <option value="used-newest">Newest</option>
-              <option value="next-soonest">Soonest</option>
-            </select>
-          </div>
 
-          {/* ══════════════════════════════════════════════════
-              ROW 3: TODAY STRIP (30px sticky)
-          ══════════════════════════════════════════════════ */}
-          <div
-            className="ag-today-strip ag-status-mode-hide-mobile"
-            style={{
-              height: "30px",
-              minHeight: "30px",
-              maxHeight: "30px",
-              flexShrink: 0,
-              display: "flex",
-              alignItems: "center",
-              gap: "6px",
-              padding: "0 0.75rem",
-              overflowX: "auto",
-              backgroundColor: "#0b1120",
-              borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
-              position: "sticky",
-              top: "30px",
-              zIndex: 14,
-            }}
-          >
-            <span className="ag-today-chip ag-today-chip-blue" style={{ whiteSpace: "nowrap" }}>
-              Used today: {todayStripData.usedTodayCount}
-            </span>
-
-            {todayStripData.finishChips.map((chip, idx) => {
-              const rowKey = `row-${currentTracker.rows.findIndex((r) => r.label === chip.account)}-${chip.account.replace(/\s+/g, "_")}`
-              return (
-                <span
-                  key={`${chip.account}-${chip.agent}-${idx}`}
-                  className="ag-today-chip ag-today-chip-amber"
-                  style={{ whiteSpace: "nowrap", cursor: "pointer" }}
-                  title="Click to scroll to row; click again to start agent"
-                  onClick={() => {
-                    const rIdx = currentTracker.rows.findIndex((r) => r.label === chip.account)
-                    if (rIdx >= 0) {
-                      if (highlightRowKey === rowKey) {
-                        handleStartAgent(rIdx, chip.agent)
-                      } else {
-                        triggerRowHighlight(rowKey)
-                      }
-                    }
-                  }}
-                >
-                  Finish: {chip.account} → {chip.agent}
-                </span>
-              )
-            })}
-
-            {todayStripData.nextAccount ? (
-              <span
-                className="ag-today-chip ag-today-chip-green"
-                style={{ whiteSpace: "nowrap", cursor: "pointer" }}
-                title="Next recommended account; click to scroll"
-                onClick={() => {
-                  const rIdx = currentTracker.rows.findIndex((r) => r.label === todayStripData.nextAccount)
-                  if (rIdx >= 0) {
-                    const rowKey = `row-${rIdx}-${todayStripData.nextAccount.replace(/\s+/g, "_")}`
-                    triggerRowHighlight(rowKey)
-                  }
+            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+              <button
+                type="button"
+                onClick={handleAddAccountRow}
+                title="Add a new account row"
+                aria-label="Add account"
+                style={{
+                  minHeight: "40px",
+                  padding: "0 12px",
+                  borderRadius: "10px",
+                  background: "rgba(255, 255, 255, 0.06)",
+                  border: "1px solid rgba(255, 255, 255, 0.16)",
+                  color: "#f1f5f9",
+                  fontSize: "0.82rem",
+                  fontWeight: 700,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "5px",
+                  cursor: "pointer",
+                  whiteSpace: "nowrap",
                 }}
               >
-                Next: {todayStripData.nextAccount}
-              </span>
-            ) : (
-              <span className="ag-today-chip ag-today-chip-grey" style={{ whiteSpace: "nowrap" }}>
-                All accounts used today
-              </span>
-            )}
-          </div>
+                <Plus className="h-4 w-4 text-emerald-400 shrink-0" />
+                <span>Add account</span>
+              </button>
 
-          {/* BULK AGENTS BAR (above account lines) */}
-          <div className="ag-status-mode-hide-mobile" style={{ flexShrink: 0 }}>
-          <AgBulkAgentsBar
-            rows={currentTracker.rows}
-            previousAgentsByRowId={previousAgentsByRowId}
-            canUndoBulk={Boolean(lastBulkUndoRows)}
-            onConfirmBulkPlan={handleConfirmBulkAgentPlan}
-            onUndoLastBulk={handleUndoLastBulkAgentChange}
-          />
-          </div>
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                aria-expanded={moreMenuOpen}
+                aria-label="More options"
+                title="More controls (Agents, View, Data, Log, Help)"
+                style={{
+                  minHeight: "40px",
+                  padding: "0 12px",
+                  borderRadius: "10px",
+                  background: moreMenuOpen ? "rgba(56, 189, 248, 0.22)" : "rgba(255, 255, 255, 0.06)",
+                  border: moreMenuOpen ? "1px solid rgba(56, 189, 248, 0.65)" : "1px solid rgba(255, 255, 255, 0.16)",
+                  color: moreMenuOpen ? "#bae6fd" : "#f1f5f9",
+                  fontSize: "0.82rem",
+                  fontWeight: 700,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "5px",
+                  cursor: "pointer",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                <span>More</span>
+                <MoreHorizontal className="h-4 w-4 shrink-0" />
+              </button>
+            </div>
+          </header>
 
           {/* ══════════════════════════════════════════════════
               PC TABLE: 26px header + 16 compact sub-rows
@@ -6707,7 +6267,6 @@ function AgAccountTrackerModalInner({
         (() => {
           const allRows = currentTracker.rows || []
           const visibleRows = displayRows || allRows
-          // Collect all unique agents currently in use across any account (Gemini first, Claude second, then any others)
           const agentSet = new Set<string>()
           for (const row of allRows) {
             for (const ag of getRowAgents(row)) {
@@ -6727,7 +6286,6 @@ function AgAccountTrackerModalInner({
             allAgentsInUse.push(ag)
           }
 
-          // Visible agent columns from persisted toggle chips (default = all agents in use)
           const selectedValid =
             statusModeSelectedAgents && statusModeSelectedAgents.length > 0
               ? allAgentsInUse.filter((a) => statusModeSelectedAgents.includes(a))
@@ -6738,30 +6296,8 @@ function AgAccountTrackerModalInner({
           const allowScroll = visibleRows.length > 10
           const gridCols =
             visibleAgents.length <= 1
-              ? "minmax(0, 1fr) minmax(108px, 148px)"
-              : `minmax(0, 1fr) repeat(${colCount}, minmax(82px, 132px))`
-
-          const iconBtnStyle = (active: boolean): React.CSSProperties => ({
-            width: "32px",
-            height: "32px",
-            minWidth: "32px",
-            minHeight: "32px",
-            padding: 0,
-            borderRadius: "7px",
-            background: active ? "rgba(56, 189, 248, 0.22)" : "rgba(255, 255, 255, 0.05)",
-            border: active ? "1px solid rgba(56, 189, 248, 0.65)" : "1px solid rgba(255, 255, 255, 0.12)",
-            color: active ? "#bae6fd" : "#cbd5e1",
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            cursor: "pointer",
-            flexShrink: 0,
-          })
-
-          const openPopover = (kind: "bulk" | "filter" | "sort" | "sync" | "addAgent" | "reports" | "help") => {
-            setStatusMenu(null)
-            setStatusModePopover((cur) => (cur === kind ? null : kind))
-          }
+              ? "minmax(0, 1fr) minmax(112px, 152px)"
+              : `minmax(0, 1fr) repeat(${colCount}, minmax(82px, 136px))`
 
           return (
             <div
@@ -6787,7 +6323,7 @@ function AgAccountTrackerModalInner({
                 boxSizing: "border-box",
               }}
             >
-              {/* ONE compact ~44px top bar: icon-only controls + agent toggle chips */}
+              {/* ONE slim bar (max 44px): Exit (left) | Agent chips (middle) | More ⋯ (right) */}
               <div
                 style={{
                   flexShrink: 0,
@@ -6805,150 +6341,122 @@ function AgAccountTrackerModalInner({
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
-                    gap: "4px",
-                    padding: "0 6px",
+                    gap: "6px",
+                    padding: "0 8px",
                     boxSizing: "border-box",
-                    overflowX: "auto",
-                    overflowY: "hidden",
                   }}
                 >
-                  {/* Left: icon-only buttons */}
-                  <div style={{ display: "flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
-                    <button
-                      type="button"
-                      onClick={() => exitStatusMode(false)}
-                      aria-label="Exit Status Mode"
-                      title="Exit Status Mode"
-                      style={{
-                        ...iconBtnStyle(false),
-                        background: "rgba(56, 189, 248, 0.16)",
-                        border: "1px solid rgba(56, 189, 248, 0.5)",
-                        color: "#bae6fd",
-                      }}
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
+                  <button
+                    type="button"
+                    onClick={() => exitStatusMode(false)}
+                    aria-label="Exit Status Mode"
+                    style={{
+                      height: "34px",
+                      padding: "0 10px",
+                      borderRadius: "8px",
+                      background: "rgba(56, 189, 248, 0.16)",
+                      border: "1px solid rgba(56, 189, 248, 0.55)",
+                      color: "#bae6fd",
+                      fontSize: "0.78rem",
+                      fontWeight: 700,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "4px",
+                      cursor: "pointer",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>Exit</span>
+                  </button>
 
-                    <button
-                      type="button"
-                      onClick={() => openPopover("bulk")}
-                      aria-label="Bulk Agents"
-                      title="Bulk Agents"
-                      style={iconBtnStyle(statusModePopover === "bulk")}
-                    >
-                      <Bot className="h-3.5 w-3.5 text-violet-400" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => openPopover("filter")}
-                      aria-label="Filter accounts"
-                      title={`Filter (${dayFilter})`}
-                      style={iconBtnStyle(statusModePopover === "filter" || dayFilter !== "all")}
-                    >
-                      <Filter className="h-3.5 w-3.5 text-sky-400" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => openPopover("sort")}
-                      aria-label="Sort accounts"
-                      title={`Sort (${sortMode})`}
-                      style={iconBtnStyle(statusModePopover === "sort" || sortMode !== "manual")}
-                    >
-                      <ArrowUpDown className="h-3.5 w-3.5 text-amber-400" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => openPopover("sync")}
-                      aria-label="Sync"
-                      title="Sync status & refresh"
-                      style={iconBtnStyle(statusModePopover === "sync")}
-                    >
-                      <RefreshCw className={`h-3.5 w-3.5 text-emerald-400 ${cloudSyncState === "syncing" ? "animate-spin" : ""}`} />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => openPopover("addAgent")}
-                      aria-label="Add Agent"
-                      title="Add Agent"
-                      style={iconBtnStyle(statusModePopover === "addAgent")}
-                    >
-                      <Plus className="h-3.5 w-3.5 text-cyan-300" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => openPopover("reports")}
-                      aria-label="Reports"
-                      title="Reports summary"
-                      style={iconBtnStyle(statusModePopover === "reports")}
-                    >
-                      <BarChart3 className="h-3.5 w-3.5 text-blue-400" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => openPopover("help")}
-                      aria-label="Help"
-                      title="Help"
-                      style={iconBtnStyle(statusModePopover === "help")}
-                    >
-                      <HelpCircle className="h-3.5 w-3.5 text-emerald-400" />
-                    </button>
+                  {/* Middle: Agent toggle chips */}
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: "4px",
+                      minWidth: 0,
+                      flex: "1 1 auto",
+                      overflowX: "auto",
+                      overflowY: "hidden",
+                    }}
+                  >
+                    {allAgentsInUse.map((ag) => {
+                      const isSelected = visibleAgents.includes(ag)
+                      const isGemini = ag === "Gemini"
+                      return (
+                        <button
+                          key={`chip-${ag}`}
+                          type="button"
+                          onClick={() => toggleStatusModeAgentChip(ag, allAgentsInUse)}
+                          aria-pressed={isSelected}
+                          aria-label={`Toggle ${ag}`}
+                          style={{
+                            height: "30px",
+                            padding: "0 10px",
+                            borderRadius: "9999px",
+                            fontSize: "0.74rem",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            whiteSpace: "nowrap",
+                            flexShrink: 0,
+                            background: isSelected
+                              ? isGemini
+                                ? "rgba(59, 130, 246, 0.28)"
+                                : "rgba(139, 92, 246, 0.28)"
+                              : "rgba(255, 255, 255, 0.04)",
+                            border: isSelected
+                              ? isGemini
+                                ? "1px solid rgba(96, 165, 250, 0.75)"
+                                : "1px solid rgba(167, 139, 250, 0.75)"
+                              : "1px solid rgba(255, 255, 255, 0.14)",
+                            color: isSelected
+                              ? isGemini
+                                ? "#bfdbfe"
+                                : "#ddd6fe"
+                              : "#64748b",
+                          }}
+                        >
+                          {ag}
+                        </button>
+                      )
+                    })}
                   </div>
 
-                  {/* Right: Agent toggle chips (Gemini, Claude, etc.) */}
-                  {allAgentsInUse.length > 0 && (
-                    <div style={{ display: "flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
-                      {allAgentsInUse.map((ag) => {
-                        const isSelected = visibleAgents.includes(ag)
-                        const isGemini = ag === "Gemini"
-                        return (
-                          <button
-                            key={`chip-${ag}`}
-                            type="button"
-                            onClick={() => toggleStatusModeAgentChip(ag, allAgentsInUse)}
-                            aria-pressed={isSelected}
-                            aria-label={`Toggle ${ag} column`}
-                            title={isSelected ? `Hide ${ag} column` : `Show ${ag} column`}
-                            style={{
-                              height: "28px",
-                              padding: "0 8px",
-                              borderRadius: "9999px",
-                              fontSize: "0.7rem",
-                              fontWeight: 700,
-                              cursor: "pointer",
-                              whiteSpace: "nowrap",
-                              background: isSelected
-                                ? isGemini
-                                  ? "rgba(59, 130, 246, 0.25)"
-                                  : "rgba(139, 92, 246, 0.25)"
-                                : "rgba(255, 255, 255, 0.04)",
-                              border: isSelected
-                                ? isGemini
-                                  ? "1px solid rgba(96, 165, 250, 0.7)"
-                                  : "1px solid rgba(167, 139, 250, 0.7)"
-                                : "1px solid rgba(255, 255, 255, 0.12)",
-                              color: isSelected
-                                ? isGemini
-                                  ? "#bfdbfe"
-                                  : "#ddd6fe"
-                                : "#64748b",
-                            }}
-                          >
-                            {ag}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  )}
+                  {/* Right: Shared More ⋯ button */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStatusMenu(null)
+                      setMoreMenuOpen((v) => !v)
+                    }}
+                    aria-expanded={moreMenuOpen}
+                    aria-label="More options"
+                    style={{
+                      height: "34px",
+                      padding: "0 10px",
+                      borderRadius: "8px",
+                      background: moreMenuOpen ? "rgba(56, 189, 248, 0.22)" : "rgba(255, 255, 255, 0.06)",
+                      border: moreMenuOpen ? "1px solid rgba(56, 189, 248, 0.65)" : "1px solid rgba(255, 255, 255, 0.16)",
+                      color: moreMenuOpen ? "#bae6fd" : "#e2e8f0",
+                      fontSize: "0.78rem",
+                      fontWeight: 700,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "4px",
+                      cursor: "pointer",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <span>More</span>
+                    <MoreHorizontal className="h-3.5 w-3.5" />
+                  </button>
                 </div>
               </div>
 
-              {/* Centered status-only table container (full remaining height) */}
+              {/* Main status-only area */}
               <div
                 style={{
                   flex: "1 1 auto",
@@ -6958,571 +6466,605 @@ function AgAccountTrackerModalInner({
                   margin: "0 auto",
                   display: "flex",
                   flexDirection: "column",
-                  padding: "4px 8px 6px",
+                  padding: "6px 8px 8px",
                   boxSizing: "border-box",
                   overflow: "hidden",
                 }}
               >
-                {/* Shortcut when NO account has any agents yet */}
-                {allAgentsInUse.length === 0 && allRows.length > 0 && (
+                {allAgentsInUse.length === 0 ? (
                   <div
                     style={{
-                      flexShrink: 0,
+                      flex: "1 1 auto",
                       display: "flex",
+                      flexDirection: "column",
                       alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: "8px",
-                      padding: "6px 10px",
-                      marginBottom: "4px",
-                      borderRadius: "8px",
-                      background: "rgba(59, 130, 246, 0.12)",
-                      border: "1px solid rgba(96, 165, 250, 0.35)",
+                      justifyContent: "center",
+                      gap: "12px",
+                      padding: "20px",
+                      textAlign: "center",
                     }}
                   >
-                    <span style={{ fontSize: "0.78rem", color: "#cbd5e1", fontWeight: 600 }}>
-                      No agents configured yet
-                    </span>
+                    <div style={{ fontSize: "1rem", fontWeight: 700, color: "#e2e8f0" }}>
+                      Add an AI agent to start tracking statuses
+                    </div>
                     <button
                       type="button"
                       onClick={() => handleAddAgentToAllAccounts("Gemini")}
                       style={{
-                        minHeight: "34px",
-                        padding: "0 12px",
-                        borderRadius: "7px",
+                        width: "min(100%, 320px)",
+                        minHeight: "48px",
+                        padding: "0 18px",
+                        borderRadius: "10px",
                         background: "rgba(59, 130, 246, 0.28)",
-                        border: "1px solid rgba(96, 165, 250, 0.7)",
+                        border: "1px solid rgba(96, 165, 250, 0.75)",
                         color: "#eff6ff",
-                        fontSize: "0.76rem",
-                        fontWeight: 700,
+                        fontSize: "0.95rem",
+                        fontWeight: 800,
                         display: "inline-flex",
                         alignItems: "center",
-                        gap: "5px",
+                        justifyContent: "center",
+                        gap: "8px",
                         cursor: "pointer",
-                        whiteSpace: "nowrap",
                       }}
                     >
-                      <Plus className="h-3.5 w-3.5" />
+                      <Plus className="h-5 w-5" />
                       <span>Add Gemini to all accounts</span>
                     </button>
-                  </div>
-                )}
-
-                {/* Small agent column header */}
-                <div
-                  style={{
-                    flexShrink: 0,
-                    display: "grid",
-                    gridTemplateColumns: gridCols,
-                    alignItems: "center",
-                    gap: "8px",
-                    padding: "2px 10px 5px",
-                    borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
-                    marginBottom: "4px",
-                  }}
-                >
-                  <span
-                    style={{
-                      fontSize: "0.7rem",
-                      fontWeight: 800,
-                      textTransform: "uppercase",
-                      letterSpacing: "0.06em",
-                      color: "#94a3b8",
-                    }}
-                  >
-                    Account
-                  </span>
-                  {visibleAgents.length === 0 ? (
-                    <span
+                    <button
+                      type="button"
+                      onClick={() => handleAddAgentToAllAccounts("Claude")}
                       style={{
-                        fontSize: "0.7rem",
+                        width: "min(100%, 320px)",
+                        minHeight: "48px",
+                        padding: "0 18px",
+                        borderRadius: "10px",
+                        background: "rgba(139, 92, 246, 0.24)",
+                        border: "1px solid rgba(167, 139, 250, 0.7)",
+                        color: "#f5f3ff",
+                        fontSize: "0.95rem",
                         fontWeight: 800,
-                        textTransform: "uppercase",
-                        letterSpacing: "0.06em",
-                        color: "#94a3b8",
-                        textAlign: "center",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: "8px",
+                        cursor: "pointer",
                       }}
                     >
-                      Agents
-                    </span>
-                  ) : (
-                    visibleAgents.map((ag) => (
+                      <Plus className="h-5 w-5" />
+                      <span>Add Claude to all accounts</span>
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {/* Small agent column header */}
+                    <div
+                      style={{
+                        flexShrink: 0,
+                        display: "grid",
+                        gridTemplateColumns: gridCols,
+                        alignItems: "center",
+                        gap: "8px",
+                        padding: "2px 10px 5px",
+                        borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
+                        marginBottom: "4px",
+                      }}
+                    >
                       <span
-                        key={`hdr-${ag}`}
                         style={{
-                          fontSize: "0.75rem",
+                          fontSize: "0.7rem",
                           fontWeight: 800,
-                          color: ag === "Gemini" ? "#60a5fa" : "#a78bfa",
-                          textAlign: "center",
-                          whiteSpace: "nowrap",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
+                          textTransform: "uppercase",
+                          letterSpacing: "0.06em",
+                          color: "#94a3b8",
                         }}
                       >
-                        {ag}
+                        Account
                       </span>
-                    ))
-                  )}
-                </div>
-
-                {/* One row per account, sharing full height equally (<= 10 rows) or scrollable (> 10 rows) */}
-                <div
-                  style={{
-                    flex: "1 1 auto",
-                    minHeight: 0,
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: "4px",
-                    overflowY: allowScroll ? "auto" : "hidden",
-                    overflowX: "hidden",
-                  }}
-                >
-                  {visibleRows.map((row, idx) => {
-                    const actualRIdx = currentTracker.rows.indexOf(row)
-                    const effectiveRIdx = actualRIdx >= 0 ? actualRIdx : idx
-                    const rowKey = getRowKey(row, effectiveRIdx)
-                    const rowAgents = getRowAgents(row)
-                    const rowAgentSet = new Set(rowAgents)
-
-                    return (
-                      <div
-                        key={`fs-row-${rowKey}`}
-                        style={{
-                          flex: allowScroll ? "0 0 auto" : "1 1 0",
-                          minHeight: "46px",
-                          background: "#111827",
-                          border: "1px solid rgba(255, 255, 255, 0.1)",
-                          borderRadius: "8px",
-                          padding: "3px 10px",
-                          display: "grid",
-                          gridTemplateColumns: gridCols,
-                          alignItems: "center",
-                          gap: "8px",
-                          boxSizing: "border-box",
-                        }}
-                      >
+                      {visibleAgents.map((ag) => (
                         <span
+                          key={`hdr-${ag}`}
                           style={{
-                            fontWeight: 700,
-                            fontSize: "0.92rem",
-                            color: "#ffffff",
+                            fontSize: "0.75rem",
+                            fontWeight: 800,
+                            color: ag === "Gemini" ? "#60a5fa" : "#a78bfa",
+                            textAlign: "center",
                             whiteSpace: "nowrap",
                             overflow: "hidden",
                             textOverflow: "ellipsis",
-                            minWidth: 0,
                           }}
                         >
-                          {row.label}
+                          {ag}
                         </span>
+                      ))}
+                    </div>
 
-                        {visibleAgents.length === 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => handleAddAgentLine(effectiveRIdx, "Gemini")}
-                            aria-label={`Add Gemini to ${row.label}`}
-                            title={`Add Gemini to ${row.label}`}
+                    {/* Equal-height rows (<= 10 fit on one phone screen; > 10 scroll) */}
+                    <div
+                      style={{
+                        flex: "1 1 auto",
+                        minHeight: 0,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "4px",
+                        overflowY: allowScroll ? "auto" : "hidden",
+                        overflowX: "hidden",
+                      }}
+                    >
+                      {visibleRows.map((row, idx) => {
+                        const actualRIdx = currentTracker.rows.indexOf(row)
+                        const effectiveRIdx = actualRIdx >= 0 ? actualRIdx : idx
+                        const rowKey = getRowKey(row, effectiveRIdx)
+                        const rowAgentSet = new Set(getRowAgents(row))
+
+                        return (
+                          <div
+                            key={`fs-row-${rowKey}`}
                             style={{
-                              width: "100%",
-                              minHeight: "38px",
-                              borderRadius: "7px",
-                              background: "rgba(59, 130, 246, 0.12)",
-                              border: "1px dashed rgba(96, 165, 250, 0.45)",
-                              color: "#93c5fd",
-                              fontSize: "0.75rem",
-                              fontWeight: 700,
-                              display: "inline-flex",
+                              flex: allowScroll ? "0 0 auto" : "1 1 0",
+                              minHeight: "46px",
+                              background: "#111827",
+                              border: "1px solid rgba(255, 255, 255, 0.1)",
+                              borderRadius: "8px",
+                              padding: "3px 10px",
+                              display: "grid",
+                              gridTemplateColumns: gridCols,
                               alignItems: "center",
-                              justifyContent: "center",
-                              gap: "4px",
-                              cursor: "pointer",
+                              gap: "8px",
+                              boxSizing: "border-box",
                             }}
                           >
-                            <Plus className="h-3.5 w-3.5" />
-                            <span>Gemini</span>
-                          </button>
-                        ) : (
-                          visibleAgents.map((ag) => {
-                            if (!rowAgentSet.has(ag)) {
+                            <span
+                              style={{
+                                fontWeight: 700,
+                                fontSize: "0.94rem",
+                                color: "#ffffff",
+                                whiteSpace: "nowrap",
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                                minWidth: 0,
+                              }}
+                            >
+                              {row.label}
+                            </span>
+
+                            {visibleAgents.map((ag) => {
+                              if (!rowAgentSet.has(ag)) {
+                                return (
+                                  <button
+                                    key={`${rowKey}-${ag}-add`}
+                                    type="button"
+                                    onClick={() => handleAddAgentLine(effectiveRIdx, ag)}
+                                    aria-label={`Add ${ag} to ${row.label}`}
+                                    title={`Add ${ag} to ${row.label}`}
+                                    style={{
+                                      width: "100%",
+                                      minHeight: "40px",
+                                      borderRadius: "7px",
+                                      background: "rgba(255, 255, 255, 0.03)",
+                                      border: "1px dashed rgba(148, 163, 184, 0.32)",
+                                      color: "#94a3b8",
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      justifyContent: "center",
+                                      cursor: "pointer",
+                                    }}
+                                  >
+                                    <Plus className="h-4 w-4" />
+                                  </button>
+                                )
+                              }
+                              const agLines = row.lines.filter((l) => l.agent === ag)
+                              const latestLine = [...agLines].sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]
+                              const st = latestLine?.status || ""
+
                               return (
                                 <button
-                                  key={`${rowKey}-${ag}-add`}
+                                  key={`${rowKey}-${ag}`}
                                   type="button"
-                                  onClick={() => handleAddAgentLine(effectiveRIdx, ag)}
-                                  aria-label={`Add ${ag} to ${row.label}`}
-                                  title={`Add ${ag} to ${row.label}`}
+                                  className={`ag-status-badge ${
+                                    st === "In use"
+                                      ? "ag-status-in-use"
+                                      : st === "Low"
+                                      ? "ag-status-low"
+                                      : st === "Done"
+                                      ? "ag-status-done"
+                                      : "ag-status-empty"
+                                  }`}
                                   style={{
                                     width: "100%",
-                                    minHeight: "40px",
-                                    borderRadius: "7px",
-                                    background: "rgba(255, 255, 255, 0.03)",
-                                    border: "1px dashed rgba(148, 163, 184, 0.3)",
-                                    color: "#94a3b8",
+                                    minHeight: "42px",
+                                    padding: "4px 8px",
+                                    fontSize: "0.78rem",
+                                    fontWeight: 700,
+                                    cursor: "pointer",
                                     display: "inline-flex",
                                     alignItems: "center",
                                     justifyContent: "center",
-                                    cursor: "pointer",
+                                    boxSizing: "border-box",
                                   }}
+                                  onClick={(e) => {
+                                    const rect = e.currentTarget.getBoundingClientRect()
+                                    const openUp = rect.bottom + 185 > window.innerHeight
+                                    const topPos = openUp
+                                      ? Math.max(8, rect.top - 172)
+                                      : rect.bottom + 4
+                                    const leftPos = Math.max(8, Math.min(rect.left, window.innerWidth - 150))
+                                    setStatusMenu({
+                                      rIdx: effectiveRIdx,
+                                      agentName: ag,
+                                      currentStatus: st,
+                                      pos: { top: topPos, left: leftPos },
+                                    })
+                                  }}
+                                  title={`Change ${row.label} ${ag} status`}
                                 >
-                                  <Plus className="h-4 w-4" />
+                                  {st ? st.toUpperCase() : "Status"}
                                 </button>
                               )
-                            }
-                            const agLines = row.lines.filter((l) => l.agent === ag)
-                            const latestLine = [...agLines].sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]
-                            const st = latestLine?.status || ""
-
-                            return (
-                              <button
-                                key={`${rowKey}-${ag}`}
-                                type="button"
-                                className={`ag-status-badge ${
-                                  st === "In use"
-                                    ? "ag-status-in-use"
-                                    : st === "Low"
-                                    ? "ag-status-low"
-                                    : st === "Done"
-                                    ? "ag-status-done"
-                                    : "ag-status-empty"
-                                }`}
-                                style={{
-                                  width: "100%",
-                                  minHeight: "42px",
-                                  padding: "4px 8px",
-                                  fontSize: "0.78rem",
-                                  fontWeight: 700,
-                                  cursor: "pointer",
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  boxSizing: "border-box",
-                                }}
-                                onClick={(e) => {
-                                  const rect = e.currentTarget.getBoundingClientRect()
-                                  const openUp = rect.bottom + 185 > window.innerHeight
-                                  const topPos = openUp
-                                    ? Math.max(8, rect.top - 172)
-                                    : rect.bottom + 4
-                                  const leftPos = Math.max(8, Math.min(rect.left, window.innerWidth - 150))
-                                  setStatusMenu({
-                                    rIdx: effectiveRIdx,
-                                    agentName: ag,
-                                    currentStatus: st,
-                                    pos: { top: topPos, left: leftPos },
-                                  })
-                                }}
-                                title={`Change ${row.label} ${ag} status`}
-                              >
-                                {st ? st.toUpperCase() : "Status"}
-                              </button>
-                            )
-                          })
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-
-              {/* Popover / Bottom Sheet above Status Mode overlay */}
-              {statusModePopover && statusModePopover !== "help" && (
-                <div
-                  className="ag-status-mode-popover"
-                  onClick={() => setStatusModePopover(null)}
-                  style={{
-                    position: "fixed",
-                    inset: 0,
-                    zIndex: 2147483050,
-                    background: "rgba(2, 6, 23, 0.65)",
-                    backdropFilter: "blur(2px)",
-                    display: "flex",
-                    alignItems: "flex-start",
-                    justifyContent: "center",
-                    paddingTop: "calc(env(safe-area-inset-top, 0px) + 50px)",
-                    paddingLeft: "10px",
-                    paddingRight: "10px",
-                    boxSizing: "border-box",
-                  }}
-                >
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    style={{
-                      width: "min(96vw, 460px)",
-                      maxHeight: "75dvh",
-                      overflowY: "auto",
-                      borderRadius: "12px",
-                      background: "#0f172a",
-                      border: "1px solid rgba(148, 163, 184, 0.28)",
-                      boxShadow: "0 20px 50px rgba(0,0,0,0.6)",
-                      padding: "12px",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "10px",
-                    }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: "1px solid rgba(255,255,255,0.08)", paddingBottom: "6px" }}>
-                      <span style={{ fontSize: "0.85rem", fontWeight: 800, color: "#f8fafc" }}>
-                        {statusModePopover === "bulk" && "Bulk Agents"}
-                        {statusModePopover === "filter" && "Filter Accounts"}
-                        {statusModePopover === "sort" && "Sort Accounts"}
-                        {statusModePopover === "sync" && "Cloud Sync"}
-                        {statusModePopover === "addAgent" && "Add Agent"}
-                        {statusModePopover === "reports" && "Reports Summary"}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setStatusModePopover(null)}
-                        aria-label="Close popover"
-                        style={iconBtnStyle(false)}
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
+                            })}
+                          </div>
+                        )
+                      })}
                     </div>
-
-                    {statusModePopover === "bulk" && (
-                      <AgBulkAgentsBar
-                        rows={currentTracker.rows}
-                        previousAgentsByRowId={previousAgentsByRowId}
-                        canUndoBulk={Boolean(lastBulkUndoRows)}
-                        onConfirmBulkPlan={(plan, excluded) => {
-                          handleConfirmBulkAgentPlan(plan, excluded)
-                          setStatusModePopover(null)
-                        }}
-                        onUndoLastBulk={() => {
-                          handleUndoLastBulkAgentChange()
-                          setStatusModePopover(null)
-                        }}
-                      />
-                    )}
-
-                    {statusModePopover === "filter" && (
-                      <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                        {[
-                          { value: "all", label: "All accounts" },
-                          { value: "used-today", label: "Used today" },
-                          { value: "not-used-today", label: "Not used today" },
-                          { value: "finish-today", label: "Finish today" },
-                        ].map((opt) => (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            onClick={() => {
-                              setDayFilter(opt.value)
-                              setStatusModePopover(null)
-                            }}
-                            style={{
-                              minHeight: "40px",
-                              padding: "0 12px",
-                              borderRadius: "8px",
-                              textAlign: "left",
-                              fontSize: "0.85rem",
-                              fontWeight: 600,
-                              cursor: "pointer",
-                              background: dayFilter === opt.value ? "rgba(56, 189, 248, 0.2)" : "rgba(255,255,255,0.04)",
-                              border: dayFilter === opt.value ? "1px solid rgba(56, 189, 248, 0.65)" : "1px solid rgba(255,255,255,0.1)",
-                              color: dayFilter === opt.value ? "#bae6fd" : "#e2e8f0",
-                            }}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {statusModePopover === "sort" && (
-                      <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                        {[
-                          { value: "manual", label: "Manual order" },
-                          { value: "used-oldest", label: "Used: Oldest first" },
-                          { value: "used-newest", label: "Used: Newest first" },
-                          { value: "next-soonest", label: "Next available: Soonest" },
-                        ].map((opt) => (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            onClick={() => {
-                              setSortMode(opt.value)
-                              setStatusModePopover(null)
-                            }}
-                            style={{
-                              minHeight: "40px",
-                              padding: "0 12px",
-                              borderRadius: "8px",
-                              textAlign: "left",
-                              fontSize: "0.85rem",
-                              fontWeight: 600,
-                              cursor: "pointer",
-                              background: sortMode === opt.value ? "rgba(245, 158, 11, 0.2)" : "rgba(255,255,255,0.04)",
-                              border: sortMode === opt.value ? "1px solid rgba(245, 158, 11, 0.65)" : "1px solid rgba(255,255,255,0.1)",
-                              color: sortMode === opt.value ? "#fde68a" : "#e2e8f0",
-                            }}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {statusModePopover === "sync" && (
-                      <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                        <div style={{ fontSize: "0.8rem", color: "#cbd5e1" }}>
-                          Status: <strong>{cloudSyncState}</strong>
-                          {lastSyncedLabel ? ` · Last synced ${lastSyncedLabel}` : ""}
-                          {queuedCount > 0 ? ` · ${queuedCount} queued` : ""}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void performCloudPull({ force: true })
-                            setStatusModePopover(null)
-                          }}
-                          style={{
-                            minHeight: "40px",
-                            borderRadius: "8px",
-                            background: "rgba(16, 185, 129, 0.2)",
-                            border: "1px solid rgba(16, 185, 129, 0.6)",
-                            color: "#a7f3d0",
-                            fontSize: "0.85rem",
-                            fontWeight: 700,
-                            display: "inline-flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            gap: "6px",
-                            cursor: "pointer",
-                          }}
-                        >
-                          <RefreshCw className="h-4 w-4" />
-                          <span>Sync now</span>
-                        </button>
-                      </div>
-                    )}
-
-                    {statusModePopover === "addAgent" && (
-                      <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                        <select
-                          className="ag-tracker-select"
-                          value={statusModeAddAgentChoice}
-                          onChange={(e) => setStatusModeAddAgentChoice(e.target.value)}
-                          style={{ height: "38px", fontSize: "0.85rem", padding: "0 10px" }}
-                        >
-                          {Array.from(new Set([...DEFAULT_AGENTS, ...customAgents])).map((ag) => (
-                            <option key={ag} value={ag}>{ag}</option>
-                          ))}
-                          <option value="__other__">Other...</option>
-                        </select>
-                        {statusModeAddAgentChoice === "__other__" && (
-                          <input
-                            type="text"
-                            className="ag-tracker-input"
-                            placeholder="Type agent name..."
-                            value={statusModeAddAgentCustom}
-                            onChange={(e) => setStatusModeAddAgentCustom(e.target.value)}
-                            style={{ height: "38px", fontSize: "0.85rem", padding: "0 10px" }}
-                          />
-                        )}
-                        <select
-                          className="ag-tracker-select"
-                          value={statusModeAddAgentTarget}
-                          onChange={(e) => setStatusModeAddAgentTarget(e.target.value)}
-                          style={{ height: "38px", fontSize: "0.85rem", padding: "0 10px" }}
-                        >
-                          <option value="__all__">All accounts ({allRows.length})</option>
-                          {allRows.map((r, i) => (
-                            <option key={r.id || i} value={String(i)}>{r.label}</option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const agentName =
-                              statusModeAddAgentChoice === "__other__"
-                                ? statusModeAddAgentCustom.trim()
-                                : statusModeAddAgentChoice
-                            if (!agentName) return
-                            if (!DEFAULT_AGENTS.includes(agentName) && !customAgents.includes(agentName)) {
-                              const nextCustom = [...customAgents, agentName]
-                              setCustomAgents(nextCustom)
-                              saveCustomAgents(nextCustom)
-                            }
-                            if (statusModeAddAgentTarget === "__all__") {
-                              handleAddAgentToAllAccounts(agentName)
-                            } else {
-                              const idx = Number(statusModeAddAgentTarget)
-                              if (!Number.isNaN(idx) && idx >= 0 && idx < allRows.length) {
-                                handleAddAgentLine(idx, agentName)
-                              }
-                            }
-                            setStatusModeAddAgentCustom("")
-                            setStatusModePopover(null)
-                          }}
-                          style={{
-                            minHeight: "40px",
-                            borderRadius: "8px",
-                            background: "rgba(59, 130, 246, 0.25)",
-                            border: "1px solid rgba(96, 165, 250, 0.7)",
-                            color: "#eff6ff",
-                            fontSize: "0.85rem",
-                            fontWeight: 700,
-                            cursor: "pointer",
-                          }}
-                        >
-                          Add Agent
-                        </button>
-                      </div>
-                    )}
-
-                    {statusModePopover === "reports" && (
-                      <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "0.82rem", color: "#cbd5e1" }}>
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
-                          <div style={{ padding: "8px 10px", borderRadius: "8px", background: "rgba(16,185,129,0.12)", border: "1px solid rgba(16,185,129,0.3)" }}>
-                            <div style={{ fontSize: "0.7rem", color: "#6ee7b7" }}>Ready</div>
-                            <div style={{ fontSize: "1.1rem", fontWeight: 800, color: "#fff" }}>{readyCount}</div>
-                          </div>
-                          <div style={{ padding: "8px 10px", borderRadius: "8px", background: "rgba(59,130,246,0.12)", border: "1px solid rgba(59,130,246,0.3)" }}>
-                            <div style={{ fontSize: "0.7rem", color: "#93c5fd" }}>Used today</div>
-                            <div style={{ fontSize: "1.1rem", fontWeight: 800, color: "#fff" }}>{todayStripData.usedTodayCount}</div>
-                          </div>
-                        </div>
-                        <div>
-                          Next recommended: <strong>{todayStripData.nextAccount || "All used today"}</strong>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setStatusModePopover(null)
-                            exitStatusMode(false)
-                            setReportsOpen(true)
-                          }}
-                          style={{
-                            minHeight: "38px",
-                            borderRadius: "8px",
-                            background: "rgba(59, 130, 246, 0.2)",
-                            border: "1px solid rgba(96, 165, 250, 0.5)",
-                            color: "#bfdbfe",
-                            fontSize: "0.8rem",
-                            fontWeight: 700,
-                            cursor: "pointer",
-                          }}
-                        >
-                          Open full Reports
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Help modal above Status Mode overlay */}
-              {statusModePopover === "help" && (
-                <div className="ag-status-mode-popover" style={{ position: "fixed", inset: 0, zIndex: 2147483060 }}>
-                  <AgAccountTrackerHelpModal
-                    isOpen
-                    onClose={() => setStatusModePopover(null)}
-                    theme={theme}
-                  />
-                </div>
-              )}
+                  </>
+                )}
+              </div>
             </div>
           )
         })(),
+        document.body
+      )}
+
+      {/* Shared More ⋯ Menu Portal (bottom sheet on phone, popover on desktop; works from both Normal View & Status Mode) */}
+      {moreMenuOpen && typeof document !== "undefined" && createPortal(
+        <div
+          className={`ag-more-menu-backdrop journal-root journal-theme-${theme}`}
+          onClick={() => setMoreMenuOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="AG Tracker More Menu"
+        >
+          <div className="ag-more-menu-sheet" onClick={(e) => e.stopPropagation()}>
+            {/* Header */}
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: "1px solid rgba(255,255,255,0.1)", paddingBottom: "8px" }}>
+              <span style={{ fontSize: "0.95rem", fontWeight: 800, color: "#f8fafc" }}>More Controls</span>
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen(false)}
+                aria-label="Close More menu"
+                style={{
+                  minWidth: "36px",
+                  minHeight: "36px",
+                  borderRadius: "8px",
+                  background: "rgba(255,255,255,0.06)",
+                  border: "1px solid rgba(255,255,255,0.14)",
+                  color: "#e2e8f0",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                }}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* a. AGENTS */}
+            <section style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+              <div style={{ fontSize: "0.7rem", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.08em", color: "#94a3b8" }}>
+                Agents
+              </div>
+              <AgBulkAgentsBar
+                rows={currentTracker.rows}
+                previousAgentsByRowId={previousAgentsByRowId}
+                canUndoBulk={Boolean(lastBulkUndoRows)}
+                onConfirmBulkPlan={(plan, excluded) => {
+                  handleConfirmBulkAgentPlan(plan, excluded)
+                  setMoreMenuOpen(false)
+                }}
+                onUndoLastBulk={() => {
+                  handleUndoLastBulkAgentChange()
+                  setMoreMenuOpen(false)
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreMenuOpen(false)
+                  if (statusModeOpen) exitStatusMode(false)
+                  setAgentsModalOpen(true)
+                }}
+                style={{
+                  minHeight: "42px",
+                  padding: "0 12px",
+                  borderRadius: "8px",
+                  background: "rgba(139, 92, 246, 0.14)",
+                  border: "1px solid rgba(139, 92, 246, 0.4)",
+                  color: "#ddd6fe",
+                  fontSize: "0.84rem",
+                  fontWeight: 700,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  cursor: "pointer",
+                }}
+              >
+                <Bot className="h-4 w-4 text-violet-400" />
+                <span>Manage Agents</span>
+              </button>
+            </section>
+
+            {/* b. VIEW */}
+            <section style={{ display: "flex", flexDirection: "column", gap: "8px", borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: "10px" }}>
+              <div style={{ fontSize: "0.7rem", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.08em", color: "#94a3b8" }}>
+                View
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.75rem", color: "#cbd5e1" }}>
+                  <span>Filter</span>
+                  <select
+                    className="ag-tracker-select"
+                    style={{ height: "40px", fontSize: "0.82rem", padding: "0 8px" }}
+                    value={dayFilter}
+                    onChange={(e) => setDayFilter(e.target.value)}
+                  >
+                    <option value="all">All accounts</option>
+                    <option value="used-today">Used today</option>
+                    <option value="not-used-today">Not used today</option>
+                    <option value="finish-today">Finish today</option>
+                  </select>
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.75rem", color: "#cbd5e1" }}>
+                  <span>Sort</span>
+                  <select
+                    className="ag-tracker-select"
+                    style={{ height: "40px", fontSize: "0.82rem", padding: "0 8px" }}
+                    value={sortMode}
+                    onChange={(e) => setSortMode(e.target.value)}
+                  >
+                    <option value="manual">Manual</option>
+                    <option value="used-oldest">Oldest</option>
+                    <option value="used-newest">Newest</option>
+                    <option value="next-soonest">Soonest</option>
+                  </select>
+                </label>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "8px 10px", borderRadius: "8px", background: "rgba(255,255,255,0.04)", fontSize: "0.8rem", color: "#cbd5e1" }}>
+                <span>
+                  Used today: <strong style={{ color: "#93c5fd" }}>{todayStripData.usedTodayCount}</strong>
+                  {todayStripData.nextAccount ? ` · Next: ${todayStripData.nextAccount}` : " · All used"}
+                </span>
+                {!statusModeOpen && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleToggleExpandAll()
+                      setMoreMenuOpen(false)
+                    }}
+                    style={{
+                      padding: "4px 8px",
+                      borderRadius: "6px",
+                      background: "rgba(255,255,255,0.08)",
+                      border: "1px solid rgba(255,255,255,0.14)",
+                      color: "#e2e8f0",
+                      fontSize: "0.74rem",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {allExpanded ? "Collapse all" : "Expand all"}
+                  </button>
+                )}
+              </div>
+
+              {/* Day switcher & day management */}
+              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                <select
+                  className="ag-tracker-select"
+                  style={{ flex: 1, minWidth: 0, height: "38px", fontSize: "0.82rem", padding: "0 8px" }}
+                  value={activeIndex}
+                  onChange={(e) => {
+                    const idx = Number(e.target.value)
+                    setData((prev) => ({ ...prev, activeTrackerIndex: idx }))
+                  }}
+                  aria-label="Select tracker day"
+                >
+                  {data.trackers.map((tr, i) => (
+                    <option key={tr.id} value={i}>
+                      {tr.date || tr.title}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    setMoreMenuOpen(false)
+                    if (statusModeOpen) exitStatusMode(false)
+                    handleOpenDayDetails(e.currentTarget)
+                  }}
+                  title="Day details"
+                  aria-label="Day details"
+                  style={{ height: "38px", padding: "0 10px", borderRadius: "8px", background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.14)", color: "#e2e8f0", cursor: "pointer" }}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleAddTracker()
+                    setMoreMenuOpen(false)
+                  }}
+                  title="New day"
+                  aria-label="Add new day"
+                  style={{ height: "38px", padding: "0 10px", borderRadius: "8px", background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.14)", color: "#e2e8f0", cursor: "pointer" }}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    handleDeleteTracker(activeIndex, e)
+                    setMoreMenuOpen(false)
+                  }}
+                  title="Delete day"
+                  aria-label="Delete this day"
+                  style={{ height: "38px", padding: "0 10px", borderRadius: "8px", background: "rgba(239,68,68,0.14)", border: "1px solid rgba(239,68,68,0.35)", color: "#fca5a5", cursor: "pointer" }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </section>
+
+            {/* c. DATA */}
+            <section style={{ display: "flex", flexDirection: "column", gap: "6px", borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: "10px" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                <span style={{ fontSize: "0.7rem", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.08em", color: "#94a3b8" }}>
+                  Data
+                </span>
+                <span style={{ fontSize: "0.72rem", color: cloudSyncState === "error" ? "#fca5a5" : "#6ee7b7" }}>
+                  {envBadgeInfo.env} · {cloudSyncState === "syncing" ? "Syncing..." : lastSyncedLabel ? `Synced ${lastSyncedLabel}` : cloudSyncState}
+                  {queuedCount > 0 ? ` (${queuedCount} queued)` : ""}
+                </span>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void performCloudPull({ force: true })
+                    setMoreMenuOpen(false)
+                  }}
+                  style={{ minHeight: "42px", padding: "0 10px", borderRadius: "8px", background: "rgba(16,185,129,0.14)", border: "1px solid rgba(16,185,129,0.4)", color: "#a7f3d0", fontSize: "0.82rem", fontWeight: 700, display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}
+                >
+                  <RefreshCw className={`h-4 w-4 shrink-0 ${cloudSyncState === "syncing" ? "animate-spin" : ""}`} />
+                  <span>Sync now</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false)
+                    if (statusModeOpen) exitStatusMode(false)
+                    setReportsOpen(true)
+                  }}
+                  style={{ minHeight: "42px", padding: "0 10px", borderRadius: "8px", background: "rgba(59,130,246,0.14)", border: "1px solid rgba(59,130,246,0.4)", color: "#bfdbfe", fontSize: "0.82rem", fontWeight: 700, display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}
+                >
+                  <BarChart3 className="h-4 w-4 shrink-0" />
+                  <span>Reports ({readyCount})</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false)
+                    if (statusModeOpen) exitStatusMode(false)
+                    setCurrentAppOpen(true)
+                  }}
+                  style={{ minHeight: "42px", padding: "0 10px", borderRadius: "8px", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.14)", color: "#e2e8f0", fontSize: "0.82rem", fontWeight: 600, display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}
+                >
+                  <AppWindow className="h-4 w-4 text-sky-400 shrink-0" />
+                  <span>App</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false)
+                    if (statusModeOpen) exitStatusMode(false)
+                    router.push("/?page=type-subscriptions&add=1&returnTo=type-ag-tracker&category=AI%20Agents%20%26%20Platforms", { scroll: false })
+                  }}
+                  style={{ minHeight: "42px", padding: "0 10px", borderRadius: "8px", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.14)", color: "#e2e8f0", fontSize: "0.82rem", fontWeight: 600, display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}
+                >
+                  <CreditCard className="h-4 w-4 text-emerald-400 shrink-0" />
+                  <span>Paid</span>
+                </button>
+              </div>
+
+              {mergeCandidates.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false)
+                    if (statusModeOpen) exitStatusMode(false)
+                    setMergeModalOpen(true)
+                  }}
+                  style={{ minHeight: "42px", padding: "0 12px", borderRadius: "8px", background: "rgba(245,158,11,0.16)", border: "1px solid rgba(245,158,11,0.45)", color: "#fde68a", fontSize: "0.82rem", fontWeight: 700, display: "flex", alignItems: "center", gap: "8px", cursor: "pointer" }}
+                >
+                  <Upload className="h-4 w-4 shrink-0" />
+                  <span>Upload this browser&apos;s saved data ({mergeCandidates.length})</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  const target = e.currentTarget
+                  setMoreMenuOpen(false)
+                  if (statusModeOpen) exitStatusMode(false)
+                  handleOpenDataMenu(target)
+                }}
+                style={{ minHeight: "42px", padding: "0 12px", borderRadius: "8px", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.14)", color: "#e2e8f0", fontSize: "0.82rem", fontWeight: 600, display: "flex", alignItems: "center", gap: "8px", cursor: "pointer" }}
+              >
+                <Download className="h-4 w-4 text-indigo-400 shrink-0" />
+                <span>Data &amp; Backup (Export / Import / Print / History)</span>
+              </button>
+            </section>
+
+            {/* d. LOG */}
+            <section style={{ display: "flex", flexDirection: "column", gap: "6px", borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: "10px" }}>
+              <div style={{ fontSize: "0.7rem", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.08em", color: "#94a3b8" }}>
+                Log
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreMenuOpen(false)
+                  if (statusModeOpen) exitStatusMode(false)
+                  setQuickLogOpen(true)
+                }}
+                style={{ minHeight: "42px", padding: "0 12px", borderRadius: "8px", background: "rgba(245,158,11,0.14)", border: "1px solid rgba(245,158,11,0.4)", color: "#fde68a", fontSize: "0.84rem", fontWeight: 700, display: "flex", alignItems: "center", gap: "8px", cursor: "pointer" }}
+              >
+                <Zap className="h-4 w-4 text-amber-400 fill-amber-400 shrink-0" />
+                <span>Quick Log</span>
+              </button>
+            </section>
+
+            {/* e. HELP */}
+            <section style={{ display: "flex", flexDirection: "column", gap: "6px", borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: "10px" }}>
+              <div style={{ fontSize: "0.7rem", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.08em", color: "#94a3b8" }}>
+                Help
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreMenuOpen(false)
+                  if (statusModeOpen) {
+                    setStatusModeHelpOpen(true)
+                  } else {
+                    setHelpOpen(true)
+                  }
+                }}
+                style={{ minHeight: "42px", padding: "0 12px", borderRadius: "8px", background: "rgba(16,185,129,0.12)", border: "1px solid rgba(16,185,129,0.35)", color: "#6ee7b7", fontSize: "0.84rem", fontWeight: 700, display: "flex", alignItems: "center", gap: "8px", cursor: "pointer" }}
+              >
+                <HelpCircle className="h-4 w-4 shrink-0" />
+                <span>Help &amp; Process Guide</span>
+              </button>
+            </section>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Help modal above Status Mode overlay */}
+      {statusModeHelpOpen && typeof document !== "undefined" && createPortal(
+        <div className="ag-status-mode-help-layer" style={{ position: "fixed", inset: 0, zIndex: 2147483060 }}>
+          <AgAccountTrackerHelpModal
+            isOpen
+            onClose={() => setStatusModeHelpOpen(false)}
+            theme={theme}
+          />
+        </div>,
         document.body
       )}
 
