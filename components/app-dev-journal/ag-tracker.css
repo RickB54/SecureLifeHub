@@ -3308,7 +3308,13 @@ nav.journal-bottom-nav {
   .journal-root .ag-tracker-mobile-cards.ag-tracker-mobile-only {
     display: flex !important;
   }
-  .journal-root .ag-tracker-dialog.ag-status-mode-active .ag-status-mode-hide-mobile {
+  .ag-status-fullscreen-overlay {
+    display: flex !important;
+  }
+}
+
+@media (min-width: 768px) {
+  .ag-status-fullscreen-overlay {
     display: none !important;
   }
 }

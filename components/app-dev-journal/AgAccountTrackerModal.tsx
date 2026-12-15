@@ -6080,171 +6080,14 @@ function AgAccountTrackerModalInner({
               overflowY: "auto",
               overflowX: "hidden",
               minHeight: 0,
-              padding: mobileStatusMode ? "4px 6px" : "8px",
+              padding: "8px",
               display: "flex",
               flexDirection: "column",
-              gap: mobileStatusMode ? "4px" : "8px",
+              gap: "8px",
               backgroundColor: "#0b1120",
             }}
           >
-            {mobileStatusMode ? (
-              displayRows.map((row, rIdx) => {
-                const actualRIdx = currentTracker.rows.indexOf(row)
-                const effectiveRIdx = actualRIdx >= 0 ? actualRIdx : rIdx
-                const rowKey = getRowKey(row, effectiveRIdx)
-                const agents = getRowAgents(row)
-                const isSingleAgent = agents.length === 1
-
-                const renderStatusPill = (ag: string) => {
-                  const agLines = row.lines.filter((l) => l.agent === ag)
-                  const latestLine = [...agLines].sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]
-                  const st = latestLine?.status || ""
-                  return (
-                    <div
-                      key={ag}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: "6px",
-                        padding: isSingleAgent ? "0" : "3px 6px",
-                        borderRadius: isSingleAgent ? "0" : "6px",
-                        background: isSingleAgent ? "transparent" : "rgba(255, 255, 255, 0.035)",
-                        minWidth: 0,
-                      }}
-                    >
-                      <span
-                        style={{
-                          fontSize: "0.78rem",
-                          fontWeight: 700,
-                          color: ag === "Gemini" ? "#60a5fa" : "#a78bfa",
-                          whiteSpace: "nowrap",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                        }}
-                      >
-                        {ag}
-                      </span>
-                      <button
-                        type="button"
-                        className={`ag-status-badge ${
-                          st === "In use"
-                            ? "ag-status-in-use"
-                            : st === "Low"
-                            ? "ag-status-low"
-                            : st === "Done"
-                            ? "ag-status-done"
-                            : "ag-status-empty"
-                        }`}
-                        style={{
-                          fontSize: "0.7rem",
-                          padding: "3px 8px",
-                          minWidth: "66px",
-                          minHeight: "28px",
-                          cursor: "pointer",
-                          flexShrink: 0,
-                        }}
-                        onClick={(e) => {
-                          const rect = e.currentTarget.getBoundingClientRect()
-                          const topPos = Math.max(8, Math.min(rect.bottom + 2, window.innerHeight - 210))
-                          const leftPos = Math.max(8, Math.min(rect.left, window.innerWidth - 180))
-                          setStatusMenu({
-                            rIdx: effectiveRIdx,
-                            agentName: ag,
-                            currentStatus: st,
-                            pos: { top: topPos, left: leftPos },
-                          })
-                        }}
-                        title={`Tap to change ${row.label} ${ag} status`}
-                      >
-                        {st ? st.toUpperCase() : "Status"}
-                      </button>
-                    </div>
-                  )
-                }
-
-                if (isSingleAgent) {
-                  return (
-                    <div
-                      key={`mobile-status-${rowKey}`}
-                      style={{
-                        background: "#111827",
-                        border: "1px solid rgba(255, 255, 255, 0.12)",
-                        borderRadius: "7px",
-                        padding: "5px 10px",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: "8px",
-                        minHeight: "40px",
-                        boxSizing: "border-box",
-                        width: "100%",
-                      }}
-                    >
-                      <span
-                        style={{
-                          fontWeight: 700,
-                          fontSize: "0.88rem",
-                          color: "#ffffff",
-                          whiteSpace: "nowrap",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          minWidth: 0,
-                          flex: 1,
-                        }}
-                      >
-                        {row.label}
-                      </span>
-                      {renderStatusPill(agents[0])}
-                    </div>
-                  )
-                }
-
-                return (
-                  <div
-                    key={`mobile-status-${rowKey}`}
-                    style={{
-                      background: "#111827",
-                      border: "1px solid rgba(255, 255, 255, 0.12)",
-                      borderRadius: "7px",
-                      padding: "4px 8px 5px",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "3px",
-                      boxSizing: "border-box",
-                      width: "100%",
-                    }}
-                  >
-                    <div
-                      style={{
-                        fontWeight: 700,
-                        fontSize: "0.82rem",
-                        lineHeight: 1.15,
-                        color: "#ffffff",
-                        whiteSpace: "nowrap",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                      }}
-                    >
-                      {row.label}
-                    </div>
-                    {agents.length === 0 ? (
-                      <div style={{ fontSize: "0.7rem", color: "#6b7280" }}>No agents</div>
-                    ) : (
-                      <div
-                        style={{
-                          display: "grid",
-                          gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-                          gap: "5px",
-                        }}
-                      >
-                        {agents.map((ag) => renderStatusPill(ag))}
-                      </div>
-                    )}
-                  </div>
-                )
-              })
-            ) : displayRows.map((row, rIdx) => {
+            {displayRows.map((row, rIdx) => {
               const actualRIdx = currentTracker.rows.indexOf(row)
               const effectiveRIdx = actualRIdx >= 0 ? actualRIdx : rIdx
               const rowKey = getRowKey(row, effectiveRIdx)
@@ -6690,6 +6533,224 @@ function AgAccountTrackerModalInner({
           </div>
         </div>
       </div>
+
+      {/* Phone Full-Screen Status-Only Overlay (covers all app headers, toolbars, and bottom nav on < 768px) */}
+      {mobileStatusMode && typeof document !== "undefined" && createPortal(
+        <div
+          className={`ag-status-fullscreen-overlay journal-root journal-theme-${theme}`}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 99990,
+            width: "100vw",
+            height: "100dvh",
+            backgroundColor: "#0b1120",
+            display: "flex",
+            flexDirection: "column",
+            overflow: "hidden",
+            boxSizing: "border-box",
+          }}
+        >
+          {/* Minimal 34px top bar: Date + save dot + Exit Status */}
+          <div
+            style={{
+              height: "34px",
+              minHeight: "34px",
+              flexShrink: 0,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "8px",
+              padding: "0 8px",
+              backgroundColor: "#0f172a",
+              borderBottom: "1px solid rgba(255, 255, 255, 0.1)",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+              <span
+                style={{
+                  width: "8px",
+                  height: "8px",
+                  borderRadius: "50%",
+                  backgroundColor: saveStatus === "saving" ? "#f59e0b" : "#10b981",
+                  flexShrink: 0,
+                }}
+                title={saveStatus === "saving" ? "Saving..." : "Saved"}
+              />
+              <span
+                style={{
+                  fontSize: "0.78rem",
+                  fontWeight: 700,
+                  color: "#e2e8f0",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {currentTracker.date || currentTracker.title} · Status Mode
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={toggleMobileStatusMode}
+              aria-label="Exit Status Mode"
+              style={{
+                height: "26px",
+                padding: "0 10px",
+                borderRadius: "6px",
+                background: "rgba(56, 189, 248, 0.18)",
+                border: "1px solid rgba(56, 189, 248, 0.55)",
+                color: "#bae6fd",
+                fontSize: "0.72rem",
+                fontWeight: 700,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "4px",
+                cursor: "pointer",
+                flexShrink: 0,
+              }}
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>Exit Status</span>
+            </button>
+          </div>
+
+          {/* Full-screen 8-account / up-to-16-line status list */}
+          <div
+            style={{
+              flex: "1 1 auto",
+              minHeight: 0,
+              display: "flex",
+              flexDirection: "column",
+              gap: "3px",
+              padding: "4px 6px env(safe-area-inset-bottom, 6px)",
+              overflowY: "auto",
+              overflowX: "hidden",
+              boxSizing: "border-box",
+            }}
+          >
+            {displayRows.map((row, rIdx) => {
+              const actualRIdx = currentTracker.rows.indexOf(row)
+              const effectiveRIdx = actualRIdx >= 0 ? actualRIdx : rIdx
+              const rowKey = getRowKey(row, effectiveRIdx)
+              const agents = getRowAgents(row)
+
+              return (
+                <div
+                  key={`fs-status-${rowKey}`}
+                  style={{
+                    flex: "1 1 0",
+                    minHeight: agents.length > 1 ? "56px" : "34px",
+                    background: "#111827",
+                    border: "1px solid rgba(255, 255, 255, 0.1)",
+                    borderRadius: "6px",
+                    padding: "2px 8px",
+                    display: "flex",
+                    flexDirection: "column",
+                    justifyContent: "center",
+                    gap: "2px",
+                    boxSizing: "border-box",
+                  }}
+                >
+                  {agents.length === 0 ? (
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                      <span style={{ fontWeight: 700, fontSize: "0.84rem", color: "#ffffff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {row.label}
+                      </span>
+                      <span style={{ fontSize: "0.72rem", color: "#64748b" }}>No agents</span>
+                    </div>
+                  ) : (
+                    agents.map((ag, agIdx) => {
+                      const agLines = row.lines.filter((l) => l.agent === ag)
+                      const latestLine = [...agLines].sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]
+                      const st = latestLine?.status || ""
+
+                      return (
+                        <div
+                          key={`${rowKey}-${ag}`}
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns: "minmax(0, 1fr) 68px 82px",
+                            alignItems: "center",
+                            gap: "6px",
+                            minHeight: "26px",
+                            borderTop: agIdx > 0 ? "1px solid rgba(255, 255, 255, 0.06)" : "none",
+                            paddingTop: agIdx > 0 ? "2px" : "0",
+                          }}
+                        >
+                          <span
+                            style={{
+                              fontWeight: 700,
+                              fontSize: "0.84rem",
+                              color: agIdx === 0 ? "#ffffff" : "transparent",
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              userSelect: agIdx === 0 ? "auto" : "none",
+                            }}
+                            aria-hidden={agIdx > 0}
+                          >
+                            {row.label}
+                          </span>
+
+                          <span
+                            style={{
+                              fontSize: "0.78rem",
+                              fontWeight: 700,
+                              color: ag === "Gemini" ? "#60a5fa" : "#a78bfa",
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                            }}
+                          >
+                            {ag}
+                          </span>
+
+                          <button
+                            type="button"
+                            className={`ag-status-badge ${
+                              st === "In use"
+                                ? "ag-status-in-use"
+                                : st === "Low"
+                                ? "ag-status-low"
+                                : st === "Done"
+                                ? "ag-status-done"
+                                : "ag-status-empty"
+                            }`}
+                            style={{
+                              fontSize: "0.7rem",
+                              padding: "2px 6px",
+                              width: "100%",
+                              minHeight: "25px",
+                              cursor: "pointer",
+                              textAlign: "center",
+                            }}
+                            onClick={(e) => {
+                              const rect = e.currentTarget.getBoundingClientRect()
+                              const topPos = Math.max(8, Math.min(rect.bottom + 2, window.innerHeight - 210))
+                              const leftPos = Math.max(8, Math.min(rect.left, window.innerWidth - 180))
+                              setStatusMenu({
+                                rIdx: effectiveRIdx,
+                                agentName: ag,
+                                currentStatus: st,
+                                pos: { top: topPos, left: leftPos },
+                              })
+                            }}
+                            title={`Tap to change ${row.label} ${ag} status`}
+                          >
+                            {st ? st.toUpperCase() : "Status"}
+                          </button>
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>,
+        document.body
+      )}
 
       {/* Floating Status Popup Menu */}
       {statusMenu && (
