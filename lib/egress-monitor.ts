@@ -14,6 +14,7 @@ import {
   formatPercentDisplay,
   loadEgressHistory,
   parseSupabaseUsageText,
+  recordEgressSaveToHistory as recordEgressSaveToHistoryRaw,
   type BillingPeriodRange,
   type EgressHistoryEntry,
   type EgressHistoryMetric,
@@ -32,6 +33,7 @@ export {
   formatPercentDisplay,
   loadEgressHistory,
   parseSupabaseUsageText,
+  recordEgressSaveToHistory as recordEgressSaveToHistoryRaw,
   type BillingPeriodRange,
   type EgressHistoryEntry,
   type EgressHistoryMetric,
@@ -144,6 +146,19 @@ export function clearEgressHistory(): EgressHistoryStore {
     } catch {}
   }
   return next
+}
+
+export function recordEgressSaveToHistory(
+  saveResult: { row: EgressMonitorRow | null; error?: string },
+  entryInput: Omit<EgressHistoryEntry, "id">
+): { recorded: boolean; store: EgressHistoryStore } {
+  const result = recordEgressSaveToHistoryRaw(saveResult, entryInput)
+  if (result.recorded && typeof window !== "undefined") {
+    try {
+      window.dispatchEvent(new CustomEvent(EGRESS_HISTORY_UPDATED_EVENT, { detail: result.store }))
+    } catch {}
+  }
+  return result
 }
 
 // In-memory cache (1 single-row fetch per session/user; zero polling)

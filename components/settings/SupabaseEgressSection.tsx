@@ -17,7 +17,6 @@ import { useAuth } from "@/components/auth-provider"
 import {
   EGRESS_HISTORY_UPDATED_EVENT,
   EGRESS_UPDATED_EVENT,
-  appendEgressHistory,
   clearEgressHistory,
   computeEgressStats,
   fetchEgressMonitorCached,
@@ -34,6 +33,7 @@ import {
   loadLocalUsageScreenshot,
   loadLocalUsageSnapshot,
   parseSupabaseUsageText,
+  recordEgressSaveToHistory,
   resolveSupabaseEgressUrl,
   saveEgressMonitor,
   saveLocalUsageScreenshot,
@@ -175,7 +175,7 @@ export function SupabaseEgressSection() {
       return
     }
     setUpdatedAt(res.row.updated_at)
-    const nextHistory = appendEgressHistory({
+    const { store: nextHistory } = recordEgressSaveToHistory(res, {
       timestamp: res.row.updated_at,
       source: "Manual save",
       usedGb: res.row.used_gb,
@@ -280,7 +280,7 @@ export function SupabaseEgressSection() {
     }
 
     setUpdatedAt(res.row.updated_at)
-    const nextHistory = appendEgressHistory({
+    const { store: nextHistory } = recordEgressSaveToHistory(res, {
       timestamp: res.row.updated_at,
       source: "Pasted text",
       usedGb: res.row.used_gb,

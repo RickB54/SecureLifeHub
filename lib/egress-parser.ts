@@ -483,3 +483,14 @@ export function clearEgressHistory(storage?: StorageLike | null): EgressHistoryS
   }
   return emptyHistoryStore()
 }
+
+export function recordEgressSaveToHistory(
+  saveResult: { row: { updated_at: string } | null; error?: string },
+  entryInput: Omit<EgressHistoryEntry, "id">,
+  storage?: StorageLike | null
+): { recorded: boolean; store: EgressHistoryStore } {
+  if (!saveResult || saveResult.error || !saveResult.row) {
+    return { recorded: false, store: loadEgressHistory(storage) }
+  }
+  return { recorded: true, store: appendEgressHistory(entryInput, storage) }
+}

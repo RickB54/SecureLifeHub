@@ -14,6 +14,7 @@ import {
   loadEgressHistory,
   parseBillingPeriodFromLines,
   parseSupabaseUsageText,
+  recordEgressSaveToHistory,
 } from "../lib/egress-parser.ts"
 
 function createMemoryStorage() {
@@ -31,7 +32,7 @@ function createMemoryStorage() {
   }
 }
 
-test("Usage-page markdown fixture parses all 6 metrics, billing period, and ignores Cached Egress & noise", () => {
+test("1. Usage-page markdown fixture parses all 6 metrics, billing period, ignores Cached Egress & noise", () => {
   const fixture = `
 Organization is on the Free Plan
 04 Dec 2026 - 04 Jan 2027
@@ -95,7 +96,7 @@ Egress
   assert.deepEqual(res.missingMetrics, [])
 })
 
-test("Billing period parser handles all supported date-range formats, cross-year, missing, and invalid ranges", () => {
+test("2. Other date-range formats (short/full month, no first year, US numeric, ISO, en/em dash, 'to')", () => {
   assert.deepEqual(
     parseBillingPeriodFromLines(["Dec 1, 2026 - Dec 31, 2026"]).billingPeriod,
     { start: "2026-12-01", end: "2026-12-31" }
@@ -116,25 +117,39 @@ test("Billing period parser handles all supported date-range formats, cross-year
     parseBillingPeriodFromLines(["2026-12-01 to 2026-12-31"]).billingPeriod,
     { start: "2026-12-01", end: "2026-12-31" }
   )
-  // Cross-year when first date omits year
+  assert.deepEqual(
+    parseBillingPeriodFromLines(["04 Dec 2026 — 04 Jan 2027"]).billingPeriod,
+    { start: "2026-12-04", end: "2027-01-04" }
+  )
+})
+
+test("3. Cross-year date ranges (explicit years and inferred start year)", () => {
   assert.deepEqual(
     parseBillingPeriodFromLines(["Dec 4 – Jan 4, 2027"]).billingPeriod,
     { start: "2026-12-04", end: "2027-01-04" }
   )
-  // No date range (only a single date in prose) -> null & no error (saved dates kept)
+  assert.deepEqual(
+    parseBillingPeriodFromLines(["15 Dec 2026 to 15 Jan 2027"]).billingPeriod,
+    { start: "2026-12-15", end: "2027-01-15" }
+  )
+})
+
+test("4. No date range in text leaves billingPeriod null with no error so saved dates are kept", () => {
   const noRange = parseBillingPeriodFromLines([
     "Your grace period ended on 04 Oct, 2026. Fair Use Policy applies now.",
+    "Free plan usage",
   ])
   assert.equal(noRange.billingPeriod, null)
   assert.equal(noRange.billingPeriodError, null)
+})
 
-  // End before start -> rejected with clear error
+test("5. End-before-start date range is rejected with a clear error message", () => {
   const invalid = parseBillingPeriodFromLines(["2026-12-31 to 2026-12-01"])
   assert.equal(invalid.billingPeriod, null)
   assert.ok(invalid.billingPeriodError && invalid.billingPeriodError.includes("end date must be after start date"))
 })
 
-test("Regression: old 'Free plan usage' format (markdown & plain) still parses all 6 metrics", () => {
+test("6. Old 'Free plan usage' format regression (markdown & plain text) still parses all 6 metrics", () => {
   const sample = `
 Projects
 Free plan usage
@@ -192,7 +207,7 @@ Log Query
   assert.equal(resPlain.logQuery?.used, 2)
 })
 
-test("Small-value GB, percent, and timezone-safe date display formatting", () => {
+test("7. Small-value GB display (0.003 never 0.00), <0.1% formatting, and timezone-safe date formatting", () => {
   assert.equal(formatGbValue(0.003), "0.003")
   assert.equal(formatGbValue(0.004), "0.004")
   assert.equal(formatGbValue(0.01), "0.01")
@@ -207,15 +222,8 @@ test("Small-value GB, percent, and timezone-safe date display formatting", () =>
   assert.equal(formatCycleRange("2026-12-04", "2027-01-04"), "12/04/2026 – 01/04/2027")
 })
 
-test("History store: append, 50-entry cap with running total counter, corrupt JSON recovery, clear, and failed saves", () => {
+test("8. History helper: append and 50-entry cap with running total counter still increasing", () => {
   const mem = createMemoryStorage()
-
-  // Corrupt JSON recovery
-  mem.setItem(EGRESS_HISTORY_LS_KEY, "{not valid json!!!")
-  const recovered = loadEgressHistory(mem)
-  assert.deepEqual(recovered, { entries: [], totalUpdates: 0, firstUpdatedAt: null })
-
-  // Append 55 entries -> capped at 50, totalUpdates === 55, newest first, firstUpdatedAt preserved
   for (let i = 1; i <= 55; i++) {
     const ts = new Date(Date.UTC(2026, 11, 1, 0, i)).toISOString()
     appendEgressHistory(
@@ -237,28 +245,60 @@ test("History store: append, 50-entry cap with running total counter, corrupt JS
   assert.equal(after55.totalUpdates, 55)
   assert.equal(after55.entries[0].usedGb, 0.055)
   assert.equal(after55.firstUpdatedAt, new Date(Date.UTC(2026, 11, 1, 0, 1)).toISOString())
+})
 
-  // Simulate failed save: caller does not call appendEgressHistory -> store unchanged
-  const beforeFail = loadEgressHistory(mem)
-  const saveSucceeded = false
-  if (saveSucceeded) {
-    appendEgressHistory(
-      {
-        timestamp: new Date().toISOString(),
-        source: "Manual save",
-        usedGb: 9.99,
-        planLimitGb: 5,
-        percentDisplay: "100%",
-        cycleStart: null,
-        cycleEnd: null,
-      },
-      mem
-    )
-  }
-  assert.equal(loadEgressHistory(mem).totalUpdates, beforeFail.totalUpdates)
+test("9. History helper: corrupt JSON recovery and clear resets list and total counter", () => {
+  const mem = createMemoryStorage()
+  mem.setItem(EGRESS_HISTORY_LS_KEY, "{not valid json!!!")
+  const recovered = loadEgressHistory(mem)
+  assert.deepEqual(recovered, { entries: [], totalUpdates: 0, firstUpdatedAt: null })
 
-  // Clear resets list and counter
+  appendEgressHistory(
+    {
+      timestamp: "2026-12-15T12:00:00.000Z",
+      source: "Manual save",
+      usedGb: 0.01,
+      planLimitGb: 5,
+      percentDisplay: "0.2%",
+      cycleStart: "2026-12-04",
+      cycleEnd: "2027-01-04",
+    },
+    mem
+  )
+  assert.equal(loadEgressHistory(mem).totalUpdates, 1)
+
   const cleared = clearEgressHistory(mem)
   assert.deepEqual(cleared, { entries: [], totalUpdates: 0, firstUpdatedAt: null })
   assert.deepEqual(loadEgressHistory(mem), { entries: [], totalUpdates: 0, firstUpdatedAt: null })
+})
+
+test("10. History helper: failed saves record nothing via real recordEgressSaveToHistory()", () => {
+  const mem = createMemoryStorage()
+  const entry = {
+    timestamp: "2026-12-15T12:05:00.000Z",
+    source: "Manual save",
+    usedGb: 0.003,
+    planLimitGb: 5,
+    percentDisplay: "<0.1%",
+    cycleStart: "2026-12-04",
+    cycleEnd: "2027-01-04",
+  }
+
+  // Failed save with error -> must record nothing
+  const failedWithError = recordEgressSaveToHistory({ row: null, error: "Network error" }, entry, mem)
+  assert.equal(failedWithError.recorded, false)
+  assert.equal(failedWithError.store.totalUpdates, 0)
+  assert.equal(failedWithError.store.entries.length, 0)
+
+  // Failed save with null row -> must record nothing
+  const failedNullRow = recordEgressSaveToHistory({ row: null }, entry, mem)
+  assert.equal(failedNullRow.recorded, false)
+  assert.equal(loadEgressHistory(mem).totalUpdates, 0)
+
+  // Successful save -> records exactly 1 entry
+  const succeeded = recordEgressSaveToHistory({ row: { updated_at: entry.timestamp } }, entry, mem)
+  assert.equal(succeeded.recorded, true)
+  assert.equal(succeeded.store.totalUpdates, 1)
+  assert.equal(succeeded.store.entries.length, 1)
+  assert.equal(succeeded.store.entries[0].usedGb, 0.003)
 })
