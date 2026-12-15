@@ -882,6 +882,24 @@ export default function Settings({
         </button>
       </div>
 
+      {/* Admin-Only: Supabase Egress Monitor (top of Settings for quick access) */}
+      {isAdmin && isEgressAdminEmail(user?.email) && (
+        <div id="settings-section-egress">
+          <SettingsCard
+            title="Supabase Egress (Admin)"
+            icon={Database}
+            color="blue"
+            theme={theme}
+            onOpenHelp={onOpenHelp}
+            helpId="settings-data-management"
+            isOpen={openMainSections.supabaseEgress}
+            onToggle={() => toggleMainSection("supabaseEgress")}
+          >
+            <SupabaseEgressSection />
+          </SettingsCard>
+        </div>
+      )}
+
       {/* Dashboard Layout & Privacy Settings */}
       <div className="p-4 sm:p-6 rounded-3xl bg-slate-900/80 border border-white/10 space-y-3">
         <div className="flex items-center justify-between gap-2">
@@ -1826,24 +1844,6 @@ export default function Settings({
             )
           })()}
         </SettingsCard>
-
-        {/* Admin-Only: Supabase Egress Monitor */}
-        {isAdmin && isEgressAdminEmail(user?.email) && (
-          <div id="settings-section-egress">
-            <SettingsCard
-              title="Supabase Egress (Admin)"
-              icon={Database}
-              color="blue"
-              theme={theme}
-              onOpenHelp={onOpenHelp}
-              helpId="settings-data-management"
-              isOpen={openMainSections.supabaseEgress}
-              onToggle={() => toggleMainSection("supabaseEgress")}
-            >
-              <SupabaseEgressSection />
-            </SettingsCard>
-          </div>
-        )}
 
         {/* Admin-Only: App Access Control */}
         {isAdmin && (
