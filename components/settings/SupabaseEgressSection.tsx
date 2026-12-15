@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useEffect, useState } from "react"
-import { Activity, AlertTriangle, ExternalLink, Save } from "lucide-react"
+import { Activity, AlertTriangle, ClipboardPaste, ExternalLink, Image as ImageIcon, Save, Trash2 } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import {
   EGRESS_UPDATED_EVENT,
@@ -12,11 +12,18 @@ import {
   initEgressEstimator,
   isEgressAdminEmail,
   isEgressEstimatorEnabled,
+  loadLocalUsageScreenshot,
+  loadLocalUsageSnapshot,
+  parseSupabaseUsageText,
   resolveSupabaseEgressUrl,
   saveEgressMonitor,
+  saveLocalUsageScreenshot,
+  saveLocalUsageSnapshot,
   setEgressEstimatorEnabled,
   validateSupabaseUsageUrl,
   type EgressMonitorRow,
+  type LocalUsageScreenshot,
+  type SupabaseUsageSnapshot,
 } from "@/lib/egress-monitor"
 
 export function SupabaseEgressSection() {
@@ -39,12 +46,18 @@ export function SupabaseEgressSection() {
   const [estUsedMb, setEstUsedMb] = useState<number>(0)
   const [updatedAt, setUpdatedAt] = useState<string | null>(null)
   const [estEnabled, setEstEnabled] = useState<boolean>(false)
+  const [pasteText, setPasteText] = useState<string>("")
+  const [pasteFeedback, setPasteFeedback] = useState<string | null>(null)
+  const [snapshot, setSnapshot] = useState<SupabaseUsageSnapshot | null>(null)
+  const [screenshot, setScreenshot] = useState<LocalUsageScreenshot | null>(null)
 
   useEffect(() => {
     if (!isAllowed || !user?.id) return
     let active = true
     initEgressEstimator(user.id, user.email)
     setEstEnabled(isEgressEstimatorEnabled())
+    setSnapshot(loadLocalUsageSnapshot())
+    setScreenshot(loadLocalUsageScreenshot())
 
     const applyRow = (row: EgressMonitorRow | null) => {
       if (!row) return
@@ -126,6 +139,115 @@ export function SupabaseEgressSection() {
     setEgressEstimatorEnabled(checked, user?.id, user?.email)
   }
 
+  const handleParseUsageText = async (inputText: string) => {
+    const parsed = parseSupabaseUsageText(inputText)
+    if (!parsed) {
+      setPasteFeedback("Could not find usage metrics. Copy the Free plan usage block from Supabase and paste it here.")
+      return
+    }
+    setSnapshot(parsed)
+    saveLocalUsageSnapshot(parsed)
+
+    let nextUsed = numericUsed
+    let nextPlan = numericPlan
+    let nextUrl = usageUrl.trim() || null
+
+    if (parsed.egress) {
+      const usedInGb = parsed.egress.unit === "MB" ? parsed.egress.used / 1024 : parsed.egress.used
+      const limitInGb = parsed.egress.unit === "MB" ? parsed.egress.limit / 1024 : parsed.egress.limit
+      nextUsed = Math.round(usedInGb * 1000) / 1000
+      nextPlan = Math.max(0.1, Math.round(limitInGb * 1000) / 1000)
+      setUsedGb(String(nextUsed))
+      setPlanLimitGb(String(nextPlan))
+    }
+    if (!nextUrl && parsed.detectedUsageUrl) {
+      nextUrl = parsed.detectedUsageUrl
+      setUsageUrl(parsed.detectedUsageUrl)
+    }
+
+    if (user?.id) {
+      setSaving(true)
+      const res = await saveEgressMonitor(user.id, user.email, {
+        plan_limit_gb: nextPlan,
+        used_gb: nextUsed,
+        cycle_start: cycleStart,
+        cycle_end: cycleEnd,
+        usage_url: nextUrl,
+        est_used_mb: estUsedMb,
+      })
+      setSaving(false)
+      if (res.row) {
+        setUpdatedAt(res.row.updated_at)
+      }
+    }
+
+    const foundCount = [
+      parsed.egress,
+      parsed.databaseSize,
+      parsed.mau,
+      parsed.fileStorage,
+      parsed.logIngestion,
+      parsed.logQuery,
+    ].filter(Boolean).length
+    setPasteFeedback(`Imported ${foundCount} plan metric${foundCount === 1 ? "" : "s"} and saved (${new Date(parsed.capturedAt).toLocaleString()}).`)
+    setPasteText("")
+  }
+
+  const processScreenshotFile = (file: File) => {
+    if (!file.type.startsWith("image/")) {
+      setPasteFeedback("Please paste or choose an image file (PNG/JPG/WebP).")
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      const img = new window.Image()
+      img.onload = () => {
+        const maxDim = 1400
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height))
+        const canvas = document.createElement("canvas")
+        canvas.width = Math.max(1, Math.round(img.width * scale))
+        canvas.height = Math.max(1, Math.round(img.height * scale))
+        const ctx = canvas.getContext("2d")
+        if (!ctx) return
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.78)
+        const sizeKb = Math.round((dataUrl.length * 3) / 4 / 1024)
+        const shot: LocalUsageScreenshot = {
+          dataUrl,
+          capturedAt: new Date().toISOString(),
+          sizeKb,
+        }
+        setScreenshot(shot)
+        saveLocalUsageScreenshot(shot)
+        setPasteFeedback(`Screenshot saved locally (${sizeKb} KB — 0 bytes sent to Supabase).`)
+      }
+      img.src = String(reader.result || "")
+    }
+    reader.readAsDataURL(file)
+  }
+
+  const handlePasteZonePaste = (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items
+    if (items) {
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.startsWith("image/")) {
+          const file = items[i].getAsFile()
+          if (file) {
+            e.preventDefault()
+            processScreenshotFile(file)
+            return
+          }
+        }
+      }
+    }
+  }
+
+  const handleDeleteScreenshot = () => {
+    setScreenshot(null)
+    saveLocalUsageScreenshot(null)
+    setPasteFeedback("Screenshot deleted.")
+  }
+
   return (
     <div className="space-y-4 text-xs">
       {missingTable && (
@@ -194,6 +316,126 @@ export function SupabaseEgressSection() {
                 </strong>
               </div>
             </div>
+          </div>
+
+          {/* Quick Paste from Supabase (Text Auto-Fill + Local-Only Screenshot) */}
+          <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-bold text-slate-100">
+                <ClipboardPaste className="h-3.5 w-3.5 text-sky-400" />
+                <span>Quick Paste from Supabase (Text or Screenshot)</span>
+              </div>
+              <a
+                href="https://supabase.com/dashboard/projects"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[11px] font-semibold text-sky-300 hover:text-sky-200 inline-flex items-center gap-1"
+              >
+                <span>Open Projects &amp; Usage Page</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+
+            <textarea
+              rows={3}
+              value={pasteText}
+              onChange={(e) => setPasteText(e.target.value)}
+              onPaste={handlePasteZonePaste}
+              placeholder="Paste the copied 'Free plan usage' text here to auto-fill all 6 metrics — or press Ctrl+V with a screenshot image (stored locally only, 0 Supabase disk/egress)."
+              className="w-full p-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 resize-y"
+            />
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={!pasteText.trim() || saving}
+                onClick={() => void handleParseUsageText(pasteText)}
+                className="h-8 px-3 rounded-lg bg-sky-600/25 hover:bg-sky-600/35 disabled:opacity-40 border border-sky-400/50 text-sky-100 font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ClipboardPaste className="h-3.5 w-3.5" />
+                <span>Parse &amp; Auto-Fill</span>
+              </button>
+
+              <label className="h-8 px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-slate-200 font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                <ImageIcon className="h-3.5 w-3.5 text-emerald-400" />
+                <span>Attach Screenshot (local only)</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0]
+                    if (f) processScreenshotFile(f)
+                    e.target.value = ""
+                  }}
+                />
+              </label>
+
+              {screenshot && (
+                <button
+                  type="button"
+                  onClick={handleDeleteScreenshot}
+                  className="h-8 px-3 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-200 font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Delete Screenshot</span>
+                </button>
+              )}
+            </div>
+
+            {pasteFeedback && <div className="text-[11px] text-sky-300 font-semibold">{pasteFeedback}</div>}
+
+            {/* All 6 parsed plan metrics */}
+            {snapshot && (
+              <div className="pt-1 space-y-1.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Last Pasted Plan Usage ({new Date(snapshot.capturedAt).toLocaleString()})
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {[
+                    snapshot.egress,
+                    snapshot.databaseSize,
+                    snapshot.mau,
+                    snapshot.fileStorage,
+                    snapshot.logIngestion,
+                    snapshot.logQuery,
+                  ]
+                    .filter((m): m is NonNullable<typeof m> => Boolean(m))
+                    .map((m) => {
+                      const pct = m.limit > 0 ? Math.min(100, Math.round((m.used / m.limit) * 1000) / 10) : 0
+                      const barColor =
+                        pct >= 95 ? "bg-red-500" : pct >= 85 ? "bg-orange-500" : pct >= 70 ? "bg-amber-400" : "bg-emerald-500"
+                      return (
+                        <div key={m.label} className="p-2 rounded-lg bg-slate-900/90 border border-slate-800 space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="font-semibold text-slate-300 truncate">{m.label}</span>
+                            <span className="font-bold text-white whitespace-nowrap">{m.raw}</span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                            <div className={`h-full rounded-full ${barColor}`} style={{ width: `${Math.max(2, pct)}%` }} />
+                          </div>
+                        </div>
+                      )
+                    })}
+                </div>
+              </div>
+            )}
+
+            {/* Local-only screenshot preview (never uploaded to Supabase) */}
+            {screenshot && (
+              <div className="pt-1 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                  <span>
+                    Local screenshot ({new Date(screenshot.capturedAt).toLocaleString()} · {screenshot.sizeKb} KB · stored in this browser only, 0 Supabase disk/egress)
+                  </span>
+                </div>
+                <img
+                  src={screenshot.dataUrl}
+                  alt="Supabase usage screenshot"
+                  className="max-h-64 w-auto rounded-lg border border-slate-700 object-contain bg-black"
+                />
+              </div>
+            )}
           </div>
 
           {/* Manual Inputs */}

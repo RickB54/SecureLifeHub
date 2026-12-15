@@ -2,6 +2,13 @@
 
 import { supabase } from "@/lib/supabase"
 import { isPrimaryOwnerEmail } from "@/lib/user-storage"
+import {
+  parseSupabaseUsageText,
+  type SupabaseUsageSnapshot,
+  type UsageMetricItem,
+} from "./egress-parser"
+
+export { parseSupabaseUsageText, type SupabaseUsageSnapshot, type UsageMetricItem }
 
 export interface EgressMonitorRow {
   id: string
@@ -41,6 +48,50 @@ const EGRESS_COLUMNS =
 
 export const EGRESS_EST_TOGGLE_LS_KEY = "slh_egress_est_enabled_v1"
 export const EGRESS_UPDATED_EVENT = "slh-egress-monitor-updated"
+export const EGRESS_SNAPSHOT_LS_KEY = "slh_egress_usage_snapshot_v1"
+export const EGRESS_SCREENSHOT_LS_KEY = "slh_egress_usage_screenshot_v1"
+
+export interface LocalUsageScreenshot {
+  dataUrl: string
+  capturedAt: string
+  sizeKb: number
+}
+
+export function loadLocalUsageSnapshot(): SupabaseUsageSnapshot | null {
+  if (typeof window === "undefined") return null
+  try {
+    const raw = window.localStorage.getItem(EGRESS_SNAPSHOT_LS_KEY)
+    return raw ? (JSON.parse(raw) as SupabaseUsageSnapshot) : null
+  } catch {
+    return null
+  }
+}
+
+export function saveLocalUsageSnapshot(snap: SupabaseUsageSnapshot | null) {
+  if (typeof window === "undefined") return
+  try {
+    if (!snap) window.localStorage.removeItem(EGRESS_SNAPSHOT_LS_KEY)
+    else window.localStorage.setItem(EGRESS_SNAPSHOT_LS_KEY, JSON.stringify(snap))
+  } catch {}
+}
+
+export function loadLocalUsageScreenshot(): LocalUsageScreenshot | null {
+  if (typeof window === "undefined") return null
+  try {
+    const raw = window.localStorage.getItem(EGRESS_SCREENSHOT_LS_KEY)
+    return raw ? (JSON.parse(raw) as LocalUsageScreenshot) : null
+  } catch {
+    return null
+  }
+}
+
+export function saveLocalUsageScreenshot(shot: LocalUsageScreenshot | null) {
+  if (typeof window === "undefined") return
+  try {
+    if (!shot) window.localStorage.removeItem(EGRESS_SCREENSHOT_LS_KEY)
+    else window.localStorage.setItem(EGRESS_SCREENSHOT_LS_KEY, JSON.stringify(shot))
+  } catch {}
+}
 
 // In-memory cache (1 single-row fetch per session/user; zero polling)
 let cachedUserId: string | null = null
