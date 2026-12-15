@@ -37,6 +37,9 @@ import {
   Unlock,
   Search,
   Activity,
+  Filter,
+  ArrowUpDown,
+  RefreshCw,
 } from "lucide-react"
 import { toast as sonnerToast } from "sonner"
 import { SmartSelect } from "@/components/health-ui/smart-select"
@@ -3026,11 +3029,94 @@ function AgAccountTrackerModalInner({
 
   // True full-screen Status Mode (phone AND desktop, portaled to document.body)
   const [statusModeOpen, setStatusModeOpen] = useState<boolean>(false)
+  const [statusModePopover, setStatusModePopover] = useState<
+    null | "bulk" | "filter" | "sort" | "sync" | "addAgent" | "reports" | "help"
+  >(null)
+  const [statusModeSelectedAgents, setStatusModeSelectedAgents] = useState<string[] | null>(null)
+  const [statusModeAddAgentChoice, setStatusModeAddAgentChoice] = useState<string>("Gemini")
+  const [statusModeAddAgentCustom, setStatusModeAddAgentCustom] = useState<string>("")
+  const [statusModeAddAgentTarget, setStatusModeAddAgentTarget] = useState<string>("__all__")
   const statusModeHistoryPushedRef = useRef<boolean>(false)
   const savedScrollRef = useRef<{ winY: number; mobileY: number; pcY: number }>({ winY: 0, mobileY: 0, pcY: 0 })
 
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem("slh_ag_status_mode_agents_v1")
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (Array.isArray(parsed) && parsed.length > 0 && parsed.every((x) => typeof x === "string")) {
+          setStatusModeSelectedAgents(parsed)
+        }
+      }
+    } catch {}
+  }, [])
+
+  const toggleStatusModeAgentChip = useCallback((agent: string, allAvailable: string[]) => {
+    setStatusModeSelectedAgents((prev) => {
+      const activeSet = new Set(
+        prev && prev.length > 0
+          ? prev.filter((a) => allAvailable.includes(a))
+          : allAvailable
+      )
+      if (activeSet.size === 0) allAvailable.forEach((a) => activeSet.add(a))
+      if (activeSet.has(agent)) {
+        if (activeSet.size === 1) {
+          // Clicking the sole active chip restores all agents
+          try { window.localStorage.removeItem("slh_ag_status_mode_agents_v1") } catch {}
+          return null
+        }
+        activeSet.delete(agent)
+      } else {
+        activeSet.add(agent)
+      }
+      const next = allAvailable.filter((a) => activeSet.has(a))
+      const isAll = next.length === allAvailable.length
+      try {
+        if (isAll) window.localStorage.removeItem("slh_ag_status_mode_agents_v1")
+        else window.localStorage.setItem("slh_ag_status_mode_agents_v1", JSON.stringify(next))
+      } catch {}
+      return isAll ? null : next
+    })
+  }, [])
+
+  const handleAddAgentToAllAccounts = useCallback((agentName: string) => {
+    const trimmed = agentName.trim()
+    if (!trimmed) return
+    let addedCount = 0
+    updateCurrentTracker((tr) => {
+      const nextRows = tr.rows.map((row) => {
+        const existingAgents = getRowAgents(row)
+        if (existingAgents.includes(trimmed)) return row
+        addedCount++
+        return {
+          ...row,
+          updatedAt: new Date().toISOString(),
+          lines: [
+            ...row.lines,
+            {
+              id: "l-" + Date.now() + "-" + Math.random().toString(36).substring(2, 7),
+              googleAccount: row.label,
+              usedOn: "",
+              nextAvailable: "",
+              status: "",
+              notes: "",
+              agent: trimmed,
+            },
+          ],
+        }
+      })
+      return { ...tr, rows: nextRows }
+    })
+    if (addedCount > 0) {
+      sonnerToast.success(`Added ${trimmed} to ${addedCount} account${addedCount === 1 ? "" : "s"}`)
+    } else {
+      sonnerToast(`${trimmed} is already on all accounts`)
+    }
+  }, [updateCurrentTracker])
+
   const exitStatusMode = useCallback((fromPopState = false) => {
     setStatusMenu(null)
+    setStatusModePopover(null)
     setStatusModeOpen(false)
     if (typeof document !== "undefined" && document.fullscreenElement) {
       document.exitFullscreen?.().catch(() => {})
@@ -3088,6 +3174,12 @@ function AgAccountTrackerModalInner({
       if (e.key === "Escape") {
         // If the status picker popup is open, let its Escape listener close it first
         if (document.querySelector(".ag-status-popup-menu")) return
+        if (document.querySelector(".ag-status-mode-popover")) {
+          e.preventDefault()
+          e.stopPropagation()
+          setStatusModePopover(null)
+          return
+        }
         e.preventDefault()
         e.stopPropagation()
         exitStatusMode(false)
@@ -6614,6 +6706,7 @@ function AgAccountTrackerModalInner({
       {statusModeOpen && typeof document !== "undefined" && createPortal(
         (() => {
           const allRows = currentTracker.rows || []
+          const visibleRows = displayRows || allRows
           // Collect all unique agents currently in use across any account (Gemini first, Claude second, then any others)
           const agentSet = new Set<string>()
           for (const row of allRows) {
@@ -6621,25 +6714,54 @@ function AgAccountTrackerModalInner({
               agentSet.add(ag)
             }
           }
-          const statusModeAgents: string[] = []
+          const allAgentsInUse: string[] = []
           if (agentSet.has("Gemini")) {
-            statusModeAgents.push("Gemini")
+            allAgentsInUse.push("Gemini")
             agentSet.delete("Gemini")
           }
           if (agentSet.has("Claude")) {
-            statusModeAgents.push("Claude")
+            allAgentsInUse.push("Claude")
             agentSet.delete("Claude")
           }
           for (const ag of agentSet) {
-            statusModeAgents.push(ag)
+            allAgentsInUse.push(ag)
           }
 
-          const colCount = Math.max(1, statusModeAgents.length)
-          const allowScroll = allRows.length > 10
+          // Visible agent columns from persisted toggle chips (default = all agents in use)
+          const selectedValid =
+            statusModeSelectedAgents && statusModeSelectedAgents.length > 0
+              ? allAgentsInUse.filter((a) => statusModeSelectedAgents.includes(a))
+              : allAgentsInUse
+          const visibleAgents = selectedValid.length > 0 ? selectedValid : allAgentsInUse
+
+          const colCount = Math.max(1, visibleAgents.length)
+          const allowScroll = visibleRows.length > 10
           const gridCols =
-            statusModeAgents.length <= 1
-              ? "minmax(0, 1fr) minmax(112px, 148px)"
-              : `minmax(0, 1fr) repeat(${colCount}, minmax(88px, 132px))`
+            visibleAgents.length <= 1
+              ? "minmax(0, 1fr) minmax(108px, 148px)"
+              : `minmax(0, 1fr) repeat(${colCount}, minmax(82px, 132px))`
+
+          const iconBtnStyle = (active: boolean): React.CSSProperties => ({
+            width: "32px",
+            height: "32px",
+            minWidth: "32px",
+            minHeight: "32px",
+            padding: 0,
+            borderRadius: "7px",
+            background: active ? "rgba(56, 189, 248, 0.22)" : "rgba(255, 255, 255, 0.05)",
+            border: active ? "1px solid rgba(56, 189, 248, 0.65)" : "1px solid rgba(255, 255, 255, 0.12)",
+            color: active ? "#bae6fd" : "#cbd5e1",
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            cursor: "pointer",
+            flexShrink: 0,
+          })
+
+          const openPopover = (kind: "bulk" | "filter" | "sort" | "sync" | "addAgent" | "reports" | "help") => {
+            setStatusMenu(null)
+            setStatusModePopover((cur) => (cur === kind ? null : kind))
+          }
 
           return (
             <div
@@ -6665,7 +6787,7 @@ function AgAccountTrackerModalInner({
                 boxSizing: "border-box",
               }}
             >
-              {/* Single thin top strip: "Status Mode" (left) and "Exit" button (right) */}
+              {/* ONE compact ~44px top bar: icon-only controls + agent toggle chips */}
               <div
                 style={{
                   flexShrink: 0,
@@ -6678,51 +6800,151 @@ function AgAccountTrackerModalInner({
                     maxWidth: "860px",
                     width: "100%",
                     margin: "0 auto",
-                    minHeight: "46px",
+                    height: "44px",
+                    maxHeight: "44px",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
-                    gap: "12px",
-                    padding: "2px 10px",
+                    gap: "4px",
+                    padding: "0 6px",
                     boxSizing: "border-box",
+                    overflowX: "auto",
+                    overflowY: "hidden",
                   }}
                 >
-                  <span
-                    style={{
-                      fontSize: "0.95rem",
-                      fontWeight: 800,
-                      letterSpacing: "0.01em",
-                      color: "#f8fafc",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    Status Mode
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => exitStatusMode(false)}
-                    aria-label="Exit Status Mode"
-                    style={{
-                      minHeight: "44px",
-                      minWidth: "74px",
-                      padding: "0 14px",
-                      borderRadius: "8px",
-                      background: "rgba(56, 189, 248, 0.16)",
-                      border: "1px solid rgba(56, 189, 248, 0.55)",
-                      color: "#bae6fd",
-                      fontSize: "0.84rem",
-                      fontWeight: 700,
-                      display: "inline-flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: "6px",
-                      cursor: "pointer",
-                      flexShrink: 0,
-                    }}
-                  >
-                    <X className="h-4 w-4" />
-                    <span>Exit</span>
-                  </button>
+                  {/* Left: icon-only buttons */}
+                  <div style={{ display: "flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      onClick={() => exitStatusMode(false)}
+                      aria-label="Exit Status Mode"
+                      title="Exit Status Mode"
+                      style={{
+                        ...iconBtnStyle(false),
+                        background: "rgba(56, 189, 248, 0.16)",
+                        border: "1px solid rgba(56, 189, 248, 0.5)",
+                        color: "#bae6fd",
+                      }}
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openPopover("bulk")}
+                      aria-label="Bulk Agents"
+                      title="Bulk Agents"
+                      style={iconBtnStyle(statusModePopover === "bulk")}
+                    >
+                      <Bot className="h-3.5 w-3.5 text-violet-400" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openPopover("filter")}
+                      aria-label="Filter accounts"
+                      title={`Filter (${dayFilter})`}
+                      style={iconBtnStyle(statusModePopover === "filter" || dayFilter !== "all")}
+                    >
+                      <Filter className="h-3.5 w-3.5 text-sky-400" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openPopover("sort")}
+                      aria-label="Sort accounts"
+                      title={`Sort (${sortMode})`}
+                      style={iconBtnStyle(statusModePopover === "sort" || sortMode !== "manual")}
+                    >
+                      <ArrowUpDown className="h-3.5 w-3.5 text-amber-400" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openPopover("sync")}
+                      aria-label="Sync"
+                      title="Sync status & refresh"
+                      style={iconBtnStyle(statusModePopover === "sync")}
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 text-emerald-400 ${cloudSyncState === "syncing" ? "animate-spin" : ""}`} />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openPopover("addAgent")}
+                      aria-label="Add Agent"
+                      title="Add Agent"
+                      style={iconBtnStyle(statusModePopover === "addAgent")}
+                    >
+                      <Plus className="h-3.5 w-3.5 text-cyan-300" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openPopover("reports")}
+                      aria-label="Reports"
+                      title="Reports summary"
+                      style={iconBtnStyle(statusModePopover === "reports")}
+                    >
+                      <BarChart3 className="h-3.5 w-3.5 text-blue-400" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openPopover("help")}
+                      aria-label="Help"
+                      title="Help"
+                      style={iconBtnStyle(statusModePopover === "help")}
+                    >
+                      <HelpCircle className="h-3.5 w-3.5 text-emerald-400" />
+                    </button>
+                  </div>
+
+                  {/* Right: Agent toggle chips (Gemini, Claude, etc.) */}
+                  {allAgentsInUse.length > 0 && (
+                    <div style={{ display: "flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
+                      {allAgentsInUse.map((ag) => {
+                        const isSelected = visibleAgents.includes(ag)
+                        const isGemini = ag === "Gemini"
+                        return (
+                          <button
+                            key={`chip-${ag}`}
+                            type="button"
+                            onClick={() => toggleStatusModeAgentChip(ag, allAgentsInUse)}
+                            aria-pressed={isSelected}
+                            aria-label={`Toggle ${ag} column`}
+                            title={isSelected ? `Hide ${ag} column` : `Show ${ag} column`}
+                            style={{
+                              height: "28px",
+                              padding: "0 8px",
+                              borderRadius: "9999px",
+                              fontSize: "0.7rem",
+                              fontWeight: 700,
+                              cursor: "pointer",
+                              whiteSpace: "nowrap",
+                              background: isSelected
+                                ? isGemini
+                                  ? "rgba(59, 130, 246, 0.25)"
+                                  : "rgba(139, 92, 246, 0.25)"
+                                : "rgba(255, 255, 255, 0.04)",
+                              border: isSelected
+                                ? isGemini
+                                  ? "1px solid rgba(96, 165, 250, 0.7)"
+                                  : "1px solid rgba(167, 139, 250, 0.7)"
+                                : "1px solid rgba(255, 255, 255, 0.12)",
+                              color: isSelected
+                                ? isGemini
+                                  ? "#bfdbfe"
+                                  : "#ddd6fe"
+                                : "#64748b",
+                            }}
+                          >
+                            {ag}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -6736,11 +6958,55 @@ function AgAccountTrackerModalInner({
                   margin: "0 auto",
                   display: "flex",
                   flexDirection: "column",
-                  padding: "6px 8px 8px",
+                  padding: "4px 8px 6px",
                   boxSizing: "border-box",
                   overflow: "hidden",
                 }}
               >
+                {/* Shortcut when NO account has any agents yet */}
+                {allAgentsInUse.length === 0 && allRows.length > 0 && (
+                  <div
+                    style={{
+                      flexShrink: 0,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "8px",
+                      padding: "6px 10px",
+                      marginBottom: "4px",
+                      borderRadius: "8px",
+                      background: "rgba(59, 130, 246, 0.12)",
+                      border: "1px solid rgba(96, 165, 250, 0.35)",
+                    }}
+                  >
+                    <span style={{ fontSize: "0.78rem", color: "#cbd5e1", fontWeight: 600 }}>
+                      No agents configured yet
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleAddAgentToAllAccounts("Gemini")}
+                      style={{
+                        minHeight: "34px",
+                        padding: "0 12px",
+                        borderRadius: "7px",
+                        background: "rgba(59, 130, 246, 0.28)",
+                        border: "1px solid rgba(96, 165, 250, 0.7)",
+                        color: "#eff6ff",
+                        fontSize: "0.76rem",
+                        fontWeight: 700,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "5px",
+                        cursor: "pointer",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Add Gemini to all accounts</span>
+                    </button>
+                  </div>
+                )}
+
                 {/* Small agent column header */}
                 <div
                   style={{
@@ -6749,7 +7015,7 @@ function AgAccountTrackerModalInner({
                     gridTemplateColumns: gridCols,
                     alignItems: "center",
                     gap: "8px",
-                    padding: "2px 10px 6px",
+                    padding: "2px 10px 5px",
                     borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
                     marginBottom: "4px",
                   }}
@@ -6765,7 +7031,7 @@ function AgAccountTrackerModalInner({
                   >
                     Account
                   </span>
-                  {statusModeAgents.length === 0 ? (
+                  {visibleAgents.length === 0 ? (
                     <span
                       style={{
                         fontSize: "0.7rem",
@@ -6779,7 +7045,7 @@ function AgAccountTrackerModalInner({
                       Agents
                     </span>
                   ) : (
-                    statusModeAgents.map((ag) => (
+                    visibleAgents.map((ag) => (
                       <span
                         key={`hdr-${ag}`}
                         style={{
@@ -6798,20 +7064,22 @@ function AgAccountTrackerModalInner({
                   )}
                 </div>
 
-                {/* One row per Google account in manual order, sharing full height equally (<= 10 rows) or scrollable (> 10 rows) */}
+                {/* One row per account, sharing full height equally (<= 10 rows) or scrollable (> 10 rows) */}
                 <div
                   style={{
                     flex: "1 1 auto",
                     minHeight: 0,
                     display: "flex",
                     flexDirection: "column",
-                    gap: "5px",
+                    gap: "4px",
                     overflowY: allowScroll ? "auto" : "hidden",
                     overflowX: "hidden",
                   }}
                 >
-                  {allRows.map((row, rIdx) => {
-                    const rowKey = getRowKey(row, rIdx)
+                  {visibleRows.map((row, idx) => {
+                    const actualRIdx = currentTracker.rows.indexOf(row)
+                    const effectiveRIdx = actualRIdx >= 0 ? actualRIdx : idx
+                    const rowKey = getRowKey(row, effectiveRIdx)
                     const rowAgents = getRowAgents(row)
                     const rowAgentSet = new Set(rowAgents)
 
@@ -6820,11 +7088,11 @@ function AgAccountTrackerModalInner({
                         key={`fs-row-${rowKey}`}
                         style={{
                           flex: allowScroll ? "0 0 auto" : "1 1 0",
-                          minHeight: "48px",
+                          minHeight: "46px",
                           background: "#111827",
                           border: "1px solid rgba(255, 255, 255, 0.1)",
                           borderRadius: "8px",
-                          padding: "4px 10px",
+                          padding: "3px 10px",
                           display: "grid",
                           gridTemplateColumns: gridCols,
                           alignItems: "center",
@@ -6835,7 +7103,7 @@ function AgAccountTrackerModalInner({
                         <span
                           style={{
                             fontWeight: 700,
-                            fontSize: "0.95rem",
+                            fontSize: "0.92rem",
                             color: "#ffffff",
                             whiteSpace: "nowrap",
                             overflow: "hidden",
@@ -6846,33 +7114,56 @@ function AgAccountTrackerModalInner({
                           {row.label}
                         </span>
 
-                        {rowAgents.length === 0 ? (
-                          <span
+                        {visibleAgents.length === 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => handleAddAgentLine(effectiveRIdx, "Gemini")}
+                            aria-label={`Add Gemini to ${row.label}`}
+                            title={`Add Gemini to ${row.label}`}
                             style={{
-                              gridColumn: `2 / span ${colCount}`,
-                              textAlign: "center",
-                              fontSize: "0.8rem",
-                              color: "#64748b",
-                              fontStyle: "italic",
+                              width: "100%",
+                              minHeight: "38px",
+                              borderRadius: "7px",
+                              background: "rgba(59, 130, 246, 0.12)",
+                              border: "1px dashed rgba(96, 165, 250, 0.45)",
+                              color: "#93c5fd",
+                              fontSize: "0.75rem",
+                              fontWeight: 700,
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              gap: "4px",
+                              cursor: "pointer",
                             }}
                           >
-                            No agents
-                          </span>
+                            <Plus className="h-3.5 w-3.5" />
+                            <span>Gemini</span>
+                          </button>
                         ) : (
-                          statusModeAgents.map((ag) => {
+                          visibleAgents.map((ag) => {
                             if (!rowAgentSet.has(ag)) {
                               return (
-                                <span
-                                  key={`${rowKey}-${ag}-missing`}
+                                <button
+                                  key={`${rowKey}-${ag}-add`}
+                                  type="button"
+                                  onClick={() => handleAddAgentLine(effectiveRIdx, ag)}
+                                  aria-label={`Add ${ag} to ${row.label}`}
+                                  title={`Add ${ag} to ${row.label}`}
                                   style={{
-                                    textAlign: "center",
-                                    fontSize: "0.9rem",
-                                    color: "#475569",
-                                    userSelect: "none",
+                                    width: "100%",
+                                    minHeight: "40px",
+                                    borderRadius: "7px",
+                                    background: "rgba(255, 255, 255, 0.03)",
+                                    border: "1px dashed rgba(148, 163, 184, 0.3)",
+                                    color: "#94a3b8",
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    cursor: "pointer",
                                   }}
                                 >
-                                  —
-                                </span>
+                                  <Plus className="h-4 w-4" />
+                                </button>
                               )
                             }
                             const agLines = row.lines.filter((l) => l.agent === ag)
@@ -6894,7 +7185,7 @@ function AgAccountTrackerModalInner({
                                 }`}
                                 style={{
                                   width: "100%",
-                                  minHeight: "44px",
+                                  minHeight: "42px",
                                   padding: "4px 8px",
                                   fontSize: "0.78rem",
                                   fontWeight: 700,
@@ -6912,7 +7203,7 @@ function AgAccountTrackerModalInner({
                                     : rect.bottom + 4
                                   const leftPos = Math.max(8, Math.min(rect.left, window.innerWidth - 150))
                                   setStatusMenu({
-                                    rIdx,
+                                    rIdx: effectiveRIdx,
                                     agentName: ag,
                                     currentStatus: st,
                                     pos: { top: topPos, left: leftPos },
@@ -6930,6 +7221,305 @@ function AgAccountTrackerModalInner({
                   })}
                 </div>
               </div>
+
+              {/* Popover / Bottom Sheet above Status Mode overlay */}
+              {statusModePopover && statusModePopover !== "help" && (
+                <div
+                  className="ag-status-mode-popover"
+                  onClick={() => setStatusModePopover(null)}
+                  style={{
+                    position: "fixed",
+                    inset: 0,
+                    zIndex: 2147483050,
+                    background: "rgba(2, 6, 23, 0.65)",
+                    backdropFilter: "blur(2px)",
+                    display: "flex",
+                    alignItems: "flex-start",
+                    justifyContent: "center",
+                    paddingTop: "calc(env(safe-area-inset-top, 0px) + 50px)",
+                    paddingLeft: "10px",
+                    paddingRight: "10px",
+                    boxSizing: "border-box",
+                  }}
+                >
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    style={{
+                      width: "min(96vw, 460px)",
+                      maxHeight: "75dvh",
+                      overflowY: "auto",
+                      borderRadius: "12px",
+                      background: "#0f172a",
+                      border: "1px solid rgba(148, 163, 184, 0.28)",
+                      boxShadow: "0 20px 50px rgba(0,0,0,0.6)",
+                      padding: "12px",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "10px",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: "1px solid rgba(255,255,255,0.08)", paddingBottom: "6px" }}>
+                      <span style={{ fontSize: "0.85rem", fontWeight: 800, color: "#f8fafc" }}>
+                        {statusModePopover === "bulk" && "Bulk Agents"}
+                        {statusModePopover === "filter" && "Filter Accounts"}
+                        {statusModePopover === "sort" && "Sort Accounts"}
+                        {statusModePopover === "sync" && "Cloud Sync"}
+                        {statusModePopover === "addAgent" && "Add Agent"}
+                        {statusModePopover === "reports" && "Reports Summary"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setStatusModePopover(null)}
+                        aria-label="Close popover"
+                        style={iconBtnStyle(false)}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    {statusModePopover === "bulk" && (
+                      <AgBulkAgentsBar
+                        rows={currentTracker.rows}
+                        previousAgentsByRowId={previousAgentsByRowId}
+                        canUndoBulk={Boolean(lastBulkUndoRows)}
+                        onConfirmBulkPlan={(plan, excluded) => {
+                          handleConfirmBulkAgentPlan(plan, excluded)
+                          setStatusModePopover(null)
+                        }}
+                        onUndoLastBulk={() => {
+                          handleUndoLastBulkAgentChange()
+                          setStatusModePopover(null)
+                        }}
+                      />
+                    )}
+
+                    {statusModePopover === "filter" && (
+                      <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                        {[
+                          { value: "all", label: "All accounts" },
+                          { value: "used-today", label: "Used today" },
+                          { value: "not-used-today", label: "Not used today" },
+                          { value: "finish-today", label: "Finish today" },
+                        ].map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => {
+                              setDayFilter(opt.value)
+                              setStatusModePopover(null)
+                            }}
+                            style={{
+                              minHeight: "40px",
+                              padding: "0 12px",
+                              borderRadius: "8px",
+                              textAlign: "left",
+                              fontSize: "0.85rem",
+                              fontWeight: 600,
+                              cursor: "pointer",
+                              background: dayFilter === opt.value ? "rgba(56, 189, 248, 0.2)" : "rgba(255,255,255,0.04)",
+                              border: dayFilter === opt.value ? "1px solid rgba(56, 189, 248, 0.65)" : "1px solid rgba(255,255,255,0.1)",
+                              color: dayFilter === opt.value ? "#bae6fd" : "#e2e8f0",
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {statusModePopover === "sort" && (
+                      <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                        {[
+                          { value: "manual", label: "Manual order" },
+                          { value: "used-oldest", label: "Used: Oldest first" },
+                          { value: "used-newest", label: "Used: Newest first" },
+                          { value: "next-soonest", label: "Next available: Soonest" },
+                        ].map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => {
+                              setSortMode(opt.value)
+                              setStatusModePopover(null)
+                            }}
+                            style={{
+                              minHeight: "40px",
+                              padding: "0 12px",
+                              borderRadius: "8px",
+                              textAlign: "left",
+                              fontSize: "0.85rem",
+                              fontWeight: 600,
+                              cursor: "pointer",
+                              background: sortMode === opt.value ? "rgba(245, 158, 11, 0.2)" : "rgba(255,255,255,0.04)",
+                              border: sortMode === opt.value ? "1px solid rgba(245, 158, 11, 0.65)" : "1px solid rgba(255,255,255,0.1)",
+                              color: sortMode === opt.value ? "#fde68a" : "#e2e8f0",
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {statusModePopover === "sync" && (
+                      <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                        <div style={{ fontSize: "0.8rem", color: "#cbd5e1" }}>
+                          Status: <strong>{cloudSyncState}</strong>
+                          {lastSyncedLabel ? ` · Last synced ${lastSyncedLabel}` : ""}
+                          {queuedCount > 0 ? ` · ${queuedCount} queued` : ""}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void performCloudPull({ force: true })
+                            setStatusModePopover(null)
+                          }}
+                          style={{
+                            minHeight: "40px",
+                            borderRadius: "8px",
+                            background: "rgba(16, 185, 129, 0.2)",
+                            border: "1px solid rgba(16, 185, 129, 0.6)",
+                            color: "#a7f3d0",
+                            fontSize: "0.85rem",
+                            fontWeight: 700,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            gap: "6px",
+                            cursor: "pointer",
+                          }}
+                        >
+                          <RefreshCw className="h-4 w-4" />
+                          <span>Sync now</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {statusModePopover === "addAgent" && (
+                      <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                        <select
+                          className="ag-tracker-select"
+                          value={statusModeAddAgentChoice}
+                          onChange={(e) => setStatusModeAddAgentChoice(e.target.value)}
+                          style={{ height: "38px", fontSize: "0.85rem", padding: "0 10px" }}
+                        >
+                          {Array.from(new Set([...DEFAULT_AGENTS, ...customAgents])).map((ag) => (
+                            <option key={ag} value={ag}>{ag}</option>
+                          ))}
+                          <option value="__other__">Other...</option>
+                        </select>
+                        {statusModeAddAgentChoice === "__other__" && (
+                          <input
+                            type="text"
+                            className="ag-tracker-input"
+                            placeholder="Type agent name..."
+                            value={statusModeAddAgentCustom}
+                            onChange={(e) => setStatusModeAddAgentCustom(e.target.value)}
+                            style={{ height: "38px", fontSize: "0.85rem", padding: "0 10px" }}
+                          />
+                        )}
+                        <select
+                          className="ag-tracker-select"
+                          value={statusModeAddAgentTarget}
+                          onChange={(e) => setStatusModeAddAgentTarget(e.target.value)}
+                          style={{ height: "38px", fontSize: "0.85rem", padding: "0 10px" }}
+                        >
+                          <option value="__all__">All accounts ({allRows.length})</option>
+                          {allRows.map((r, i) => (
+                            <option key={r.id || i} value={String(i)}>{r.label}</option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const agentName =
+                              statusModeAddAgentChoice === "__other__"
+                                ? statusModeAddAgentCustom.trim()
+                                : statusModeAddAgentChoice
+                            if (!agentName) return
+                            if (!DEFAULT_AGENTS.includes(agentName) && !customAgents.includes(agentName)) {
+                              const nextCustom = [...customAgents, agentName]
+                              setCustomAgents(nextCustom)
+                              saveCustomAgents(nextCustom)
+                            }
+                            if (statusModeAddAgentTarget === "__all__") {
+                              handleAddAgentToAllAccounts(agentName)
+                            } else {
+                              const idx = Number(statusModeAddAgentTarget)
+                              if (!Number.isNaN(idx) && idx >= 0 && idx < allRows.length) {
+                                handleAddAgentLine(idx, agentName)
+                              }
+                            }
+                            setStatusModeAddAgentCustom("")
+                            setStatusModePopover(null)
+                          }}
+                          style={{
+                            minHeight: "40px",
+                            borderRadius: "8px",
+                            background: "rgba(59, 130, 246, 0.25)",
+                            border: "1px solid rgba(96, 165, 250, 0.7)",
+                            color: "#eff6ff",
+                            fontSize: "0.85rem",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Add Agent
+                        </button>
+                      </div>
+                    )}
+
+                    {statusModePopover === "reports" && (
+                      <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "0.82rem", color: "#cbd5e1" }}>
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                          <div style={{ padding: "8px 10px", borderRadius: "8px", background: "rgba(16,185,129,0.12)", border: "1px solid rgba(16,185,129,0.3)" }}>
+                            <div style={{ fontSize: "0.7rem", color: "#6ee7b7" }}>Ready</div>
+                            <div style={{ fontSize: "1.1rem", fontWeight: 800, color: "#fff" }}>{readyCount}</div>
+                          </div>
+                          <div style={{ padding: "8px 10px", borderRadius: "8px", background: "rgba(59,130,246,0.12)", border: "1px solid rgba(59,130,246,0.3)" }}>
+                            <div style={{ fontSize: "0.7rem", color: "#93c5fd" }}>Used today</div>
+                            <div style={{ fontSize: "1.1rem", fontWeight: 800, color: "#fff" }}>{todayStripData.usedTodayCount}</div>
+                          </div>
+                        </div>
+                        <div>
+                          Next recommended: <strong>{todayStripData.nextAccount || "All used today"}</strong>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStatusModePopover(null)
+                            exitStatusMode(false)
+                            setReportsOpen(true)
+                          }}
+                          style={{
+                            minHeight: "38px",
+                            borderRadius: "8px",
+                            background: "rgba(59, 130, 246, 0.2)",
+                            border: "1px solid rgba(96, 165, 250, 0.5)",
+                            color: "#bfdbfe",
+                            fontSize: "0.8rem",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Open full Reports
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Help modal above Status Mode overlay */}
+              {statusModePopover === "help" && (
+                <div className="ag-status-mode-popover" style={{ position: "fixed", inset: 0, zIndex: 2147483060 }}>
+                  <AgAccountTrackerHelpModal
+                    isOpen
+                    onClose={() => setStatusModePopover(null)}
+                    theme={theme}
+                  />
+                </div>
+              )}
             </div>
           )
         })(),
