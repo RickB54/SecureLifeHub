@@ -3308,6 +3308,9 @@ nav.journal-bottom-nav {
   .journal-root .ag-tracker-mobile-cards.ag-tracker-mobile-only {
     display: flex !important;
   }
+  .journal-root .ag-tracker-dialog.ag-status-mode-active .ag-status-mode-hide-mobile {
+    display: none !important;
+  }
 }
 
 /* Base Dialog Dark Navy Theme */

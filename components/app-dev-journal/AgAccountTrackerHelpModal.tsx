@@ -250,6 +250,16 @@ export default function AgAccountTrackerHelpModal({
             <div className="space-y-3.5 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="p-3 rounded-lg border border-border bg-card">
+                  <div className="flex items-center gap-2 font-bold text-sm text-sky-400 mb-1">
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>Status Mode (Phone)</span>
+                  </div>
+                  <p className="text-gray-400">
+                    Tap <strong>Status</strong> in the top bar on your phone to hide dates and toolbars and see all 8 accounts&apos; AI agents (Gemini only on 1 line, or Gemini + Claude side-by-side) on one screen. Tap any status badge to edit immediately; tap <strong>Exit Status</strong> to return.
+                  </p>
+                </div>
+
+                <div className="p-3 rounded-lg border border-border bg-card">
                   <div className="flex items-center gap-2 font-bold text-sm text-amber-400 mb-1">
                     <Zap className="h-4 w-4" />
                     <span>Quick Log</span>
