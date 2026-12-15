@@ -3308,15 +3308,11 @@ nav.journal-bottom-nav {
   .journal-root .ag-tracker-mobile-cards.ag-tracker-mobile-only {
     display: flex !important;
   }
-  .ag-status-fullscreen-overlay {
-    display: flex !important;
-  }
 }
 
-@media (min-width: 768px) {
-  .ag-status-fullscreen-overlay {
-    display: none !important;
-  }
+/* Hide floating global Sticky Notes launcher while AG Tracker full-screen Status Mode is active */
+body.ag-status-mode-open [data-global-sticky-launcher="true"] {
+  display: none !important;
 }
 
 /* Base Dialog Dark Navy Theme */

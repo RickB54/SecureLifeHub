@@ -813,15 +813,15 @@ function StatusPopupMenu({
     { label: "Clear", value: "", color: "#9ca3af" },
   ]
 
-  return (
+  const menuNode = (
     <div
       ref={menuRef}
-      className="ag-status-popup-menu"
+      className="ag-status-popup-menu journal-root"
       style={{
         position: "fixed",
-        top: Math.min(pos.top, window.innerHeight - 170),
-        left: Math.min(pos.left, window.innerWidth - 130),
-        zIndex: 100002,
+        top: Math.max(8, Math.min(pos.top, (typeof window !== "undefined" ? window.innerHeight : 800) - 180)),
+        left: Math.max(8, Math.min(pos.left, (typeof window !== "undefined" ? window.innerWidth : 400) - 140)),
+        zIndex: 2147483100,
       }}
     >
       {options.map((opt) => (
@@ -840,6 +840,8 @@ function StatusPopupMenu({
       ))}
     </div>
   )
+
+  return typeof document !== "undefined" ? createPortal(menuNode, document.body) : menuNode
 }
 
 // ============================================================
@@ -3020,30 +3022,93 @@ function AgAccountTrackerModalInner({
   const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null)
   const notesTextareaRef = useRef<HTMLTextAreaElement>(null)
   const mobileCardsRef = useRef<HTMLDivElement>(null)
+  const pcTableWrapRef = useRef<HTMLDivElement>(null)
 
-  // Phone-only compact Status Mode (shows all accounts' AI agent statuses on one screen without dates/clutter)
-  const [mobileStatusMode, setMobileStatusMode] = useState<boolean>(false)
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem("slh_ag_mobile_status_mode_v1")
-      if (saved === "1") setMobileStatusMode(true)
-    } catch {}
-  }, [])
-  const toggleMobileStatusMode = useCallback(() => {
-    setMobileStatusMode((prev) => {
-      const next = !prev
-      try {
-        window.localStorage.setItem("slh_ag_mobile_status_mode_v1", next ? "1" : "0")
-      } catch {}
-      if (next) {
-        requestAnimationFrame(() => {
-          mobileCardsRef.current?.scrollTo({ top: 0, behavior: "auto" })
-          if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "auto" })
-        })
+  // True full-screen Status Mode (phone AND desktop, portaled to document.body)
+  const [statusModeOpen, setStatusModeOpen] = useState<boolean>(false)
+  const statusModeHistoryPushedRef = useRef<boolean>(false)
+  const savedScrollRef = useRef<{ winY: number; mobileY: number; pcY: number }>({ winY: 0, mobileY: 0, pcY: 0 })
+
+  const exitStatusMode = useCallback((fromPopState = false) => {
+    setStatusMenu(null)
+    setStatusModeOpen(false)
+    if (typeof document !== "undefined" && document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {})
+    }
+    if (!fromPopState && statusModeHistoryPushedRef.current && typeof window !== "undefined") {
+      statusModeHistoryPushedRef.current = false
+      if (window.history.state?.agStatusMode) {
+        window.history.back()
       }
-      return next
+    } else if (fromPopState) {
+      statusModeHistoryPushedRef.current = false
+    }
+    requestAnimationFrame(() => {
+      if (typeof window !== "undefined") window.scrollTo(0, savedScrollRef.current.winY)
+      if (mobileCardsRef.current) mobileCardsRef.current.scrollTop = savedScrollRef.current.mobileY
+      if (pcTableWrapRef.current) pcTableWrapRef.current.scrollTop = savedScrollRef.current.pcY
     })
   }, [])
+
+  const enterStatusMode = useCallback(() => {
+    if (typeof window !== "undefined") {
+      savedScrollRef.current = {
+        winY: window.scrollY || 0,
+        mobileY: mobileCardsRef.current?.scrollTop || 0,
+        pcY: pcTableWrapRef.current?.scrollTop || 0,
+      }
+      try {
+        window.history.pushState({ ...(window.history.state || {}), agStatusMode: true }, "")
+        statusModeHistoryPushedRef.current = true
+      } catch {}
+    }
+    setStatusModeOpen(true)
+    try {
+      if (typeof document !== "undefined" && !document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {})
+      }
+    } catch {}
+  }, [])
+
+  const toggleStatusMode = useCallback(() => {
+    if (statusModeOpen) exitStatusMode(false)
+    else enterStatusMode()
+  }, [statusModeOpen, enterStatusMode, exitStatusMode])
+
+  // Lock background scroll, hide floating Sticky Notes button, and handle Esc + Android Back while Status Mode is open
+  useEffect(() => {
+    if (!statusModeOpen || typeof document === "undefined" || typeof window === "undefined") return
+    const prevBodyOverflow = document.body.style.overflow
+    const prevHtmlOverflow = document.documentElement.style.overflow
+    document.body.style.overflow = "hidden"
+    document.documentElement.style.overflow = "hidden"
+    document.body.classList.add("ag-status-mode-open")
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        // If the status picker popup is open, let its Escape listener close it first
+        if (document.querySelector(".ag-status-popup-menu")) return
+        e.preventDefault()
+        e.stopPropagation()
+        exitStatusMode(false)
+      }
+    }
+    const onPopState = () => {
+      if (statusModeHistoryPushedRef.current) {
+        exitStatusMode(true)
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown, true)
+    window.addEventListener("popstate", onPopState)
+    return () => {
+      document.body.style.overflow = prevBodyOverflow
+      document.documentElement.style.overflow = prevHtmlOverflow
+      document.body.classList.remove("ag-status-mode-open")
+      window.removeEventListener("keydown", onKeyDown, true)
+      window.removeEventListener("popstate", onPopState)
+    }
+  }, [statusModeOpen, exitStatusMode])
 
   // Re-evaluate every 60s & at midnight
   useEffect(() => {
@@ -5444,7 +5509,7 @@ function AgAccountTrackerModalInner({
 
         {/* Centered Dialog Container */}
         <div
-          className={`ag-tracker-dialog journal-theme-${theme}${mobileStatusMode ? " ag-status-mode-active" : ""}`}
+          className={`ag-tracker-dialog journal-theme-${theme}`}
           onClick={(e) => e.stopPropagation()}
           style={{ width: "min(98vw, 1400px)", height: "96vh", display: "flex", flexDirection: "column", overflow: "hidden" }}
         >
@@ -5524,8 +5589,27 @@ function AgAccountTrackerModalInner({
               </span>
             </div>
 
-            {/* PC Header action buttons: Quick Log | Agents | Reports | Current App | Data ▾ | Paid | Help */}
+            {/* PC Header action buttons: Status Mode | Quick Log | Agents | Reports | Current App | Data ▾ | Paid | Help */}
             <div style={{ display: "flex", alignItems: "center", gap: "4px", flexShrink: 0, whiteSpace: "nowrap" }}>
+              <button
+                type="button"
+                className="ag-tracker-btn"
+                onClick={toggleStatusMode}
+                aria-pressed={statusModeOpen}
+                title={statusModeOpen ? "Exit Status Mode" : "Status Mode: full-screen status-only view"}
+                style={{
+                  fontSize: "0.75rem",
+                  padding: "0.2rem 0.5rem",
+                  height: "26px",
+                  background: statusModeOpen ? "rgba(14, 165, 233, 0.25)" : "rgba(56, 189, 248, 0.12)",
+                  borderColor: statusModeOpen ? "rgba(56, 189, 248, 0.75)" : "rgba(56, 189, 248, 0.35)",
+                  color: "#bae6fd",
+                  fontWeight: 700,
+                }}
+              >
+                <Activity className="h-3.5 w-3.5 text-sky-400" />
+                <span>{statusModeOpen ? "Exit" : "Status Mode"}</span>
+              </button>
               <button
                 type="button"
                 className="ag-tracker-btn font-bold text-amber-300 border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20"
@@ -5622,16 +5706,16 @@ function AgAccountTrackerModalInner({
               <button
                 type="button"
                 className="ag-tracker-btn"
-                onClick={toggleMobileStatusMode}
+                onClick={toggleStatusMode}
                 title={
-                  mobileStatusMode
+                  statusModeOpen
                     ? "Exit Status Mode and return to full tracker view"
-                    : "Status Mode: view and edit all AI agent statuses on one screen"
+                    : "Status Mode: full-screen status-only view"
                 }
-                aria-pressed={mobileStatusMode}
+                aria-pressed={statusModeOpen}
                 style={{
                   height: "36px",
-                  padding: mobileStatusMode ? "0 10px" : "0 8px",
+                  padding: "0 8px",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -5640,50 +5724,46 @@ function AgAccountTrackerModalInner({
                   fontSize: "0.72rem",
                   fontWeight: 700,
                   borderRadius: "8px",
-                  background: mobileStatusMode ? "rgba(14, 165, 233, 0.22)" : "rgba(56, 189, 248, 0.12)",
-                  border: mobileStatusMode ? "1px solid rgba(56, 189, 248, 0.7)" : "1px solid rgba(56, 189, 248, 0.35)",
-                  color: mobileStatusMode ? "#bae6fd" : "#7dd3fc",
+                  background: statusModeOpen ? "rgba(14, 165, 233, 0.25)" : "rgba(56, 189, 248, 0.12)",
+                  border: statusModeOpen ? "1px solid rgba(56, 189, 248, 0.7)" : "1px solid rgba(56, 189, 248, 0.35)",
+                  color: statusModeOpen ? "#bae6fd" : "#7dd3fc",
                   whiteSpace: "nowrap",
                 }}
               >
                 <Activity className="h-3.5 w-3.5 shrink-0" />
-                <span>{mobileStatusMode ? "Exit Status" : "Status"}</span>
+                <span>{statusModeOpen ? "Exit" : "Status"}</span>
               </button>
 
-              {!mobileStatusMode && (
-                <>
-                  <button
-                    type="button"
-                    className="ag-tracker-btn"
-                    onClick={(e) => handleOpenDayDetails(e.currentTarget)}
-                    title="Day details"
-                    style={{ width: "32px", height: "36px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </button>
+              <button
+                type="button"
+                className="ag-tracker-btn"
+                onClick={(e) => handleOpenDayDetails(e.currentTarget)}
+                title="Day details"
+                style={{ width: "32px", height: "36px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
 
-                  <button
-                    type="button"
-                    className="ag-tracker-btn"
-                    onClick={handleAddTracker}
-                    title="Add tracker day"
-                    style={{ width: "32px", height: "36px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                  </button>
+              <button
+                type="button"
+                className="ag-tracker-btn"
+                onClick={handleAddTracker}
+                title="Add tracker day"
+                style={{ width: "32px", height: "36px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
 
-                  <button
-                    type="button"
-                    className="ag-tracker-btn ag-tracker-btn-danger"
-                    onClick={(e) => handleDeleteTracker(activeIndex, e)}
-                    title="Delete this day"
-                    aria-label="Delete this day"
-                    style={{ width: "32px", height: "36px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </>
-              )}
+              <button
+                type="button"
+                className="ag-tracker-btn ag-tracker-btn-danger"
+                onClick={(e) => handleDeleteTracker(activeIndex, e)}
+                title="Delete this day"
+                aria-label="Delete this day"
+                style={{ width: "32px", height: "36px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
 
               <span
                 style={{
@@ -5699,7 +5779,6 @@ function AgAccountTrackerModalInner({
             </div>
 
             {/* Mobile Row 2: Compact icon buttons (>= 44px height, no overflow): Log, Agents, Reports, App, Paid, Data, Help */}
-            {!mobileStatusMode && (
             <div style={{ display: "flex", alignItems: "center", gap: "3px", width: "100%", padding: "3px 6px 6px", boxSizing: "border-box", overflow: "hidden" }}>
               <button
                 type="button"
@@ -5783,11 +5862,9 @@ function AgAccountTrackerModalInner({
                 <span style={{ fontSize: "9px", lineHeight: 1 }}>Help</span>
               </button>
             </div>
-            )}
           </div>
 
           {/* CLOUD SYNC STATUS + ENVIRONMENT BADGE BAR */}
-          <div className="ag-status-mode-hide-mobile" style={{ flexShrink: 0 }}>
           <AgSyncStatusBar
             envLabel={envBadgeInfo.env}
             projectRef={envBadgeInfo.projectRef}
@@ -5807,7 +5884,6 @@ function AgAccountTrackerModalInner({
               }
             }}
           />
-          </div>
 
           {/* ══════════════════════════════════════════════════
               ROW 2: PC TOOLBAR (30px sticky)
@@ -6045,7 +6121,7 @@ function AgAccountTrackerModalInner({
               PC TABLE: 26px header + 16 compact sub-rows
               (Strictly active at 768px and wider)
           ══════════════════════════════════════════════════ */}
-          <div className="ag-tracker-pc-table-wrap ag-tracker-pc-only" style={{ flex: "1 1 auto", overflowY: "auto", overflowX: "auto", minHeight: 0, backgroundColor: "#0b1120" }}>
+          <div ref={pcTableWrapRef} className="ag-tracker-pc-table-wrap ag-tracker-pc-only" style={{ flex: "1 1 auto", overflowY: "auto", overflowX: "auto", minHeight: 0, backgroundColor: "#0b1120" }}>
             <table className="ag-tracker-table" style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed" }}>
               {/* Sticky Column Headers (26px) */}
               <thead>
@@ -6534,221 +6610,329 @@ function AgAccountTrackerModalInner({
         </div>
       </div>
 
-      {/* Phone Full-Screen Status-Only Overlay (covers all app headers, toolbars, and bottom nav on < 768px) */}
-      {mobileStatusMode && typeof document !== "undefined" && createPortal(
-        <div
-          className={`ag-status-fullscreen-overlay journal-root journal-theme-${theme}`}
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 99990,
-            width: "100vw",
-            height: "100dvh",
-            backgroundColor: "#0b1120",
-            display: "flex",
-            flexDirection: "column",
-            overflow: "hidden",
-            boxSizing: "border-box",
-          }}
-        >
-          {/* Minimal 34px top bar: Date + save dot + Exit Status */}
-          <div
-            style={{
-              height: "34px",
-              minHeight: "34px",
-              flexShrink: 0,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "8px",
-              padding: "0 8px",
-              backgroundColor: "#0f172a",
-              borderBottom: "1px solid rgba(255, 255, 255, 0.1)",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
-              <span
-                style={{
-                  width: "8px",
-                  height: "8px",
-                  borderRadius: "50%",
-                  backgroundColor: saveStatus === "saving" ? "#f59e0b" : "#10b981",
-                  flexShrink: 0,
-                }}
-                title={saveStatus === "saving" ? "Saving..." : "Saved"}
-              />
-              <span
-                style={{
-                  fontSize: "0.78rem",
-                  fontWeight: 700,
-                  color: "#e2e8f0",
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                }}
-              >
-                {currentTracker.date || currentTracker.title} · Status Mode
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={toggleMobileStatusMode}
-              aria-label="Exit Status Mode"
+      {/* Full-Screen Status Mode Overlay (phone AND desktop, portaled directly into document.body) */}
+      {statusModeOpen && typeof document !== "undefined" && createPortal(
+        (() => {
+          const allRows = currentTracker.rows || []
+          // Collect all unique agents currently in use across any account (Gemini first, Claude second, then any others)
+          const agentSet = new Set<string>()
+          for (const row of allRows) {
+            for (const ag of getRowAgents(row)) {
+              agentSet.add(ag)
+            }
+          }
+          const statusModeAgents: string[] = []
+          if (agentSet.has("Gemini")) {
+            statusModeAgents.push("Gemini")
+            agentSet.delete("Gemini")
+          }
+          if (agentSet.has("Claude")) {
+            statusModeAgents.push("Claude")
+            agentSet.delete("Claude")
+          }
+          for (const ag of agentSet) {
+            statusModeAgents.push(ag)
+          }
+
+          const colCount = Math.max(1, statusModeAgents.length)
+          const allowScroll = allRows.length > 10
+          const gridCols =
+            statusModeAgents.length <= 1
+              ? "minmax(0, 1fr) minmax(112px, 148px)"
+              : `minmax(0, 1fr) repeat(${colCount}, minmax(88px, 132px))`
+
+          return (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Status Mode"
+              className={`ag-status-fullscreen-overlay journal-root journal-theme-${theme}`}
               style={{
-                height: "26px",
-                padding: "0 10px",
-                borderRadius: "6px",
-                background: "rgba(56, 189, 248, 0.18)",
-                border: "1px solid rgba(56, 189, 248, 0.55)",
-                color: "#bae6fd",
-                fontSize: "0.72rem",
-                fontWeight: 700,
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "4px",
-                cursor: "pointer",
-                flexShrink: 0,
+                position: "fixed",
+                inset: 0,
+                zIndex: 2147483000,
+                width: "100vw",
+                height: "100dvh",
+                backgroundColor: "#0b1120",
+                color: "#f8fafc",
+                display: "flex",
+                flexDirection: "column",
+                overflow: "hidden",
+                paddingTop: "env(safe-area-inset-top, 0px)",
+                paddingBottom: "env(safe-area-inset-bottom, 0px)",
+                paddingLeft: "env(safe-area-inset-left, 0px)",
+                paddingRight: "env(safe-area-inset-right, 0px)",
+                boxSizing: "border-box",
               }}
             >
-              <X className="h-3.5 w-3.5" />
-              <span>Exit Status</span>
-            </button>
-          </div>
-
-          {/* Full-screen 8-account / up-to-16-line status list */}
-          <div
-            style={{
-              flex: "1 1 auto",
-              minHeight: 0,
-              display: "flex",
-              flexDirection: "column",
-              gap: "3px",
-              padding: "4px 6px env(safe-area-inset-bottom, 6px)",
-              overflowY: "auto",
-              overflowX: "hidden",
-              boxSizing: "border-box",
-            }}
-          >
-            {displayRows.map((row, rIdx) => {
-              const actualRIdx = currentTracker.rows.indexOf(row)
-              const effectiveRIdx = actualRIdx >= 0 ? actualRIdx : rIdx
-              const rowKey = getRowKey(row, effectiveRIdx)
-              const agents = getRowAgents(row)
-
-              return (
+              {/* Single thin top strip: "Status Mode" (left) and "Exit" button (right) */}
+              <div
+                style={{
+                  flexShrink: 0,
+                  backgroundColor: "#0f172a",
+                  borderBottom: "1px solid rgba(255, 255, 255, 0.1)",
+                }}
+              >
                 <div
-                  key={`fs-status-${rowKey}`}
                   style={{
-                    flex: "1 1 0",
-                    minHeight: agents.length > 1 ? "56px" : "34px",
-                    background: "#111827",
-                    border: "1px solid rgba(255, 255, 255, 0.1)",
-                    borderRadius: "6px",
-                    padding: "2px 8px",
+                    maxWidth: "860px",
+                    width: "100%",
+                    margin: "0 auto",
+                    minHeight: "46px",
                     display: "flex",
-                    flexDirection: "column",
-                    justifyContent: "center",
-                    gap: "2px",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "12px",
+                    padding: "2px 10px",
                     boxSizing: "border-box",
                   }}
                 >
-                  {agents.length === 0 ? (
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-                      <span style={{ fontWeight: 700, fontSize: "0.84rem", color: "#ffffff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                        {row.label}
-                      </span>
-                      <span style={{ fontSize: "0.72rem", color: "#64748b" }}>No agents</span>
-                    </div>
+                  <span
+                    style={{
+                      fontSize: "0.95rem",
+                      fontWeight: 800,
+                      letterSpacing: "0.01em",
+                      color: "#f8fafc",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    Status Mode
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => exitStatusMode(false)}
+                    aria-label="Exit Status Mode"
+                    style={{
+                      minHeight: "44px",
+                      minWidth: "74px",
+                      padding: "0 14px",
+                      borderRadius: "8px",
+                      background: "rgba(56, 189, 248, 0.16)",
+                      border: "1px solid rgba(56, 189, 248, 0.55)",
+                      color: "#bae6fd",
+                      fontSize: "0.84rem",
+                      fontWeight: 700,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: "6px",
+                      cursor: "pointer",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <X className="h-4 w-4" />
+                    <span>Exit</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Centered status-only table container (full remaining height) */}
+              <div
+                style={{
+                  flex: "1 1 auto",
+                  minHeight: 0,
+                  maxWidth: "860px",
+                  width: "100%",
+                  margin: "0 auto",
+                  display: "flex",
+                  flexDirection: "column",
+                  padding: "6px 8px 8px",
+                  boxSizing: "border-box",
+                  overflow: "hidden",
+                }}
+              >
+                {/* Small agent column header */}
+                <div
+                  style={{
+                    flexShrink: 0,
+                    display: "grid",
+                    gridTemplateColumns: gridCols,
+                    alignItems: "center",
+                    gap: "8px",
+                    padding: "2px 10px 6px",
+                    borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
+                    marginBottom: "4px",
+                  }}
+                >
+                  <span
+                    style={{
+                      fontSize: "0.7rem",
+                      fontWeight: 800,
+                      textTransform: "uppercase",
+                      letterSpacing: "0.06em",
+                      color: "#94a3b8",
+                    }}
+                  >
+                    Account
+                  </span>
+                  {statusModeAgents.length === 0 ? (
+                    <span
+                      style={{
+                        fontSize: "0.7rem",
+                        fontWeight: 800,
+                        textTransform: "uppercase",
+                        letterSpacing: "0.06em",
+                        color: "#94a3b8",
+                        textAlign: "center",
+                      }}
+                    >
+                      Agents
+                    </span>
                   ) : (
-                    agents.map((ag, agIdx) => {
-                      const agLines = row.lines.filter((l) => l.agent === ag)
-                      const latestLine = [...agLines].sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]
-                      const st = latestLine?.status || ""
-
-                      return (
-                        <div
-                          key={`${rowKey}-${ag}`}
-                          style={{
-                            display: "grid",
-                            gridTemplateColumns: "minmax(0, 1fr) 68px 82px",
-                            alignItems: "center",
-                            gap: "6px",
-                            minHeight: "26px",
-                            borderTop: agIdx > 0 ? "1px solid rgba(255, 255, 255, 0.06)" : "none",
-                            paddingTop: agIdx > 0 ? "2px" : "0",
-                          }}
-                        >
-                          <span
-                            style={{
-                              fontWeight: 700,
-                              fontSize: "0.84rem",
-                              color: agIdx === 0 ? "#ffffff" : "transparent",
-                              whiteSpace: "nowrap",
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              userSelect: agIdx === 0 ? "auto" : "none",
-                            }}
-                            aria-hidden={agIdx > 0}
-                          >
-                            {row.label}
-                          </span>
-
-                          <span
-                            style={{
-                              fontSize: "0.78rem",
-                              fontWeight: 700,
-                              color: ag === "Gemini" ? "#60a5fa" : "#a78bfa",
-                              whiteSpace: "nowrap",
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                            }}
-                          >
-                            {ag}
-                          </span>
-
-                          <button
-                            type="button"
-                            className={`ag-status-badge ${
-                              st === "In use"
-                                ? "ag-status-in-use"
-                                : st === "Low"
-                                ? "ag-status-low"
-                                : st === "Done"
-                                ? "ag-status-done"
-                                : "ag-status-empty"
-                            }`}
-                            style={{
-                              fontSize: "0.7rem",
-                              padding: "2px 6px",
-                              width: "100%",
-                              minHeight: "25px",
-                              cursor: "pointer",
-                              textAlign: "center",
-                            }}
-                            onClick={(e) => {
-                              const rect = e.currentTarget.getBoundingClientRect()
-                              const topPos = Math.max(8, Math.min(rect.bottom + 2, window.innerHeight - 210))
-                              const leftPos = Math.max(8, Math.min(rect.left, window.innerWidth - 180))
-                              setStatusMenu({
-                                rIdx: effectiveRIdx,
-                                agentName: ag,
-                                currentStatus: st,
-                                pos: { top: topPos, left: leftPos },
-                              })
-                            }}
-                            title={`Tap to change ${row.label} ${ag} status`}
-                          >
-                            {st ? st.toUpperCase() : "Status"}
-                          </button>
-                        </div>
-                      )
-                    })
+                    statusModeAgents.map((ag) => (
+                      <span
+                        key={`hdr-${ag}`}
+                        style={{
+                          fontSize: "0.75rem",
+                          fontWeight: 800,
+                          color: ag === "Gemini" ? "#60a5fa" : "#a78bfa",
+                          textAlign: "center",
+                          whiteSpace: "nowrap",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                        }}
+                      >
+                        {ag}
+                      </span>
+                    ))
                   )}
                 </div>
-              )
-            })}
-          </div>
-        </div>,
+
+                {/* One row per Google account in manual order, sharing full height equally (<= 10 rows) or scrollable (> 10 rows) */}
+                <div
+                  style={{
+                    flex: "1 1 auto",
+                    minHeight: 0,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "5px",
+                    overflowY: allowScroll ? "auto" : "hidden",
+                    overflowX: "hidden",
+                  }}
+                >
+                  {allRows.map((row, rIdx) => {
+                    const rowKey = getRowKey(row, rIdx)
+                    const rowAgents = getRowAgents(row)
+                    const rowAgentSet = new Set(rowAgents)
+
+                    return (
+                      <div
+                        key={`fs-row-${rowKey}`}
+                        style={{
+                          flex: allowScroll ? "0 0 auto" : "1 1 0",
+                          minHeight: "48px",
+                          background: "#111827",
+                          border: "1px solid rgba(255, 255, 255, 0.1)",
+                          borderRadius: "8px",
+                          padding: "4px 10px",
+                          display: "grid",
+                          gridTemplateColumns: gridCols,
+                          alignItems: "center",
+                          gap: "8px",
+                          boxSizing: "border-box",
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontWeight: 700,
+                            fontSize: "0.95rem",
+                            color: "#ffffff",
+                            whiteSpace: "nowrap",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            minWidth: 0,
+                          }}
+                        >
+                          {row.label}
+                        </span>
+
+                        {rowAgents.length === 0 ? (
+                          <span
+                            style={{
+                              gridColumn: `2 / span ${colCount}`,
+                              textAlign: "center",
+                              fontSize: "0.8rem",
+                              color: "#64748b",
+                              fontStyle: "italic",
+                            }}
+                          >
+                            No agents
+                          </span>
+                        ) : (
+                          statusModeAgents.map((ag) => {
+                            if (!rowAgentSet.has(ag)) {
+                              return (
+                                <span
+                                  key={`${rowKey}-${ag}-missing`}
+                                  style={{
+                                    textAlign: "center",
+                                    fontSize: "0.9rem",
+                                    color: "#475569",
+                                    userSelect: "none",
+                                  }}
+                                >
+                                  —
+                                </span>
+                              )
+                            }
+                            const agLines = row.lines.filter((l) => l.agent === ag)
+                            const latestLine = [...agLines].sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]
+                            const st = latestLine?.status || ""
+
+                            return (
+                              <button
+                                key={`${rowKey}-${ag}`}
+                                type="button"
+                                className={`ag-status-badge ${
+                                  st === "In use"
+                                    ? "ag-status-in-use"
+                                    : st === "Low"
+                                    ? "ag-status-low"
+                                    : st === "Done"
+                                    ? "ag-status-done"
+                                    : "ag-status-empty"
+                                }`}
+                                style={{
+                                  width: "100%",
+                                  minHeight: "44px",
+                                  padding: "4px 8px",
+                                  fontSize: "0.78rem",
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  boxSizing: "border-box",
+                                }}
+                                onClick={(e) => {
+                                  const rect = e.currentTarget.getBoundingClientRect()
+                                  const openUp = rect.bottom + 185 > window.innerHeight
+                                  const topPos = openUp
+                                    ? Math.max(8, rect.top - 172)
+                                    : rect.bottom + 4
+                                  const leftPos = Math.max(8, Math.min(rect.left, window.innerWidth - 150))
+                                  setStatusMenu({
+                                    rIdx,
+                                    agentName: ag,
+                                    currentStatus: st,
+                                    pos: { top: topPos, left: leftPos },
+                                  })
+                                }}
+                                title={`Change ${row.label} ${ag} status`}
+                              >
+                                {st ? st.toUpperCase() : "Status"}
+                              </button>
+                            )
+                          })
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            </div>
+          )
+        })(),
         document.body
       )}
 

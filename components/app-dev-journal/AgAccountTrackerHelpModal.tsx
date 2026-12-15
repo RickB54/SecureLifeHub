@@ -252,10 +252,10 @@ export default function AgAccountTrackerHelpModal({
                 <div className="p-3 rounded-lg border border-border bg-card">
                   <div className="flex items-center gap-2 font-bold text-sm text-sky-400 mb-1">
                     <CheckCircle2 className="h-4 w-4" />
-                    <span>Status Mode (Phone)</span>
+                    <span>Status Mode (Phone &amp; Desktop)</span>
                   </div>
                   <p className="text-gray-400">
-                    Tap <strong>Status</strong> in the top bar on your phone to hide dates and toolbars and see all 8 accounts&apos; AI agents (Gemini only on 1 line, or Gemini + Claude side-by-side) on one screen. Tap any status badge to edit immediately; tap <strong>Exit Status</strong> to return.
+                    Tap <strong>Status</strong> (phone) or <strong>Status Mode</strong> (desktop) in the header to open a clutter-free full-screen table showing every account in your manual order with one tappable status pill per active AI agent. Press <strong>Exit</strong>, <strong>Esc</strong>, or Android <strong>Back</strong> to return to the normal view.
                   </p>
                 </div>
 
