@@ -63,6 +63,11 @@ export interface StorageLike {
 export const EGRESS_HISTORY_LS_KEY = "slh_egress_history_v1"
 export const EGRESS_HISTORY_MAX_ENTRIES = 50
 
+export function canParseEgressText(text: string | null | undefined, busy: boolean): boolean {
+  if (busy) return false
+  return typeof text === "string" && text.trim().length > 0
+}
+
 // ============================================================
 // FORMATTING HELPERS (no timezone shift, small-value safe)
 // ============================================================

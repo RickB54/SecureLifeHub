@@ -17,6 +17,7 @@ import { useAuth } from "@/components/auth-provider"
 import {
   EGRESS_HISTORY_UPDATED_EVENT,
   EGRESS_UPDATED_EVENT,
+  canParseEgressText,
   clearEgressHistory,
   computeEgressStats,
   fetchEgressMonitorCached,
@@ -82,6 +83,7 @@ export function SupabaseEgressSection() {
   const [expandedHistoryIds, setExpandedHistoryIds] = useState<Record<string, boolean>>({})
   const [confirmClearHistory, setConfirmClearHistory] = useState(false)
   const clearConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pasteTextareaRef = useRef<HTMLTextAreaElement | null>(null)
 
   useEffect(() => {
     if (!isAllowed || !user?.id) return
@@ -161,32 +163,37 @@ export function SupabaseEgressSection() {
     }
     setUsageUrlError(null)
     setSaving(true)
-    const res = await saveEgressMonitor(user.id, user.email, {
-      plan_limit_gb: numericPlan,
-      used_gb: numericUsed,
-      cycle_start: cycleStart,
-      cycle_end: cycleEnd,
-      usage_url: validation.normalized,
-      est_used_mb: estUsedMb,
-    })
-    setSaving(false)
-    if (res.error || !res.row) {
-      setErrorMsg(res.error || "Failed to save egress settings.")
-      return
+    try {
+      const res = await saveEgressMonitor(user.id, user.email, {
+        plan_limit_gb: numericPlan,
+        used_gb: numericUsed,
+        cycle_start: cycleStart,
+        cycle_end: cycleEnd,
+        usage_url: validation.normalized,
+        est_used_mb: estUsedMb,
+      })
+      if (res.error || !res.row) {
+        setErrorMsg(res.error || "Failed to save egress settings.")
+        return
+      }
+      setUpdatedAt(res.row.updated_at)
+      const { store: nextHistory } = recordEgressSaveToHistory(res, {
+        timestamp: res.row.updated_at,
+        source: "Manual save",
+        usedGb: res.row.used_gb,
+        planLimitGb: res.row.plan_limit_gb,
+        percentDisplay: formatPercentDisplay(res.row.used_gb, res.row.plan_limit_gb),
+        cycleStart: res.row.cycle_start || null,
+        cycleEnd: res.row.cycle_end || null,
+      })
+      setHistoryStore(nextHistory)
+      setSavedToast("Saved Supabase Egress settings.")
+      setTimeout(() => setSavedToast(null), 3000)
+    } catch {
+      setErrorMsg("Failed to save egress settings.")
+    } finally {
+      setSaving(false)
     }
-    setUpdatedAt(res.row.updated_at)
-    const { store: nextHistory } = recordEgressSaveToHistory(res, {
-      timestamp: res.row.updated_at,
-      source: "Manual save",
-      usedGb: res.row.used_gb,
-      planLimitGb: res.row.plan_limit_gb,
-      percentDisplay: formatPercentDisplay(res.row.used_gb, res.row.plan_limit_gb),
-      cycleStart: res.row.cycle_start || null,
-      cycleEnd: res.row.cycle_end || null,
-    })
-    setHistoryStore(nextHistory)
-    setSavedToast("Saved Supabase Egress settings.")
-    setTimeout(() => setSavedToast(null), 3000)
   }
 
   const handleToggleEstimator = (checked: boolean) => {
@@ -263,15 +270,23 @@ export function SupabaseEgressSection() {
     }
 
     setSaving(true)
-    const res = await saveEgressMonitor(user.id, user.email, {
-      plan_limit_gb: nextPlan,
-      used_gb: nextUsed,
-      cycle_start: nextStart,
-      cycle_end: nextEnd,
-      usage_url: nextUrl,
-      est_used_mb: estUsedMb,
-    })
-    setSaving(false)
+    let res: { row: EgressMonitorRow | null; error?: string }
+    try {
+      res = await saveEgressMonitor(user.id, user.email, {
+        plan_limit_gb: nextPlan,
+        used_gb: nextUsed,
+        cycle_start: nextStart,
+        cycle_end: nextEnd,
+        usage_url: nextUrl,
+        est_used_mb: estUsedMb,
+      })
+    } catch {
+      setErrorMsg("Failed to save parsed egress metrics.")
+      setPasteFeedback(`Parsed ${foundCount} metrics, but save failed — history not recorded.`)
+      return
+    } finally {
+      setSaving(false)
+    }
 
     if (res.error || !res.row) {
       setErrorMsg(res.error || "Failed to save parsed egress metrics.")
@@ -311,7 +326,9 @@ export function SupabaseEgressSection() {
   }
 
   const processScreenshotFile = (file: File) => {
-    if (!file.type.startsWith("image/")) {
+    const isImageByType = file.type.startsWith("image/")
+    const isImageByName = !file.type && /\.(png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(file.name || "")
+    if (!isImageByType && !isImageByName) {
       setPasteFeedback("Please paste or choose an image file (PNG/JPG/WebP).")
       return
     }
@@ -338,24 +355,52 @@ export function SupabaseEgressSection() {
         saveLocalUsageScreenshot(shot)
         setPasteFeedback(`Screenshot saved locally (${sizeKb} KB — 0 bytes sent to Supabase).`)
       }
+      img.onerror = () => {
+        setPasteFeedback("Could not read that image format in this browser. Try PNG or JPG.")
+      }
       img.src = String(reader.result || "")
     }
     reader.readAsDataURL(file)
   }
 
-  const handlePasteZonePaste = (e: React.ClipboardEvent) => {
-    const items = e.clipboardData?.items
-    if (items) {
-      for (let i = 0; i < items.length; i++) {
-        if (items[i].type.startsWith("image/")) {
-          const file = items[i].getAsFile()
-          if (file) {
-            e.preventDefault()
-            processScreenshotFile(file)
-            return
+  const syncPasteTextareaValue = (el: HTMLTextAreaElement | null) => {
+    if (!el) return
+    const val = el.value
+    setPasteText((prev) => (prev === val ? prev : val))
+  }
+
+  const handlePasteZonePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const targetEl = e.currentTarget
+    const clipboard = e.clipboardData
+    if (clipboard) {
+      const plainText = clipboard.getData("text/plain")
+      const htmlText = clipboard.getData("text/html")
+      const items = clipboard.items
+      let hasTextItem = Boolean(plainText || htmlText)
+      let imageFile: File | null = null
+
+      if (items) {
+        for (let i = 0; i < items.length; i++) {
+          if (items[i].type.startsWith("text/")) {
+            hasTextItem = true
+          } else if (!imageFile && items[i].type.startsWith("image/")) {
+            imageFile = items[i].getAsFile()
           }
         }
       }
+
+      // Only intercept for screenshot paste when clipboard has an image file AND NO text
+      if (imageFile && !hasTextItem) {
+        e.preventDefault()
+        processScreenshotFile(imageFile)
+        return
+      }
+    }
+
+    // Sync textarea value after native paste completes (handles touch long-press & mobile keyboard clipboard chips)
+    if (typeof window !== "undefined") {
+      window.requestAnimationFrame(() => syncPasteTextareaValue(targetEl || pasteTextareaRef.current))
+      window.setTimeout(() => syncPasteTextareaValue(targetEl || pasteTextareaRef.current), 0)
     }
   }
 
@@ -485,32 +530,36 @@ export function SupabaseEgressSection() {
               </div>
 
               <textarea
+                ref={pasteTextareaRef}
                 rows={3}
                 value={pasteText}
                 onChange={(e) => setPasteText(e.target.value)}
+                onInput={(e) => setPasteText(e.currentTarget.value)}
                 onPaste={handlePasteZonePaste}
+                onCompositionEnd={(e) => setPasteText(e.currentTarget.value)}
+                onBlur={(e) => setPasteText(e.currentTarget.value)}
                 placeholder="Paste copied text from Supabase's Usage page or Free plan usage block to auto-fill all 6 metrics & billing period — or press Ctrl+V with a screenshot image (stored locally only)."
                 className="w-full p-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 resize-y"
               />
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="relative z-10 flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  disabled={!pasteText.trim() || saving}
-                  onClick={() => void handleParseUsageText(pasteText)}
-                  className="h-8 px-3 rounded-lg bg-sky-600/25 hover:bg-sky-600/35 disabled:opacity-40 border border-sky-400/50 text-sky-100 font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  disabled={!canParseEgressText(pasteText, saving)}
+                  onClick={() => void handleParseUsageText(pasteTextareaRef.current?.value ?? pasteText)}
+                  className="min-h-[44px] px-3.5 rounded-lg bg-sky-600/25 hover:bg-sky-600/35 disabled:opacity-40 disabled:cursor-not-allowed border border-sky-400/50 text-sky-100 font-bold inline-flex items-center gap-1.5 cursor-pointer touch-manipulation"
                 >
                   <ClipboardPaste className="h-3.5 w-3.5" />
                   <span>Parse &amp; Auto-Fill</span>
                 </button>
 
-                <label className="h-8 px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-slate-200 font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                <label className="min-h-[44px] px-3.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-slate-200 font-semibold inline-flex items-center gap-1.5 cursor-pointer touch-manipulation">
                   <ImageIcon className="h-3.5 w-3.5 text-emerald-400" />
                   <span>Attach Screenshot (local only)</span>
                   <input
                     type="file"
                     accept="image/*"
-                    className="hidden"
+                    className="sr-only"
                     onChange={(e) => {
                       const f = e.target.files?.[0]
                       if (f) processScreenshotFile(f)
@@ -523,7 +572,7 @@ export function SupabaseEgressSection() {
                   <button
                     type="button"
                     onClick={handleDeleteScreenshot}
-                    className="h-8 px-3 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-200 font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[44px] px-3.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-200 font-semibold inline-flex items-center gap-1.5 cursor-pointer touch-manipulation"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     <span>Delete Screenshot</span>

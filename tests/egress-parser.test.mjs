@@ -5,6 +5,7 @@ import {
   EGRESS_HISTORY_LS_KEY,
   EGRESS_HISTORY_MAX_ENTRIES,
   appendEgressHistory,
+  canParseEgressText,
   clearEgressHistory,
   formatCycleRange,
   formatGbLimit,
@@ -301,4 +302,15 @@ test("10. History helper: failed saves record nothing via real recordEgressSaveT
   assert.equal(succeeded.store.totalUpdates, 1)
   assert.equal(succeeded.store.entries.length, 1)
   assert.equal(succeeded.store.entries[0].usedGb, 0.003)
+})
+
+test("11. canParseEgressText helper: empty, whitespace, normal, markdown links, very long text, and busy=true", () => {
+  assert.equal(canParseEgressText("", false), false)
+  assert.equal(canParseEgressText("   \n\t  ", false), false)
+  assert.equal(canParseEgressText(null, false), false)
+  assert.equal(canParseEgressText(undefined, false), false)
+  assert.equal(canParseEgressText("Egress\n0.01 / 5 GB", false), true)
+  assert.equal(canParseEgressText("[Egress](https://example.com/usage#egress)\n[0.003 / 5 GB (<1%)](https://example.com/usage#egress)", false), true)
+  assert.equal(canParseEgressText("a".repeat(100000), false), true)
+  assert.equal(canParseEgressText("Egress\n0.01 / 5 GB", true), false)
 })

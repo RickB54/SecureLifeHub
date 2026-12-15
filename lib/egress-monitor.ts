@@ -6,6 +6,7 @@ import {
   EGRESS_HISTORY_LS_KEY,
   EGRESS_HISTORY_MAX_ENTRIES,
   appendEgressHistory as appendEgressHistoryRaw,
+  canParseEgressText,
   clearEgressHistory as clearEgressHistoryRaw,
   formatCycleRange,
   formatGbLimit,
@@ -26,6 +27,7 @@ import {
 export {
   EGRESS_HISTORY_LS_KEY,
   EGRESS_HISTORY_MAX_ENTRIES,
+  canParseEgressText,
   formatCycleRange,
   formatGbLimit,
   formatGbValue,
