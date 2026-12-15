@@ -70,6 +70,8 @@ import { VaultItem } from "@/hooks/use-vault"
 import BackupRecovery from "./settings/backup-recovery"
 import ExportData from "./settings/export-data"
 import { AdminAppAccessControl } from "./settings/admin-app-access-control"
+import { SupabaseEgressSection } from "./settings/SupabaseEgressSection"
+import { isEgressAdminEmail } from "@/lib/egress-monitor"
 import { supabase } from "@/lib/supabase"
 import { getUserLocalItem, setUserLocalItem, removeUserLocalItem } from "@/lib/user-storage"
 import { isBankImportEnabled, setBankImportEnabled } from "@/lib/bank-import-engine"
@@ -132,6 +134,7 @@ type MainSettingsSectionId =
   | "chromeExtension"
   | "stickyButton"
   | "moduleAccess"
+  | "supabaseEgress"
   | "adminAppAccess"
   | "dataManagement"
   | "dangerZone"
@@ -374,6 +377,7 @@ export default function Settings({
     chromeExtension: false,
     stickyButton: false,
     moduleAccess: false,
+    supabaseEgress: false,
     adminAppAccess: false,
     dataManagement: false,
     dangerZone: false,
@@ -397,11 +401,26 @@ export default function Settings({
             chromeExtension: Boolean(parsed.chromeExtension ?? prev.chromeExtension),
             stickyButton: Boolean(parsed.stickyButton ?? prev.stickyButton),
             moduleAccess: Boolean(parsed.moduleAccess ?? prev.moduleAccess),
+            supabaseEgress: Boolean(parsed.supabaseEgress ?? prev.supabaseEgress),
             adminAppAccess: Boolean(parsed.adminAppAccess ?? prev.adminAppAccess),
             dataManagement: Boolean(parsed.dataManagement ?? prev.dataManagement),
             dangerZone: Boolean(parsed.dangerZone ?? prev.dangerZone),
           }))
         }
+      }
+    } catch {}
+  }, [])
+
+  // Deep-link from Admin Dashboard Egress bar (/?page=settings&section=egress)
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    try {
+      const params = new URLSearchParams(window.location.search)
+      if (params.get("section") === "egress") {
+        setOpenMainSections((prev) => ({ ...prev, supabaseEgress: true }))
+        setTimeout(() => {
+          document.getElementById("settings-section-egress")?.scrollIntoView({ behavior: "smooth", block: "start" })
+        }, 120)
       }
     } catch {}
   }, [])
@@ -427,6 +446,7 @@ export default function Settings({
       chromeExtension: expand,
       stickyButton: expand,
       moduleAccess: expand,
+      supabaseEgress: expand,
       adminAppAccess: expand,
       dataManagement: expand,
       dangerZone: expand,
@@ -1803,6 +1823,24 @@ export default function Settings({
             )
           })()}
         </SettingsCard>
+
+        {/* Admin-Only: Supabase Egress Monitor */}
+        {isAdmin && isEgressAdminEmail(user?.email) && (
+          <div id="settings-section-egress">
+            <SettingsCard
+              title="Supabase Egress (Admin)"
+              icon={Database}
+              color="blue"
+              theme={theme}
+              onOpenHelp={onOpenHelp}
+              helpId="settings-data-management"
+              isOpen={openMainSections.supabaseEgress}
+              onToggle={() => toggleMainSection("supabaseEgress")}
+            >
+              <SupabaseEgressSection />
+            </SettingsCard>
+          </div>
+        )}
 
         {/* Admin-Only: App Access Control */}
         {isAdmin && (

@@ -71,6 +71,7 @@ import {
 import { getControlledAppIdForPage } from "@/lib/app-access-control"
 import { computeTileQuickView } from "@/lib/dashboard-quick-views"
 import { DashboardSettingsPanel } from "./DashboardSettingsPanel"
+import { AdminEgressBar } from "./AdminEgressBar"
 
 const TILE_VISUALS: Record<
   DashboardTileId,
@@ -700,6 +701,9 @@ export function DashboardTileGrid({
           </HealthTooltip>
         </div>
       </div>
+
+      {/* ADMIN-ONLY SLIM SUPABASE EGRESS BAR (renders nothing for non-admins) */}
+      <AdminEgressBar />
 
       {/* COMPACT FAVORITES BAR */}
       <div

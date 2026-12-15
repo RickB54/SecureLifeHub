@@ -14,7 +14,30 @@ if (!supabaseUrl || !supabaseAnonKey) {
 }
 
 // Implement a singleton pattern on globalThis to prevent multiple instances and simultaneous token refreshes during Fast Refresh
-const globalForSupabase = globalThis as unknown as { __slhSupabase?: SupabaseClient };
+const globalForSupabase = globalThis as unknown as {
+    __slhSupabase?: SupabaseClient;
+    __slhRecordEgressBytes?: (bytes: number) => void;
+};
+
+// Lightweight optional fetch wrapper for client-side egress estimation (no-op unless admin enables toggle)
+const trackedFetch: typeof fetch = async (input, init) => {
+    const res = await fetch(input, init);
+    const recorder = globalForSupabase.__slhRecordEgressBytes;
+    if (recorder) {
+        try {
+            const lenHeader = res.headers.get('content-length');
+            const parsed = lenHeader ? Number(lenHeader) : 0;
+            if (parsed > 0 && Number.isFinite(parsed)) {
+                recorder(parsed);
+            } else if (res.body && typeof res.clone === 'function') {
+                res.clone().arrayBuffer().then((buf) => {
+                    if (buf.byteLength > 0) recorder(buf.byteLength);
+                }).catch(() => {});
+            }
+        } catch {}
+    }
+    return res;
+};
 
 export const supabase = globalForSupabase.__slhSupabase || createClient(
     supabaseUrl || '',
@@ -24,7 +47,10 @@ export const supabase = globalForSupabase.__slhSupabase || createClient(
             persistSession: true,
             autoRefreshToken: true,
             detectSessionInUrl: true,
-        }
+        },
+        global: {
+            fetch: trackedFetch,
+        },
     }
 );
 

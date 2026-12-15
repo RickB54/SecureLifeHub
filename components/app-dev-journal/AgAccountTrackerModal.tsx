@@ -764,17 +764,27 @@ function saveExpandedRows(map: Record<string, boolean>) {
 }
 
 // ============================================================
-// STATUS BADGE RENDERER
+// SHARED STATUS COLOR / BADGE SOURCE OF TRUTH (PC, Mobile & Status Mode)
 // ============================================================
+function getStatusBadgeInfo(status: string | undefined): { className: string; label: string } {
+  const raw = (status || "").trim()
+  if (!raw) return { className: "ag-status-empty-chip", label: "Status" }
+  const lower = raw.toLowerCase()
+  if (lower === "in use" || lower === "inuse") {
+    return { className: "ag-status-badge ag-status-inuse", label: "In use" }
+  }
+  if (lower === "low") {
+    return { className: "ag-status-badge ag-status-low", label: "Low" }
+  }
+  if (lower === "done" || lower === "out") {
+    return { className: "ag-status-badge ag-status-done", label: "Done" }
+  }
+  return { className: "ag-status-badge ag-status-inuse", label: raw }
+}
+
 function renderStatusBadge(status: string | undefined) {
-  if (!status) return <span className="ag-status-empty-chip">Status</span>
-  const displayStatus = status === "Out" ? "Done" : status
-  const cls =
-    displayStatus === "In use" ? "ag-status-badge ag-status-inuse"
-    : displayStatus === "Low" ? "ag-status-badge ag-status-low"
-    : displayStatus === "Done" ? "ag-status-badge ag-status-done"
-    : "ag-status-badge"
-  return <span className={cls}>{displayStatus}</span>
+  const info = getStatusBadgeInfo(status)
+  return <span className={info.className}>{info.label}</span>
 }
 
 // ============================================================
@@ -3028,8 +3038,9 @@ function AgAccountTrackerModalInner({
   const mobileCardsRef = useRef<HTMLDivElement>(null)
   const pcTableWrapRef = useRef<HTMLDivElement>(null)
 
-  // True full-screen Status Mode (phone AND desktop, portaled to document.body, persisted across refresh)
+  // Status Mode: full-screen portal on phone (< 768px), inline inside tracker window on desktop (>= 768px)
   const [statusModeOpen, setStatusModeOpen] = useState<boolean>(false)
+  const [isPhoneViewport, setIsPhoneViewport] = useState<boolean>(false)
   const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false)
   const [statusModeHelpOpen, setStatusModeHelpOpen] = useState<boolean>(false)
   const [statusModeSelectedAgents, setStatusModeSelectedAgents] = useState<string[] | null>(null)
@@ -3037,13 +3048,26 @@ function AgAccountTrackerModalInner({
   const savedScrollRef = useRef<{ winY: number; mobileY: number; pcY: number }>({ winY: 0, mobileY: 0, pcY: 0 })
 
   useEffect(() => {
+    const checkViewport = () => {
+      if (typeof window !== "undefined") {
+        setIsPhoneViewport(window.innerWidth < 768)
+      }
+    }
+    checkViewport()
+    window.addEventListener("resize", checkViewport)
+    return () => window.removeEventListener("resize", checkViewport)
+  }, [])
+
+  useEffect(() => {
     try {
       if (window.localStorage.getItem("slh_ag_status_mode_open_v1") === "1") {
         setStatusModeOpen(true)
-        try {
-          window.history.pushState({ ...(window.history.state || {}), agStatusMode: true }, "")
-          statusModeHistoryPushedRef.current = true
-        } catch {}
+        if (window.innerWidth < 768) {
+          try {
+            window.history.pushState({ ...(window.history.state || {}), agStatusMode: true }, "")
+            statusModeHistoryPushedRef.current = true
+          } catch {}
+        }
       }
       const raw = window.localStorage.getItem("slh_ag_status_mode_agents_v1")
       if (raw) {
@@ -3181,6 +3205,7 @@ function AgAccountTrackerModalInner({
 
   const enterStatusMode = useCallback(() => {
     setMoreMenuOpen(false)
+    const phone = typeof window !== "undefined" && window.innerWidth < 768
     if (typeof window !== "undefined") {
       savedScrollRef.current = {
         winY: window.scrollY || 0,
@@ -3189,16 +3214,20 @@ function AgAccountTrackerModalInner({
       }
       try {
         window.localStorage.setItem("slh_ag_status_mode_open_v1", "1")
-        window.history.pushState({ ...(window.history.state || {}), agStatusMode: true }, "")
-        statusModeHistoryPushedRef.current = true
+        if (phone) {
+          window.history.pushState({ ...(window.history.state || {}), agStatusMode: true }, "")
+          statusModeHistoryPushedRef.current = true
+        }
       } catch {}
     }
     setStatusModeOpen(true)
-    try {
-      if (typeof document !== "undefined" && !document.fullscreenElement) {
-        document.documentElement.requestFullscreen?.().catch(() => {})
-      }
-    } catch {}
+    if (phone) {
+      try {
+        if (typeof document !== "undefined" && !document.fullscreenElement) {
+          document.documentElement.requestFullscreen?.().catch(() => {})
+        }
+      } catch {}
+    }
   }, [])
 
   const toggleStatusMode = useCallback(() => {
@@ -3206,14 +3235,16 @@ function AgAccountTrackerModalInner({
     else enterStatusMode()
   }, [statusModeOpen, enterStatusMode, exitStatusMode])
 
-  // Lock background scroll, hide floating Sticky Notes button, and handle Esc + Android Back while Status Mode is open
+  // Phone-only scroll lock + floating notes hide + Android Back; Esc works on both phone and desktop
   useEffect(() => {
     if (!statusModeOpen || typeof document === "undefined" || typeof window === "undefined") return
     const prevBodyOverflow = document.body.style.overflow
     const prevHtmlOverflow = document.documentElement.style.overflow
-    document.body.style.overflow = "hidden"
-    document.documentElement.style.overflow = "hidden"
-    document.body.classList.add("ag-status-mode-open")
+    if (isPhoneViewport) {
+      document.body.style.overflow = "hidden"
+      document.documentElement.style.overflow = "hidden"
+      document.body.classList.add("ag-status-mode-open")
+    }
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -3245,13 +3276,15 @@ function AgAccountTrackerModalInner({
     window.addEventListener("keydown", onKeyDown, true)
     window.addEventListener("popstate", onPopState)
     return () => {
-      document.body.style.overflow = prevBodyOverflow
-      document.documentElement.style.overflow = prevHtmlOverflow
-      document.body.classList.remove("ag-status-mode-open")
+      if (isPhoneViewport) {
+        document.body.style.overflow = prevBodyOverflow
+        document.documentElement.style.overflow = prevHtmlOverflow
+        document.body.classList.remove("ag-status-mode-open")
+      }
       window.removeEventListener("keydown", onKeyDown, true)
       window.removeEventListener("popstate", onPopState)
     }
-  }, [statusModeOpen, exitStatusMode])
+  }, [statusModeOpen, isPhoneViewport, exitStatusMode])
 
   // Re-evaluate every 60s & at midnight
   useEffect(() => {
@@ -5637,634 +5670,7 @@ function AgAccountTrackerModalInner({
     )
   }
 
-  return (
-    <>
-      {/* Centered Dialog Backdrop Container */}
-      <div
-        className="ag-tracker-backdrop"
-        onClick={handleImmediateClose}
-        role="dialog"
-        aria-modal="true"
-        aria-label="AG Account Tracker"
-      >
-        {/* Hidden File Input for JSON Restore */}
-        <input type="file" ref={fileInputRef} onChange={handleImportJson} accept=".json,application/json" style={{ display: "none" }} />
-
-        {/* Centered Dialog Container */}
-        <div
-          className={`ag-tracker-dialog journal-theme-${theme}`}
-          onClick={(e) => e.stopPropagation()}
-          style={{ width: "min(98vw, 1400px)", height: "96vh", display: "flex", flexDirection: "column", overflow: "hidden" }}
-        >
-          {/* TOAST NOTIFICATION */}
-          {toast && (
-            <div className="ag-toast-container">
-              <span>{toast.message}</span>
-              <button type="button" className="ag-toast-btn" onClick={() => handleQuickLogStarted(toast.account)}>Log started</button>
-              <button type="button" className="ag-tracker-btn-icon" onClick={() => setToast(null)}>
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          )}
-
-          {/* ══════════════════════════════════════════════════
-              CLEAN 3-ITEM TOP BAR (Phone & Desktop): Status | + Add account | More ⋯
-          ══════════════════════════════════════════════════ */}
-          <header
-            className="ag-tracker-header"
-            style={{
-              minHeight: "50px",
-              flexShrink: 0,
-              padding: "6px 10px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "8px",
-              backgroundColor: "#0b1120",
-              borderBottom: "1px solid rgba(255, 255, 255, 0.1)",
-              boxSizing: "border-box",
-            }}
-          >
-            <button
-              type="button"
-              onClick={enterStatusMode}
-              title="Open full-screen Status Mode"
-              aria-label="Open Status Mode"
-              style={{
-                flex: "1 1 auto",
-                maxWidth: "240px",
-                minHeight: "40px",
-                padding: "0 16px",
-                borderRadius: "10px",
-                background: "linear-gradient(135deg, rgba(14, 165, 233, 0.3), rgba(59, 130, 246, 0.25))",
-                border: "1px solid rgba(56, 189, 248, 0.7)",
-                color: "#e0f2fe",
-                fontSize: "0.9rem",
-                fontWeight: 800,
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: "6px",
-                cursor: "pointer",
-                whiteSpace: "nowrap",
-              }}
-            >
-              <Activity className="h-4 w-4 text-sky-300 shrink-0" />
-              <span>Status</span>
-            </button>
-
-            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
-              <button
-                type="button"
-                onClick={handleAddAccountRow}
-                title="Add a new account row"
-                aria-label="Add account"
-                style={{
-                  minHeight: "40px",
-                  padding: "0 12px",
-                  borderRadius: "10px",
-                  background: "rgba(255, 255, 255, 0.06)",
-                  border: "1px solid rgba(255, 255, 255, 0.16)",
-                  color: "#f1f5f9",
-                  fontSize: "0.82rem",
-                  fontWeight: 700,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: "5px",
-                  cursor: "pointer",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                <Plus className="h-4 w-4 text-emerald-400 shrink-0" />
-                <span>Add account</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setMoreMenuOpen((v) => !v)}
-                aria-expanded={moreMenuOpen}
-                aria-label="More options"
-                title="More controls (Agents, View, Data, Log, Help)"
-                style={{
-                  minHeight: "40px",
-                  padding: "0 12px",
-                  borderRadius: "10px",
-                  background: moreMenuOpen ? "rgba(56, 189, 248, 0.22)" : "rgba(255, 255, 255, 0.06)",
-                  border: moreMenuOpen ? "1px solid rgba(56, 189, 248, 0.65)" : "1px solid rgba(255, 255, 255, 0.16)",
-                  color: moreMenuOpen ? "#bae6fd" : "#f1f5f9",
-                  fontSize: "0.82rem",
-                  fontWeight: 700,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: "5px",
-                  cursor: "pointer",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                <span>More</span>
-                <MoreHorizontal className="h-4 w-4 shrink-0" />
-              </button>
-            </div>
-          </header>
-
-          {/* ══════════════════════════════════════════════════
-              PC TABLE: 26px header + 16 compact sub-rows
-              (Strictly active at 768px and wider)
-          ══════════════════════════════════════════════════ */}
-          <div ref={pcTableWrapRef} className="ag-tracker-pc-table-wrap ag-tracker-pc-only" style={{ flex: "1 1 auto", overflowY: "auto", overflowX: "auto", minHeight: 0, backgroundColor: "#0b1120" }}>
-            <table className="ag-tracker-table" style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed" }}>
-              {/* Sticky Column Headers (26px) */}
-              <thead>
-                <tr style={{ position: "sticky", top: 0, zIndex: 12, background: "#0b1120", height: "26px" }}>
-                  <th className="ag-tracker-th" style={{ width: "150px", minWidth: "150px", maxWidth: "150px", fontSize: "0.75rem", padding: "2px 6px" }}>Row</th>
-                  <th className="ag-tracker-th" style={{ width: "70px", minWidth: "70px", maxWidth: "70px", fontSize: "0.75rem", padding: "2px 6px" }}>Agent</th>
-                  <th className="ag-tracker-th" style={{ width: "90px", minWidth: "90px", maxWidth: "90px", fontSize: "0.75rem", padding: "2px 6px" }}>Status</th>
-                  <th className="ag-tracker-th" style={{ width: "220px", minWidth: "220px", maxWidth: "220px", fontSize: "0.75rem", padding: "2px 6px" }}>Used On</th>
-                  <th className="ag-tracker-th" style={{ width: "270px", minWidth: "270px", maxWidth: "270px", fontSize: "0.75rem", padding: "2px 6px" }}>Next Available</th>
-                  <th className="ag-tracker-th" style={{ width: "110px", minWidth: "110px", maxWidth: "110px", fontSize: "0.75rem", padding: "2px 6px" }}>Action</th>
-                </tr>
-              </thead>
-
-              {/* 16 Compact Sub-Rows (8 accounts × 2 agents, 28-30px each) */}
-              <tbody>
-                {displayRows.map((row, rIdx) => {
-                  const actualRIdx = currentTracker.rows.indexOf(row)
-                  return renderCompactAccountRows(row, rIdx, actualRIdx >= 0 ? actualRIdx : rIdx)
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {/* ══════════════════════════════════════════════════
-              PHONE ACCOUNT CARDS (< 768px, no horizontal scroll)
-          ══════════════════════════════════════════════════ */}
-          <div
-            ref={mobileCardsRef}
-            className="ag-tracker-mobile-cards ag-tracker-mobile-only"
-            style={{
-              flex: "1 1 auto",
-              overflowY: "auto",
-              overflowX: "hidden",
-              minHeight: 0,
-              padding: "8px",
-              display: "flex",
-              flexDirection: "column",
-              gap: "8px",
-              backgroundColor: "#0b1120",
-            }}
-          >
-            {displayRows.map((row, rIdx) => {
-              const actualRIdx = currentTracker.rows.indexOf(row)
-              const effectiveRIdx = actualRIdx >= 0 ? actualRIdx : rIdx
-              const rowKey = getRowKey(row, effectiveRIdx)
-              const isExpanded = Boolean(expandedRows[rowKey])
-              const latestUsedOn = getAccountLatestUsedOn(row.label, row)
-
-              const geminiLines = row.lines.filter((l) => l.agent === "Gemini")
-              const claudeLines = row.lines.filter((l) => l.agent === "Claude")
-              const geminiLatest = geminiLines.sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]
-              const claudeLatest = claudeLines.sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]
-              const geminiUsedToday = geminiLatest && isToday(geminiLatest.usedOn)
-              const claudeUsedToday = claudeLatest && isToday(claudeLatest.usedOn)
-              const geminiDone = geminiLatest && geminiLatest.status === "Done"
-              const claudeDone = claudeLatest && claudeLatest.status === "Done"
-              let finishTag = ""
-              if (geminiUsedToday && !claudeUsedToday && !claudeDone) finishTag = "Claude"
-              else if (claudeUsedToday && !geminiUsedToday && !geminiDone) finishTag = "Gemini"
-
-              const isNextAccount = todayStripData.nextAccount === row.label
-              const usedToday = row.lines.some((l) => l.usedOn && isToday(l.usedOn))
-              const agents = getRowAgents(row)
-
-              return (
-                <div
-                  key={`mobile-card-${rowKey}`}
-                  className={`ag-mobile-account-card ${usedToday ? "used-today-card" : ""}`}
-                  style={{
-                    background: "#111827",
-                    border: usedToday ? "1px solid #3b82f6" : "1px solid rgba(255, 255, 255, 0.12)",
-                    borderRadius: "8px",
-                    padding: "10px 12px",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: "8px",
-                    boxSizing: "border-box",
-                    width: "100%",
-                  }}
-                >
-                  {/* Header line: account name, Last: MM-DD h:mmA, tags, and 44px chevron */}
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", minWidth: 0, flex: 1 }}>
-                      <span style={{ fontWeight: 700, fontSize: "1rem", color: "#ffffff" }}>
-                        {row.label}
-                      </span>
-                      <span style={{ fontSize: "0.75rem", color: latestUsedOn ? (isToday(latestUsedOn) ? "#60a5fa" : "#9ca3af") : "#6b7280" }}>
-                        {latestUsedOn ? `Last: ${formatCompact(latestUsedOn)}` : "Never used"}
-                      </span>
-                      {finishTag && (
-                        <span style={{ fontSize: "0.65rem", padding: "1px 5px", background: "rgba(245, 158, 11, 0.2)", color: "#fcd34d", borderRadius: "3px" }}>
-                          Finish {finishTag}
-                        </span>
-                      )}
-                      {isNextAccount && (
-                        <span style={{ fontSize: "0.65rem", padding: "1px 5px", background: "rgba(16, 185, 129, 0.2)", color: "#6ee7b7", borderRadius: "3px" }}>
-                          Next
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => toggleRowExpand(rowKey)}
-                      style={{
-                        width: "44px",
-                        height: "44px",
-                        minWidth: "44px",
-                        minHeight: "44px",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        background: "transparent",
-                        border: "none",
-                        color: "#9ca3af",
-                        cursor: "pointer",
-                      }}
-                      title={isExpanded ? "Collapse row editor" : "Expand row editor"}
-                    >
-                      {isExpanded ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
-                    </button>
-                  </div>
-
-                  {/* Dynamic agent rows */}
-                  {agents.length === 0 ? (
-                    <div
-                      style={{
-                        padding: "8px",
-                        background: "rgba(255, 255, 255, 0.03)",
-                        borderRadius: "6px",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: "8px",
-                        fontSize: "0.75rem",
-                        color: "#9ca3af",
-                      }}
-                    >
-                      <span>No agents on this account</span>
-                      <button
-                        type="button"
-                        className="ag-tracker-btn"
-                        style={{ fontSize: "0.75rem", padding: "4px 8px" }}
-                        onClick={() => toggleRowExpand(rowKey)}
-                        title="Expand row to add an agent"
-                      >
-                        <Plus className="h-3.5 w-3.5" /> Add agent
-                      </button>
-                    </div>
-                  ) : agents.map((ag) => {
-                    const agLines = row.lines.filter((l) => l.agent === ag)
-                    const latestLine = agLines.sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]
-                    const st = latestLine?.status || ""
-                    const usedOn = latestLine?.usedOn || ""
-                    const nextAvail = latestLine?.nextAvailable || ""
-                    const prevLine = getPrevAgentData(row.label, ag)
-
-                    const uChip = usedOn ? dayChip(usedOn) : ""
-                    const rChip = nextAvail ? readyChip(nextAvail) : null
-
-                    return (
-                      <div
-                        key={ag}
-                        style={{
-                          padding: "6px 8px",
-                          background: "rgba(255, 255, 255, 0.03)",
-                          borderRadius: "6px",
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: "4px",
-                        }}
-                      >
-                        {/* Line 1: agent | status badge (tap = status menu) | ▶ ✓ (36px) */}
-                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                            <span
-                              style={{
-                                fontSize: "0.875rem",
-                                fontWeight: 700,
-                                color: ag === "Gemini" ? "#60a5fa" : "#a78bfa",
-                                width: "55px",
-                              }}
-                            >
-                              {ag}
-                            </span>
-
-                            <button
-                              type="button"
-                              className={`ag-status-badge ${
-                                st === "In use"
-                                  ? "ag-status-in-use"
-                                  : st === "Low"
-                                  ? "ag-status-low"
-                                  : st === "Done"
-                                  ? "ag-status-done"
-                                  : "ag-status-empty"
-                              }`}
-                              style={{ fontSize: "0.75rem", padding: "2px 8px", minWidth: "60px", cursor: "pointer" }}
-                              onClick={(e) => {
-                                const rect = e.currentTarget.getBoundingClientRect()
-                                setStatusMenu({
-                                  rIdx: effectiveRIdx,
-                                  agentName: ag,
-                                  currentStatus: st,
-                                  pos: { top: rect.bottom + 2, left: Math.max(8, Math.min(rect.left, window.innerWidth - 180)) },
-                                })
-                              }}
-                              title="Click to change status"
-                            >
-                              {st ? st.toUpperCase() : "Status"}
-                            </button>
-                          </div>
-
-                          {/* Action buttons (36px) */}
-                          <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-                            <button
-                              type="button"
-                              className="ag-tracker-btn ag-btn-action ag-btn-action-start"
-                              style={{ width: "36px", height: "36px", minWidth: "36px", minHeight: "36px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center" }}
-                              onClick={() => handleStartAgent(effectiveRIdx, ag)}
-                              title="Start using this agent"
-                            >
-                              <Play className="h-4 w-4 fill-current" />
-                            </button>
-                            <button
-                              type="button"
-                              className="ag-tracker-btn ag-btn-action ag-btn-action-done"
-                              style={{ width: "36px", height: "36px", minWidth: "36px", minHeight: "36px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center" }}
-                              onClick={() => handleDoneAgent(effectiveRIdx, ag)}
-                              title="Mark done / out of tokens"
-                            >
-                              <CheckCircle className="h-4 w-4" />
-                            </button>
-                            <button
-                              type="button"
-                              className="ag-tracker-btn ag-tracker-btn-danger"
-                              style={{ width: "36px", height: "36px", minWidth: "36px", minHeight: "36px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center" }}
-                              onClick={() => handleRemoveAgentFromRow(effectiveRIdx, ag)}
-                              title={`Remove ${ag} from ${row.label}`}
-                              aria-label={`Remove ${ag} from ${row.label}`}
-                            >
-                              <X className="h-4 w-4" />
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Line 2 (dim, 12px): "Used 11-20 4:29P [day chip] · Next 11-21 4:29P [ready chip]" */}
-                        <div style={{ fontSize: "0.75rem", color: "#9ca3af", display: "flex", alignItems: "center", gap: "4px", flexWrap: "wrap" }}>
-                          <span>Used</span>
-                          <span
-                            style={{
-                              color: usedOn ? "#60a5fa" : "#6b7280",
-                              cursor: "pointer",
-                              textDecoration: usedOn ? "underline" : "none",
-                              textUnderlineOffset: "2px",
-                            }}
-                            onClick={(e) => {
-                              const rect = e.currentTarget.getBoundingClientRect()
-                              handleEditDate(effectiveRIdx, ag, "usedOn", rect)
-                            }}
-                            title="Tap to edit timestamp"
-                          >
-                            {usedOn ? formatCompact(usedOn) : "—"}
-                          </span>
-                          {uChip && <span className="ag-day-chip" style={{ fontSize: "0.65rem", padding: "0 3px" }}>{uChip}</span>}
-
-                          <span style={{ color: "#4b5563" }}>·</span>
-
-                          <span>Next</span>
-                          <span
-                            style={{
-                              color: nextAvail ? "#a78bfa" : "#6b7280",
-                              cursor: "pointer",
-                              textDecoration: nextAvail ? "underline" : "none",
-                              textUnderlineOffset: "2px",
-                            }}
-                            onClick={(e) => {
-                              const rect = e.currentTarget.getBoundingClientRect()
-                              handleEditDate(effectiveRIdx, ag, "nextAvailable", rect)
-                            }}
-                            title="Tap to edit timestamp"
-                          >
-                            {nextAvail ? formatCompact(nextAvail) : "—"}
-                          </span>
-                          {rChip && rChip.label && (
-                            <span className={`ag-ready-chip ${rChip.cls}`} style={{ fontSize: "0.65rem", padding: "0 3px" }}>
-                              {rChip.label}
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Line 3 (if Prev value exists): "Prev: ✕ 11-19 6:46P" */}
-                        {prevLine && (prevLine.status || prevLine.usedOn) && (
-                          <div style={{ fontSize: "0.75rem", color: "#6b7280", display: "flex", alignItems: "center", gap: "4px" }}>
-                            <span>Prev:</span>
-                            <span style={{ color: prevLine.status === "Done" ? "#ef4444" : prevLine.status === "Low" ? "#f59e0b" : "#10b981" }}>
-                              {getPrevStatusIcon(prevLine.status)}
-                            </span>
-                            <span>{prevLine.usedOn ? formatCompact(prevLine.usedOn) : "—"}</span>
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })}
-
-                  {/* Expanded editor inside card */}
-                  {editingNoteRowId === row.id && (
-                    <div style={{ marginTop: "8px" }}>
-                      <AgStatusNoteEditor
-                        accountLabel={row.label}
-                        reason={row.statusReason || ""}
-                        note={row.statusNote || ""}
-                        updatedAt={row.statusNoteUpdatedAt}
-                        onChange={(next) => handleUpdateRowStatusNote(actualRIdx, next)}
-                        onClose={() => setEditingNoteRowId(null)}
-                      />
-                    </div>
-                  )}
-
-        {isExpanded && (
-                    <div style={{ marginTop: "4px", borderTop: "1px solid rgba(255, 255, 255, 0.1)", paddingTop: "8px" }}>
-                      <ExpandedRowSection
-                        row={row}
-                        rIdx={effectiveRIdx}
-                        customAgents={customAgents}
-                        googleAccountOptions={googleAccountOptions}
-                        onAddLine={handleAddLine}
-                        onAddAgentLine={handleAddAgentLine}
-                        onDeleteLine={handleDeleteLine}
-                        onUpdateLine={handleUpdateLine}
-                        onUsedOnChoice={handleUsedOnChoice}
-                        onNextAvailableChoice={handleNextAvailableChoice}
-                        onLabelChange={(ri, label) =>
-                          updateCurrentTracker((tr) => {
-                            const newRows = [...tr.rows]
-                            newRows[ri] = { ...newRows[ri], label }
-                            return { ...tr, rows: newRows }
-                          })
-                        }
-                        onCollapse={() => toggleRowExpand(rowKey)}
-                        onCustomAgentsChange={(agents) => setCustomAgents(agents)}
-                      />
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-
-          {/* ══════════════════════════════════════════════════
-              TRACKER NOTES PANEL (Docked at bottom)
-              Collapsed by default to a one-line preview.
-              Includes "+ Today" button and Full Screen.
-          ══════════════════════════════════════════════════ */}
-          <div className="ag-notes-panel ag-status-mode-hide-mobile" style={{ flexShrink: 0, borderTop: "1px solid var(--border, rgba(255,255,255,0.12))", background: "var(--card, #1a1a1a)" }}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                padding: "0 0.75rem",
-                height: "28px",
-                cursor: "pointer",
-              }}
-              onClick={() => setNotesExpanded(!notesExpanded)}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", minWidth: 0, flex: 1 }}>
-                <span style={{ fontSize: "0.8125rem", fontWeight: 700, whiteSpace: "nowrap" }}>Tracker Notes</span>
-                {!notesExpanded && (
-                  <span
-                    style={{
-                      fontSize: "0.75rem",
-                      color: "var(--muted-foreground, #9ca3af)",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                      maxWidth: "500px",
-                    }}
-                  >
-                    {currentTracker.trackerNotes
-                      ? currentTracker.trackerNotes.split("\n")[0]
-                      : "No notes yet. Click to expand or add notes..."}
-                  </span>
-                )}
-              </div>
-
-              <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexShrink: 0 }}>
-                {/* + Today Button */}
-                <button
-                  type="button"
-                  className="ag-tracker-btn"
-                  style={{ padding: "0.1rem 0.45rem", fontSize: "0.7rem", height: "22px" }}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    handleAppendTodayToNotes()
-                  }}
-                  title="Append today's date heading (MM-DD-YYYY:) and focus editor"
-                >
-                  <Calendar className="h-3 w-3 text-blue-400" />
-                  <span>+ Today</span>
-                </button>
-
-                {/* Full Screen Button */}
-                <button
-                  type="button"
-                  className="ag-tracker-btn"
-                  style={{ padding: "0.1rem 0.45rem", fontSize: "0.7rem", height: "22px" }}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    handleOpenFullScreenTrackerNotes()
-                  }}
-                  title="Open full screen notes editor"
-                >
-                  <Maximize2 className="h-3 w-3" />
-                  <span>Full Screen</span>
-                </button>
-
-                {/* Chevron */}
-                <div style={{ padding: "2px" }}>
-                  {notesExpanded ? <ChevronUp className="h-4 w-4 text-gray-400" /> : <ChevronDown className="h-4 w-4 text-gray-400" />}
-                </div>
-              </div>
-            </div>
-
-            {notesExpanded && (
-              <div style={{ padding: "0.25rem 0.75rem 0.5rem" }}>
-                <textarea
-                  ref={notesTextareaRef}
-                  className="ag-tracker-bottom-notes-textarea"
-                  style={{ width: "100%", height: "80px", fontSize: "0.8125rem", resize: "vertical" }}
-                  placeholder="General notes for this tracker... (Use '+ Today' to add a dated entry)"
-                  value={currentTracker.trackerNotes}
-                  onChange={(e) => updateCurrentTracker((tr) => ({ ...tr, trackerNotes: e.target.value }))}
-                />
-              </div>
-            )}
-          </div>
-
-          {/* PRINT ONLY CLEAN AREA (No per-line Notes) */}
-          <div className="ag-tracker-print-area" style={{ display: "none" }}>
-            <div className="ag-tracker-print-header">
-              <span className="ag-tracker-print-title">AG Account Tracker</span>
-              <span className="ag-tracker-print-appname">App Name: {currentTracker.appName || "_______________________"}</span>
-            </div>
-            <table className="ag-tracker-print-table">
-              <thead>
-                <tr>
-                  <th className="ag-tracker-print-th" style={{ width: "15%" }}>Row</th>
-                  <th className="ag-tracker-print-th" style={{ width: "12%" }}>Agent</th>
-                  <th className="ag-tracker-print-th" style={{ width: "23%" }}>Google Account</th>
-                  <th className="ag-tracker-print-th" style={{ width: "25%" }}>Used On / Status</th>
-                  <th className="ag-tracker-print-th" style={{ width: "25%" }}>Next Available</th>
-                </tr>
-              </thead>
-              <tbody>
-                {currentTracker.rows.map((row) =>
-                  row.lines.map((line, lIdx) => (
-                    <tr key={line.id}>
-                      {lIdx === 0 && (
-                        <td className="ag-tracker-print-td" rowSpan={row.lines.length} style={{ fontWeight: "bold", verticalAlign: "middle" }}>
-                          {row.label}
-                        </td>
-                      )}
-                      <td className="ag-tracker-print-td">{line.agent || "—"}</td>
-                      <td className="ag-tracker-print-td">{line.googleAccount || "—"}</td>
-                      <td className="ag-tracker-print-td">
-                        {formatDisplayDateTime(line.usedOn) || "—"}{" "}
-                        {line.status && `[${line.status}]`}{" "}
-                        {line.usedOn && dayChip(line.usedOn) ? `(${dayChip(line.usedOn)})` : ""}
-                      </td>
-                      <td className="ag-tracker-print-td">
-                        {formatDisplayDateTime(line.nextAvailable) || "—"}{" "}
-                        {line.nextAvailable && readyChip(line.nextAvailable).label !== "—" ? `[${readyChip(line.nextAvailable).label}]` : ""}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-            {currentTracker.trackerNotes && (
-              <div className="ag-tracker-print-notes-section">
-                <div className="ag-tracker-print-notes-title">Tracker Notes:</div>
-                <div className="ag-tracker-print-notes-text">{currentTracker.trackerNotes}</div>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Full-Screen Status Mode Overlay (phone AND desktop, portaled directly into document.body) */}
-      {statusModeOpen && typeof document !== "undefined" && createPortal(
-        (() => {
+  const renderStatusModeView = (isFullscreenPhone: boolean) => {
           const allRows = currentTracker.rows || []
           const visibleRows = displayRows || allRows
           const agentSet = new Set<string>()
@@ -6301,27 +5707,41 @@ function AgAccountTrackerModalInner({
 
           return (
             <div
-              role="dialog"
-              aria-modal="true"
+              role={isFullscreenPhone ? "dialog" : "region"}
+              aria-modal={isFullscreenPhone ? true : undefined}
               aria-label="Status Mode"
               className={`ag-status-fullscreen-overlay journal-root journal-theme-${theme}`}
-              style={{
-                position: "fixed",
-                inset: 0,
-                zIndex: 2147483000,
-                width: "100vw",
-                height: "100dvh",
-                backgroundColor: "#0b1120",
-                color: "#f8fafc",
-                display: "flex",
-                flexDirection: "column",
-                overflow: "hidden",
-                paddingTop: "env(safe-area-inset-top, 0px)",
-                paddingBottom: "env(safe-area-inset-bottom, 0px)",
-                paddingLeft: "env(safe-area-inset-left, 0px)",
-                paddingRight: "env(safe-area-inset-right, 0px)",
-                boxSizing: "border-box",
-              }}
+              style={
+                isFullscreenPhone
+                  ? {
+                      position: "fixed",
+                      inset: 0,
+                      zIndex: 2147483000,
+                      width: "100vw",
+                      height: "100dvh",
+                      backgroundColor: "#0b1120",
+                      color: "#f8fafc",
+                      display: "flex",
+                      flexDirection: "column",
+                      overflow: "hidden",
+                      paddingTop: "env(safe-area-inset-top, 0px)",
+                      paddingBottom: "env(safe-area-inset-bottom, 0px)",
+                      paddingLeft: "env(safe-area-inset-left, 0px)",
+                      paddingRight: "env(safe-area-inset-right, 0px)",
+                      boxSizing: "border-box",
+                    }
+                  : {
+                      flex: "1 1 auto",
+                      minHeight: 0,
+                      width: "100%",
+                      backgroundColor: "#0b1120",
+                      color: "#f8fafc",
+                      display: "flex",
+                      flexDirection: "column",
+                      overflow: "hidden",
+                      boxSizing: "border-box",
+                    }
+              }
             >
               {/* ONE slim bar (max 44px): Exit (left) | Agent chips (middle) | More ⋯ (right) */}
               <div
@@ -6656,20 +6076,13 @@ function AgAccountTrackerModalInner({
                               const agLines = row.lines.filter((l) => l.agent === ag)
                               const latestLine = [...agLines].sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]
                               const st = latestLine?.status || ""
+                              const badgeInfo = getStatusBadgeInfo(st)
 
                               return (
                                 <button
                                   key={`${rowKey}-${ag}`}
                                   type="button"
-                                  className={`ag-status-badge ${
-                                    st === "In use"
-                                      ? "ag-status-in-use"
-                                      : st === "Low"
-                                      ? "ag-status-low"
-                                      : st === "Done"
-                                      ? "ag-status-done"
-                                      : "ag-status-empty"
-                                  }`}
+                                  className={badgeInfo.className}
                                   style={{
                                     width: "100%",
                                     minHeight: "42px",
@@ -6698,7 +6111,7 @@ function AgAccountTrackerModalInner({
                                   }}
                                   title={`Change ${row.label} ${ag} status`}
                                 >
-                                  {st ? st.toUpperCase() : "Status"}
+                                  {badgeInfo.label}
                                 </button>
                               )
                             })}
@@ -6711,7 +6124,640 @@ function AgAccountTrackerModalInner({
               </div>
             </div>
           )
-        })(),
+  }
+
+  return (
+    <>
+      {/* Centered Dialog Backdrop Container */}
+      <div
+        className="ag-tracker-backdrop"
+        onClick={handleImmediateClose}
+        role="dialog"
+        aria-modal="true"
+        aria-label="AG Account Tracker"
+      >
+        {/* Hidden File Input for JSON Restore */}
+        <input type="file" ref={fileInputRef} onChange={handleImportJson} accept=".json,application/json" style={{ display: "none" }} />
+
+        {/* Centered Dialog Container */}
+        <div
+          className={`ag-tracker-dialog journal-theme-${theme}`}
+          onClick={(e) => e.stopPropagation()}
+          style={{ width: "min(98vw, 1400px)", height: "96vh", display: "flex", flexDirection: "column", overflow: "hidden" }}
+        >
+          {/* TOAST NOTIFICATION */}
+          {toast && (
+            <div className="ag-toast-container">
+              <span>{toast.message}</span>
+              <button type="button" className="ag-toast-btn" onClick={() => handleQuickLogStarted(toast.account)}>Log started</button>
+              <button type="button" className="ag-tracker-btn-icon" onClick={() => setToast(null)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {statusModeOpen && !isPhoneViewport ? (
+            renderStatusModeView(false)
+          ) : (
+            <>
+          {/* ══════════════════════════════════════════════════
+              CLEAN 3-ITEM TOP BAR (Phone & Desktop): Status | + Add account | More ⋯
+          ══════════════════════════════════════════════════ */}
+          <header
+            className="ag-tracker-header"
+            style={{
+              minHeight: "50px",
+              flexShrink: 0,
+              padding: "6px 10px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "8px",
+              backgroundColor: "#0b1120",
+              borderBottom: "1px solid rgba(255, 255, 255, 0.1)",
+              boxSizing: "border-box",
+            }}
+          >
+            <button
+              type="button"
+              onClick={enterStatusMode}
+              title="Open full-screen Status Mode"
+              aria-label="Open Status Mode"
+              style={{
+                flex: "1 1 auto",
+                maxWidth: "240px",
+                minHeight: "40px",
+                padding: "0 16px",
+                borderRadius: "10px",
+                background: "linear-gradient(135deg, rgba(14, 165, 233, 0.3), rgba(59, 130, 246, 0.25))",
+                border: "1px solid rgba(56, 189, 248, 0.7)",
+                color: "#e0f2fe",
+                fontSize: "0.9rem",
+                fontWeight: 800,
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "6px",
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+            >
+              <Activity className="h-4 w-4 text-sky-300 shrink-0" />
+              <span>Status</span>
+            </button>
+
+            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+              <button
+                type="button"
+                onClick={handleAddAccountRow}
+                title="Add a new account row"
+                aria-label="Add account"
+                style={{
+                  minHeight: "40px",
+                  padding: "0 12px",
+                  borderRadius: "10px",
+                  background: "rgba(255, 255, 255, 0.06)",
+                  border: "1px solid rgba(255, 255, 255, 0.16)",
+                  color: "#f1f5f9",
+                  fontSize: "0.82rem",
+                  fontWeight: 700,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "5px",
+                  cursor: "pointer",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                <Plus className="h-4 w-4 text-emerald-400 shrink-0" />
+                <span>Add account</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                aria-expanded={moreMenuOpen}
+                aria-label="More options"
+                title="More controls (Agents, View, Data, Log, Help)"
+                style={{
+                  minHeight: "40px",
+                  padding: "0 12px",
+                  borderRadius: "10px",
+                  background: moreMenuOpen ? "rgba(56, 189, 248, 0.22)" : "rgba(255, 255, 255, 0.06)",
+                  border: moreMenuOpen ? "1px solid rgba(56, 189, 248, 0.65)" : "1px solid rgba(255, 255, 255, 0.16)",
+                  color: moreMenuOpen ? "#bae6fd" : "#f1f5f9",
+                  fontSize: "0.82rem",
+                  fontWeight: 700,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "5px",
+                  cursor: "pointer",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                <span>More</span>
+                <MoreHorizontal className="h-4 w-4 shrink-0" />
+              </button>
+            </div>
+          </header>
+
+          {/* ══════════════════════════════════════════════════
+              PC TABLE: 26px header + 16 compact sub-rows
+              (Strictly active at 768px and wider)
+          ══════════════════════════════════════════════════ */}
+          <div ref={pcTableWrapRef} className="ag-tracker-pc-table-wrap ag-tracker-pc-only" style={{ flex: "1 1 auto", overflowY: "auto", overflowX: "auto", minHeight: 0, backgroundColor: "#0b1120" }}>
+            <table className="ag-tracker-table" style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed" }}>
+              {/* Sticky Column Headers (26px) */}
+              <thead>
+                <tr style={{ position: "sticky", top: 0, zIndex: 12, background: "#0b1120", height: "26px" }}>
+                  <th className="ag-tracker-th" style={{ width: "150px", minWidth: "150px", maxWidth: "150px", fontSize: "0.75rem", padding: "2px 6px" }}>Row</th>
+                  <th className="ag-tracker-th" style={{ width: "70px", minWidth: "70px", maxWidth: "70px", fontSize: "0.75rem", padding: "2px 6px" }}>Agent</th>
+                  <th className="ag-tracker-th" style={{ width: "90px", minWidth: "90px", maxWidth: "90px", fontSize: "0.75rem", padding: "2px 6px" }}>Status</th>
+                  <th className="ag-tracker-th" style={{ width: "220px", minWidth: "220px", maxWidth: "220px", fontSize: "0.75rem", padding: "2px 6px" }}>Used On</th>
+                  <th className="ag-tracker-th" style={{ width: "270px", minWidth: "270px", maxWidth: "270px", fontSize: "0.75rem", padding: "2px 6px" }}>Next Available</th>
+                  <th className="ag-tracker-th" style={{ width: "110px", minWidth: "110px", maxWidth: "110px", fontSize: "0.75rem", padding: "2px 6px" }}>Action</th>
+                </tr>
+              </thead>
+
+              {/* 16 Compact Sub-Rows (8 accounts × 2 agents, 28-30px each) */}
+              <tbody>
+                {displayRows.map((row, rIdx) => {
+                  const actualRIdx = currentTracker.rows.indexOf(row)
+                  return renderCompactAccountRows(row, rIdx, actualRIdx >= 0 ? actualRIdx : rIdx)
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {/* ══════════════════════════════════════════════════
+              PHONE ACCOUNT CARDS (< 768px, no horizontal scroll)
+          ══════════════════════════════════════════════════ */}
+          <div
+            ref={mobileCardsRef}
+            className="ag-tracker-mobile-cards ag-tracker-mobile-only"
+            style={{
+              flex: "1 1 auto",
+              overflowY: "auto",
+              overflowX: "hidden",
+              minHeight: 0,
+              padding: "8px",
+              display: "flex",
+              flexDirection: "column",
+              gap: "8px",
+              backgroundColor: "#0b1120",
+            }}
+          >
+            {displayRows.map((row, rIdx) => {
+              const actualRIdx = currentTracker.rows.indexOf(row)
+              const effectiveRIdx = actualRIdx >= 0 ? actualRIdx : rIdx
+              const rowKey = getRowKey(row, effectiveRIdx)
+              const isExpanded = Boolean(expandedRows[rowKey])
+              const latestUsedOn = getAccountLatestUsedOn(row.label, row)
+
+              const geminiLines = row.lines.filter((l) => l.agent === "Gemini")
+              const claudeLines = row.lines.filter((l) => l.agent === "Claude")
+              const geminiLatest = geminiLines.sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]
+              const claudeLatest = claudeLines.sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]
+              const geminiUsedToday = geminiLatest && isToday(geminiLatest.usedOn)
+              const claudeUsedToday = claudeLatest && isToday(claudeLatest.usedOn)
+              const geminiDone = geminiLatest && geminiLatest.status === "Done"
+              const claudeDone = claudeLatest && claudeLatest.status === "Done"
+              let finishTag = ""
+              if (geminiUsedToday && !claudeUsedToday && !claudeDone) finishTag = "Claude"
+              else if (claudeUsedToday && !geminiUsedToday && !geminiDone) finishTag = "Gemini"
+
+              const isNextAccount = todayStripData.nextAccount === row.label
+              const usedToday = row.lines.some((l) => l.usedOn && isToday(l.usedOn))
+              const agents = getRowAgents(row)
+
+              return (
+                <div
+                  key={`mobile-card-${rowKey}`}
+                  className={`ag-mobile-account-card ${usedToday ? "used-today-card" : ""}`}
+                  style={{
+                    background: "#111827",
+                    border: usedToday ? "1px solid #3b82f6" : "1px solid rgba(255, 255, 255, 0.12)",
+                    borderRadius: "8px",
+                    padding: "10px 12px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "8px",
+                    boxSizing: "border-box",
+                    width: "100%",
+                  }}
+                >
+                  {/* Header line: account name, Last: MM-DD h:mmA, tags, and 44px chevron */}
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", minWidth: 0, flex: 1 }}>
+                      <span style={{ fontWeight: 700, fontSize: "1rem", color: "#ffffff" }}>
+                        {row.label}
+                      </span>
+                      <span style={{ fontSize: "0.75rem", color: latestUsedOn ? (isToday(latestUsedOn) ? "#60a5fa" : "#9ca3af") : "#6b7280" }}>
+                        {latestUsedOn ? `Last: ${formatCompact(latestUsedOn)}` : "Never used"}
+                      </span>
+                      {finishTag && (
+                        <span style={{ fontSize: "0.65rem", padding: "1px 5px", background: "rgba(245, 158, 11, 0.2)", color: "#fcd34d", borderRadius: "3px" }}>
+                          Finish {finishTag}
+                        </span>
+                      )}
+                      {isNextAccount && (
+                        <span style={{ fontSize: "0.65rem", padding: "1px 5px", background: "rgba(16, 185, 129, 0.2)", color: "#6ee7b7", borderRadius: "3px" }}>
+                          Next
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => toggleRowExpand(rowKey)}
+                      style={{
+                        width: "44px",
+                        height: "44px",
+                        minWidth: "44px",
+                        minHeight: "44px",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        background: "transparent",
+                        border: "none",
+                        color: "#9ca3af",
+                        cursor: "pointer",
+                      }}
+                      title={isExpanded ? "Collapse row editor" : "Expand row editor"}
+                    >
+                      {isExpanded ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
+                    </button>
+                  </div>
+
+                  {/* Dynamic agent rows */}
+                  {agents.length === 0 ? (
+                    <div
+                      style={{
+                        padding: "8px",
+                        background: "rgba(255, 255, 255, 0.03)",
+                        borderRadius: "6px",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "8px",
+                        fontSize: "0.75rem",
+                        color: "#9ca3af",
+                      }}
+                    >
+                      <span>No agents on this account</span>
+                      <button
+                        type="button"
+                        className="ag-tracker-btn"
+                        style={{ fontSize: "0.75rem", padding: "4px 8px" }}
+                        onClick={() => toggleRowExpand(rowKey)}
+                        title="Expand row to add an agent"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Add agent
+                      </button>
+                    </div>
+                  ) : agents.map((ag) => {
+                    const agLines = row.lines.filter((l) => l.agent === ag)
+                    const latestLine = agLines.sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]
+                    const st = latestLine?.status || ""
+                    const usedOn = latestLine?.usedOn || ""
+                    const nextAvail = latestLine?.nextAvailable || ""
+                    const prevLine = getPrevAgentData(row.label, ag)
+
+                    const uChip = usedOn ? dayChip(usedOn) : ""
+                    const rChip = nextAvail ? readyChip(nextAvail) : null
+
+                    return (
+                      <div
+                        key={ag}
+                        style={{
+                          padding: "6px 8px",
+                          background: "rgba(255, 255, 255, 0.03)",
+                          borderRadius: "6px",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: "4px",
+                        }}
+                      >
+                        {/* Line 1: agent | status badge (tap = status menu) | ▶ ✓ (36px) */}
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                            <span
+                              style={{
+                                fontSize: "0.875rem",
+                                fontWeight: 700,
+                                color: ag === "Gemini" ? "#60a5fa" : "#a78bfa",
+                                width: "55px",
+                              }}
+                            >
+                              {ag}
+                            </span>
+
+                            {(() => {
+                              const badgeInfo = getStatusBadgeInfo(st)
+                              return (
+                                <button
+                                  type="button"
+                                  className={badgeInfo.className}
+                                  style={{ fontSize: "0.75rem", padding: "2px 8px", minWidth: "60px", cursor: "pointer" }}
+                                  onClick={(e) => {
+                                    const rect = e.currentTarget.getBoundingClientRect()
+                                    setStatusMenu({
+                                      rIdx: effectiveRIdx,
+                                      agentName: ag,
+                                      currentStatus: st,
+                                      pos: { top: rect.bottom + 2, left: Math.max(8, Math.min(rect.left, window.innerWidth - 180)) },
+                                    })
+                                  }}
+                                  title="Click to change status"
+                                >
+                                  {badgeInfo.label}
+                                </button>
+                              )
+                            })()}
+                          </div>
+
+                          {/* Action buttons (36px) */}
+                          <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                            <button
+                              type="button"
+                              className="ag-tracker-btn ag-btn-action ag-btn-action-start"
+                              style={{ width: "36px", height: "36px", minWidth: "36px", minHeight: "36px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center" }}
+                              onClick={() => handleStartAgent(effectiveRIdx, ag)}
+                              title="Start using this agent"
+                            >
+                              <Play className="h-4 w-4 fill-current" />
+                            </button>
+                            <button
+                              type="button"
+                              className="ag-tracker-btn ag-btn-action ag-btn-action-done"
+                              style={{ width: "36px", height: "36px", minWidth: "36px", minHeight: "36px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center" }}
+                              onClick={() => handleDoneAgent(effectiveRIdx, ag)}
+                              title="Mark done / out of tokens"
+                            >
+                              <CheckCircle className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              className="ag-tracker-btn ag-tracker-btn-danger"
+                              style={{ width: "36px", height: "36px", minWidth: "36px", minHeight: "36px", padding: 0, display: "flex", alignItems: "center", justifyContent: "center" }}
+                              onClick={() => handleRemoveAgentFromRow(effectiveRIdx, ag)}
+                              title={`Remove ${ag} from ${row.label}`}
+                              aria-label={`Remove ${ag} from ${row.label}`}
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Line 2 (dim, 12px): "Used 11-20 4:29P [day chip] · Next 11-21 4:29P [ready chip]" */}
+                        <div style={{ fontSize: "0.75rem", color: "#9ca3af", display: "flex", alignItems: "center", gap: "4px", flexWrap: "wrap" }}>
+                          <span>Used</span>
+                          <span
+                            style={{
+                              color: usedOn ? "#60a5fa" : "#6b7280",
+                              cursor: "pointer",
+                              textDecoration: usedOn ? "underline" : "none",
+                              textUnderlineOffset: "2px",
+                            }}
+                            onClick={(e) => {
+                              const rect = e.currentTarget.getBoundingClientRect()
+                              handleEditDate(effectiveRIdx, ag, "usedOn", rect)
+                            }}
+                            title="Tap to edit timestamp"
+                          >
+                            {usedOn ? formatCompact(usedOn) : "—"}
+                          </span>
+                          {uChip && <span className="ag-day-chip" style={{ fontSize: "0.65rem", padding: "0 3px" }}>{uChip}</span>}
+
+                          <span style={{ color: "#4b5563" }}>·</span>
+
+                          <span>Next</span>
+                          <span
+                            style={{
+                              color: nextAvail ? "#a78bfa" : "#6b7280",
+                              cursor: "pointer",
+                              textDecoration: nextAvail ? "underline" : "none",
+                              textUnderlineOffset: "2px",
+                            }}
+                            onClick={(e) => {
+                              const rect = e.currentTarget.getBoundingClientRect()
+                              handleEditDate(effectiveRIdx, ag, "nextAvailable", rect)
+                            }}
+                            title="Tap to edit timestamp"
+                          >
+                            {nextAvail ? formatCompact(nextAvail) : "—"}
+                          </span>
+                          {rChip && rChip.label && (
+                            <span className={`ag-ready-chip ${rChip.cls}`} style={{ fontSize: "0.65rem", padding: "0 3px" }}>
+                              {rChip.label}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Line 3 (if Prev value exists): "Prev: ✕ 11-19 6:46P" */}
+                        {prevLine && (prevLine.status || prevLine.usedOn) && (
+                          <div style={{ fontSize: "0.75rem", color: "#6b7280", display: "flex", alignItems: "center", gap: "4px" }}>
+                            <span>Prev:</span>
+                            <span style={{ color: prevLine.status === "Done" ? "#ef4444" : prevLine.status === "Low" ? "#f59e0b" : "#10b981" }}>
+                              {getPrevStatusIcon(prevLine.status)}
+                            </span>
+                            <span>{prevLine.usedOn ? formatCompact(prevLine.usedOn) : "—"}</span>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+
+                  {/* Expanded editor inside card */}
+                  {editingNoteRowId === row.id && (
+                    <div style={{ marginTop: "8px" }}>
+                      <AgStatusNoteEditor
+                        accountLabel={row.label}
+                        reason={row.statusReason || ""}
+                        note={row.statusNote || ""}
+                        updatedAt={row.statusNoteUpdatedAt}
+                        onChange={(next) => handleUpdateRowStatusNote(actualRIdx, next)}
+                        onClose={() => setEditingNoteRowId(null)}
+                      />
+                    </div>
+                  )}
+
+        {isExpanded && (
+                    <div style={{ marginTop: "4px", borderTop: "1px solid rgba(255, 255, 255, 0.1)", paddingTop: "8px" }}>
+                      <ExpandedRowSection
+                        row={row}
+                        rIdx={effectiveRIdx}
+                        customAgents={customAgents}
+                        googleAccountOptions={googleAccountOptions}
+                        onAddLine={handleAddLine}
+                        onAddAgentLine={handleAddAgentLine}
+                        onDeleteLine={handleDeleteLine}
+                        onUpdateLine={handleUpdateLine}
+                        onUsedOnChoice={handleUsedOnChoice}
+                        onNextAvailableChoice={handleNextAvailableChoice}
+                        onLabelChange={(ri, label) =>
+                          updateCurrentTracker((tr) => {
+                            const newRows = [...tr.rows]
+                            newRows[ri] = { ...newRows[ri], label }
+                            return { ...tr, rows: newRows }
+                          })
+                        }
+                        onCollapse={() => toggleRowExpand(rowKey)}
+                        onCustomAgentsChange={(agents) => setCustomAgents(agents)}
+                      />
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+
+            </>
+          )}
+
+          {/* ══════════════════════════════════════════════════
+              TRACKER NOTES PANEL (Docked at bottom)
+              Collapsed by default to a one-line preview.
+              Includes "+ Today" button and Full Screen.
+          ══════════════════════════════════════════════════ */}
+          <div className="ag-notes-panel ag-status-mode-hide-mobile" style={{ flexShrink: 0, borderTop: "1px solid var(--border, rgba(255,255,255,0.12))", background: "var(--card, #1a1a1a)" }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                padding: "0 0.75rem",
+                height: "28px",
+                cursor: "pointer",
+              }}
+              onClick={() => setNotesExpanded(!notesExpanded)}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", minWidth: 0, flex: 1 }}>
+                <span style={{ fontSize: "0.8125rem", fontWeight: 700, whiteSpace: "nowrap" }}>Tracker Notes</span>
+                {!notesExpanded && (
+                  <span
+                    style={{
+                      fontSize: "0.75rem",
+                      color: "var(--muted-foreground, #9ca3af)",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      maxWidth: "500px",
+                    }}
+                  >
+                    {currentTracker.trackerNotes
+                      ? currentTracker.trackerNotes.split("\n")[0]
+                      : "No notes yet. Click to expand or add notes..."}
+                  </span>
+                )}
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexShrink: 0 }}>
+                {/* + Today Button */}
+                <button
+                  type="button"
+                  className="ag-tracker-btn"
+                  style={{ padding: "0.1rem 0.45rem", fontSize: "0.7rem", height: "22px" }}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    handleAppendTodayToNotes()
+                  }}
+                  title="Append today's date heading (MM-DD-YYYY:) and focus editor"
+                >
+                  <Calendar className="h-3 w-3 text-blue-400" />
+                  <span>+ Today</span>
+                </button>
+
+                {/* Full Screen Button */}
+                <button
+                  type="button"
+                  className="ag-tracker-btn"
+                  style={{ padding: "0.1rem 0.45rem", fontSize: "0.7rem", height: "22px" }}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    handleOpenFullScreenTrackerNotes()
+                  }}
+                  title="Open full screen notes editor"
+                >
+                  <Maximize2 className="h-3 w-3" />
+                  <span>Full Screen</span>
+                </button>
+
+                {/* Chevron */}
+                <div style={{ padding: "2px" }}>
+                  {notesExpanded ? <ChevronUp className="h-4 w-4 text-gray-400" /> : <ChevronDown className="h-4 w-4 text-gray-400" />}
+                </div>
+              </div>
+            </div>
+
+            {notesExpanded && (
+              <div style={{ padding: "0.25rem 0.75rem 0.5rem" }}>
+                <textarea
+                  ref={notesTextareaRef}
+                  className="ag-tracker-bottom-notes-textarea"
+                  style={{ width: "100%", height: "80px", fontSize: "0.8125rem", resize: "vertical" }}
+                  placeholder="General notes for this tracker... (Use '+ Today' to add a dated entry)"
+                  value={currentTracker.trackerNotes}
+                  onChange={(e) => updateCurrentTracker((tr) => ({ ...tr, trackerNotes: e.target.value }))}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* PRINT ONLY CLEAN AREA (No per-line Notes) */}
+          <div className="ag-tracker-print-area" style={{ display: "none" }}>
+            <div className="ag-tracker-print-header">
+              <span className="ag-tracker-print-title">AG Account Tracker</span>
+              <span className="ag-tracker-print-appname">App Name: {currentTracker.appName || "_______________________"}</span>
+            </div>
+            <table className="ag-tracker-print-table">
+              <thead>
+                <tr>
+                  <th className="ag-tracker-print-th" style={{ width: "15%" }}>Row</th>
+                  <th className="ag-tracker-print-th" style={{ width: "12%" }}>Agent</th>
+                  <th className="ag-tracker-print-th" style={{ width: "23%" }}>Google Account</th>
+                  <th className="ag-tracker-print-th" style={{ width: "25%" }}>Used On / Status</th>
+                  <th className="ag-tracker-print-th" style={{ width: "25%" }}>Next Available</th>
+                </tr>
+              </thead>
+              <tbody>
+                {currentTracker.rows.map((row) =>
+                  row.lines.map((line, lIdx) => (
+                    <tr key={line.id}>
+                      {lIdx === 0 && (
+                        <td className="ag-tracker-print-td" rowSpan={row.lines.length} style={{ fontWeight: "bold", verticalAlign: "middle" }}>
+                          {row.label}
+                        </td>
+                      )}
+                      <td className="ag-tracker-print-td">{line.agent || "—"}</td>
+                      <td className="ag-tracker-print-td">{line.googleAccount || "—"}</td>
+                      <td className="ag-tracker-print-td">
+                        {formatDisplayDateTime(line.usedOn) || "—"}{" "}
+                        {line.status && `[${line.status}]`}{" "}
+                        {line.usedOn && dayChip(line.usedOn) ? `(${dayChip(line.usedOn)})` : ""}
+                      </td>
+                      <td className="ag-tracker-print-td">
+                        {formatDisplayDateTime(line.nextAvailable) || "—"}{" "}
+                        {line.nextAvailable && readyChip(line.nextAvailable).label !== "—" ? `[${readyChip(line.nextAvailable).label}]` : ""}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+            {currentTracker.trackerNotes && (
+              <div className="ag-tracker-print-notes-section">
+                <div className="ag-tracker-print-notes-title">Tracker Notes:</div>
+                <div className="ag-tracker-print-notes-text">{currentTracker.trackerNotes}</div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Phone-Only Full-Screen Status Mode Portal (< 768px) */}
+      {statusModeOpen && isPhoneViewport && typeof document !== "undefined" && createPortal(
+        renderStatusModeView(true),
         document.body
       )}
 
