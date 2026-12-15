@@ -48,6 +48,7 @@ const EGRESS_COLUMNS =
 
 export const EGRESS_EST_TOGGLE_LS_KEY = "slh_egress_est_enabled_v1"
 export const EGRESS_UPDATED_EVENT = "slh-egress-monitor-updated"
+export const EGRESS_SNAPSHOT_UPDATED_EVENT = "slh-egress-snapshot-updated"
 export const EGRESS_SNAPSHOT_LS_KEY = "slh_egress_usage_snapshot_v1"
 export const EGRESS_SCREENSHOT_LS_KEY = "slh_egress_usage_screenshot_v1"
 
@@ -72,6 +73,7 @@ export function saveLocalUsageSnapshot(snap: SupabaseUsageSnapshot | null) {
   try {
     if (!snap) window.localStorage.removeItem(EGRESS_SNAPSHOT_LS_KEY)
     else window.localStorage.setItem(EGRESS_SNAPSHOT_LS_KEY, JSON.stringify(snap))
+    window.dispatchEvent(new CustomEvent(EGRESS_SNAPSHOT_UPDATED_EVENT, { detail: snap }))
   } catch {}
 }
 

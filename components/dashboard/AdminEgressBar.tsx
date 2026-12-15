@@ -2,9 +2,10 @@
 
 import React, { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
-import { ExternalLink } from "lucide-react"
+import { ChevronDown, ChevronRight, ExternalLink, Settings } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import {
+  EGRESS_SNAPSHOT_UPDATED_EVENT,
   EGRESS_UPDATED_EVENT,
   computeEgressStats,
   fetchEgressMonitorCached,
@@ -12,22 +13,31 @@ import {
   getEgressTierStyles,
   initEgressEstimator,
   isEgressAdminEmail,
+  loadLocalUsageSnapshot,
   resolveSupabaseEgressUrl,
   type EgressMonitorRow,
+  type SupabaseUsageSnapshot,
 } from "@/lib/egress-monitor"
 
-export function AdminEgressBar() {
+interface AdminEgressBarProps {
+  onOpenSettings?: () => void
+}
+
+export function AdminEgressBar({ onOpenSettings }: AdminEgressBarProps) {
   const { user, isAdmin } = useAuth()
   const router = useRouter()
   const isAllowed = Boolean(isAdmin && user?.id && isEgressAdminEmail(user.email))
 
   const [row, setRow] = useState<EgressMonitorRow | null>(null)
+  const [snapshot, setSnapshot] = useState<SupabaseUsageSnapshot | null>(null)
   const [loaded, setLoaded] = useState(false)
+  const [expanded, setExpanded] = useState(false)
 
   useEffect(() => {
     if (!isAllowed || !user?.id) return
     let active = true
     initEgressEstimator(user.id, user.email)
+    setSnapshot(loadLocalUsageSnapshot())
 
     fetchEgressMonitorCached(user.id, user.email).then((res) => {
       if (!active) return
@@ -39,10 +49,16 @@ export function AdminEgressBar() {
       const detail = (e as CustomEvent<EgressMonitorRow | null>).detail
       setRow(detail)
     }
+    const onSnapUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<SupabaseUsageSnapshot | null>).detail
+      setSnapshot(detail)
+    }
     window.addEventListener(EGRESS_UPDATED_EVENT, onUpdated)
+    window.addEventListener(EGRESS_SNAPSHOT_UPDATED_EVENT, onSnapUpdated)
     return () => {
       active = false
       window.removeEventListener(EGRESS_UPDATED_EVENT, onUpdated)
+      window.removeEventListener(EGRESS_SNAPSHOT_UPDATED_EVENT, onSnapUpdated)
     }
   }, [isAllowed, user?.id, user?.email])
 
@@ -62,51 +78,158 @@ export function AdminEgressBar() {
   const tier = getEgressTierStyles(stats.colorTier)
   const egressUrl = resolveSupabaseEgressUrl(row?.usage_url)
 
-  const usedDisplay = Number.isInteger(usedGb) ? String(usedGb) : usedGb.toFixed(1)
-  const limitDisplay = Number.isInteger(planLimit) ? String(planLimit) : planLimit.toFixed(1)
+  const usedDisplay = usedGb === 0 ? "0" : usedGb < 1 ? usedGb.toFixed(2) : Number(usedGb.toFixed(2)).toString()
+  const limitDisplay = Number.isInteger(planLimit) ? String(planLimit) : Number(planLimit.toFixed(2)).toString()
+  const pctDisplay = stats.percentUsed < 1 && stats.percentUsed > 0 ? stats.percentUsed.toFixed(1) : String(Math.round(stats.percentUsed))
+
+  const goToEgressSettings = (e?: React.MouseEvent) => {
+    if (e) e.stopPropagation()
+    try {
+      sessionStorage.setItem("slh_settings_focus_section", "egress")
+    } catch {}
+    if (onOpenSettings) {
+      onOpenSettings()
+    }
+    router.push("/?page=settings&section=egress", { scroll: false })
+  }
+
+  const allMetrics = snapshot
+    ? [
+        snapshot.egress,
+        snapshot.databaseSize,
+        snapshot.mau,
+        snapshot.fileStorage,
+        snapshot.logIngestion,
+        snapshot.logQuery,
+      ].filter((m): m is NonNullable<typeof m> => Boolean(m))
+    : []
 
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={() => router.push("/?page=settings&section=egress", { scroll: false })}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault()
-          router.push("/?page=settings&section=egress", { scroll: false })
-        }
-      }}
-      title="Open Supabase Egress settings"
-      className={`px-3 py-1.5 rounded-xl border ${tier.border} ${tier.bg} flex items-center justify-between gap-3 cursor-pointer hover:brightness-110 transition-all`}
-    >
-      <div className="flex items-center gap-2.5 min-w-0 flex-1">
-        <span className={`text-[11px] font-bold whitespace-nowrap ${tier.text}`}>
-          Egress {usedDisplay} / {limitDisplay} GB ({Math.round(stats.percentUsed)}%)
-        </span>
-        <div className="h-1.5 flex-1 max-w-[160px] rounded-full bg-slate-900/90 overflow-hidden hidden xs:block sm:block">
-          <div
-            className={`h-full rounded-full ${tier.bar}`}
-            style={{ width: `${Math.min(100, Math.max(2, stats.percentUsed))}%` }}
-          />
-        </div>
-        {stats.isStale && (
-          <span className="text-[10px] font-semibold text-amber-300 hidden md:inline whitespace-nowrap">
-            · Update your egress number
+    <div className={`rounded-xl border ${tier.border} ${tier.bg} overflow-hidden transition-all`}>
+      {/* Always-visible slim top bar (toggles accordion) */}
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault()
+            setExpanded((v) => !v)
+          }
+        }}
+        title={expanded ? "Collapse Supabase usage details" : "Expand to view all Supabase usage areas"}
+        className="px-3 py-1.5 flex items-center justify-between gap-2.5 cursor-pointer hover:brightness-110 transition-all"
+      >
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          {expanded ? (
+            <ChevronDown className={`h-3.5 w-3.5 shrink-0 ${tier.text}`} />
+          ) : (
+            <ChevronRight className={`h-3.5 w-3.5 shrink-0 ${tier.text}`} />
+          )}
+          <span className={`text-[11px] font-bold whitespace-nowrap ${tier.text}`}>
+            Egress {usedDisplay} / {limitDisplay} GB ({pctDisplay}%)
           </span>
-        )}
+          <div className="h-1.5 flex-1 max-w-[160px] rounded-full bg-slate-900/90 overflow-hidden hidden sm:block">
+            <div
+              className={`h-full rounded-full ${tier.bar}`}
+              style={{ width: `${Math.min(100, Math.max(2, stats.percentUsed))}%` }}
+            />
+          </div>
+          {stats.isStale && (
+            <span className="text-[10px] font-semibold text-amber-300 hidden md:inline whitespace-nowrap">
+              · Update your egress number
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={goToEgressSettings}
+            title="Jump directly to Settings > Supabase Egress to update"
+            className="text-[11px] font-semibold text-slate-200 hover:text-white inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/5 hover:bg-white/15 border border-white/10 whitespace-nowrap cursor-pointer"
+          >
+            <Settings className="h-3 w-3 text-sky-400" />
+            <span>Update</span>
+          </button>
+
+          {egressUrl && (
+            <a
+              href={egressUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="text-[11px] font-semibold text-blue-300 hover:text-blue-200 inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              <span>Check usage</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          )}
+        </div>
       </div>
 
-      {egressUrl && (
-        <a
-          href={egressUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => e.stopPropagation()}
-          className="text-[11px] font-semibold text-blue-300 hover:text-blue-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-        >
-          <span>Check usage</span>
-          <ExternalLink className="h-3 w-3" />
-        </a>
+      {/* Expandable accordion body showing all 6 Supabase usage areas + cycle pace */}
+      {expanded && (
+        <div className="px-3 pb-3 pt-2 border-t border-white/10 bg-slate-950/60 space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span>
+                Days left: <strong className="text-white">{stats.daysLeft}</strong>
+              </span>
+              <span>
+                Projected end-of-cycle: <strong className={tier.text}>{stats.projectedGb.toFixed(2)} GB</strong>
+              </span>
+              <span>
+                Last updated:{" "}
+                <strong className="text-white">
+                  {row?.updated_at ? new Date(row.updated_at).toLocaleString() : "Never"}
+                </strong>
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={goToEgressSettings}
+              className="text-[11px] font-bold text-sky-300 hover:text-sky-200 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Settings className="h-3 w-3" />
+              <span>Open Supabase Egress in Settings &rarr;</span>
+            </button>
+          </div>
+
+          {allMetrics.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {allMetrics.map((m) => {
+                const pct = m.limit > 0 ? Math.min(100, Math.round((m.used / m.limit) * 1000) / 10) : 0
+                const barColor =
+                  pct >= 95 ? "bg-red-500" : pct >= 85 ? "bg-orange-500" : pct >= 70 ? "bg-amber-400" : "bg-emerald-500"
+                return (
+                  <div key={m.label} className="p-2 rounded-lg bg-slate-900/90 border border-slate-800 space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-semibold text-slate-300 truncate">{m.label}</span>
+                      <span className="font-bold text-white whitespace-nowrap">{m.raw}</span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                      <div className={`h-full rounded-full ${barColor}`} style={{ width: `${Math.max(2, pct)}%` }} />
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          ) : (
+            <div className="text-[11px] text-slate-400">
+              No full plan snapshot pasted yet — click{" "}
+              <button
+                type="button"
+                onClick={goToEgressSettings}
+                className="text-sky-300 underline font-semibold cursor-pointer"
+              >
+                Update
+              </button>{" "}
+              to paste your Supabase Free plan usage block.
+            </div>
+          )}
+        </div>
       )}
     </div>
   )

@@ -703,7 +703,7 @@ export function DashboardTileGrid({
       </div>
 
       {/* ADMIN-ONLY SLIM SUPABASE EGRESS BAR (renders nothing for non-admins) */}
-      <AdminEgressBar />
+      <AdminEgressBar onOpenSettings={() => onOpenTile("settings")} />
 
       {/* COMPACT FAVORITES BAR */}
       <div

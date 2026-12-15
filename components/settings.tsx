@@ -411,16 +411,19 @@ export default function Settings({
     } catch {}
   }, [])
 
-  // Deep-link from Admin Dashboard Egress bar (/?page=settings&section=egress)
+  // Deep-link from Admin Dashboard Egress bar (/?page=settings&section=egress or sessionStorage flag)
   useEffect(() => {
     if (typeof window === "undefined") return
     try {
       const params = new URLSearchParams(window.location.search)
-      if (params.get("section") === "egress") {
+      const fromUrl = params.get("section") === "egress"
+      const fromSession = sessionStorage.getItem("slh_settings_focus_section") === "egress"
+      if (fromUrl || fromSession) {
+        if (fromSession) sessionStorage.removeItem("slh_settings_focus_section")
         setOpenMainSections((prev) => ({ ...prev, supabaseEgress: true }))
         setTimeout(() => {
           document.getElementById("settings-section-egress")?.scrollIntoView({ behavior: "smooth", block: "start" })
-        }, 120)
+        }, 180)
       }
     } catch {}
   }, [])
