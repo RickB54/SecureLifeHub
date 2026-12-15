@@ -3,12 +3,42 @@
 import { supabase } from "@/lib/supabase"
 import { isPrimaryOwnerEmail } from "@/lib/user-storage"
 import {
+  EGRESS_HISTORY_LS_KEY,
+  EGRESS_HISTORY_MAX_ENTRIES,
+  appendEgressHistory as appendEgressHistoryRaw,
+  clearEgressHistory as clearEgressHistoryRaw,
+  formatCycleRange,
+  formatGbLimit,
+  formatGbValue,
+  formatIsoDateDisplay,
+  formatPercentDisplay,
+  loadEgressHistory,
   parseSupabaseUsageText,
+  type BillingPeriodRange,
+  type EgressHistoryEntry,
+  type EgressHistoryMetric,
+  type EgressHistoryStore,
   type SupabaseUsageSnapshot,
   type UsageMetricItem,
 } from "./egress-parser"
 
-export { parseSupabaseUsageText, type SupabaseUsageSnapshot, type UsageMetricItem }
+export {
+  EGRESS_HISTORY_LS_KEY,
+  EGRESS_HISTORY_MAX_ENTRIES,
+  formatCycleRange,
+  formatGbLimit,
+  formatGbValue,
+  formatIsoDateDisplay,
+  formatPercentDisplay,
+  loadEgressHistory,
+  parseSupabaseUsageText,
+  type BillingPeriodRange,
+  type EgressHistoryEntry,
+  type EgressHistoryMetric,
+  type EgressHistoryStore,
+  type SupabaseUsageSnapshot,
+  type UsageMetricItem,
+}
 
 export interface EgressMonitorRow {
   id: string
@@ -49,6 +79,7 @@ const EGRESS_COLUMNS =
 export const EGRESS_EST_TOGGLE_LS_KEY = "slh_egress_est_enabled_v1"
 export const EGRESS_UPDATED_EVENT = "slh-egress-monitor-updated"
 export const EGRESS_SNAPSHOT_UPDATED_EVENT = "slh-egress-snapshot-updated"
+export const EGRESS_HISTORY_UPDATED_EVENT = "slh-egress-history-updated"
 export const EGRESS_SNAPSHOT_LS_KEY = "slh_egress_usage_snapshot_v1"
 export const EGRESS_SCREENSHOT_LS_KEY = "slh_egress_usage_screenshot_v1"
 
@@ -93,6 +124,26 @@ export function saveLocalUsageScreenshot(shot: LocalUsageScreenshot | null) {
     if (!shot) window.localStorage.removeItem(EGRESS_SCREENSHOT_LS_KEY)
     else window.localStorage.setItem(EGRESS_SCREENSHOT_LS_KEY, JSON.stringify(shot))
   } catch {}
+}
+
+export function appendEgressHistory(entryInput: Omit<EgressHistoryEntry, "id">): EgressHistoryStore {
+  const next = appendEgressHistoryRaw(entryInput)
+  if (typeof window !== "undefined") {
+    try {
+      window.dispatchEvent(new CustomEvent(EGRESS_HISTORY_UPDATED_EVENT, { detail: next }))
+    } catch {}
+  }
+  return next
+}
+
+export function clearEgressHistory(): EgressHistoryStore {
+  const next = clearEgressHistoryRaw()
+  if (typeof window !== "undefined") {
+    try {
+      window.dispatchEvent(new CustomEvent(EGRESS_HISTORY_UPDATED_EVENT, { detail: next }))
+    } catch {}
+  }
+  return next
 }
 
 // In-memory cache (1 single-row fetch per session/user; zero polling)

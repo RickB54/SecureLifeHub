@@ -9,6 +9,10 @@ import {
   EGRESS_UPDATED_EVENT,
   computeEgressStats,
   fetchEgressMonitorCached,
+  formatCycleRange,
+  formatGbLimit,
+  formatGbValue,
+  formatPercentDisplay,
   getDefaultCycleDates,
   getEgressTierStyles,
   initEgressEstimator,
@@ -68,6 +72,8 @@ export function AdminEgressBar({ onOpenSettings }: AdminEgressBarProps) {
   const defaults = getDefaultCycleDates()
   const planLimit = row?.plan_limit_gb ?? 5
   const usedGb = row?.used_gb ?? 0
+  const hasSavedCycle = Boolean(row?.cycle_start && row?.cycle_end)
+  const cycleRangeText = hasSavedCycle ? formatCycleRange(row?.cycle_start, row?.cycle_end) : null
   const stats = computeEgressStats({
     plan_limit_gb: planLimit,
     used_gb: usedGb,
@@ -78,9 +84,9 @@ export function AdminEgressBar({ onOpenSettings }: AdminEgressBarProps) {
   const tier = getEgressTierStyles(stats.colorTier)
   const egressUrl = resolveSupabaseEgressUrl(row?.usage_url)
 
-  const usedDisplay = usedGb === 0 ? "0" : usedGb < 1 ? usedGb.toFixed(2) : Number(usedGb.toFixed(2)).toString()
-  const limitDisplay = Number.isInteger(planLimit) ? String(planLimit) : Number(planLimit.toFixed(2)).toString()
-  const pctDisplay = stats.percentUsed < 1 && stats.percentUsed > 0 ? stats.percentUsed.toFixed(1) : String(Math.round(stats.percentUsed))
+  const usedDisplay = formatGbValue(usedGb)
+  const limitDisplay = formatGbLimit(planLimit)
+  const pctDisplay = formatPercentDisplay(usedGb, planLimit)
 
   const goToEgressSettings = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation()
@@ -119,31 +125,49 @@ export function AdminEgressBar({ onOpenSettings }: AdminEgressBarProps) {
           }
         }}
         title={expanded ? "Collapse Supabase usage details" : "Expand to view all Supabase usage areas"}
-        className="px-3 py-1.5 flex items-center justify-between gap-2.5 cursor-pointer hover:brightness-110 transition-all"
+        className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 cursor-pointer hover:brightness-110 transition-all"
       >
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          {expanded ? (
-            <ChevronDown className={`h-3.5 w-3.5 shrink-0 ${tier.text}`} />
-          ) : (
-            <ChevronRight className={`h-3.5 w-3.5 shrink-0 ${tier.text}`} />
-          )}
-          <span className={`text-[11px] font-bold whitespace-nowrap ${tier.text}`}>
-            Egress {usedDisplay} / {limitDisplay} GB ({pctDisplay}%)
-          </span>
-          <div className="h-1.5 flex-1 max-w-[160px] rounded-full bg-slate-900/90 overflow-hidden hidden sm:block">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 min-w-0">
+            {expanded ? (
+              <ChevronDown className={`h-3.5 w-3.5 shrink-0 ${tier.text}`} />
+            ) : (
+              <ChevronRight className={`h-3.5 w-3.5 shrink-0 ${tier.text}`} />
+            )}
+            <span className={`text-[11px] font-bold whitespace-nowrap ${tier.text}`}>
+              Egress {usedDisplay} / {limitDisplay} GB ({pctDisplay})
+            </span>
+          </div>
+
+          <div className="h-1.5 w-24 sm:w-32 rounded-full bg-slate-900/90 overflow-hidden shrink-0 hidden sm:block">
             <div
               className={`h-full rounded-full ${tier.bar}`}
-              style={{ width: `${Math.min(100, Math.max(2, stats.percentUsed))}%` }}
+              style={{ width: `${Math.min(100, Math.max(usedGb > 0 ? 2 : 0, stats.percentUsed))}%` }}
             />
           </div>
+
+          {cycleRangeText ? (
+            <span className="text-[10px] font-medium text-slate-300 whitespace-nowrap">
+              Cycle: {cycleRangeText}
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={goToEgressSettings}
+              className="text-[10px] font-semibold text-amber-300 hover:text-amber-200 underline whitespace-nowrap cursor-pointer"
+            >
+              Cycle: not set
+            </button>
+          )}
+
           {stats.isStale && (
-            <span className="text-[10px] font-semibold text-amber-300 hidden md:inline whitespace-nowrap">
+            <span className="text-[10px] font-semibold text-amber-300 hidden lg:inline whitespace-nowrap">
               · Update your egress number
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={goToEgressSettings}
@@ -175,10 +199,24 @@ export function AdminEgressBar({ onOpenSettings }: AdminEgressBarProps) {
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <span>
+                Cycle:{" "}
+                {cycleRangeText ? (
+                  <strong className="text-white">{cycleRangeText}</strong>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={goToEgressSettings}
+                    className="text-amber-300 underline font-semibold cursor-pointer"
+                  >
+                    not set
+                  </button>
+                )}
+              </span>
+              <span>
                 Days left: <strong className="text-white">{stats.daysLeft}</strong>
               </span>
               <span>
-                Projected end-of-cycle: <strong className={tier.text}>{stats.projectedGb.toFixed(2)} GB</strong>
+                Projected end-of-cycle: <strong className={tier.text}>{formatGbValue(stats.projectedGb)} GB</strong>
               </span>
               <span>
                 Last updated:{" "}
@@ -200,7 +238,7 @@ export function AdminEgressBar({ onOpenSettings }: AdminEgressBarProps) {
           {allMetrics.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
               {allMetrics.map((m) => {
-                const pct = m.limit > 0 ? Math.min(100, Math.round((m.used / m.limit) * 1000) / 10) : 0
+                const pct = m.limit > 0 ? Math.min(100, (m.used / m.limit) * 100) : 0
                 const barColor =
                   pct >= 95 ? "bg-red-500" : pct >= 85 ? "bg-orange-500" : pct >= 70 ? "bg-amber-400" : "bg-emerald-500"
                 return (
@@ -210,7 +248,7 @@ export function AdminEgressBar({ onOpenSettings }: AdminEgressBarProps) {
                       <span className="font-bold text-white whitespace-nowrap">{m.raw}</span>
                     </div>
                     <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
-                      <div className={`h-full rounded-full ${barColor}`} style={{ width: `${Math.max(2, pct)}%` }} />
+                      <div className={`h-full rounded-full ${barColor}`} style={{ width: `${Math.max(m.used > 0 ? 2 : 0, pct)}%` }} />
                     </div>
                   </div>
                 )
