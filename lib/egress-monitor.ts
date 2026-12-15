@@ -3,31 +3,52 @@
 import { supabase } from "@/lib/supabase"
 import { isPrimaryOwnerEmail } from "@/lib/user-storage"
 import {
+  EGRESS_COLUMNS_BASE,
+  EGRESS_COLUMNS_WITH_SNAPSHOT,
   EGRESS_HISTORY_LS_KEY,
   EGRESS_HISTORY_MAX_ENTRIES,
   appendEgressHistory as appendEgressHistoryRaw,
+  buildEgressResetPayload,
+  buildEgressUpsertPayload,
   canParseEgressText,
+  clearAllLocalEgressStorage,
   clearEgressHistory as clearEgressHistoryRaw,
+  deserializeCompactSnapshot,
+  executeClearAllEgress,
+  fetchRowWithSnapshotFallback,
   formatCycleRange,
   formatGbLimit,
   formatGbValue,
   formatIsoDateDisplay,
   formatPercentDisplay,
+  isMissingSnapshotColumnError,
   loadEgressHistory,
   parseSupabaseUsageText,
+  pickNewestUsageSnapshot,
   recordEgressSaveToHistory as recordEgressSaveToHistoryRaw,
+  serializeUsageSnapshot,
   type BillingPeriodRange,
+  type CompactEgressSnapshot,
+  type CompactMetricKey,
+  type CompactSnapshotMetric,
   type EgressHistoryEntry,
   type EgressHistoryMetric,
   type EgressHistoryStore,
+  type SnapshotFallbackState,
   type SupabaseUsageSnapshot,
   type UsageMetricItem,
 } from "./egress-parser"
 
 export {
+  EGRESS_COLUMNS_BASE,
+  EGRESS_COLUMNS_WITH_SNAPSHOT,
   EGRESS_HISTORY_LS_KEY,
   EGRESS_HISTORY_MAX_ENTRIES,
+  buildEgressResetPayload,
+  buildEgressUpsertPayload,
   canParseEgressText,
+  deserializeCompactSnapshot,
+  executeClearAllEgress,
   formatCycleRange,
   formatGbLimit,
   formatGbValue,
@@ -35,8 +56,12 @@ export {
   formatPercentDisplay,
   loadEgressHistory,
   parseSupabaseUsageText,
-  recordEgressSaveToHistory as recordEgressSaveToHistoryRaw,
+  pickNewestUsageSnapshot,
+  serializeUsageSnapshot,
   type BillingPeriodRange,
+  type CompactEgressSnapshot,
+  type CompactMetricKey,
+  type CompactSnapshotMetric,
   type EgressHistoryEntry,
   type EgressHistoryMetric,
   type EgressHistoryStore,
@@ -53,6 +78,7 @@ export interface EgressMonitorRow {
   cycle_end: string // YYYY-MM-DD
   usage_url: string | null
   est_used_mb: number
+  snapshot?: CompactEgressSnapshot | null
   updated_at: string
 }
 
@@ -63,6 +89,8 @@ export interface EgressMonitorInput {
   cycle_end: string
   usage_url: string | null
   est_used_mb?: number
+  /** Undefined = manual save (keep existing snapshot); CompactEgressSnapshot = paste save; null = explicit reset */
+  snapshot?: CompactEgressSnapshot | null
 }
 
 export type EgressColorTier = "green" | "yellow" | "orange" | "red"
@@ -76,9 +104,6 @@ export interface EgressStats {
   colorTier: EgressColorTier
   isStale: boolean
 }
-
-const EGRESS_COLUMNS =
-  "id, user_id, plan_limit_gb, used_gb, cycle_start, cycle_end, usage_url, est_used_mb, updated_at"
 
 export const EGRESS_EST_TOGGLE_LS_KEY = "slh_egress_est_enabled_v1"
 export const EGRESS_UPDATED_EVENT = "slh-egress-monitor-updated"
@@ -163,11 +188,27 @@ export function recordEgressSaveToHistory(
   return result
 }
 
+export function clearAllLocalEgressData(): EgressHistoryStore {
+  const emptyHistory = clearAllLocalEgressStorage({
+    snapshotKey: EGRESS_SNAPSHOT_LS_KEY,
+    screenshotKey: EGRESS_SCREENSHOT_LS_KEY,
+    historyKey: EGRESS_HISTORY_LS_KEY,
+  })
+  if (typeof window !== "undefined") {
+    try {
+      window.dispatchEvent(new CustomEvent(EGRESS_SNAPSHOT_UPDATED_EVENT, { detail: null }))
+      window.dispatchEvent(new CustomEvent(EGRESS_HISTORY_UPDATED_EVENT, { detail: emptyHistory }))
+    } catch {}
+  }
+  return emptyHistory
+}
+
 // In-memory cache (1 single-row fetch per session/user; zero polling)
 let cachedUserId: string | null = null
 let cachedRow: EgressMonitorRow | null = null
 let cachedFetched = false
 let inFlightPromise: Promise<EgressMonitorRow | null> | null = null
+const snapshotFallbackState: SnapshotFallbackState = { snapshotColumnMissing: false }
 
 // Optional response-size estimator state (OFF by default)
 let estimatorEnabled = false
@@ -371,11 +412,20 @@ export async function fetchEgressMonitorCached(
   let errorMsg: string | undefined
 
   inFlightPromise = (async () => {
-    const { data, error } = await supabase
-      .from("egress_monitor")
-      .select(EGRESS_COLUMNS)
-      .eq("user_id", userId)
-      .maybeSingle()
+    const { data, error } = await fetchRowWithSnapshotFallback<Record<string, unknown>>(
+      async (columns) => {
+        const res = await supabase
+          .from("egress_monitor")
+          .select(columns)
+          .eq("user_id", userId)
+          .maybeSingle()
+        return {
+          data: (res.data as Record<string, unknown> | null) ?? null,
+          error: res.error ? { code: res.error.code, message: res.error.message } : null,
+        }
+      },
+      snapshotFallbackState
+    )
 
     if (error) {
       const msg = String(error.message || "")
@@ -391,7 +441,7 @@ export async function fetchEgressMonitorCached(
       return null
     }
 
-    const row = data
+    const row: EgressMonitorRow | null = data
       ? {
           id: String(data.id),
           user_id: String(data.user_id),
@@ -401,6 +451,7 @@ export async function fetchEgressMonitorCached(
           cycle_end: String(data.cycle_end || getDefaultCycleDates().cycle_end).slice(0, 10),
           usage_url: data.usage_url ? String(data.usage_url) : null,
           est_used_mb: Number(data.est_used_mb ?? 0),
+          snapshot: (data.snapshot as CompactEgressSnapshot | null | undefined) ?? null,
           updated_at: String(data.updated_at || new Date().toISOString()),
         }
       : null
@@ -424,26 +475,48 @@ export async function saveEgressMonitor(
     return { row: null, error: "Admin access required." }
   }
 
-  const payload = {
-    user_id: userId,
-    plan_limit_gb: Math.max(0.1, Number(input.plan_limit_gb) || 5),
-    used_gb: Math.max(0, Number(input.used_gb) || 0),
-    cycle_start: input.cycle_start,
-    cycle_end: input.cycle_end,
-    usage_url: input.usage_url,
-    est_used_mb: Math.max(0, Number(input.est_used_mb ?? cachedRow?.est_used_mb ?? 0)),
-    updated_at: new Date().toISOString(),
+  const runUpsert = async (omitSnapshot: boolean) => {
+    const payload = buildEgressUpsertPayload({
+      userId,
+      plan_limit_gb: input.plan_limit_gb,
+      used_gb: input.used_gb,
+      cycle_start: input.cycle_start,
+      cycle_end: input.cycle_end,
+      usage_url: input.usage_url,
+      est_used_mb: Number(input.est_used_mb ?? cachedRow?.est_used_mb ?? 0),
+      snapshot: input.snapshot,
+      existingSnapshot: cachedRow?.snapshot,
+      snapshotColumnMissing: omitSnapshot,
+    })
+    const selectCols = omitSnapshot ? EGRESS_COLUMNS_BASE : EGRESS_COLUMNS_WITH_SNAPSHOT
+    const res = await supabase
+      .from("egress_monitor")
+      .upsert(payload, { onConflict: "user_id" })
+      .select(selectCols)
+      .single()
+    return {
+      data: (res.data as Record<string, unknown> | null) ?? null,
+      error: res.error ? { code: res.error.code, message: res.error.message } : null,
+    }
   }
 
-  const { data, error } = await supabase
-    .from("egress_monitor")
-    .upsert(payload, { onConflict: "user_id" })
-    .select(EGRESS_COLUMNS)
-    .single()
-
-  if (error) {
-    return { row: null, error: error.message || "Failed to save egress settings." }
+  let res = await runUpsert(snapshotFallbackState.snapshotColumnMissing)
+  if (res.error && !snapshotFallbackState.snapshotColumnMissing && isMissingSnapshotColumnError(res.error)) {
+    snapshotFallbackState.snapshotColumnMissing = true
+    res = await runUpsert(true)
   }
+
+  if (res.error || !res.data) {
+    return { row: null, error: res.error?.message || "Failed to save egress settings." }
+  }
+
+  const data = res.data
+  const resolvedSnapshot =
+    snapshotFallbackState.snapshotColumnMissing
+      ? input.snapshot !== undefined
+        ? input.snapshot
+        : cachedRow?.snapshot ?? null
+      : ((data.snapshot as CompactEgressSnapshot | null | undefined) ?? null)
 
   const row: EgressMonitorRow = {
     id: String(data.id),
@@ -454,6 +527,7 @@ export async function saveEgressMonitor(
     cycle_end: String(data.cycle_end).slice(0, 10),
     usage_url: data.usage_url ? String(data.usage_url) : null,
     est_used_mb: Number(data.est_used_mb ?? 0),
+    snapshot: resolvedSnapshot,
     updated_at: String(data.updated_at),
   }
 
@@ -462,6 +536,27 @@ export async function saveEgressMonitor(
   cachedFetched = true
   notifyEgressUpdated(row)
   return { row }
+}
+
+export async function resetEgressMonitorInSupabase(
+  userId: string,
+  email: string | null | undefined,
+  keep: {
+    plan_limit_gb: number
+    cycle_start: string
+    cycle_end: string
+    usage_url: string | null
+  }
+): Promise<{ row: EgressMonitorRow | null; error?: string }> {
+  return saveEgressMonitor(userId, email, {
+    plan_limit_gb: keep.plan_limit_gb,
+    used_gb: 0,
+    cycle_start: keep.cycle_start,
+    cycle_end: keep.cycle_end,
+    usage_url: keep.usage_url,
+    est_used_mb: 0,
+    snapshot: null,
+  })
 }
 
 // ============================================================

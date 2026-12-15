@@ -9,6 +9,27 @@ export interface UsageMetricItem {
   raw: string
 }
 
+export type CompactMetricKey =
+  | "egress"
+  | "databaseSize"
+  | "mau"
+  | "fileStorage"
+  | "logIngestion"
+  | "logQuery"
+
+export interface CompactSnapshotMetric {
+  key: CompactMetricKey
+  used: number
+  limit: number
+  unit: string
+}
+
+export interface CompactEgressSnapshot {
+  savedAt: string // ISO
+  source: "Pasted text" | "Manual save"
+  metrics: CompactSnapshotMetric[]
+}
+
 export interface BillingPeriodRange {
   start: string // YYYY-MM-DD
   end: string // YYYY-MM-DD
@@ -498,4 +519,200 @@ export function recordEgressSaveToHistory(
     return { recorded: false, store: loadEgressHistory(storage) }
   }
   return { recorded: true, store: appendEgressHistory(entryInput, storage) }
+}
+
+// ============================================================
+// COMPACT SNAPSHOT SERIALIZATION, NEWEST-WINS, FALLBACK & CLEAR-ALL HELPERS
+// ============================================================
+
+export const EGRESS_COLUMNS_BASE =
+  "id, user_id, plan_limit_gb, used_gb, cycle_start, cycle_end, usage_url, est_used_mb, updated_at"
+export const EGRESS_COLUMNS_WITH_SNAPSHOT = `${EGRESS_COLUMNS_BASE}, snapshot`
+
+export function serializeUsageSnapshot(
+  snap: SupabaseUsageSnapshot,
+  source: "Pasted text" | "Manual save" = "Pasted text"
+): CompactEgressSnapshot {
+  const metrics: CompactSnapshotMetric[] = []
+  for (const key of ALL_METRIC_KEYS) {
+    const item = snap[key]
+    if (!item) continue
+    metrics.push({
+      key,
+      used: Number(item.used) || 0,
+      limit: Number(item.limit) || 0,
+      unit: String(item.unit || ""),
+    })
+  }
+  return {
+    savedAt: snap.capturedAt || new Date().toISOString(),
+    source,
+    metrics,
+  }
+}
+
+export function deserializeCompactSnapshot(raw: unknown): SupabaseUsageSnapshot | null {
+  if (!raw || typeof raw !== "object") return null
+  const obj = raw as Record<string, unknown>
+  if (typeof obj.savedAt !== "string" || !Array.isArray(obj.metrics)) return null
+
+  const out: SupabaseUsageSnapshot = { capturedAt: obj.savedAt }
+  let count = 0
+
+  for (const item of obj.metrics) {
+    if (!item || typeof item !== "object") continue
+    const m = item as Record<string, unknown>
+    const key = String(m.key || "") as CompactMetricKey
+    if (!(key in CANONICAL_LABELS)) continue
+    const used = Number(m.used)
+    const limit = Number(m.limit)
+    if (!Number.isFinite(used) || !Number.isFinite(limit) || limit <= 0) continue
+    const unit = String(m.unit || "").toUpperCase()
+    const usedStr = formatMetricNumber(used, unit)
+    const limitStr = formatMetricLimit(limit, unit)
+    out[key] = {
+      label: CANONICAL_LABELS[key],
+      used,
+      limit,
+      unit,
+      raw: `${usedStr} / ${limitStr}${unit ? ` ${unit}` : ""}`,
+    }
+    count++
+  }
+
+  return count > 0 ? out : null
+}
+
+export function pickNewestUsageSnapshot(
+  remote: SupabaseUsageSnapshot | null | undefined,
+  local: SupabaseUsageSnapshot | null | undefined
+): SupabaseUsageSnapshot | null {
+  if (!remote && !local) return null
+  if (remote && !local) return remote
+  if (!remote && local) return local
+  const remoteMs = new Date(remote!.capturedAt).getTime()
+  const localMs = new Date(local!.capturedAt).getTime()
+  if (Number.isNaN(remoteMs)) return local!
+  if (Number.isNaN(localMs)) return remote!
+  return remoteMs >= localMs ? remote! : local!
+}
+
+export function isMissingSnapshotColumnError(
+  error: { code?: string | null; message?: string | null } | null | undefined
+): boolean {
+  if (!error) return false
+  const code = String(error.code || "")
+  const msg = String(error.message || "").toLowerCase()
+  if (code === "42703" || code === "PGRST204") {
+    return !msg || msg.includes("snapshot") || msg.includes("does not exist")
+  }
+  return msg.includes("snapshot") && (msg.includes("does not exist") || msg.includes("schema cache"))
+}
+
+export interface SnapshotFallbackState {
+  snapshotColumnMissing: boolean
+}
+
+export async function fetchRowWithSnapshotFallback<T>(
+  runQuery: (columns: string) => Promise<{ data: T | null; error: { code?: string; message?: string } | null }>,
+  state: SnapshotFallbackState
+): Promise<{ data: T | null; error: { code?: string; message?: string } | null; usedFallback: boolean }> {
+  if (state.snapshotColumnMissing) {
+    const res = await runQuery(EGRESS_COLUMNS_BASE)
+    return { ...res, usedFallback: false }
+  }
+  const first = await runQuery(EGRESS_COLUMNS_WITH_SNAPSHOT)
+  if (first.error && isMissingSnapshotColumnError(first.error)) {
+    state.snapshotColumnMissing = true
+    const retry = await runQuery(EGRESS_COLUMNS_BASE)
+    return { ...retry, usedFallback: true }
+  }
+  return { ...first, usedFallback: false }
+}
+
+export interface EgressUpsertPayloadParams {
+  userId: string
+  plan_limit_gb: number
+  used_gb: number
+  cycle_start: string
+  cycle_end: string
+  usage_url: string | null
+  est_used_mb: number
+  updated_at?: string
+  /** Undefined = manual save (keep existing snapshot); CompactEgressSnapshot = paste save; null = explicit reset */
+  snapshot?: CompactEgressSnapshot | null
+  existingSnapshot?: CompactEgressSnapshot | null
+  snapshotColumnMissing?: boolean
+}
+
+export function buildEgressUpsertPayload(params: EgressUpsertPayloadParams): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    user_id: params.userId,
+    plan_limit_gb: Math.max(0.1, Number(params.plan_limit_gb) || 5),
+    used_gb: Math.max(0, Number(params.used_gb) || 0),
+    cycle_start: params.cycle_start,
+    cycle_end: params.cycle_end,
+    usage_url: params.usage_url,
+    est_used_mb: Math.max(0, Number(params.est_used_mb) || 0),
+    updated_at: params.updated_at || new Date().toISOString(),
+  }
+
+  if (!params.snapshotColumnMissing) {
+    if (params.snapshot !== undefined) {
+      payload.snapshot = params.snapshot
+    } else if (params.existingSnapshot !== undefined) {
+      payload.snapshot = params.existingSnapshot
+    }
+  }
+
+  return payload
+}
+
+export function buildEgressResetPayload(params: {
+  userId: string
+  plan_limit_gb: number
+  cycle_start: string
+  cycle_end: string
+  usage_url: string | null
+  snapshotColumnMissing?: boolean
+  updated_at?: string
+}): Record<string, unknown> {
+  return buildEgressUpsertPayload({
+    userId: params.userId,
+    plan_limit_gb: params.plan_limit_gb,
+    used_gb: 0,
+    cycle_start: params.cycle_start,
+    cycle_end: params.cycle_end,
+    usage_url: params.usage_url,
+    est_used_mb: 0,
+    snapshot: null,
+    snapshotColumnMissing: params.snapshotColumnMissing,
+    updated_at: params.updated_at,
+  })
+}
+
+export function clearAllLocalEgressStorage(
+  keys: { snapshotKey: string; screenshotKey: string; historyKey?: string },
+  storage?: StorageLike | null
+): EgressHistoryStore {
+  const store = storage === undefined ? getDefaultStorage() : storage
+  if (store) {
+    try { store.removeItem(keys.snapshotKey) } catch {}
+    try { store.removeItem(keys.screenshotKey) } catch {}
+    try { store.removeItem(keys.historyKey || EGRESS_HISTORY_LS_KEY) } catch {}
+  }
+  return emptyHistoryStore()
+}
+
+export async function executeClearAllEgress<T>(params: {
+  alsoResetSupabase: boolean
+  clearLocal: () => EgressHistoryStore
+  resetRemote: () => Promise<T>
+}): Promise<{ history: EgressHistoryStore; remoteCalled: boolean; remoteResult?: T }> {
+  const history = params.clearLocal()
+  if (!params.alsoResetSupabase) {
+    return { history, remoteCalled: false }
+  }
+  const remoteResult = await params.resetRemote()
+  return { history, remoteCalled: true, remoteResult }
 }

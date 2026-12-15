@@ -2,11 +2,19 @@ import test from "node:test"
 import assert from "node:assert/strict"
 
 import {
+  EGRESS_COLUMNS_BASE,
+  EGRESS_COLUMNS_WITH_SNAPSHOT,
   EGRESS_HISTORY_LS_KEY,
   EGRESS_HISTORY_MAX_ENTRIES,
   appendEgressHistory,
+  buildEgressResetPayload,
+  buildEgressUpsertPayload,
   canParseEgressText,
+  clearAllLocalEgressStorage,
   clearEgressHistory,
+  deserializeCompactSnapshot,
+  executeClearAllEgress,
+  fetchRowWithSnapshotFallback,
   formatCycleRange,
   formatGbLimit,
   formatGbValue,
@@ -15,7 +23,9 @@ import {
   loadEgressHistory,
   parseBillingPeriodFromLines,
   parseSupabaseUsageText,
+  pickNewestUsageSnapshot,
   recordEgressSaveToHistory,
+  serializeUsageSnapshot,
 } from "../lib/egress-parser.ts"
 
 function createMemoryStorage() {
@@ -313,4 +323,202 @@ test("11. canParseEgressText helper: empty, whitespace, normal, markdown links, 
   assert.equal(canParseEgressText("[Egress](https://example.com/usage#egress)\n[0.003 / 5 GB (<1%)](https://example.com/usage#egress)", false), true)
   assert.equal(canParseEgressText("a".repeat(100000), false), true)
   assert.equal(canParseEgressText("Egress\n0.01 / 5 GB", true), false)
+})
+
+test("12. Snapshot serialization round-trip preserves all 6 metrics, units, and savedAt timestamp", () => {
+  const parsed = parseSupabaseUsageText(`
+Egress
+0.003 / 5 GB
+Database size
+48 / 500 MB
+Monthly active users
+0 / 50,000
+File storage
+0.039 / 1 GB
+Log Ingestion
+0.007 / 1 GB
+Log Query
+0 / 100 GB
+`)
+  assert.ok(parsed)
+  parsed.capturedAt = "2026-12-15T20:00:00.000Z"
+
+  const compact = serializeUsageSnapshot(parsed, "Pasted text")
+  assert.equal(compact.savedAt, "2026-12-15T20:00:00.000Z")
+  assert.equal(compact.source, "Pasted text")
+  assert.equal(compact.metrics.length, 6)
+
+  const roundTripped = deserializeCompactSnapshot(JSON.parse(JSON.stringify(compact)))
+  assert.ok(roundTripped)
+  assert.equal(roundTripped.capturedAt, "2026-12-15T20:00:00.000Z")
+  assert.equal(roundTripped.egress?.used, 0.003)
+  assert.equal(roundTripped.egress?.raw, "0.003 / 5 GB")
+  assert.equal(roundTripped.databaseSize?.used, 48)
+  assert.equal(roundTripped.databaseSize?.raw, "48 / 500 MB")
+  assert.equal(roundTripped.mau?.limit, 50000)
+  assert.equal(roundTripped.fileStorage?.used, 0.039)
+  assert.equal(roundTripped.logIngestion?.used, 0.007)
+  assert.equal(roundTripped.logQuery?.limit, 100)
+})
+
+test("13. Newest-wins between Supabase snapshot and local snapshot", () => {
+  const older = { capturedAt: "2026-12-15T10:00:00.000Z", egress: { label: "Egress", used: 0.01, limit: 5, unit: "GB", raw: "0.01 / 5 GB" } }
+  const newer = { capturedAt: "2026-12-15T18:00:00.000Z", egress: { label: "Egress", used: 0.05, limit: 5, unit: "GB", raw: "0.05 / 5 GB" } }
+
+  // Remote newer than local -> remote wins
+  assert.equal(pickNewestUsageSnapshot(newer, older)?.egress?.used, 0.05)
+  // Local newer than remote -> local wins
+  assert.equal(pickNewestUsageSnapshot(older, newer)?.egress?.used, 0.05)
+  // Device that never pasted (local null) -> remote wins
+  assert.equal(pickNewestUsageSnapshot(older, null)?.egress?.used, 0.01)
+  // No remote snapshot -> local wins
+  assert.equal(pickNewestUsageSnapshot(null, newer)?.egress?.used, 0.05)
+  // Neither exists -> null
+  assert.equal(pickNewestUsageSnapshot(null, null), null)
+})
+
+test("14. Missing snapshot column triggers exactly one fallback retry and never retries again this session", async () => {
+  const state = { snapshotColumnMissing: false }
+  const queriedColumns = []
+
+  const mockQuery = async (columns) => {
+    queriedColumns.push(columns)
+    if (columns.includes("snapshot")) {
+      return { data: null, error: { code: "42703", message: 'column egress_monitor.snapshot does not exist' } }
+    }
+    return { data: { id: "1", used_gb: 0.01 }, error: null }
+  }
+
+  // First session read: tries with snapshot -> 42703 -> exactly 1 retry without snapshot
+  const first = await fetchRowWithSnapshotFallback(mockQuery, state)
+  assert.equal(first.usedFallback, true)
+  assert.equal(first.error, null)
+  assert.equal(state.snapshotColumnMissing, true)
+  assert.deepEqual(queriedColumns, [EGRESS_COLUMNS_WITH_SNAPSHOT, EGRESS_COLUMNS_BASE])
+
+  // Subsequent read in same session: goes straight to base columns, never retries snapshot again
+  const second = await fetchRowWithSnapshotFallback(mockQuery, state)
+  assert.equal(second.usedFallback, false)
+  assert.equal(second.error, null)
+  assert.deepEqual(queriedColumns, [EGRESS_COLUMNS_WITH_SNAPSHOT, EGRESS_COLUMNS_BASE, EGRESS_COLUMNS_BASE])
+})
+
+test("15. Manual save keeps existing snapshot unchanged (never nulls it) and omits snapshot when column missing", () => {
+  const existingSnapshot = {
+    savedAt: "2026-12-15T18:00:00.000Z",
+    source: "Pasted text",
+    metrics: [{ key: "egress", used: 0.003, limit: 5, unit: "GB" }],
+  }
+
+  // Manual save (snapshot omitted / undefined) keeps existingSnapshot
+  const manualPayload = buildEgressUpsertPayload({
+    userId: "user-1",
+    plan_limit_gb: 5,
+    used_gb: 0.02,
+    cycle_start: "2026-12-04",
+    cycle_end: "2027-01-04",
+    usage_url: "https://supabase.com/dashboard/org/example/usage#egress",
+    est_used_mb: 1.5,
+    existingSnapshot,
+    snapshotColumnMissing: false,
+  })
+  assert.deepEqual(manualPayload.snapshot, existingSnapshot)
+
+  // When snapshot column is missing, snapshot key is omitted completely
+  const missingColPayload = buildEgressUpsertPayload({
+    userId: "user-1",
+    plan_limit_gb: 5,
+    used_gb: 0.02,
+    cycle_start: "2026-12-04",
+    cycle_end: "2027-01-04",
+    usage_url: null,
+    est_used_mb: 0,
+    existingSnapshot,
+    snapshotColumnMissing: true,
+  })
+  assert.equal("snapshot" in missingColPayload, false)
+})
+
+test("16. Clear-all removes local snapshot, screenshot, history, and total counter", () => {
+  const mem = createMemoryStorage()
+  const SNAP_KEY = "slh_egress_usage_snapshot_v1"
+  const SHOT_KEY = "slh_egress_usage_screenshot_v1"
+
+  mem.setItem(SNAP_KEY, JSON.stringify({ capturedAt: "2026-12-15T18:00:00.000Z" }))
+  mem.setItem(SHOT_KEY, JSON.stringify({ dataUrl: "data:image/jpeg;base64,abc", capturedAt: "2026-12-15T18:00:00.000Z", sizeKb: 12 }))
+  appendEgressHistory(
+    {
+      timestamp: "2026-12-15T18:00:00.000Z",
+      source: "Pasted text",
+      usedGb: 0.003,
+      planLimitGb: 5,
+      percentDisplay: "<0.1%",
+      cycleStart: "2026-12-04",
+      cycleEnd: "2027-01-04",
+    },
+    mem
+  )
+  assert.equal(loadEgressHistory(mem).totalUpdates, 1)
+
+  const cleared = clearAllLocalEgressStorage({ snapshotKey: SNAP_KEY, screenshotKey: SHOT_KEY }, mem)
+  assert.equal(mem.getItem(SNAP_KEY), null)
+  assert.equal(mem.getItem(SHOT_KEY), null)
+  assert.equal(mem.getItem(EGRESS_HISTORY_LS_KEY), null)
+  assert.deepEqual(cleared, { entries: [], totalUpdates: 0, firstUpdatedAt: null })
+  assert.equal(loadEgressHistory(mem).totalUpdates, 0)
+})
+
+test("17. Clear-all with checkbox checked builds reset payload keeping plan limit, cycle dates, and link", () => {
+  const payload = buildEgressResetPayload({
+    userId: "user-1",
+    plan_limit_gb: 5,
+    cycle_start: "2026-12-04",
+    cycle_end: "2027-01-04",
+    usage_url: "https://supabase.com/dashboard/org/example",
+    snapshotColumnMissing: false,
+    updated_at: "2026-12-15T21:00:00.000Z",
+  })
+  assert.equal(payload.used_gb, 0)
+  assert.equal(payload.est_used_mb, 0)
+  assert.equal(payload.snapshot, null)
+  assert.equal(payload.plan_limit_gb, 5)
+  assert.equal(payload.cycle_start, "2026-12-04")
+  assert.equal(payload.cycle_end, "2027-01-04")
+  assert.equal(payload.usage_url, "https://supabase.com/dashboard/org/example")
+
+  // If snapshot column is missing, omit snapshot from reset payload
+  const payloadNoSnap = buildEgressResetPayload({
+    userId: "user-1",
+    plan_limit_gb: 5,
+    cycle_start: "2026-12-04",
+    cycle_end: "2027-01-04",
+    usage_url: "https://supabase.com/dashboard/org/example",
+    snapshotColumnMissing: true,
+  })
+  assert.equal("snapshot" in payloadNoSnap, false)
+  assert.equal(payloadNoSnap.used_gb, 0)
+  assert.equal(payloadNoSnap.est_used_mb, 0)
+})
+
+test("18. Clear-all with checkbox unchecked clears local storage and makes zero Supabase calls via executeClearAllEgress()", async () => {
+  const mem = createMemoryStorage()
+  let supabaseCalls = 0
+
+  mem.setItem("slh_egress_usage_snapshot_v1", '{"capturedAt":"2026-12-15T18:00:00.000Z"}')
+  const outcome = await executeClearAllEgress({
+    alsoResetSupabase: false,
+    clearLocal: () =>
+      clearAllLocalEgressStorage(
+        { snapshotKey: "slh_egress_usage_snapshot_v1", screenshotKey: "slh_egress_usage_screenshot_v1" },
+        mem
+      ),
+    resetRemote: async () => {
+      supabaseCalls++
+      return { ok: true }
+    },
+  })
+
+  assert.equal(outcome.remoteCalled, false)
+  assert.equal(supabaseCalls, 0)
+  assert.equal(mem.getItem("slh_egress_usage_snapshot_v1"), null)
 })

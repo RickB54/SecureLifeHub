@@ -8,6 +8,7 @@ import {
   EGRESS_SNAPSHOT_UPDATED_EVENT,
   EGRESS_UPDATED_EVENT,
   computeEgressStats,
+  deserializeCompactSnapshot,
   fetchEgressMonitorCached,
   formatCycleRange,
   formatGbLimit,
@@ -18,6 +19,7 @@ import {
   initEgressEstimator,
   isEgressAdminEmail,
   loadLocalUsageSnapshot,
+  pickNewestUsageSnapshot,
   resolveSupabaseEgressUrl,
   type EgressMonitorRow,
   type SupabaseUsageSnapshot,
@@ -99,14 +101,17 @@ export function AdminEgressBar({ onOpenSettings }: AdminEgressBarProps) {
     router.push("/?page=settings&section=egress", { scroll: false })
   }
 
-  const allMetrics = snapshot
+  const remoteSnapshot = deserializeCompactSnapshot(row?.snapshot)
+  const effectiveSnapshot = pickNewestUsageSnapshot(remoteSnapshot, snapshot)
+
+  const allMetrics = effectiveSnapshot
     ? [
-        snapshot.egress,
-        snapshot.databaseSize,
-        snapshot.mau,
-        snapshot.fileStorage,
-        snapshot.logIngestion,
-        snapshot.logQuery,
+        effectiveSnapshot.egress,
+        effectiveSnapshot.databaseSize,
+        effectiveSnapshot.mau,
+        effectiveSnapshot.fileStorage,
+        effectiveSnapshot.logIngestion,
+        effectiveSnapshot.logQuery,
       ].filter((m): m is NonNullable<typeof m> => Boolean(m))
     : []
 

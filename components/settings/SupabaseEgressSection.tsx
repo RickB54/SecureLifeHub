@@ -16,10 +16,14 @@ import {
 import { useAuth } from "@/components/auth-provider"
 import {
   EGRESS_HISTORY_UPDATED_EVENT,
+  EGRESS_SNAPSHOT_UPDATED_EVENT,
   EGRESS_UPDATED_EVENT,
   canParseEgressText,
+  clearAllLocalEgressData,
   clearEgressHistory,
   computeEgressStats,
+  deserializeCompactSnapshot,
+  executeClearAllEgress,
   fetchEgressMonitorCached,
   formatCycleRange,
   formatGbLimit,
@@ -34,13 +38,17 @@ import {
   loadLocalUsageScreenshot,
   loadLocalUsageSnapshot,
   parseSupabaseUsageText,
+  pickNewestUsageSnapshot,
   recordEgressSaveToHistory,
+  resetEgressMonitorInSupabase,
   resolveSupabaseEgressUrl,
   saveEgressMonitor,
   saveLocalUsageScreenshot,
   saveLocalUsageSnapshot,
+  serializeUsageSnapshot,
   setEgressEstimatorEnabled,
   validateSupabaseUsageUrl,
+  type CompactEgressSnapshot,
   type EgressHistoryMetric,
   type EgressHistoryStore,
   type EgressMonitorRow,
@@ -71,6 +79,7 @@ export function SupabaseEgressSection() {
   const [pasteText, setPasteText] = useState<string>("")
   const [pasteFeedback, setPasteFeedback] = useState<string | null>(null)
   const [snapshot, setSnapshot] = useState<SupabaseUsageSnapshot | null>(null)
+  const [remoteSnapshotRaw, setRemoteSnapshotRaw] = useState<CompactEgressSnapshot | null>(null)
   const [screenshot, setScreenshot] = useState<LocalUsageScreenshot | null>(null)
 
   // Local-only Recent Updates History
@@ -84,6 +93,13 @@ export function SupabaseEgressSection() {
   const [confirmClearHistory, setConfirmClearHistory] = useState(false)
   const clearConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pasteTextareaRef = useRef<HTMLTextAreaElement | null>(null)
+
+  // Clear All Local Data (+ optional Supabase reset)
+  const [confirmClearAll, setConfirmClearAll] = useState(false)
+  const [alsoResetSupabase, setAlsoResetSupabase] = useState(false)
+  const [clearAllBusy, setClearAllBusy] = useState(false)
+  const [clearAllFeedback, setClearAllFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null)
+  const clearAllConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     if (!isAllowed || !user?.id) return
@@ -102,6 +118,7 @@ export function SupabaseEgressSection() {
       setCycleEnd(row.cycle_end)
       setUsageUrl(row.usage_url || "")
       setEstUsedMb(Number(row.est_used_mb || 0))
+      setRemoteSnapshotRaw(row.snapshot ?? null)
       setUpdatedAt(row.updated_at)
     }
 
@@ -117,17 +134,24 @@ export function SupabaseEgressSection() {
       const detail = (e as CustomEvent<EgressMonitorRow | null>).detail
       if (detail) applyRow(detail)
     }
+    const onSnapUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<SupabaseUsageSnapshot | null>).detail
+      setSnapshot(detail)
+    }
     const onHistoryUpdated = (e: Event) => {
       const detail = (e as CustomEvent<EgressHistoryStore>).detail
       if (detail) setHistoryStore(detail)
     }
     window.addEventListener(EGRESS_UPDATED_EVENT, onUpdated)
+    window.addEventListener(EGRESS_SNAPSHOT_UPDATED_EVENT, onSnapUpdated)
     window.addEventListener(EGRESS_HISTORY_UPDATED_EVENT, onHistoryUpdated)
     return () => {
       active = false
       window.removeEventListener(EGRESS_UPDATED_EVENT, onUpdated)
+      window.removeEventListener(EGRESS_SNAPSHOT_UPDATED_EVENT, onSnapUpdated)
       window.removeEventListener(EGRESS_HISTORY_UPDATED_EVENT, onHistoryUpdated)
       if (clearConfirmTimerRef.current) clearTimeout(clearConfirmTimerRef.current)
+      if (clearAllConfirmTimerRef.current) clearTimeout(clearAllConfirmTimerRef.current)
     }
   }, [isAllowed, user?.id, user?.email])
 
@@ -270,6 +294,7 @@ export function SupabaseEgressSection() {
     }
 
     setSaving(true)
+    const compactSnapshot = serializeUsageSnapshot(parsed, "Pasted text")
     let res: { row: EgressMonitorRow | null; error?: string }
     try {
       res = await saveEgressMonitor(user.id, user.email, {
@@ -279,6 +304,7 @@ export function SupabaseEgressSection() {
         cycle_end: nextEnd,
         usage_url: nextUrl,
         est_used_mb: estUsedMb,
+        snapshot: compactSnapshot,
       })
     } catch {
       setErrorMsg("Failed to save parsed egress metrics.")
@@ -425,6 +451,91 @@ export function SupabaseEgressSection() {
     const cleared = clearEgressHistory()
     setHistoryStore(cleared)
   }
+
+  const handleClearAllClick = async () => {
+    if (clearAllBusy) return
+    if (!confirmClearAll) {
+      setClearAllFeedback(null)
+      setConfirmClearAll(true)
+      if (clearAllConfirmTimerRef.current) clearTimeout(clearAllConfirmTimerRef.current)
+      clearAllConfirmTimerRef.current = setTimeout(() => {
+        setConfirmClearAll(false)
+      }, 4000)
+      return
+    }
+    if (clearAllConfirmTimerRef.current) clearTimeout(clearAllConfirmTimerRef.current)
+    setConfirmClearAll(false)
+
+    setClearAllBusy(true)
+    try {
+      const validation = validateSupabaseUsageUrl(usageUrl)
+      const keepUrl = validation.valid ? validation.normalized : null
+      const outcome = await executeClearAllEgress({
+        alsoResetSupabase: Boolean(alsoResetSupabase && user?.id),
+        clearLocal: () => {
+          const emptyHistory = clearAllLocalEgressData()
+          setSnapshot(null)
+          setScreenshot(null)
+          setHistoryStore(emptyHistory)
+          setExpandedHistoryIds({})
+          setPasteText("")
+          setPasteFeedback(null)
+          return emptyHistory
+        },
+        resetRemote: () =>
+          resetEgressMonitorInSupabase(user!.id, user!.email, {
+            plan_limit_gb: numericPlan,
+            cycle_start: cycleStart,
+            cycle_end: cycleEnd,
+            usage_url: keepUrl,
+          }),
+      })
+
+      if (!alsoResetSupabase) {
+        setClearAllFeedback({
+          type: "ok",
+          text: "Cleared this browser's local snapshot, screenshot, and history.",
+        })
+        return
+      }
+      if (!user?.id) {
+        setClearAllFeedback({
+          type: "err",
+          text: "Local data cleared, but could not reset Supabase (sign in required).",
+        })
+        return
+      }
+      const res = outcome.remoteResult
+      if (!res || res.error || !res.row) {
+        setClearAllFeedback({
+          type: "err",
+          text: `Local data cleared, but Supabase reset failed: ${res?.error || "Unknown error"}`,
+        })
+        return
+      }
+      setUsedGb("0")
+      setEstUsedMb(0)
+      setRemoteSnapshotRaw(null)
+      setUpdatedAt(res.row.updated_at)
+      setAlsoResetSupabase(false)
+      setClearAllFeedback({
+        type: "ok",
+        text: "Cleared local data and reset saved Supabase usage numbers (plan limit, cycle dates, and link kept).",
+      })
+    } catch {
+      setClearAllFeedback({
+        type: "err",
+        text: "Local data cleared, but Supabase reset failed.",
+      })
+    } finally {
+      setClearAllBusy(false)
+    }
+  }
+
+  const effectiveSnapshot = pickNewestUsageSnapshot(
+    deserializeCompactSnapshot(remoteSnapshotRaw),
+    snapshot
+  )
 
   const lastHistoryEntry = historyStore.entries[0] || null
   const lastHistoryLabel = lastHistoryEntry
@@ -582,20 +693,20 @@ export function SupabaseEgressSection() {
 
               {pasteFeedback && <div className="text-[11px] text-sky-300 font-semibold">{pasteFeedback}</div>}
 
-              {/* All 6 parsed plan metrics */}
-              {snapshot && (
+              {/* All 6 parsed plan metrics (newest of Supabase snapshot or local snapshot) */}
+              {effectiveSnapshot && (
                 <div className="pt-1 space-y-1.5">
                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Last Pasted Plan Usage ({new Date(snapshot.capturedAt).toLocaleString()})
+                    Last Pasted Plan Usage ({new Date(effectiveSnapshot.capturedAt).toLocaleString()})
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                     {[
-                      snapshot.egress,
-                      snapshot.databaseSize,
-                      snapshot.mau,
-                      snapshot.fileStorage,
-                      snapshot.logIngestion,
-                      snapshot.logQuery,
+                      effectiveSnapshot.egress,
+                      effectiveSnapshot.databaseSize,
+                      effectiveSnapshot.mau,
+                      effectiveSnapshot.fileStorage,
+                      effectiveSnapshot.logIngestion,
+                      effectiveSnapshot.logQuery,
                     ]
                       .filter((m): m is NonNullable<typeof m> => Boolean(m))
                       .map((m) => {
@@ -886,6 +997,60 @@ export function SupabaseEgressSection() {
                   )}
                 </div>
               </div>
+            )}
+          </div>
+
+          {/* Clear All Local Data (+ optional Supabase reset) */}
+          <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={clearAllBusy}
+                onClick={() => void handleClearAllClick()}
+                className={`min-h-[44px] px-4 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer touch-manipulation transition-colors disabled:opacity-50 ${
+                  confirmClearAll
+                    ? "bg-rose-600 text-white border border-rose-400"
+                    : "bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/40"
+                }`}
+              >
+                <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {clearAllBusy
+                    ? "Clearing..."
+                    : confirmClearAll
+                      ? "Click again to confirm"
+                      : "Clear all local data"}
+                </span>
+              </button>
+            </div>
+
+            <label className="flex items-start gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={alsoResetSupabase}
+                onChange={(e) => {
+                  setAlsoResetSupabase(e.target.checked)
+                  setConfirmClearAll(false)
+                }}
+                className="h-4 w-4 mt-0.5 accent-rose-500 shrink-0"
+              />
+              <span className="text-[11px] font-semibold text-slate-200">
+                Also reset the saved numbers in Supabase (one small write)
+              </span>
+            </label>
+
+            <p className="text-[11px] text-slate-400">
+              Clears this browser&apos;s saved paste data, screenshot and history. Saved Supabase numbers stay unless you check the box.
+            </p>
+
+            {clearAllFeedback && (
+              <p
+                className={`text-[11px] font-semibold ${
+                  clearAllFeedback.type === "err" ? "text-rose-400" : "text-emerald-300"
+                }`}
+              >
+                {clearAllFeedback.text}
+              </p>
             )}
           </div>
         </>
