@@ -158,19 +158,19 @@ export default function Header({
               </button>
             </HealthTooltip>
 
-            {/* Auto-lock countdown timer - Now in center-left for better visibility */}
+            {/* Auto-lock countdown timer — compact, icon hidden on phone (<768px) */}
             {timeLeft !== null && timeLeft > 0 && (
-              <div 
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border ${timeLeft < 60 ? 'bg-red-500/10 border-red-500/20 text-red-500 animate-pulse' : 'bg-blue-500/10 border-blue-500/20 text-blue-400'} ml-3 sm:ml-4 transition-all duration-300 cursor-pointer hover:bg-opacity-20`}
+              <div
+                className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border shrink-0 ${timeLeft < 60 ? 'bg-red-500/10 border-red-500/20 text-red-500 animate-pulse' : 'bg-blue-500/10 border-blue-500/20 text-blue-400'} ml-1.5 sm:ml-2.5 transition-all duration-300 cursor-pointer hover:bg-opacity-20`}
                 onClick={() => {
                   window.dispatchEvent(new CustomEvent('mousedown')); // Reset timer on click
                 }}
                 title="Auto-lock Timer (Click to extend)"
               >
-                <Clock className="h-3.5 w-3.5" />
-                <div className="flex flex-col items-start leading-none pr-1">
-                  <span className="text-[10px] font-black uppercase tracking-widest opacity-70">Lock</span>
-                  <span className="text-xs font-mono font-bold">{formatTime(timeLeft)}</span>
+                <Clock className="hidden md:block h-3 w-3 shrink-0" />
+                <div className="flex items-center md:flex-col md:items-start leading-none">
+                  <span className="hidden md:inline text-[9px] font-black uppercase tracking-wider opacity-70">Lock</span>
+                  <span className="text-[11px] font-mono font-bold">{formatTime(timeLeft)}</span>
                 </div>
               </div>
             )}

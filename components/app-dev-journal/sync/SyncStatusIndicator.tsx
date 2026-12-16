@@ -1,9 +1,9 @@
 // @ts-nocheck
 "use client"
 
-import React, { useEffect, useState } from "react"
+import React, { useEffect, useRef, useState } from "react"
 import { journalSync, type JournalSyncSnapshot, type SyncState } from "./journalSync"
-import { AlertCircle, RefreshCw, Upload } from "lucide-react"
+import { AlertCircle, Cloud, RefreshCw, Upload, X } from "lucide-react"
 import { toast } from "sonner"
 
 export default function SyncStatusIndicator() {
@@ -11,7 +11,10 @@ export default function SyncStatusIndicator() {
   const [statusMessage, setStatusMessage] = useState("Synced")
   const [unsyncedCount, setUnsyncedCount] = useState(0)
   const [lastError, setLastError] = useState<string | null>(null)
+  const [lastSyncAt, setLastSyncAt] = useState("")
   const [uploading, setUploading] = useState(false)
+  const [popoverOpen, setPopoverOpen] = useState(false)
+  const containerRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     const unsubscribe = journalSync.subscribe(
@@ -21,11 +24,32 @@ export default function SyncStatusIndicator() {
         if (snap) {
           setUnsyncedCount(snap.unsyncedCount)
           setLastError(snap.lastError)
+          setLastSyncAt(snap.lastSyncAt || "")
         }
       }
     )
     return () => unsubscribe()
   }, [])
+
+  useEffect(() => {
+    if (!popoverOpen) return
+    const onOutside = (e: MouseEvent | TouchEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setPopoverOpen(false)
+      }
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPopoverOpen(false)
+    }
+    document.addEventListener("mousedown", onOutside)
+    document.addEventListener("touchstart", onOutside)
+    document.addEventListener("keydown", onKey)
+    return () => {
+      document.removeEventListener("mousedown", onOutside)
+      document.removeEventListener("touchstart", onOutside)
+      document.removeEventListener("keydown", onKey)
+    }
+  }, [popoverOpen])
 
   const handleRefresh = () => {
     void journalSync.syncNow()
@@ -43,77 +67,137 @@ export default function SyncStatusIndicator() {
     }
   }
 
-  const getDotClass = () => {
-    switch (syncState) {
-      case "syncing":
-        return "bg-blue-400 animate-pulse ring-2 ring-blue-400/40"
-      case "offline":
-        return "bg-amber-400 ring-2 ring-amber-400/40"
-      case "error":
-        return "bg-red-400 ring-2 ring-red-400/40"
-      case "synced":
-      default:
-        return "bg-emerald-400 ring-2 ring-emerald-400/40"
-    }
-  }
+  const isError = syncState === "error"
+  const isUnsynced = !isError && (unsyncedCount > 0 || syncState === "offline")
+  const dotClass =
+    syncState === "syncing"
+      ? "bg-blue-400 animate-pulse"
+      : isError
+        ? "bg-rose-500"
+        : isUnsynced
+          ? "bg-amber-400"
+          : "bg-emerald-400"
+
+  const fullTooltip = isError
+    ? `Sync error: ${lastError || statusMessage}`
+    : isUnsynced
+      ? `Unsynced (${unsyncedCount}) — tap for details`
+      : `Synced${lastSyncAt ? ` (${new Date(lastSyncAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })})` : ""} — tap for sync options`
 
   return (
-    <div className="flex items-center gap-1.5 flex-wrap">
-      {unsyncedCount > 0 && (
-        <span
-          title="Local Dev Journal changes have not reached Supabase yet"
-          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[11px] font-bold"
-        >
-          Unsynced ({unsyncedCount})
-        </span>
-      )}
-
-      {syncState === "error" && (
-        <button
-          type="button"
-          onClick={handleRefresh}
-          title={lastError || statusMessage}
-          className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-rose-600/30 hover:bg-rose-600/45 border border-rose-400/50 text-rose-100 text-[11px] font-bold cursor-pointer"
-        >
-          <AlertCircle className="h-3 w-3 shrink-0" />
-          <span className="max-w-[140px] truncate">{lastError || "Save failed"}</span>
-          <span className="underline ml-0.5">Retry</span>
-        </button>
-      )}
-
+    <div ref={containerRef} className="relative inline-flex items-center shrink-0">
+      {/* ONE compact sync indicator button — never wraps or overlaps at 360px or 1280px */}
       <button
         type="button"
-        onClick={handleRefresh}
-        title={`${statusMessage} — Click to refresh from Supabase`}
-        aria-label="Refresh Dev Journal from Supabase"
-        className="flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium text-gray-300 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 transition-colors select-none cursor-pointer"
+        onClick={() => setPopoverOpen((v) => !v)}
+        title={fullTooltip}
+        aria-label={fullTooltip}
+        aria-expanded={popoverOpen}
+        className={`relative h-8 px-2 rounded-lg border inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 whitespace-nowrap transition-colors cursor-pointer ${
+          isError
+            ? "bg-rose-600/20 hover:bg-rose-600/30 border-rose-400/50 text-rose-200"
+            : isUnsynced
+              ? "bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50 text-amber-200"
+              : "bg-white/5 hover:bg-white/10 border-white/15 text-slate-200"
+        }`}
       >
         {syncState === "syncing" ? (
-          <RefreshCw className="h-3 w-3 text-blue-400 animate-spin" />
+          <RefreshCw className="h-3.5 w-3.5 text-blue-400 animate-spin shrink-0" />
         ) : (
-          <span className={`h-2 w-2 rounded-full ${getDotClass()}`} />
+          <Cloud className="h-3.5 w-3.5 shrink-0" />
         )}
-        <span className="hidden sm:inline text-[11px] font-semibold text-gray-300">
-          {syncState === "syncing"
-            ? "Syncing…"
-            : syncState === "offline"
-              ? "Offline"
-              : syncState === "error"
-                ? "Error"
-                : "Refresh"}
-        </span>
+        <span className={`h-2 w-2 rounded-full shrink-0 ${dotClass}`} />
+        {unsyncedCount > 0 && (
+          <span className="text-[10px] font-bold leading-none">{unsyncedCount}</span>
+        )}
       </button>
 
-      <button
-        type="button"
-        disabled={uploading || syncState === "syncing"}
-        onClick={() => void handleUploadBrowserData()}
-        title="Upload this browser's saved Dev Journal data to Supabase (merges by id & updated_at, skips duplicates)"
-        className="hidden md:inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-sky-200 hover:text-white bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-45 border border-sky-400/35 transition-colors cursor-pointer"
-      >
-        <Upload className="h-3 w-3" />
-        <span>{uploading ? "Uploading…" : "Upload this browser's saved data"}</span>
-      </button>
+      {popoverOpen && (
+        <div
+          role="dialog"
+          aria-label="Dev Journal Sync Status"
+          className="absolute right-0 top-full mt-2 z-[120] w-[min(320px,90vw)] rounded-xl bg-[#111524] border border-white/20 shadow-2xl p-3 space-y-2.5 text-xs text-slate-200"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 font-bold text-white">
+              <span className={`h-2.5 w-2.5 rounded-full ${dotClass}`} />
+              <span>Dev Journal Sync</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPopoverOpen(false)}
+              aria-label="Close sync popover"
+              className="p-0.5 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="space-y-1 text-[11px] text-slate-300">
+            <div>
+              <span className="text-slate-400">Status: </span>
+              <span className="font-semibold text-white">
+                {syncState === "syncing"
+                  ? "Syncing…"
+                  : isError
+                    ? "Sync error"
+                    : syncState === "offline"
+                      ? "Offline"
+                      : "Synced"}
+              </span>
+              {unsyncedCount > 0 && (
+                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 font-bold">
+                  Unsynced ({unsyncedCount})
+                </span>
+              )}
+            </div>
+            {lastSyncAt && (
+              <div>
+                <span className="text-slate-400">Last synced: </span>
+                <span>{new Date(lastSyncAt).toLocaleString()}</span>
+              </div>
+            )}
+          </div>
+
+          {isError && (lastError || statusMessage) && (
+            <div className="p-2 rounded-lg bg-rose-950/60 border border-rose-500/45 text-[11px] text-rose-200 break-words whitespace-normal flex items-start gap-1.5">
+              <AlertCircle className="h-3.5 w-3.5 text-rose-400 shrink-0 mt-0.5" />
+              <span>{lastError || statusMessage}</span>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/10">
+            {isError && (
+              <button
+                type="button"
+                onClick={handleRefresh}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold text-[11px] cursor-pointer"
+              >
+                <RefreshCw className="h-3 w-3" />
+                <span>Retry</span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={syncState === "syncing"}
+              onClick={handleRefresh}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 disabled:opacity-45 text-white font-semibold text-[11px] cursor-pointer"
+            >
+              <RefreshCw className={`h-3 w-3 ${syncState === "syncing" ? "animate-spin" : ""}`} />
+              <span>Refresh</span>
+            </button>
+            <button
+              type="button"
+              disabled={uploading || syncState === "syncing"}
+              onClick={() => void handleUploadBrowserData()}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-600/25 hover:bg-sky-600/40 disabled:opacity-45 border border-sky-400/40 text-sky-100 font-semibold text-[11px] cursor-pointer"
+            >
+              <Upload className="h-3 w-3" />
+              <span>{uploading ? "Uploading…" : "Upload this browser's saved data"}</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

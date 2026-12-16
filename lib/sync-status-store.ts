@@ -95,7 +95,7 @@ export function recordAreaSyncError(
 ): void {
   if (typeof window === "undefined") return
   const map = readSyncStatusMap(options?.userId)
-  const cleanMsg = String(errorMessage || "Sync failed").slice(0, 220)
+  const cleanMsg = String(errorMessage || "Sync failed")
   map[area] = {
     ...map[area],
     lastError: cleanMsg,
