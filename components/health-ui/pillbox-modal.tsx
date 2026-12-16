@@ -77,17 +77,33 @@ import {
   executeMedUndoDose,
 } from "@/lib/med-dose-runner"
 import {
+  clearLegacyLocalPillBoxKeys,
   createPillBoxLayoutSnapshot,
   deletePillBoxLayoutSnapshot,
+  enqueueOfflinePillBoxSave,
   fetchMyPillBox,
   fetchPillBoxLayouts,
+  flushOfflinePillBoxQueue,
+  isLocalPillBoxMigrated,
+  isOfflineNetworkError,
+  loadOfflinePillBoxQueue,
   loadRecentlyUsedPillBoxMeds,
   loadWeeklyTakenMap,
+  markLocalPillBoxMigrated,
+  readLegacyLocalPillBoxData,
   recordRecentlyUsedPillBoxMed,
   saveMyPillBoxLayout,
   saveMyPillBoxSettings,
   saveWeeklyTakenMap,
+  type MyPillBoxData,
 } from "@/lib/pillbox-api"
+import {
+  buildLocalMigrationPlan,
+  detectRemoteChangeConflict,
+  formatSyncClockTime,
+  shouldRefetchOnVisibilityChange,
+  type LocalMigrationPlan,
+} from "@/lib/pillbox-sync"
 import { getMedCategory } from "@/lib/medication-export"
 import { calculatePillCountEstimate, isMedLowStockCalculated } from "@/lib/pill-count"
 import {
@@ -152,10 +168,21 @@ export function PillBoxModal({
   const [includeAfternoon, setIncludeAfternoon] = useState(false)
   const [rowOrder, setRowOrder] = useState<PillBoxRowOrder>("morning_first")
   const [showInteractionWarnings, setShowInteractionWarnings] = useState(false)
+  const [syncViewPrefs, setSyncViewPrefs] = useState(false)
   const [phoneLayout, setPhoneLayout] = useState<"portrait" | "landscape">("portrait")
   const [replaySignal, setReplaySignal] = useState(0)
   const [afternoonHiddenNotice, setAfternoonHiddenNotice] = useState<string | null>(null)
   const [medSnapshot, setMedSnapshot] = useState<MedSyncSnapshotMap>({})
+
+  // Cross-device sync status, offline queue, conflict prompt & one-time upload
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null)
+  const [lastRemoteUpdatedAt, setLastRemoteUpdatedAt] = useState<string | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const [saveErrorMsg, setSaveErrorMsg] = useState<string | null>(null)
+  const [pendingOfflineCount, setPendingOfflineCount] = useState(0)
+  const [remoteConflictData, setRemoteConflictData] = useState<MyPillBoxData | null>(null)
+  const [localMigrationPlan, setLocalMigrationPlan] = useState<LocalMigrationPlan | null>(null)
+  const hiddenAtRef = React.useRef<number | null>(null)
 
   useEffect(() => {
     if (typeof window === "undefined") return
@@ -183,8 +210,11 @@ export function PillBoxModal({
       } catch {
         // Ignore storage errors
       }
+      if (syncViewPrefs && userId && !loading) {
+        void saveMyPillBoxSettings(userId, { lastSubview: subView })
+      }
     }
-  }, [subView])
+  }, [subView, syncViewPrefs, userId, loading])
 
   const handleChangePhoneLayout = (nextLayout: "portrait" | "landscape") => {
     setPhoneLayout(nextLayout)
@@ -370,36 +400,192 @@ export function PillBoxModal({
     return counts
   }, [allMedRecords])
 
-  // Fetch once per modal open (cached in pillbox-api.ts); NEVER auto-mutate slots!
-  const loadMyPillBox = async (force = false) => {
+  // Apply remote cloud data onto local state
+  const applyRemotePillBoxData = useCallback(
+    (res: MyPillBoxData) => {
+      setIncludeAfternoon(res.includeAfternoon)
+      setRowOrder(res.rowOrder)
+      setShowInteractionWarnings(res.showInteractionWarnings)
+      setSyncViewPrefs(Boolean(res.syncViewPrefs))
+      setMedSnapshot(res.medSnapshot || {})
+      setMissingTable(Boolean(res.missingTable))
+      setError(res.error || null)
+      setSavedSlots(res.slots)
+      setDraftSlots(res.slots)
+      setUndoStack([])
+      setRedoStack([])
+      setDirty(false)
+      if (res.syncViewPrefs && res.lastSubview && initialSubView === "organizer") {
+        setSubView(res.lastSubview)
+      }
+      if (res.syncViewPrefs && Array.isArray(res.recentMedIds) && res.recentMedIds.length > 0) {
+        setRecentMedIds(res.recentMedIds)
+      }
+      setLastRemoteUpdatedAt(res.updatedAt || null)
+      setLastSyncedAt(res.lastSyncedAt || new Date().toISOString())
+      setRemoteConflictData(null)
+    },
+    [initialSubView]
+  )
+
+  // Fetch on open / manual refresh / >60s tab return (zero polling, zero realtime)
+  const loadMyPillBox = async (
+    force = false,
+    options?: { incremental?: boolean; isBackgroundRefresh?: boolean }
+  ) => {
     if (!userId || isLocked) {
       setLoading(false)
       return
     }
-    setLoading(true)
-    setError(null)
-    const res = await fetchMyPillBox(userId, force)
-    setIncludeAfternoon(res.includeAfternoon)
-    setRowOrder(res.rowOrder)
-    setShowInteractionWarnings(res.showInteractionWarnings)
-    setMedSnapshot(res.medSnapshot || {})
-    setMissingTable(Boolean(res.missingTable))
-    setError(res.error || null)
-    setSavedSlots(res.slots)
-    setDraftSlots(res.slots)
-    setUndoStack([])
-    setRedoStack([])
-    setDirty(false)
+    if (options?.isBackgroundRefresh) {
+      setRefreshing(true)
+    } else {
+      setLoading(true)
+      setError(null)
+    }
+
+    // Flush any queued offline saves first when back online
+    const queued = loadOfflinePillBoxQueue(userId)
+    setPendingOfflineCount(queued.length)
+    if (queued.length > 0 && (typeof navigator === "undefined" || navigator.onLine !== false)) {
+      const flushed = await flushOfflinePillBoxQueue(userId)
+      setPendingOfflineCount(flushed.failed)
+      if (flushed.flushed > 0) {
+        toast.success("Synced offline Pill Box changes")
+      }
+    }
+
+    const sinceIso = options?.incremental && lastRemoteUpdatedAt ? lastRemoteUpdatedAt : null
+    const res = await fetchMyPillBox(userId, force, sinceIso)
+
+    if (options?.isBackgroundRefresh && !res.error) {
+      const conflict = detectRemoteChangeConflict({
+        lastSyncedAt: lastRemoteUpdatedAt,
+        remoteUpdatedAt: res.updatedAt,
+        isDirtyEditing: dirty,
+      })
+      if (conflict.needsUserPrompt) {
+        setRemoteConflictData(res)
+        setRefreshing(false)
+        return
+      }
+      if (conflict.remoteIsNewer) {
+        applyRemotePillBoxData(res)
+        toast.info("Updated from another device")
+        setRefreshing(false)
+        return
+      }
+      setLastSyncedAt(res.lastSyncedAt || new Date().toISOString())
+      setRefreshing(false)
+      return
+    }
+
+    applyRemotePillBoxData(res)
     setTakenMap(loadWeeklyTakenMap(userId, "mine"))
+
+    // One-time local-to-cloud upload check (only if not yet migrated)
+    if (!res.error && !res.missingTable && !isLocalPillBoxMigrated(userId)) {
+      const legacyLocal = readLegacyLocalPillBoxData(userId)
+      const plan = buildLocalMigrationPlan(legacyLocal, {
+        rowOrder: res.rowOrder,
+        lastSubview: res.lastSubview ?? null,
+        recentMedIds: res.recentMedIds || [],
+        updatedAt: res.updatedAt || null,
+      })
+      setLocalMigrationPlan(plan.hasUploadableData ? plan : null)
+    }
+
     setLoading(false)
+    setRefreshing(false)
   }
 
   useEffect(() => {
     if (isOpen && !isLocked) {
-      void loadMyPillBox(false)
+      void loadMyPillBox(true)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, userId, isLocked])
+
+  // Refetch ONLY when returning to focus after being hidden > 60 seconds (no polling)
+  useEffect(() => {
+    if (!isOpen || isLocked || !userId || typeof document === "undefined") return
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAtRef.current = Date.now()
+      } else if (document.visibilityState === "visible") {
+        if (shouldRefetchOnVisibilityChange(hiddenAtRef.current, Date.now())) {
+          void loadMyPillBox(true, { incremental: true, isBackgroundRefresh: true })
+        }
+        hiddenAtRef.current = null
+      }
+    }
+    const onOnline = () => {
+      void loadMyPillBox(true, { incremental: true, isBackgroundRefresh: true })
+    }
+    document.addEventListener("visibilitychange", onVisibility)
+    window.addEventListener("online", onOnline)
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility)
+      window.removeEventListener("online", onOnline)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, isLocked, userId, dirty, lastRemoteUpdatedAt])
+
+  const handleToggleSyncViewPrefs = async (nextVal: boolean) => {
+    setSyncViewPrefs(nextVal)
+    if (!userId) return
+    const res = await saveMyPillBoxSettings(userId, {
+      syncViewPrefs: nextVal,
+      ...(nextVal
+        ? {
+            lastSubview: subView === "grid" ? "grid" : "organizer",
+            recentMedIds,
+          }
+        : {}),
+    })
+    if (res.queuedOffline) {
+      setPendingOfflineCount(loadOfflinePillBoxQueue(userId).length)
+      toast.info("Saved on this device; will sync when online")
+      return
+    }
+    if (!res.ok) {
+      setSaveErrorMsg(res.error || "Could not save view preference sync setting")
+      toast.error(res.error || "Could not save view preference sync setting")
+      return
+    }
+    setSaveErrorMsg(null)
+    if (res.updatedAt) {
+      setLastRemoteUpdatedAt(res.updatedAt)
+      setLastSyncedAt(res.updatedAt)
+    }
+  }
+
+  const handleUploadLegacyLocalData = async () => {
+    if (!userId || !localMigrationPlan) return
+    const res = await saveMyPillBoxSettings(userId, {
+      rowOrder: localMigrationPlan.mergedRowOrder,
+      lastSubview: localMigrationPlan.mergedLastSubview,
+      recentMedIds: localMigrationPlan.mergedRecentMedIds,
+      syncViewPrefs: true,
+    })
+    if (!res.ok) {
+      toast.error(res.error || "Could not upload local data")
+      return
+    }
+    setRowOrder(localMigrationPlan.mergedRowOrder)
+    setRecentMedIds(localMigrationPlan.mergedRecentMedIds)
+    setSyncViewPrefs(true)
+    if (res.updatedAt) {
+      setLastRemoteUpdatedAt(res.updatedAt)
+      setLastSyncedAt(res.updatedAt)
+    }
+    markLocalPillBoxMigrated(userId)
+    setLocalMigrationPlan(null)
+    if (confirm("Uploaded to your account! Remove the old local browser copy now?")) {
+      clearLegacyLocalPillBoxKeys(userId)
+    }
+    toast.success("Local pill box data uploaded and merged")
+  }
 
   // Sync Banner changes (computed purely without altering slots automatically)
   const syncChanges: PillBoxSyncChange[] = useMemo(() => {
@@ -1065,18 +1251,49 @@ export function PillBoxModal({
   const handleSaveLayout = async () => {
     if (!userId) return
     setSaving(true)
+    setSaveErrorMsg(null)
     const nextSnapshot = buildMedSyncSnapshot(allMedRecords)
-    const res = await saveMyPillBoxLayout(userId, draftSlots, {
+    const saveOpts = {
       includeAfternoon,
       rowOrder,
       showInteractionWarnings,
       medSnapshot: nextSnapshot,
-    })
+    }
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      enqueueOfflinePillBoxSave(userId, {
+        kind: "layout",
+        slots: draftSlots,
+        options: saveOpts,
+        queuedAt: new Date().toISOString(),
+      })
+      setPendingOfflineCount(loadOfflinePillBoxQueue(userId).length)
+      setSavedSlots(draftSlots)
+      setDirty(false)
+      setSaving(false)
+      toast.info("Saved on this device; will sync when online")
+      return
+    }
+    const res = await saveMyPillBoxLayout(userId, draftSlots, saveOpts)
     setSaving(false)
     if (!res.ok) {
+      if (isOfflineNetworkError(String(res.error || ""))) {
+        enqueueOfflinePillBoxSave(userId, {
+          kind: "layout",
+          slots: draftSlots,
+          options: saveOpts,
+          queuedAt: new Date().toISOString(),
+        })
+        setPendingOfflineCount(loadOfflinePillBoxQueue(userId).length)
+        setSavedSlots(draftSlots)
+        setDirty(false)
+        toast.info("Saved on this device; will sync when online")
+        return
+      }
+      setSaveErrorMsg(res.error || "Failed to save pill box layout")
       toast.error(res.error || "Failed to save pill box layout")
       return
     }
+    const nowIso = new Date().toISOString()
     setSavedSlots(res.slots)
     setDraftSlots(res.slots)
     setMedSnapshot(nextSnapshot)
@@ -1084,6 +1301,8 @@ export function PillBoxModal({
     setRedoStack([])
     setDirty(false)
     setIgnoredSyncIds([])
+    setLastRemoteUpdatedAt(nowIso)
+    setLastSyncedAt(nowIso)
     toast.success("Pill box layout saved")
   }
 
@@ -1647,6 +1866,26 @@ export function PillBoxModal({
                       <span>Replay animation</span>
                     </button>
                   </div>
+
+                  <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white/[0.03] border border-white/10 text-slate-200 cursor-pointer select-none">
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={syncViewPrefs}
+                        onChange={(e) => void handleToggleSyncViewPrefs(e.target.checked)}
+                        className="h-4 w-4 rounded border-gray-500 text-sky-500 cursor-pointer"
+                      />
+                      <span>
+                        <strong>Sync my view preferences across devices</strong>
+                        <span className="block text-[10px] text-slate-400">
+                          Syncs Grid/Organizer view and recently used meds (Portrait/Landscape &amp; reduced-motion stay per-device)
+                        </span>
+                      </span>
+                    </span>
+                    <span className="text-[10px] font-bold text-slate-300">
+                      {syncViewPrefs ? "ON" : "OFF"}
+                    </span>
+                  </label>
                 </div>
               )}
 
@@ -2458,7 +2697,108 @@ export function PillBoxModal({
               )}
             </div>
           )}
+
+          {/* One-time local-to-cloud upload prompt (below pill box so 0px shift) */}
+          {activeTab === "mine" && localMigrationPlan && (
+            <div className="mt-3 p-3 rounded-xl bg-sky-950/50 border border-sky-400/40 flex flex-wrap items-center justify-between gap-2 text-xs text-sky-100">
+              <div>
+                <div className="font-bold">Upload this device&apos;s pill box data to your account?</div>
+                <div className="text-[11px] text-sky-200/80">
+                  Found: {localMigrationPlan.summaryItems.join(", ")}. Newer cloud data is never overwritten.
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleUploadLegacyLocalData()}
+                  className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold cursor-pointer"
+                >
+                  Upload &amp; Merge
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (userId) markLocalPillBoxMigrated(userId)
+                    setLocalMigrationPlan(null)
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-slate-200 cursor-pointer"
+                >
+                  Not now
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Remote conflict prompt when mid-edit (never wipes unsaved draft silently) */}
+          {activeTab === "mine" && remoteConflictData && (
+            <div className="mt-3 p-3 rounded-xl bg-amber-950/60 border border-amber-400/50 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100">
+              <span>
+                Updated from another device while you have unsaved edits. Replace your draft with the latest cloud version?
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    applyRemotePillBoxData(remoteConflictData)
+                    toast.info("Loaded latest changes from another device")
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold cursor-pointer"
+                >
+                  Load cloud changes
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRemoteConflictData(null)}
+                  className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-slate-200 cursor-pointer"
+                >
+                  Keep my draft
+                </button>
+              </div>
+            </div>
+          )}
         </div>
+
+        {/* Footer Sync Status Bar (outside fixed pill box so nothing shifts) */}
+        {!isLocked && activeTab === "mine" && (
+          <div className="px-4 sm:px-6 py-2 border-t border-white/10 bg-[#141724] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 shrink-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span>
+                {lastSyncedAt ? `Synced ${formatSyncClockTime(lastSyncedAt)}` : "Not synced yet"}
+              </span>
+              {pendingOfflineCount > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 font-semibold">
+                  Saved on this device; will sync when online
+                </span>
+              )}
+              {saveErrorMsg && (
+                <span className="inline-flex items-center gap-1.5 text-rose-300 font-semibold">
+                  <span>{saveErrorMsg}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaveErrorMsg(null)
+                      if (dirty) void handleSaveLayout()
+                      else void loadMyPillBox(true, { incremental: true, isBackgroundRefresh: true })
+                    }}
+                    className="px-2 py-0.5 rounded bg-rose-500/25 hover:bg-rose-500/40 text-rose-100 font-bold cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={refreshing}
+              onClick={() => void loadMyPillBox(true, { incremental: true, isBackgroundRefresh: true })}
+              title="Check Supabase for updates from your other devices"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-45 border border-white/10 text-slate-200 font-semibold cursor-pointer"
+            >
+              <RefreshCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
+              <span>{refreshing ? "Refreshing..." : "Refresh"}</span>
+            </button>
+          </div>
+        )}
       </div>
   )
 

@@ -16,8 +16,15 @@ import {
   type PillBoxSlot,
   type PillBoxTimeSlot,
 } from "./pillbox"
+import {
+  mergePillBoxSlotsIncremental,
+  parseIsoMs,
+  type LocalLegacyPillBoxData,
+} from "./pillbox-sync"
 
-const PILLBOX_SLOTS_COLS = "id, user_id, medication_id, day_of_week, time_slot, quantity"
+const PILLBOX_SLOTS_COLS = "id, user_id, medication_id, day_of_week, time_slot, quantity, updated_at"
+const PILLBOX_SETTINGS_COLS_V3 =
+  "user_id, include_afternoon, row_order, show_interaction_warnings, med_snapshot, sync_view_prefs, last_subview, recent_med_ids, updated_at"
 const PILLBOX_SETTINGS_COLS_V2 =
   "user_id, include_afternoon, row_order, show_interaction_warnings, med_snapshot, updated_at"
 const PILLBOX_SETTINGS_COLS_V1 = "user_id, include_afternoon, updated_at"
@@ -26,7 +33,7 @@ const PILLBOX_LAYOUTS_COLS =
 const OTHER_PEOPLE_COLS = "id, user_id, nickname, include_afternoon, created_at, updated_at"
 const OTHER_PILLS_COLS =
   "id, user_id, person_id, name, strength, shape, primary_color, secondary_color, imprint, default_quantity, created_at, updated_at"
-const OTHER_SLOTS_COLS = "id, user_id, person_id, other_pill_id, day_of_week, time_slot, quantity"
+const OTHER_SLOTS_COLS = "id, user_id, person_id, other_pill_id, day_of_week, time_slot, quantity, updated_at"
 
 export const MAX_OTHER_PEOPLE = 5
 
@@ -35,7 +42,12 @@ export interface MyPillBoxData {
   rowOrder: PillBoxRowOrder
   showInteractionWarnings: boolean
   medSnapshot: MedSyncSnapshotMap
-  slots: PillBoxSlot[]
+  syncViewPrefs?: boolean
+  lastSubview?: "organizer" | "grid" | null
+  recentMedIds?: string[]
+  updatedAt?: string | null
+  lastSyncedAt?: string | null
+  slots: Array<PillBoxSlot & { updated_at?: string }>
   missingTable?: boolean
   missingV2Cols?: boolean
   error?: string
@@ -80,7 +92,16 @@ function isMissingV2ColumnError(msg: string): boolean {
   return /row_order|show_interaction_warnings|med_snapshot/i.test(msg)
 }
 
-function normalizeSlotRow(row: any): PillBoxSlot {
+function isMissingV3ColumnError(msg: string): boolean {
+  return /sync_view_prefs|last_subview|recent_med_ids/i.test(msg)
+}
+
+export function isOfflineNetworkError(msg: string): boolean {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return true
+  return /failed to fetch|network|offline|load failed|fetcherror/i.test(msg)
+}
+
+function normalizeSlotRow(row: any): PillBoxSlot & { updated_at?: string } {
   return {
     id: row?.id ? String(row.id) : undefined,
     medication_id: String(row?.medication_id || ""),
@@ -92,10 +113,15 @@ function normalizeSlotRow(row: any): PillBoxSlot {
           ? "night"
           : "morning",
     quantity: String(row?.quantity || "1"),
+    updated_at: row?.updated_at ? String(row.updated_at) : undefined,
   }
 }
 
-export async function fetchMyPillBox(userId?: string | null, force = false): Promise<MyPillBoxData> {
+export async function fetchMyPillBox(
+  userId?: string | null,
+  force = false,
+  sinceIso?: string | null
+): Promise<MyPillBoxData> {
   if (!userId) {
     resetPillBoxCaches()
     return {
@@ -103,6 +129,11 @@ export async function fetchMyPillBox(userId?: string | null, force = false): Pro
       rowOrder: "morning_first",
       showInteractionWarnings: false,
       medSnapshot: {},
+      syncViewPrefs: false,
+      lastSubview: null,
+      recentMedIds: [],
+      updatedAt: null,
+      lastSyncedAt: null,
       slots: [],
     }
   }
@@ -115,18 +146,35 @@ export async function fetchMyPillBox(userId?: string | null, force = false): Pro
   }
 
   try {
+    const useIncremental = Boolean(sinceIso && myCache && myCacheUserId === userId)
+    let slotsQuery = supabase
+      .from("pillbox_slots")
+      .select(PILLBOX_SLOTS_COLS)
+      .eq("user_id", userId)
+      .order("day_of_week", { ascending: true })
+    if (useIncremental && sinceIso) {
+      slotsQuery = slotsQuery.gt("updated_at", sinceIso)
+    }
+
     const [settingsRes, slotsRes] = await Promise.all([
-      supabase.from("pillbox_settings").select(PILLBOX_SETTINGS_COLS_V2).eq("user_id", userId).maybeSingle(),
-      supabase
-        .from("pillbox_slots")
-        .select(PILLBOX_SLOTS_COLS)
-        .eq("user_id", userId)
-        .order("day_of_week", { ascending: true }),
+      supabase.from("pillbox_settings").select(PILLBOX_SETTINGS_COLS_V3).eq("user_id", userId).maybeSingle(),
+      slotsQuery,
     ])
 
     let settingsData: any = settingsRes.data
     let settingsErr = settingsRes.error
     let missingV2Cols = false
+
+    // Graceful fallback if v3 sync columns haven't been migrated yet
+    if (settingsErr && isMissingV3ColumnError(String(settingsErr.message || ""))) {
+      const v2Res = await supabase
+        .from("pillbox_settings")
+        .select(PILLBOX_SETTINGS_COLS_V2)
+        .eq("user_id", userId)
+        .maybeSingle()
+      settingsData = v2Res.data
+      settingsErr = v2Res.error
+    }
 
     // Graceful fallback if v2 columns haven't been migrated yet
     if (settingsErr && isMissingV2ColumnError(String(settingsErr.message || ""))) {
@@ -154,6 +202,20 @@ export async function fetchMyPillBox(userId?: string | null, force = false): Pro
       }
     }
 
+    const fetchedSlots = Array.isArray(slotsRes.data) ? slotsRes.data.map(normalizeSlotRow) : []
+    const mergedSlots =
+      useIncremental && myCache
+        ? mergePillBoxSlotsIncremental(myCache.slots, fetchedSlots)
+        : fetchedSlots
+
+    let maxUpdatedMs = parseIsoMs(settingsData?.updated_at)
+    for (const s of mergedSlots) {
+      const ms = parseIsoMs(s.updated_at)
+      if (ms > maxUpdatedMs) maxUpdatedMs = ms
+    }
+    const maxUpdatedIso = maxUpdatedMs > 0 ? new Date(maxUpdatedMs).toISOString() : settingsData?.updated_at || null
+    const nowIso = new Date().toISOString()
+
     const localRowOrder = loadLocalRowOrder(userId)
     const result: MyPillBoxData = {
       includeAfternoon: Boolean(settingsData?.include_afternoon),
@@ -168,7 +230,19 @@ export async function fetchMyPillBox(userId?: string | null, force = false): Pro
         settingsData?.med_snapshot && typeof settingsData.med_snapshot === "object"
           ? (settingsData.med_snapshot as MedSyncSnapshotMap)
           : {},
-      slots: Array.isArray(slotsRes.data) ? slotsRes.data.map(normalizeSlotRow) : [],
+      syncViewPrefs: Boolean(settingsData?.sync_view_prefs),
+      lastSubview:
+        settingsData?.last_subview === "grid"
+          ? "grid"
+          : settingsData?.last_subview === "organizer"
+            ? "organizer"
+            : null,
+      recentMedIds: Array.isArray(settingsData?.recent_med_ids)
+        ? settingsData.recent_med_ids.map(String)
+        : [],
+      updatedAt: maxUpdatedIso,
+      lastSyncedAt: nowIso,
+      slots: mergedSlots,
       missingV2Cols,
     }
     myCacheUserId = userId
@@ -195,25 +269,46 @@ export async function saveMyPillBoxSettings(
     rowOrder?: PillBoxRowOrder
     showInteractionWarnings?: boolean
     medSnapshot?: MedSyncSnapshotMap
+    syncViewPrefs?: boolean
+    lastSubview?: "organizer" | "grid" | null
+    recentMedIds?: string[]
   }
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; queuedOffline?: boolean; updatedAt?: string; error?: string }> {
+  const nowIso = new Date().toISOString()
   try {
     if (updates.rowOrder) saveLocalRowOrder(userId, updates.rowOrder)
 
     const current = myCache && myCacheUserId === userId ? myCache : null
-    const payload: any = {
+    const payloadV3: any = {
       user_id: userId,
       include_afternoon: updates.includeAfternoon ?? current?.includeAfternoon ?? false,
       row_order: updates.rowOrder ?? current?.rowOrder ?? "morning_first",
       show_interaction_warnings:
         updates.showInteractionWarnings ?? current?.showInteractionWarnings ?? false,
       med_snapshot: updates.medSnapshot ?? current?.medSnapshot ?? {},
-      updated_at: new Date().toISOString(),
+      sync_view_prefs: updates.syncViewPrefs ?? current?.syncViewPrefs ?? false,
+      last_subview:
+        updates.lastSubview !== undefined ? updates.lastSubview : (current?.lastSubview ?? null),
+      recent_med_ids: updates.recentMedIds ?? current?.recentMedIds ?? [],
+      updated_at: nowIso,
+    }
+
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      enqueueOfflinePillBoxSave(userId, { kind: "settings", updates, queuedAt: nowIso })
+      return { ok: false, queuedOffline: true, error: "Saved on this device; will sync when online" }
     }
 
     let { error } = await supabase
       .from("pillbox_settings")
-      .upsert(payload, { onConflict: "user_id" })
+      .upsert(payloadV3, { onConflict: "user_id" })
+
+    if (error && isMissingV3ColumnError(String(error.message || ""))) {
+      const { sync_view_prefs: _a, last_subview: _b, recent_med_ids: _c, ...payloadV2 } = payloadV3
+      const v2 = await supabase
+        .from("pillbox_settings")
+        .upsert(payloadV2, { onConflict: "user_id" })
+      error = v2.error
+    }
 
     if (error && isMissingV2ColumnError(String(error.message || ""))) {
       const fb = await supabase
@@ -221,28 +316,44 @@ export async function saveMyPillBoxSettings(
         .upsert(
           {
             user_id: userId,
-            include_afternoon: payload.include_afternoon,
-            updated_at: payload.updated_at,
+            include_afternoon: payloadV3.include_afternoon,
+            updated_at: payloadV3.updated_at,
           },
           { onConflict: "user_id" }
         )
       error = fb.error
     }
 
-    if (error) return { ok: false, error: error.message }
+    if (error) {
+      if (isOfflineNetworkError(String(error.message || ""))) {
+        enqueueOfflinePillBoxSave(userId, { kind: "settings", updates, queuedAt: nowIso })
+        return { ok: false, queuedOffline: true, error: "Saved on this device; will sync when online" }
+      }
+      return { ok: false, error: error.message }
+    }
 
     if (myCache && myCacheUserId === userId) {
       myCache = {
         ...myCache,
-        includeAfternoon: payload.include_afternoon,
-        rowOrder: payload.row_order,
-        showInteractionWarnings: payload.show_interaction_warnings,
-        medSnapshot: payload.med_snapshot,
+        includeAfternoon: payloadV3.include_afternoon,
+        rowOrder: payloadV3.row_order,
+        showInteractionWarnings: payloadV3.show_interaction_warnings,
+        medSnapshot: payloadV3.med_snapshot,
+        syncViewPrefs: payloadV3.sync_view_prefs,
+        lastSubview: payloadV3.last_subview,
+        recentMedIds: payloadV3.recent_med_ids,
+        updatedAt: nowIso,
+        lastSyncedAt: nowIso,
       }
     }
-    return { ok: true }
+    return { ok: true, updatedAt: nowIso }
   } catch (e: any) {
-    return { ok: false, error: e?.message || "Failed to save setting" }
+    const msg = String(e?.message || "Failed to save setting")
+    if (isOfflineNetworkError(msg)) {
+      enqueueOfflinePillBoxSave(userId, { kind: "settings", updates, queuedAt: nowIso })
+      return { ok: false, queuedOffline: true, error: "Saved on this device; will sync when online" }
+    }
+    return { ok: false, error: msg }
   }
 }
 
@@ -1012,6 +1123,148 @@ function saveLocalRowOrder(userId: string, order: PillBoxRowOrder): void {
   if (typeof window === "undefined") return
   try {
     window.localStorage.setItem(userScopedKey("slh_pillbox_row_order", userId), order)
+  } catch {
+    // Ignore
+  }
+}
+
+// ============================================================================
+// OFFLINE QUEUE & ONE-TIME LOCAL-TO-CLOUD MIGRATION
+// ============================================================================
+
+export type OfflinePillBoxAction =
+  | { kind: "settings"; updates: Record<string, any>; queuedAt: string }
+  | { kind: "layout"; slots: PillBoxSlot[]; options: Record<string, any>; queuedAt: string }
+
+function offlineQueueKey(userId: string): string {
+  return userScopedKey("slh_pillbox_offline_queue_v1", userId)
+}
+
+export function loadOfflinePillBoxQueue(userId?: string | null): OfflinePillBoxAction[] {
+  if (typeof window === "undefined" || !userId) return []
+  try {
+    const raw = window.localStorage.getItem(offlineQueueKey(userId))
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+export function enqueueOfflinePillBoxSave(userId: string, action: OfflinePillBoxAction): void {
+  if (typeof window === "undefined" || !userId) return
+  try {
+    const prev = loadOfflinePillBoxQueue(userId)
+    // Keep only the latest action of each kind to avoid redundant writes on reconnect
+    const filtered = prev.filter((a) => a.kind !== action.kind)
+    filtered.push(action)
+    window.localStorage.setItem(offlineQueueKey(userId), JSON.stringify(filtered))
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearOfflinePillBoxQueue(userId: string): void {
+  if (typeof window === "undefined" || !userId) return
+  try {
+    window.localStorage.removeItem(offlineQueueKey(userId))
+  } catch {
+    // Ignore
+  }
+}
+
+export async function flushOfflinePillBoxQueue(
+  userId: string
+): Promise<{ flushed: number; failed: number; error?: string }> {
+  const queue = loadOfflinePillBoxQueue(userId)
+  if (queue.length === 0) return { flushed: 0, failed: 0 }
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return { flushed: 0, failed: queue.length, error: "Still offline" }
+  }
+  let flushed = 0
+  const remaining: OfflinePillBoxAction[] = []
+  let lastErr: string | undefined
+  for (const item of queue) {
+    if (item.kind === "settings") {
+      const res = await saveMyPillBoxSettings(userId, item.updates)
+      if (res.ok) flushed += 1
+      else {
+        remaining.push(item)
+        lastErr = res.error
+      }
+    } else if (item.kind === "layout") {
+      const res = await saveMyPillBoxLayout(userId, item.slots, item.options as any)
+      if (res.ok) flushed += 1
+      else {
+        remaining.push(item)
+        lastErr = res.error
+      }
+    }
+  }
+  if (remaining.length === 0) {
+    clearOfflinePillBoxQueue(userId)
+  } else if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(offlineQueueKey(userId), JSON.stringify(remaining))
+    } catch {
+      // Ignore
+    }
+  }
+  return { flushed, failed: remaining.length, error: lastErr }
+}
+
+const MIGRATED_FLAG_PREFIX = "slh_pillbox_local_migrated_v1"
+
+export function isLocalPillBoxMigrated(userId?: string | null): boolean {
+  if (typeof window === "undefined" || !userId) return true
+  try {
+    return window.localStorage.getItem(userScopedKey(MIGRATED_FLAG_PREFIX, userId)) === "1"
+  } catch {
+    return true
+  }
+}
+
+export function markLocalPillBoxMigrated(userId: string): void {
+  if (typeof window === "undefined" || !userId) return
+  try {
+    window.localStorage.setItem(userScopedKey(MIGRATED_FLAG_PREFIX, userId), "1")
+  } catch {
+    // Ignore
+  }
+}
+
+export function readLegacyLocalPillBoxData(userId?: string | null): LocalLegacyPillBoxData {
+  if (typeof window === "undefined" || !userId) return {}
+  try {
+    const rawRowOrder = window.localStorage.getItem(userScopedKey("slh_pillbox_row_order", userId))
+    const rowOrder: PillBoxRowOrder | null =
+      rawRowOrder === "night_first"
+        ? "night_first"
+        : rawRowOrder === "morning_first"
+          ? "morning_first"
+          : null
+
+    const rawSub = window.localStorage.getItem("slh_pillbox_last_subview_v1")
+    const lastSubview = rawSub === "grid" ? "grid" : rawSub === "organizer" ? "organizer" : null
+
+    const recentMedIds = loadRecentlyUsedPillBoxMeds(userId)
+
+    return {
+      rowOrder,
+      lastSubview,
+      recentMedIds,
+      localUpdatedAt: null,
+    }
+  } catch {
+    return {}
+  }
+}
+
+export function clearLegacyLocalPillBoxKeys(userId: string): void {
+  if (typeof window === "undefined" || !userId) return
+  try {
+    window.localStorage.removeItem(userScopedKey("slh_pillbox_row_order", userId))
+    window.localStorage.removeItem(userScopedKey("slh_pillbox_recent_meds", userId))
   } catch {
     // Ignore
   }

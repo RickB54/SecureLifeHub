@@ -36,6 +36,15 @@ import {
   stepQuantity,
   toggleDoorKey,
 } from "../lib/pillbox.ts"
+import {
+  buildLocalMigrationPlan,
+  detectRemoteChangeConflict,
+  formatSyncClockTime,
+  mergeByKeyCloudWinsOnTie,
+  mergePillBoxSlotsIncremental,
+  shouldRefetchOnVisibilityChange,
+  slotCompositeKey,
+} from "../lib/pillbox-sync.ts"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(__dirname, "..")
@@ -411,4 +420,91 @@ test("Hinged-lid CSS animation rules, reduced-motion notice, and animation help 
 
   const helpSrc = fs.readFileSync(path.join(repoRoot, "lib/helpContent.ts"), "utf8")
   assert.ok(helpSrc.includes("Lids not animating? Your device may have animations turned off."))
+})
+
+test("Cross-device sync: two-session merge, cloud wins on ties, conflict protection, and >60s visibility refetch", () => {
+  // Visibility threshold: only refetch after > 60s hidden
+  assert.equal(shouldRefetchOnVisibilityChange(1000, 31_000), false)
+  assert.equal(shouldRefetchOnVisibilityChange(1000, 61_000), false)
+  assert.equal(shouldRefetchOnVisibilityChange(1000, 61_001), true)
+  assert.equal(shouldRefetchOnVisibilityChange(null, 100_000), false)
+
+  // Session A writes a slot & updates qty; Session B merges incrementally (cloud wins on tie)
+  const sessionBLocal = [
+    { id: "s1", medication_id: "m1", day_of_week: 3, time_slot: "morning", quantity: "1", updated_at: "2026-12-16T10:00:00.000Z" },
+  ]
+  const sessionACloudTie = [
+    { id: "s1", medication_id: "m1", day_of_week: 3, time_slot: "morning", quantity: "2", updated_at: "2026-12-16T10:00:00.000Z" },
+    { id: "s2", medication_id: "m2", day_of_week: 3, time_slot: "night", quantity: "1", updated_at: "2026-12-16T10:05:00.000Z" },
+  ]
+  const merged = mergePillBoxSlotsIncremental(sessionBLocal, sessionACloudTie)
+  assert.equal(merged.length, 2)
+  assert.equal(merged.find((s) => s.medication_id === "m1")?.quantity, "2") // cloud won on tie
+  assert.equal(merged.find((s) => s.medication_id === "m2")?.time_slot, "night")
+
+  // Newer local row is preserved if local updated_at > cloud updated_at
+  const newerLocal = [
+    { id: "s1", medication_id: "m1", day_of_week: 3, time_slot: "morning", quantity: "3", updated_at: "2026-12-16T10:10:00.000Z" },
+  ]
+  const mergedNewerLocal = mergeByKeyCloudWinsOnTie(newerLocal, sessionACloudTie, slotCompositeKey)
+  assert.equal(mergedNewerLocal.find((s) => s.medication_id === "m1")?.quantity, "3")
+
+  // Remote conflict protection: never wipe unsaved edits silently
+  const cleanRefresh = detectRemoteChangeConflict({
+    lastSyncedAt: "2026-12-16T10:00:00.000Z",
+    remoteUpdatedAt: "2026-12-16T10:05:00.000Z",
+    isDirtyEditing: false,
+  })
+  assert.deepEqual(cleanRefresh, { remoteIsNewer: true, needsUserPrompt: false })
+
+  const dirtyConflict = detectRemoteChangeConflict({
+    lastSyncedAt: "2026-12-16T10:00:00.000Z",
+    remoteUpdatedAt: "2026-12-16T10:05:00.000Z",
+    isDirtyEditing: true,
+  })
+  assert.deepEqual(dirtyConflict, { remoteIsNewer: true, needsUserPrompt: true })
+
+  // One-time local-to-cloud migration merges without duplicates or overwriting newer cloud
+  const plan = buildLocalMigrationPlan(
+    {
+      rowOrder: "night_first",
+      lastSubview: "grid",
+      recentMedIds: ["m1", "m2", "m3"],
+      localUpdatedAt: "2026-12-15T08:00:00.000Z",
+      otherWeeklyTakenByPerson: { p1: { "1:morning": true, "2:morning": true } },
+    },
+    {
+      rowOrder: "morning_first",
+      lastSubview: null,
+      recentMedIds: ["m1"],
+      updatedAt: "2026-12-16T08:00:00.000Z", // newer than local -> keep cloud rowOrder
+      otherWeeklyTakenByPerson: { p1: { "1:morning": true } },
+    }
+  )
+  assert.equal(plan.hasUploadableData, true)
+  assert.equal(plan.mergedRowOrder, "morning_first") // cloud newer -> NOT overwritten
+  assert.equal(plan.mergedLastSubview, "grid")
+  assert.deepEqual(plan.mergedRecentMedIds, ["m1", "m2", "m3"]) // deduplicated
+  assert.equal(plan.mergedOtherTakenByPerson.p1["2:morning"], true)
+
+  assert.ok(formatSyncClockTime("2026-12-16T15:32:00.000Z").length > 0)
+})
+
+test("Sync SQL migration, RLS enforcement, explicit columns, and zero polling/realtime", () => {
+  const sqlSync = fs.readFileSync(
+    path.join(repoRoot, "supabase/migrations/20261216_pillbox_sync.sql"),
+    "utf8"
+  )
+  assert.ok(sqlSync.includes("ADD COLUMN IF NOT EXISTS sync_view_prefs"))
+  assert.ok(sqlSync.includes("ADD COLUMN IF NOT EXISTS last_subview"))
+  assert.ok(sqlSync.includes("ADD COLUMN IF NOT EXISTS recent_med_ids"))
+  assert.ok(sqlSync.includes("ADD COLUMN IF NOT EXISTS updated_at"))
+  assert.ok(sqlSync.includes("ADD COLUMN IF NOT EXISTS weekly_taken_map"))
+  assert.ok(sqlSync.includes("NOTIFY pgrst, 'reload schema';"))
+
+  const apiSrc = fs.readFileSync(path.join(repoRoot, "lib/pillbox-api.ts"), "utf8")
+  assert.equal(/\.select\(\s*['"]\*['"]\s*\)/.test(apiSrc), false, "pillbox-api.ts must never use select('*')")
+  assert.equal(/setInterval\s*\(/.test(apiSrc), false, "pillbox-api.ts must never poll")
+  assert.equal(/postgres_changes/.test(apiSrc), false, "pillbox-api.ts must never use realtime")
+  assert.ok(apiSrc.includes('.gt("updated_at", sinceIso)'), "pillbox-api.ts must support incremental updated_at > last_synced fetch")
 })

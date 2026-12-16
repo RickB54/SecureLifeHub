@@ -1,28 +1,31 @@
-# Pill Box View — Design Notes & Assumptions
+# Pill Box View — Design Notes, Storage Audit & Sync Architecture
 
-This document records implementation decisions and assumptions for Health Hub > Meds > Pill Box View. No real patient or medication data is included.
+This document records implementation decisions, the local-vs-cloud storage audit, and cross-device sync rules for Health Hub > Meds > Pill Box View. No real patient or medication data is included.
 
-## 1. Medication Shape, Color & Imprint Storage
-- Existing medications in SecureLifeHub are stored in `public.vault_items` with medication attributes inside the `item_metadata` JSONB column (`pillShape`, `pillColor`).
-- To remain strictly additive and avoid adding unused medication-only columns to the shared `vault_items` table (which also stores passwords, notes, and cards), the new optional nullable fields `pillSecondaryColor` and `pillImprint` are stored in `item_metadata` alongside `pillShape` and `pillColor`.
-- `normalizePillShapeId()` keeps `oblong` distinct from `oval` so users can choose either Oval or Oblong / Caplet, while preserving backward compatibility with all existing saved shapes (`round`, `oval`, `capsule`, `liquid`, `spray`, `inhaler`, `hexagon`, `star`).
-- Medications with neither `pillShape` nor `pillColor` explicitly saved default visually to a white round pill with a subtle `set shape/color` link/hint.
+## 1. Storage Audit (Local vs Supabase Cloud)
 
-## 2. Database Tables & Isolation
-- `public.pillbox_settings`: stores per-user `include_afternoon` (default `false`).
-- `public.pillbox_slots`: stores `(user_id, medication_id, day_of_week, time_slot, quantity)` with `FOREIGN KEY (medication_id) REFERENCES public.vault_items(id) ON DELETE CASCADE` and no duplicated medication fields.
-- `public.pillbox_other_people`, `public.pillbox_other_pills`, `public.pillbox_other_slots`: strictly isolated tables for the "Another Person" tab with **zero** foreign keys to `vault_items` or any health table, and RLS policies restricted to `auth.uid() = user_id`.
-- Up to 5 separate people are enforced in the UI and API helper (`MAX_OTHER_PEOPLE = 5`).
+| Item | Storage Location | Synced Across Devices? | Notes |
+| --- | --- | --- | --- |
+| Medications & pill design (`pillShape`, `pillColor`, `pillSecondaryColor`, `pillImprint`) | Supabase `public.vault_items.item_metadata` (RLS) | Yes | Shared cached vault state; zero extra queries |
+| Take / Skip / Undo dose records (`takenLog`, `skippedLog`, `lastTaken`, `nextDose`, `quantity`) | Supabase `public.vault_items.item_metadata` (RLS) | Yes | Written via shared `lib/med-dose-runner.ts` |
+| My Pill Box slot placements | Supabase `public.pillbox_slots` (RLS) | Yes | Composite unique key `(user_id, medication_id, day_of_week, time_slot)` + `updated_at` |
+| Include Afternoon, Row Order, Door Interaction Warnings, Med Sync Snapshot | Supabase `public.pillbox_settings` (RLS) | Yes | Single row per user (`user_id` PK) + `updated_at` |
+| Saved Layout Snapshots / Presets | Supabase `public.pillbox_layouts` (RLS) | Yes | Includes `updated_at` for incremental sync |
+| Another Person people, pills, slots & weekly check-offs | Supabase `public.pillbox_other_people`, `pillbox_other_pills`, `pillbox_other_slots` (RLS) | Yes | Hard-isolated from user health tables; `weekly_taken_map` synced on `pillbox_other_people` |
+| Grid / Organizer last-used view (`slh_pillbox_last_subview_v1`) | `localStorage` by default; Supabase `pillbox_settings.last_subview` when **"Sync my view preferences across devices"** is ON | Optional (toggle in Options) | Single settings row |
+| Recently used medication IDs (`slh_pillbox_recent_meds`) | `localStorage` by default; Supabase `pillbox_settings.recent_med_ids` when **"Sync my view preferences across devices"** is ON | Optional (toggle in Options) | Single settings row |
+| Phone Portrait / Landscape layout (`slh_pillbox_phone_layout_v1`) | `localStorage` only | No (per-device on purpose) | Screen orientation preference is device-specific |
+| Reduced-motion notice dismissal (`slh_pillbox_rm_notice_dismissed_v1`) | `localStorage` only | No (per-device on purpose) | OS accessibility setting is device-specific |
+| Legacy local taken marks (`slh_pillbox_taken_*`) & row order fallback (`slh_pillbox_row_order`) | `localStorage` (legacy) | Offered for one-time upload | Merged into cloud with `updated_at` check (cloud wins on ties); asks confirmation before clearing local keys |
+| Offline pending writes queue (`slh_pillbox_offline_queue_v1`) | `localStorage` (temporary buffer) | Flushed to Supabase on reconnect | Cleared automatically once synced |
 
-## 3. Auto-Fill Policy (Conservative / Never Guess)
-- Auto-fill reads only existing `frequency`, `reminders`, and `pillsPerDose` on active (non-archived, non-ended) medications.
-- "As needed" / PRN, blank frequencies, non-daily intervals (`Every Other Day`, `Weekly`, `Every 4/6/8 Hours`, `Four Times Daily`, `With Meals`, `Other`), or plain `"Once Daily"` with no morning/afternoon/night time are **never** placed automatically; they are listed under `Not placed: needs manual setup`.
-- `"Once Daily - Afternoon"` and `"Three Times Daily"` map to the Afternoon row only when `Include Afternoon` is ON; otherwise they are listed under `Not placed: needs manual setup`.
-- Auto-fill produces a preview first; nothing is written to Supabase until the user applies the preview and clicks **Save Layout**.
+## 2. Sync & Egress Rules
+- **Zero polling, zero realtime subscriptions.**
+- Refetch triggers ONLY on: (a) Pill Box open, (b) Meds page open, (c) `visibilitychange` when returning after being hidden **> 60 seconds**, or (d) tapping the **Refresh** button.
+- After initial load, incremental fetches request explicit columns only (never `select *`) with `updated_at > last_synced`.
+- Writes use one small batched upsert/delete per save.
+- Conflict policy: last write wins by `updated_at` (cloud wins on ties); unsaved in-progress drafts (`dirty`) are NEVER silently overwritten (user is prompted first).
 
-## 4. Deactivated / Deleted Medications
-- Hard deletion cascades automatically in PostgreSQL (`ON DELETE CASCADE`) and is also cleaned from the session cache in the client.
-- Archiving a medication or setting a past `endDate` removes its rows from `pillbox_slots` (both on edit/archive and as a safety sweep when opening the Pill Box modal) and displays a small notice.
-
-## 5. Weekly "Taken" Checkboxes
-- Stored locally per user and per local Sunday-start week key (`slh_pillbox_taken_<scope>_<YYYY-MM-DD>`) so they reset automatically each week and remain completely separate from Health Hub medication adherence logs (`takenLog` / `skippedLog`).
+## 3. Hard Isolation & Auto-Fill Rules
+- `pillbox_other_people`, `pillbox_other_pills`, and `pillbox_other_slots` have zero foreign keys to `vault_items` or any user health table (max 5 people).
+- Auto-fill maps only deterministic schedules (`Once Daily - Morning/Afternoon/Bedtime`, `Twice Daily`, `Three Times Daily`); `As needed` / PRN and ambiguous schedules are never auto-placed.
