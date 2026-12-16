@@ -115,6 +115,7 @@ export interface PillBoxModalProps {
 }
 
 const PILLBOX_PHONE_LAYOUT_STORAGE_KEY = "slh_pillbox_phone_layout_v1"
+const PILLBOX_LAST_SUBVIEW_STORAGE_KEY = "slh_pillbox_last_subview_v1"
 
 const GROUP_ORDER: MedGroupKey[] = [
   "scheduled",
@@ -163,10 +164,27 @@ export function PillBoxModal({
       if (saved === "landscape" || saved === "portrait") {
         setPhoneLayout(saved)
       }
+      if (initialSubView === "organizer") {
+        const lastView = window.localStorage.getItem(PILLBOX_LAST_SUBVIEW_STORAGE_KEY)
+        if (lastView === "grid" || lastView === "organizer") {
+          setSubView(lastView)
+        }
+      }
     } catch {
       // Ignore storage errors
     }
-  }, [])
+  }, [initialSubView])
+
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    if (subView === "organizer" || subView === "grid") {
+      try {
+        window.localStorage.setItem(PILLBOX_LAST_SUBVIEW_STORAGE_KEY, subView)
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }, [subView])
 
   const handleChangePhoneLayout = (nextLayout: "portrait" | "landscape") => {
     setPhoneLayout(nextLayout)

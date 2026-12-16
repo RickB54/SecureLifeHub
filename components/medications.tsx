@@ -3563,14 +3563,14 @@ ${selectedMed ? `
                                 <FileDown className="h-4 w-4" />
                             </button>
                         </HealthTooltip>
-                        <HealthTooltip content="Open the interactive weekly Pill Box View modal (Sun–Sat compartments, Fill Guide, and separate Another Person box)">
+                        <HealthTooltip content="Open the interactive weekly Pill Box (Sun–Sat compartments, Take/Skip, Fill Guide, and separate Another Person box)">
                             <button
                                 type="button"
                                 onClick={() => setPillBoxState({ open: true, initialSubView: "organizer" })}
-                                className="h-8 px-3 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-sky-200 text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                                className="h-8 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 border border-sky-400/50 text-white text-sm font-bold inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
                             >
                                 <Pill className="h-4 w-4 shrink-0" />
-                                <span>Pill Box View</span>
+                                <span>Pill Box</span>
                             </button>
                         </HealthTooltip>
                         <HealthTooltip content="Open Pill Box as a full page with today's compartments highlighted">

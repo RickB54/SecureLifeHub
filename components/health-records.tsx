@@ -1577,9 +1577,25 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                         <div className="text-2xl font-black tracking-tight text-white leading-none">
                                             {tile.bigNumber}
                                         </div>
-                                        <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-blue-300 group-hover:text-blue-200">
-                                            OPEN →
-                                        </span>
+                                        <div className="flex items-center gap-2">
+                                            {tile.key === "meds" && (
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation()
+                                                        navigateToTab("pillbox")
+                                                    }}
+                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-[10px] font-bold text-sky-200 transition-colors cursor-pointer"
+                                                    title="Open Weekly Pill Box"
+                                                >
+                                                    <Pill className="h-3 w-3" />
+                                                    <span>Pill Box</span>
+                                                </button>
+                                            )}
+                                            <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-blue-300 group-hover:text-blue-200">
+                                                OPEN →
+                                            </span>
+                                        </div>
                                     </div>
                                 </div>
                             ))}
