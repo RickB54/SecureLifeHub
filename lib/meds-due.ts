@@ -1,5 +1,6 @@
-// Pure scheduled-doses-due-today calculator (no React/Supabase imports, unit-testable).
-// Uses the exact same frequency, reminder, and adherenceLogs conventions as Meds and Pill Box.
+// Pure scheduled-doses-due-today & "Used instead of" linked-med helpers
+// (no React/Supabase imports, unit-testable in Node).
+// Reads takenLog, skippedLog, and adherenceLogs — shared by Meds page, Pill Box, Health Overview, and Dashboard.
 
 export interface MedsDueTodaySummary {
   dosesDue: number
@@ -7,6 +8,14 @@ export interface MedsDueTodaySummary {
   totalScheduledDosesToday: number
   scheduledMedsToday: number
   hasDetailedData: boolean
+}
+
+export interface LinkedAlternativeConflict {
+  otherMedId: string
+  otherMedName: string
+  takenAtIso: string
+  takenTimeLabel: string
+  message: string
 }
 
 function toLocalYmd(d: Date): string {
@@ -23,6 +32,14 @@ function parseYmd(val?: string | null): Date | null {
   if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
   const dt = new Date(s)
   return Number.isNaN(dt.getTime()) ? null : new Date(dt.getFullYear(), dt.getMonth(), dt.getDate())
+}
+
+function formatTime12h(d: Date): string {
+  const hours = d.getHours()
+  const mins = String(d.getMinutes()).padStart(2, "0")
+  const ampm = hours >= 12 ? "PM" : "AM"
+  const h12 = hours % 12 || 12
+  return `${h12}:${mins} ${ampm}`
 }
 
 function getCalendarDaysDiff(a: Date, b: Date): number {
@@ -43,14 +60,15 @@ function getDayInterval(frequency?: string): number {
   return 1
 }
 
-function isAsNeededMed(meta: Record<string, any>): boolean {
+export function isAsNeededMedMeta(meta?: Record<string, any> | null): boolean {
+  if (!meta) return false
   if (meta.asNeeded === true || meta.isAsNeeded === true || meta.prn === true) return true
   const f = String(meta.frequency || "").toLowerCase().trim()
   if (f.includes("as needed") || f === "prn" || f.includes("prn")) return true
   return false
 }
 
-function isInactiveOrOutOfRange(meta: Record<string, any>, todayIso: string): boolean {
+export function isInactiveOrOutOfRangeMed(meta: Record<string, any>, todayIso: string): boolean {
   if (meta.archived === true || meta.is_archived === true) return true
   const status = String(meta.status || "active").toLowerCase().trim()
   if (
@@ -108,13 +126,11 @@ function appliesOnTodayWeekday(meta: Record<string, any>, today: Date): boolean 
 }
 
 function getScheduledDosesCountToday(meta: Record<string, any>): number {
-  // 1. Explicit reminder times take priority (e.g. ["08:00", "20:00"] => 2 doses)
   if (Array.isArray(meta.reminders)) {
     const valid = meta.reminders.filter((r: any) => typeof r === "string" && /^\d{1,2}:\d{2}$/.test(r.trim()))
     if (valid.length > 0) return valid.length
   }
 
-  // 2. Frequency string
   const f = String(meta.frequency || "").toLowerCase().trim()
   if (!f) return 1
   if (f.includes("four") || f.includes("4x") || f.includes("4 times") || f === "qid") return 4
@@ -128,41 +144,187 @@ function getScheduledDosesCountToday(meta: Record<string, any>): number {
   return 1
 }
 
-function countCompletedDosesToday(meta: Record<string, any>, todayIso: string): number {
-  const logs = Array.isArray(meta.adherenceLogs)
+function extractEntryDate(entry: any): Date | null {
+  if (!entry) return null
+  const raw = typeof entry === "string" ? entry : (entry.timestamp || entry.takenAt || entry.dateStr || entry.date)
+  if (!raw) return null
+  const s = String(raw).trim()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    return parseYmd(s)
+  }
+  const dt = new Date(s)
+  return Number.isNaN(dt.getTime()) ? null : dt
+}
+
+function collectTakenDates(meta: Record<string, any>): Date[] {
+  const out: Date[] = []
+  const seen = new Set<string>()
+  const addFrom = (arr: any[]) => {
+    for (const entry of arr) {
+      const dt = extractEntryDate(entry)
+      if (!dt) continue
+      const key = String(dt.getTime())
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(dt)
+    }
+  }
+  if (Array.isArray(meta.takenLog)) addFrom(meta.takenLog)
+  const adh = Array.isArray(meta.adherenceLogs)
     ? meta.adherenceLogs
     : Array.isArray(meta.doseLogs)
       ? meta.doseLogs
       : []
+  if (adh.length > 0) {
+    addFrom(adh.filter((e: any) => !e?.status || String(e.status).toLowerCase() === "taken"))
+  }
+  return out
+}
 
-  let count = 0
-  for (const log of logs) {
-    if (!log) continue
-    const status = String(log.status || "taken").toLowerCase()
-    if (status !== "taken" && status !== "skipped") continue
-    const rawDate = log.dateStr || log.date || log.timestamp || log.takenAt
-    if (!rawDate) continue
-    const s = String(rawDate).trim()
-    let logYmd = ""
-    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
-      logYmd = s
-    } else {
-      const dt = new Date(s)
-      if (!Number.isNaN(dt.getTime())) {
-        logYmd = toLocalYmd(dt)
-      }
-    }
-    if (logYmd === todayIso) {
-      count += 1
+function collectSkippedDates(meta: Record<string, any>): Date[] {
+  const out: Date[] = []
+  const seen = new Set<string>()
+  const addFrom = (arr: any[]) => {
+    for (const entry of arr) {
+      const dt = extractEntryDate(entry)
+      if (!dt) continue
+      const key = String(dt.getTime())
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(dt)
     }
   }
-  return count
+  if (Array.isArray(meta.skippedLog)) addFrom(meta.skippedLog)
+  const adh = Array.isArray(meta.adherenceLogs)
+    ? meta.adherenceLogs
+    : Array.isArray(meta.doseLogs)
+      ? meta.doseLogs
+      : []
+  if (adh.length > 0) {
+    addFrom(adh.filter((e: any) => String(e?.status || "").toLowerCase() === "skipped"))
+  }
+  return out
+}
+
+function countTakenOnDay(meta: Record<string, any>, todayIso: string): number {
+  return collectTakenDates(meta).filter((d) => toLocalYmd(d) === todayIso).length
+}
+
+function countSkippedOnDay(meta: Record<string, any>, todayIso: string): number {
+  return collectSkippedDates(meta).filter((d) => toLocalYmd(d) === todayIso).length
+}
+
+export function getMedReplacesId(med: any): string {
+  return String(med?.item_metadata?.replacesMedId || "").trim()
+}
+
+export function getMedReplacesName(med: any, allMeds: any[] = []): string {
+  const id = getMedReplacesId(med)
+  if (id) {
+    const found = allMeds.find((m) => String(m?.id) === id)
+    if (found?.title) return String(found.title)
+  }
+  return String(med?.item_metadata?.replacesMedName || "").trim()
+}
+
+/**
+ * Finds all linked as-needed alternatives that have `replacesMedId === scheduledMed.id`.
+ */
+export function getLinkedAlternativesForMed(scheduledMed: any, allMeds: any[]): any[] {
+  if (!scheduledMed?.id) return []
+  const sid = String(scheduledMed.id)
+  return (allMeds || []).filter((m) => {
+    if (!m?.id || String(m.id) === sid) return false
+    const repId = getMedReplacesId(m)
+    return repId === sid
+  })
+}
+
+/**
+ * Checks if taking `targetMed` conflicts with its linked pair (taken within the last 12 hours or same day).
+ * Checks both directions: PRN -> replaced med, and scheduled med -> linked PRN alternatives.
+ */
+export function findLinkedAlternativeConflict(
+  targetMed: any,
+  allMeds: any[],
+  now: Date = new Date()
+): LinkedAlternativeConflict | null {
+  if (!targetMed?.id) return null
+  const todayIso = toLocalYmd(now)
+  const twelveHoursMs = 12 * 60 * 60 * 1000
+  const nowMs = now.getTime()
+
+  const counterparts: any[] = []
+  const replacesId = getMedReplacesId(targetMed)
+  if (replacesId) {
+    const replaced = (allMeds || []).find((m) => String(m?.id) === replacesId)
+    if (replaced) counterparts.push(replaced)
+  }
+  for (const alt of getLinkedAlternativesForMed(targetMed, allMeds)) {
+    if (!counterparts.some((c) => String(c.id) === String(alt.id))) {
+      counterparts.push(alt)
+    }
+  }
+
+  for (const other of counterparts) {
+    const meta = other?.item_metadata
+    if (!meta || typeof meta !== "object") continue
+    const takenDates = collectTakenDates(meta).sort((a, b) => b.getTime() - a.getTime())
+    for (const dt of takenDates) {
+      const within12h = Math.abs(nowMs - dt.getTime()) <= twelveHoursMs
+      const sameDay = toLocalYmd(dt) === todayIso
+      if (within12h || sameDay) {
+        const otherName = String(other.title || "the linked medication").trim()
+        const timeLabel = formatTime12h(dt)
+        return {
+          otherMedId: String(other.id),
+          otherMedName: otherName,
+          takenAtIso: dt.toISOString(),
+          takenTimeLabel: timeLabel,
+          message: `You already took ${otherName} at ${timeLabel}. These are marked as used instead of each other. Check with your doctor or pharmacist before taking both.`,
+        }
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * Detects if a Pill Box slot contains both a scheduled med and its linked "Used instead of" alternative.
+ */
+export function findPillBoxSlotLinkedPairs(
+  slotMedIds: string[],
+  allMeds: any[]
+): Array<{ medA: string; medB: string; message: string }> {
+  const idSet = new Set(slotMedIds.map(String))
+  const warnings: Array<{ medA: string; medB: string; message: string }> = []
+  const seen = new Set<string>()
+  for (const med of allMeds || []) {
+    if (!med?.id || !idSet.has(String(med.id))) continue
+    const repId = getMedReplacesId(med)
+    if (repId && idSet.has(repId)) {
+      const key = [String(med.id), repId].sort().join("::")
+      if (seen.has(key)) continue
+      seen.add(key)
+      const replaced = allMeds.find((m) => String(m?.id) === repId)
+      const nameA = String(med.title || "Medication")
+      const nameB = String(replaced?.title || med.item_metadata?.replacesMedName || "Medication")
+      warnings.push({
+        medA: nameA,
+        medB: nameB,
+        message: `${nameA} and ${nameB} are marked as used instead of each other. Check with your doctor or pharmacist before taking both.`,
+      })
+    }
+  }
+  return warnings
 }
 
 /**
  * Counts only scheduled doses still due today across active medications.
- * Excludes PRN/as-needed, inactive/ended/archived, and meds whose schedule does not apply today.
- * Subtracts doses already marked Taken or Skipped today in adherenceLogs (shared with Meds & Pill Box).
+ * - Unlinked as-needed (PRN) meds are never counted as due.
+ * - Linked as-needed meds are never counted as an extra dose.
+ * - A scheduled med's dose counts as done if EITHER the scheduled med OR its linked alternative
+ *   is logged Taken today (or the scheduled med is logged Skipped today).
  */
 export function computeMedsDueToday(
   records: any[],
@@ -172,10 +334,14 @@ export function computeMedsDueToday(
   const todayIso = toLocalYmd(today)
 
   const medRecords = (records || []).filter(
-    (r) => r && (r.category === "Medications" || r.type === "medication" || Boolean(r.item_metadata?.isMedication))
+    (r) =>
+      r &&
+      (r.category === "Medications" ||
+        r.type === "medication" ||
+        Boolean(r.item_metadata?.isMedication) ||
+        Boolean(r.item_metadata?.is_medication))
   )
 
-  // Detect whether item_metadata is actually loaded on these medication records
   const hasDetailedData = medRecords.some(
     (r) => r.item_metadata && typeof r.item_metadata === "object" && Object.keys(r.item_metadata).length > 0
   )
@@ -198,13 +364,23 @@ export function computeMedsDueToday(
   for (const r of medRecords) {
     const meta = r.item_metadata && typeof r.item_metadata === "object" ? r.item_metadata : null
     if (!meta || Object.keys(meta).length === 0) continue
-    if (isInactiveOrOutOfRange(meta, todayIso)) continue
-    if (isAsNeededMed(meta)) continue
+    if (isInactiveOrOutOfRangeMed(meta, todayIso)) continue
+    if (isAsNeededMedMeta(meta)) continue
     if (!appliesOnTodayWeekday({ ...meta, created_at: r.created_at }, today)) continue
 
     const scheduled = getScheduledDosesCountToday(meta)
-    const completed = countCompletedDosesToday(meta, todayIso)
-    const remaining = Math.max(0, scheduled - completed)
+    const ownCompleted = countTakenOnDay(meta, todayIso) + countSkippedOnDay(meta, todayIso)
+
+    // Also credit Taken doses logged on any linked "Used instead of" alternative today
+    const linkedAlts = getLinkedAlternativesForMed(r, medRecords)
+    let altTakenToday = 0
+    for (const alt of linkedAlts) {
+      if (alt?.item_metadata && !isInactiveOrOutOfRangeMed(alt.item_metadata, todayIso)) {
+        altTakenToday += countTakenOnDay(alt.item_metadata, todayIso)
+      }
+    }
+
+    const remaining = Math.max(0, scheduled - (ownCompleted + altTakenToday))
 
     totalScheduledDosesToday += scheduled
     scheduledMedsToday += 1

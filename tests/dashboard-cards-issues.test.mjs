@@ -11,7 +11,11 @@ import {
   formatCancelCountdown,
   getRenewingSoonSubscriptions,
 } from "../lib/subscription-countdown.ts"
-import { computeMedsDueToday } from "../lib/meds-due.ts"
+import {
+  computeMedsDueToday,
+  findLinkedAlternativeConflict,
+  findPillBoxSlotLinkedPairs,
+} from "../lib/meds-due.ts"
 
 test("Financial card reveal displays grouped number, holder, expiry, CVV, bank & network", () => {
   const syntheticCard = {
@@ -175,4 +179,71 @@ test("Meds due excludes PRN & inactive meds, counts doses (2x/day = 2), and drop
   assert.equal(afterTwo.dosesDue, 0)
   assert.equal(afterTwo.medsDue, 0)
   assert.equal(afterTwo.totalScheduledDosesToday, 2)
+})
+
+test("Linked 'Used instead of' pair counts 1 dose, taking alternative clears it, and taking second triggers 12h warning", () => {
+  const now = new Date(2026, 11, 16, 21, 30, 0) // 2026-12-16 9:30 PM
+  const scheduled = {
+    id: "med-sched-1",
+    title: "SleepMed A",
+    category: "Medications",
+    item_metadata: {
+      status: "active",
+      frequency: "Once daily",
+      reminders: ["21:00"],
+      takenLog: [],
+      skippedLog: [],
+    },
+  }
+  const linkedAlt = {
+    id: "med-alt-1",
+    title: "AltMed B",
+    category: "Medications",
+    item_metadata: {
+      status: "active",
+      frequency: "As needed",
+      replacesMedId: "med-sched-1",
+      replacesMedName: "SleepMed A",
+      takenLog: [],
+      skippedLog: [],
+    },
+  }
+  const unlinkedPrn = {
+    id: "med-prn-2",
+    title: "PainMed C",
+    category: "Medications",
+    item_metadata: {
+      status: "active",
+      frequency: "As needed",
+      takenLog: [],
+      skippedLog: [],
+    },
+  }
+
+  const all = [scheduled, linkedAlt, unlinkedPrn]
+
+  // Before taking either: only 1 scheduled dose due (linked alt and unlinked PRN are never counted extra)
+  const before = computeMedsDueToday(all, now)
+  assert.equal(before.dosesDue, 1)
+  assert.equal(before.totalScheduledDosesToday, 1)
+  assert.equal(findLinkedAlternativeConflict(scheduled, all, now), null)
+
+  // Take the linked alternative -> clears scheduled med from Due
+  linkedAlt.item_metadata.takenLog.push({ timestamp: "2026-12-16T21:05:00" })
+  const afterAlt = computeMedsDueToday(all, now)
+  assert.equal(afterAlt.dosesDue, 0)
+  assert.equal(afterAlt.totalScheduledDosesToday, 1)
+
+  // Attempting to take the scheduled med within 12h triggers the exact safety warning
+  const conflict = findLinkedAlternativeConflict(scheduled, all, now)
+  assert.ok(conflict)
+  assert.equal(conflict.otherMedName, "AltMed B")
+  assert.ok(conflict.message.includes("You already took AltMed B at"))
+  assert.ok(conflict.message.includes("These are marked as used instead of each other."))
+  assert.ok(conflict.message.includes("Check with your doctor or pharmacist before taking both."))
+
+  // Pill Box same-slot detection
+  const slotWarns = findPillBoxSlotLinkedPairs(["med-sched-1", "med-alt-1"], all)
+  assert.equal(slotWarns.length, 1)
+  assert.ok(slotWarns[0].message.includes("used instead of each other"))
 })

@@ -31,6 +31,11 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import {
+  findLinkedAlternativeConflict,
+  findPillBoxSlotLinkedPairs,
+  type LinkedAlternativeConflict,
+} from "@/lib/meds-due"
+import {
   MED_GROUP_LABELS,
   PILLBOX_DAYS,
   QUANTITY_PRESETS,
@@ -691,15 +696,32 @@ export function PillBoxModal({
     return map
   }, [displayedSlots, effectiveMedById, mismatchByMedId])
 
-  // Optional label-based interaction warnings on doors (default OFF; cached labels only!)
+  // Optional label-based interaction warnings + ALWAYS-ON linked "Used instead of" pair warnings per door
   const doorWarnings = useMemo(() => {
-    if (!showInteractionWarnings) return {}
+    const out: Record<string, Array<{ message: string; excerpt?: string }>> = {}
+
+    // 1. Linked "Used instead of" pairs placed in the same slot
+    const idsByDoor = new Map<string, string[]>()
+    for (const s of displayedSlots) {
+      const k = `${s.day_of_week}:${s.time_slot}`
+      const arr = idsByDoor.get(k) || []
+      arr.push(String(s.medication_id))
+      idsByDoor.set(k, arr)
+    }
+    for (const [doorKey, ids] of idsByDoor.entries()) {
+      const linkedPairs = findPillBoxSlotLinkedPairs(ids, allMedRecords)
+      if (linkedPairs.length > 0) {
+        out[doorKey] = linkedPairs
+      }
+    }
+
+    if (!showInteractionWarnings) return out
     const placedIds = Array.from(new Set(displayedSlots.map((s) => s.medication_id)))
     const placedActiveMeds = placedIds
       .map((id) => medById.get(id))
       .filter((m): m is any => Boolean(m && isMedActiveForPillBox(m)))
 
-    if (placedActiveMeds.length < 2) return {}
+    if (placedActiveMeds.length < 2) return out
 
     const targets = placedActiveMeds.map((m) => ({
       id: String(m.id),
@@ -710,7 +732,7 @@ export function PillBoxModal({
       savedInteractionsText: String(m.item_metadata?.interactions || ""),
     }))
     const report = runCachedInteractionCheck(targets)
-    if (!report.flags.length) return {}
+    if (!report.flags.length) return out
 
     const pairs: Array<{ medIdA: string; medIdB: string; message: string; excerpt?: string }> = []
     for (const flag of report.flags) {
@@ -729,8 +751,12 @@ export function PillBoxModal({
         })
       }
     }
-    return computeDoorInteractionWarnings(displayedSlots, pairs)
-  }, [showInteractionWarnings, displayedSlots, medById])
+    const labelWarnings = computeDoorInteractionWarnings(displayedSlots, pairs)
+    for (const [k, list] of Object.entries(labelWarnings)) {
+      out[k] = [...(out[k] || []), ...list]
+    }
+    return out
+  }, [showInteractionWarnings, displayedSlots, medById, allMedRecords])
 
   // ALL medications available for "+ Add pill" pickers & Edit tray
   const allAddableMeds: AddableMedOption[] = useMemo(() => {
@@ -920,7 +946,19 @@ export function PillBoxModal({
     })
   }
 
-  const handleTakeMedInSlot = async (medId: string, day: DayOfWeek, slot: PillBoxTimeSlot) => {
+  const [pendingLinkedTake, setPendingLinkedTake] = useState<{
+    conflict: LinkedAlternativeConflict
+    medId: string
+    day: DayOfWeek
+    slot: PillBoxTimeSlot
+  } | null>(null)
+
+  const handleTakeMedInSlot = async (
+    medId: string,
+    day: DayOfWeek,
+    slot: PillBoxTimeSlot,
+    bypassLinkedWarn = false
+  ) => {
     if (!updateItem) return
     const check = isPillBoxDayActionable(day, new Date(), true)
     if (!check.allowed) {
@@ -931,6 +969,14 @@ export function PillBoxModal({
     if (!med) return
     const busyKey = `${day}:${slot}:${medId}`
     if (busyDoseKeys[busyKey]) return
+
+    if (!bypassLinkedWarn) {
+      const conflict = findLinkedAlternativeConflict(med, Array.from(effectiveMedById.values()))
+      if (conflict) {
+        setPendingLinkedTake({ conflict, medId, day, slot })
+        return
+      }
+    }
 
     const now = new Date()
     const isoTimestamp = buildSlotDoseIsoTimestamp(day, slot, med, now)
@@ -2797,6 +2843,52 @@ export function PillBoxModal({
               <RefreshCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
               <span>{refreshing ? "Refreshing..." : "Refresh"}</span>
             </button>
+          </div>
+        )}
+        {pendingLinkedTake && (
+          <div
+            className="fixed inset-0 z-[170] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+            onClick={() => setPendingLinkedTake(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Linked alternative medication warning"
+              className="w-full max-w-md rounded-2xl bg-[#1a1c26] border-2 border-amber-400/70 p-5 shadow-2xl text-white space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="h-6 w-6 text-amber-400 shrink-0 mt-0.5" />
+                <div className="space-y-1.5">
+                  <h3 className="text-base font-bold text-amber-200">
+                    Linked Alternative Warning
+                  </h3>
+                  <p className="text-sm text-gray-200 leading-relaxed">
+                    {pendingLinkedTake.conflict.message}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setPendingLinkedTake(null)}
+                  className="h-9 px-4 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-gray-200 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const p = pendingLinkedTake
+                    setPendingLinkedTake(null)
+                    await handleTakeMedInSlot(p.medId, p.day, p.slot, true)
+                  }}
+                  className="h-9 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-black text-slate-950 cursor-pointer"
+                >
+                  Take anyway
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </div>

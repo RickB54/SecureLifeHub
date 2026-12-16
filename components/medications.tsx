@@ -86,6 +86,14 @@ import {
 import { removeMedicationsFromPillBox } from '@/lib/pillbox-api'
 import { executeMedSkipDose, executeMedTakeDose, executeMedUndoDose } from '@/lib/med-dose-runner'
 import {
+    computeMedsDueToday,
+    findLinkedAlternativeConflict,
+    getLinkedAlternativesForMed,
+    getMedReplacesId,
+    getMedReplacesName,
+    type LinkedAlternativeConflict,
+} from '@/lib/meds-due'
+import {
     UNCATEGORIZED_MED_CATEGORY,
     downloadMedicationTimelinePDF,
     formatMedDateOnly,
@@ -1486,6 +1494,15 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         setShowAddModal(true)
     }
 
+    const [linkedAltConfirmState, setLinkedAltConfirmState] = useState<{
+        conflict: LinkedAlternativeConflict
+        med: any
+        overrideTime?: string
+        fromAlarm?: boolean
+    } | null>(null)
+
+    const medsDueTodaySummary = useMemo(() => computeMedsDueToday(medRecords), [medRecords])
+
     const handleAddMed = async (formData: any) => {
         try {
             if (formData.category && formData.category.trim()) {
@@ -1501,6 +1518,8 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
                     dosage: formData.dosage || "As directed",
                     dosageForm: formData.dosageForm?.trim() || "",
                     frequency: formData.frequency || "",
+                    replacesMedId: formData.replacesMedId || null,
+                    replacesMedName: formData.replacesMedName || "",
                     prescriptionType: formData.prescriptionType === "otc" ? "otc" : "prescribed",
                     prescribedBy: formData.prescriptionType === "otc" ? "" : (formData.prescribedBy || ""),
                     prescribedDate: formData.prescriptionType === "otc" ? "" : (formData.prescribedDate || ""),
@@ -1591,6 +1610,8 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             dosage: formData.dosage || "As directed",
             dosageForm: formData.dosageForm?.trim() || "",
             frequency: formData.frequency || "",
+            replacesMedId: formData.replacesMedId || null,
+            replacesMedName: formData.replacesMedName || "",
             prescriptionType: formData.prescriptionType === "otc" ? "otc" : "prescribed",
             prescribedBy: formData.prescriptionType === "otc" ? "" : (formData.prescribedBy || ""),
             prescribedDate: formData.prescriptionType === "otc" ? "" : (formData.prescribedDate || ""),
@@ -1706,6 +1727,18 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         overrideTime?: string,
         options?: { fromAlarm?: boolean; bypassConfirm?: boolean }
     ): Promise<boolean> => {
+        if (!options?.bypassConfirm && !isRecordArchived(med) && !isMedEndedAsOf(med.item_metadata)) {
+            const linkedConflict = findLinkedAlternativeConflict(med, medRecords)
+            if (linkedConflict) {
+                setLinkedAltConfirmState({
+                    conflict: linkedConflict,
+                    med,
+                    overrideTime,
+                    fromAlarm: options?.fromAlarm,
+                })
+                return false
+            }
+        }
         if (
             !options?.bypassConfirm &&
             !overrideTime &&
@@ -3640,7 +3673,7 @@ ${selectedMed ? `
                         <div className="text-[10px] text-gray-400 uppercase tracking-wider">Total Meds</div>
                     </div>
                     <div className="px-3 py-2.5 rounded-lg bg-pink-500/10 border border-pink-500/25">
-                        <div className="text-lg md:text-xl font-bold text-pink-400 leading-tight">{upcomingReminders.length}</div>
+                        <div className="text-lg md:text-xl font-bold text-pink-400 leading-tight">{medsDueTodaySummary.dosesDue}</div>
                         <div className="text-[10px] text-gray-400 uppercase tracking-wider">Due Today</div>
                     </div>
                     <div className="px-3 py-2.5 rounded-lg bg-blue-500/10 border border-blue-500/25">
@@ -4610,13 +4643,29 @@ ${selectedMed ? `
                                 const endDate = String(med.item_metadata?.endDate || "").trim()
                                 const todayIso = format(today, "yyyy-MM-dd")
                                 const isEndedMed = Boolean(endDate && endDate < todayIso)
-                                const cardWarnings = !isRecordArchived(med) && !isEndedMed ? (activeWarningsByMedId.get(med.id) || []) : []
+                                const isArchivedMed = isRecordArchived(med)
+                                const isInactiveCard = isEndedMed || isArchivedMed
+                                const cardWarnings = !isArchivedMed && !isEndedMed ? (activeWarningsByMedId.get(med.id) || []) : []
+                                const replacesMedName = getMedReplacesId(med) ? getMedReplacesName(med, medRecords) : ""
+                                const linkedAltMeds = getLinkedAlternativesForMed(med, medRecords).filter(
+                                    (alt) => !isRecordArchived(alt) && !isMedEndedAsOf(alt.item_metadata)
+                                )
+                                const leftAccentColor = isInactiveCard
+                                    ? "bg-gray-500"
+                                    : rxType === "otc"
+                                        ? "bg-teal-400"
+                                        : "bg-purple-500"
 
                                 return (
                                 <div
                                     key={med.id}
-                                    className="p-3 rounded-xl bg-purple-950/20 border border-purple-500/20 hover:border-purple-500/35 transition-colors space-y-1.5"
+                                    className={`relative overflow-hidden p-3.5 pl-4 rounded-xl bg-[#1c1f2e] border-[3px] transition-colors space-y-1.5 shadow-md ${
+                                        isInactiveCard
+                                            ? "border-dashed border-[#9ca3af]/80 hover:border-[#d1d5db] focus-within:border-[#e5e7eb]"
+                                            : "border-solid border-[#9ca3af] hover:border-[#d1d5db] focus-within:border-[#e5e7eb]"
+                                    }`}
                                 >
+                                    <div className={`pointer-events-none absolute left-0 top-0 bottom-0 w-1.5 ${leftAccentColor}`} aria-hidden="true" />
                                     {/* Line 1: [icon] Name + Dosage + Rx/OTC badge + Category badge */}
                                     <div className="flex items-center justify-between gap-2 min-w-0">
                                         <div className="flex items-center gap-2 min-w-0">
@@ -4661,6 +4710,20 @@ ${selectedMed ? `
                                                         aria-label={`Reminder set: ${reminderTimesStr}`}
                                                     >
                                                         <Bell className="h-3.5 w-3.5" />
+                                                    </span>
+                                                </HealthTooltip>
+                                            )}
+                                            {replacesMedName && (
+                                                <HealthTooltip content={`As-needed alternative used instead of ${replacesMedName}`}>
+                                                    <span className="px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 text-[10px] font-bold max-w-[160px] truncate">
+                                                        Instead of {replacesMedName}
+                                                    </span>
+                                                </HealthTooltip>
+                                            )}
+                                            {linkedAltMeds.length > 0 && (
+                                                <HealthTooltip content={`As-needed alternative linked to this medication: ${linkedAltMeds.map((a) => a.title).join(", ")}`}>
+                                                    <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-200 text-[10px] font-bold max-w-[160px] truncate">
+                                                        Alternative: {linkedAltMeds.map((a) => a.title).join(", ")}
                                                     </span>
                                                 </HealthTooltip>
                                             )}
@@ -4805,7 +4868,7 @@ ${selectedMed ? `
                                         const unloggedSlots = getUnloggedScheduledSlots(med.item_metadata)
                                         if (unloggedSlots.length === 0) return null
                                         const showAll = Boolean(showAllUnloggedByMed[med.id])
-                                        const visibleSlots = showAll ? unloggedSlots : unloggedSlots.slice(0, 3)
+                                        const visibleSlots = showAll ? unloggedSlots : unloggedSlots.slice(0, 2)
                                         return (
                                             <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-1.5">
                                                 <div className="flex items-center justify-between gap-2">
@@ -4815,7 +4878,7 @@ ${selectedMed ? `
                                                             {unloggedSlots.length} {unloggedSlots.length === 1 ? "dose" : "doses"} not logged
                                                         </span>
                                                     </HealthTooltip>
-                                                    {unloggedSlots.length > 3 && (
+                                                    {unloggedSlots.length > 2 && (
                                                         <button
                                                             type="button"
                                                             onClick={() =>
@@ -4935,13 +4998,12 @@ ${selectedMed ? `
 
                                         if (!isAsNeededMed && mergedLogs.length === 0) return null
 
-                                        const hasUnloggedBanner = getUnloggedScheduledSlots(med.item_metadata).length > 0
                                         const isExpanded =
                                             med.id in expandedDoseLogByMed
                                                 ? Boolean(expandedDoseLogByMed[med.id])
-                                                : isAsNeededMed || !hasUnloggedBanner
+                                                : false
                                         const showAllLogs = Boolean(showAllDoseLogByMed[med.id])
-                                        const visibleLogs = showAllLogs ? mergedLogs : mergedLogs.slice(0, 3)
+                                        const visibleLogs = showAllLogs ? mergedLogs : mergedLogs.slice(0, 2)
                                         const isAddingHere = cardAddingDose?.medId === med.id
 
                                         return (
@@ -4966,7 +5028,7 @@ ${selectedMed ? `
                                                         </button>
                                                     </HealthTooltip>
                                                     <div className="flex items-center gap-2">
-                                                        {isExpanded && mergedLogs.length > 3 && (
+                                                        {isExpanded && mergedLogs.length > 2 && (
                                                             <button
                                                                 type="button"
                                                                 onClick={() =>
@@ -4977,7 +5039,7 @@ ${selectedMed ? `
                                                                 }
                                                                 className="text-[10px] font-semibold text-emerald-200 hover:text-white underline cursor-pointer"
                                                             >
-                                                                {showAllLogs ? "Show fewer" : `Show all ${mergedLogs.length}`}
+                                                                {showAllLogs ? "Show fewer" : `Show all (${mergedLogs.length})`}
                                                             </button>
                                                         )}
                                                         <HealthTooltip content="Log a Taken or Skipped dose with an exact date and time right on this card">
@@ -5427,7 +5489,7 @@ ${selectedMed ? `
                                             </span>
                                         </div>
                                         <div
-                                            className="grid gap-3"
+                                            className="grid gap-4"
                                             style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}
                                         >
                                             {prescribedList.map(renderMedCard)}
@@ -5444,7 +5506,7 @@ ${selectedMed ? `
                                             </span>
                                         </div>
                                         <div
-                                            className="grid gap-3"
+                                            className="grid gap-4"
                                             style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}
                                         >
                                             {otcList.map(renderMedCard)}
@@ -6581,6 +6643,56 @@ ${selectedMed ? `
                     </div>
                 </div>
             )}
+            {/* "Taken instead of" 12-hour safety warning confirmation modal */}
+            {linkedAltConfirmState && (
+                <div
+                    className="fixed inset-0 z-[160] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+                    onClick={() => setLinkedAltConfirmState(null)}
+                >
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label="Linked alternative medication warning"
+                        className="w-full max-w-md rounded-2xl bg-[#1a1c26] border-2 border-amber-400/70 p-5 shadow-2xl text-white space-y-4"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex items-start gap-3">
+                            <AlertTriangle className="h-6 w-6 text-amber-400 shrink-0 mt-0.5" />
+                            <div className="space-y-1.5">
+                                <h3 className="text-base font-bold text-amber-200">
+                                    Linked Alternative Warning
+                                </h3>
+                                <p className="text-sm text-gray-200 leading-relaxed">
+                                    {linkedAltConfirmState.conflict.message}
+                                </p>
+                            </div>
+                        </div>
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+                            <button
+                                type="button"
+                                onClick={() => setLinkedAltConfirmState(null)}
+                                className="h-9 px-4 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-gray-200 cursor-pointer"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                onClick={async () => {
+                                    const pending = linkedAltConfirmState
+                                    setLinkedAltConfirmState(null)
+                                    await handleTakeMed(pending.med, pending.overrideTime, {
+                                        fromAlarm: pending.fromAlarm,
+                                        bypassConfirm: true,
+                                    })
+                                }}
+                                className="h-9 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-black text-slate-950 cursor-pointer"
+                            >
+                                Take anyway
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     )
 }
@@ -6629,6 +6741,8 @@ function MedicationModal({
         dosage: medication?.item_metadata?.dosage || "",
         dosageForm: medication?.item_metadata?.dosageForm || "",
         frequency: medication?.item_metadata?.frequency || "",
+        replacesMedId: medication?.item_metadata?.replacesMedId || "",
+        replacesMedName: medication?.item_metadata?.replacesMedName || "",
         prescriptionType: medication ? getMedPrescriptionType(medication) : ("prescribed" as "prescribed" | "otc"),
         prescribedBy: medication?.item_metadata?.prescribedBy || "",
         prescribedDate: medication?.item_metadata?.prescribedDate || "",
@@ -7398,6 +7512,47 @@ function MedicationModal({
                             triggerClassName="w-full px-4 py-3 bg-[#2a2a2a] border border-gray-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm text-white flex items-center justify-between gap-2 text-left"
                         />
                     </div>
+
+                    {/* Optional "Used instead of:" link for As-Needed (PRN) medications */}
+                    {(isMedAsNeeded({ frequency: formData.frequency }) || Boolean(formData.replacesMedId)) && (() => {
+                        const otherActiveMeds = (existingMedications || []).filter((m: any) => {
+                            if (!m?.id) return false
+                            if (medication?.id && String(m.id) === String(medication.id)) return false
+                            if (isRecordArchived(m) || isMedEndedAsOf(m.item_metadata)) return false
+                            return true
+                        })
+                        return (
+                            <div className="p-3.5 rounded-xl bg-indigo-500/10 border border-indigo-400/30 space-y-2">
+                                <label className="text-xs font-bold text-indigo-200 uppercase tracking-wider block">
+                                    Used instead of: (Optional)
+                                </label>
+                                <select
+                                    aria-label="Used instead of medication"
+                                    value={formData.replacesMedId}
+                                    onChange={(e) => {
+                                        const chosenId = e.target.value
+                                        const chosenMed = otherActiveMeds.find((m: any) => String(m.id) === chosenId)
+                                        setFormData((prev) => ({
+                                            ...prev,
+                                            replacesMedId: chosenId,
+                                            replacesMedName: chosenMed ? String(chosenMed.title || "") : "",
+                                        }))
+                                    }}
+                                    className="w-full px-3.5 py-2.5 bg-[#2a2a2a] border border-indigo-400/40 rounded-xl text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                                >
+                                    <option value="">None (standalone as-needed med)</option>
+                                    {otherActiveMeds.map((m: any) => (
+                                        <option key={m.id} value={String(m.id)}>
+                                            {m.title}{m.item_metadata?.dosage ? ` (${m.item_metadata.dosage})` : ""}
+                                        </option>
+                                    ))}
+                                </select>
+                                <p className="text-[11px] text-indigo-200/80">
+                                    Taking this as-needed medication counts the linked scheduled dose as done for today and warns you if both are taken within 12 hours.
+                                </p>
+                            </div>
+                        )
+                    })()}
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <FacilityCombobox
