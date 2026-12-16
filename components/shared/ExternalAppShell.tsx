@@ -307,7 +307,7 @@ export function ExternalAppShell({
               </button>
             </HealthTooltip>
 
-            {headerStatusBadge && <div className="hidden sm:flex items-center shrink-0">{headerStatusBadge}</div>}
+            {headerStatusBadge && <div className="flex items-center shrink-0">{headerStatusBadge}</div>}
           </div>
 
           {/* Right: App actions + Search + Help (?) + Settings + Red Exit */}

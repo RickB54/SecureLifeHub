@@ -114,6 +114,8 @@ export interface JournalSyncSnapshot {
   state: SyncState
   message: string
   unsyncedCount: number
+  unsyncedKeys: string[]
+  skippedReasons: Record<string, string>
   lastError: string | null
   lastSyncAt: string
 }
@@ -138,6 +140,7 @@ class JournalSyncService {
   private state: SyncState = "synced"
   private statusMessage: string = "Synced"
   private lastError: string | null = null
+  private skippedReasons: Record<string, string> = {}
   private listeners: Set<(state: SyncState, message: string, snapshot?: JournalSyncSnapshot) => void> = new Set()
   private pushTimeout: NodeJS.Timeout | null = null
   private pendingPushKeys: Set<string> = new Set()
@@ -155,15 +158,20 @@ class JournalSyncService {
     }
   }
 
-  private getUnsyncedCount(): number {
+  private getUnsyncedKeysList(): string[] {
     const meta = loadSyncMeta()
     const persisted = Array.isArray(meta.unsyncedKeys) ? meta.unsyncedKeys : []
-    const combined = new Set<string>([
-      ...persisted,
-      ...Array.from(this.pendingPushKeys),
-      ...Array.from(this.offlineQueue),
-    ])
-    return combined.size
+    return Array.from(
+      new Set<string>([
+        ...persisted,
+        ...Array.from(this.pendingPushKeys),
+        ...Array.from(this.offlineQueue),
+      ])
+    )
+  }
+
+  private getUnsyncedCount(): number {
+    return this.getUnsyncedKeysList().length
   }
 
   private persistUnsyncedKeys(keys: Iterable<string>, errMsg: string | null, userId?: string | null) {
@@ -177,10 +185,13 @@ class JournalSyncService {
 
   public getSnapshot(): JournalSyncSnapshot {
     const meta = loadSyncMeta()
+    const unsyncedKeys = this.getUnsyncedKeysList()
     return {
       state: this.state,
       message: this.statusMessage,
-      unsyncedCount: this.getUnsyncedCount(),
+      unsyncedCount: unsyncedKeys.length,
+      unsyncedKeys,
+      skippedReasons: { ...this.skippedReasons },
       lastError: this.lastError ?? meta.lastError ?? null,
       lastSyncAt: meta.lastSyncAt || "",
     }
@@ -383,6 +394,7 @@ class JournalSyncService {
 
       // HARD GUARD: never push empty collection data over cloud data
       if (COLLECTION_KEYS.has(key) && isEmptyJournalValue(localVal)) {
+        this.skippedReasons[key] = "Empty local list (protected from overwriting cloud data)"
         continue
       }
 
@@ -390,12 +402,14 @@ class JournalSyncService {
       const prevCount = meta.keys[key]?.recordCount
       // Guard: never push a drastic drop to 0 records over non-empty previously synced data
       if (typeof prevCount === "number" && prevCount > 0 && localCount === 0) {
+        this.skippedReasons[key] = "Local list is empty while cloud has saved records"
         continue
       }
 
       const hash = await getContentHash(localVal)
       if (meta.keys[key]?.hash === hash) {
-        continue // Skip unchanged key
+        delete this.skippedReasons[key]
+        continue // Already matches cloud — stale unsynced flag will clear
       }
 
       const compressedVal = await gzipCompress(localVal)
@@ -409,9 +423,11 @@ class JournalSyncService {
           recordCount: localCount,
           isTooLarge: true,
         }
-        console.warn(`Key ${key} is ${compressedSize} bytes (exceeds 4MB) - kept local only.`)
+        this.skippedReasons[key] = `Exceeds 4 MB cloud limit (${(compressedSize / (1024 * 1024)).toFixed(1)} MB)`
         continue
       }
+
+      delete this.skippedReasons[key]
 
       recordsToUpsert.push({
         user_id: user.id,
@@ -687,8 +703,14 @@ class JournalSyncService {
       await this.pushKeys(Array.from(new Set(keysToPush)))
     }
 
+    // Clear stale unsynced keys once cloud has same/newer data
+    this.pendingPushKeys.clear()
+    this.offlineQueue.clear()
+    meta.unsyncedKeys = []
+    meta.lastError = null
     meta.lastSyncAt = new Date().toISOString()
     saveSyncMeta(meta, user.id)
+    updateAreaUnsyncedCount("dev-journal", 0, user.id)
 
     // Notify to remount Journal if remote changes applied
     if (needsRemount && typeof window !== "undefined") {
