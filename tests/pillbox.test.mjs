@@ -45,6 +45,10 @@ import {
   shouldRefetchOnVisibilityChange,
   slotCompositeKey,
 } from "../lib/pillbox-sync.ts"
+import {
+  mergeJournalCollectionById,
+  shouldRefetchJournalOnReturn,
+} from "../lib/journal-sync-helpers.ts"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(__dirname, "..")
@@ -507,4 +511,27 @@ test("Sync SQL migration, RLS enforcement, explicit columns, and zero polling/re
   assert.equal(/setInterval\s*\(/.test(apiSrc), false, "pillbox-api.ts must never poll")
   assert.equal(/postgres_changes/.test(apiSrc), false, "pillbox-api.ts must never use realtime")
   assert.ok(apiSrc.includes('.gt("updated_at", sinceIso)'), "pillbox-api.ts must support incremental updated_at > last_synced fetch")
+})
+
+test("Dev Journal merge by id + updated_at (cloud wins ties, skips duplicates) and 60s visibility refetch", () => {
+  assert.equal(shouldRefetchJournalOnReturn(1000, 30_000), false)
+  assert.equal(shouldRefetchJournalOnReturn(1000, 61_000), true)
+
+  const localItems = [
+    { id: "p1", appName: "Local Tie", updated_at: "2026-12-16T10:00:00.000Z" },
+    { id: "p2", appName: "Local Newer", updated_at: "2026-12-16T12:00:00.000Z" },
+    { id: "p3", appName: "Local Only", updated_at: "2026-12-16T09:00:00.000Z" },
+    { id: "p3", appName: "Local Only Dup", updated_at: "2026-12-16T08:00:00.000Z" },
+  ]
+  const remoteItems = [
+    { id: "p1", appName: "Cloud Tie Wins", updated_at: "2026-12-16T10:00:00.000Z" },
+    { id: "p2", appName: "Cloud Older", updated_at: "2026-12-16T11:00:00.000Z" },
+    { id: "p4", appName: "Cloud Only", updated_at: "2026-12-16T10:30:00.000Z" },
+  ]
+  const merged = mergeJournalCollectionById(localItems, remoteItems)
+  assert.equal(merged.length, 4)
+  assert.equal(merged.find((x) => x.id === "p1")?.appName, "Cloud Tie Wins")
+  assert.equal(merged.find((x) => x.id === "p2")?.appName, "Local Newer")
+  assert.equal(merged.find((x) => x.id === "p3")?.appName, "Local Only")
+  assert.equal(merged.find((x) => x.id === "p4")?.appName, "Cloud Only")
 })

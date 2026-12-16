@@ -71,6 +71,7 @@ import BackupRecovery from "./settings/backup-recovery"
 import ExportData from "./settings/export-data"
 import { AdminAppAccessControl } from "./settings/admin-app-access-control"
 import { SupabaseEgressSection } from "./settings/SupabaseEgressSection"
+import { SyncStatusSection } from "./settings/SyncStatusSection"
 import { isEgressAdminEmail } from "@/lib/egress-monitor"
 import { supabase } from "@/lib/supabase"
 import { getUserLocalItem, setUserLocalItem, removeUserLocalItem } from "@/lib/user-storage"
@@ -135,6 +136,7 @@ type MainSettingsSectionId =
   | "stickyButton"
   | "moduleAccess"
   | "supabaseEgress"
+  | "syncStatus"
   | "adminAppAccess"
   | "dataManagement"
   | "dangerZone"
@@ -378,6 +380,7 @@ export default function Settings({
     stickyButton: false,
     moduleAccess: false,
     supabaseEgress: false,
+    syncStatus: true,
     adminAppAccess: false,
     dataManagement: false,
     dangerZone: false,
@@ -402,6 +405,7 @@ export default function Settings({
             stickyButton: Boolean(parsed.stickyButton ?? prev.stickyButton),
             moduleAccess: Boolean(parsed.moduleAccess ?? prev.moduleAccess),
             supabaseEgress: Boolean(parsed.supabaseEgress ?? prev.supabaseEgress),
+            syncStatus: Boolean(parsed.syncStatus ?? prev.syncStatus),
             adminAppAccess: Boolean(parsed.adminAppAccess ?? prev.adminAppAccess),
             dataManagement: Boolean(parsed.dataManagement ?? prev.dataManagement),
             dangerZone: Boolean(parsed.dangerZone ?? prev.dangerZone),
@@ -450,6 +454,7 @@ export default function Settings({
       stickyButton: expand,
       moduleAccess: expand,
       supabaseEgress: expand,
+      syncStatus: expand,
       adminAppAccess: expand,
       dataManagement: expand,
       dangerZone: expand,
@@ -899,6 +904,22 @@ export default function Settings({
           </SettingsCard>
         </div>
       )}
+
+      {/* Sync Status (Dev Journal, Meds, Pill Box) */}
+      <div id="settings-section-sync-status">
+        <SettingsCard
+          title="Sync Status"
+          icon={Activity}
+          color="emerald"
+          theme={theme}
+          onOpenHelp={onOpenHelp}
+          helpId="settings-data-management"
+          isOpen={openMainSections.syncStatus}
+          onToggle={() => toggleMainSection("syncStatus")}
+        >
+          <SyncStatusSection userId={user?.id} />
+        </SettingsCard>
+      </div>
 
       {/* Dashboard Layout & Privacy Settings */}
       <div className="p-4 sm:p-6 rounded-3xl bg-slate-900/80 border border-white/10 space-y-3">

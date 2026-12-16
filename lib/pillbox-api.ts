@@ -21,6 +21,7 @@ import {
   parseIsoMs,
   type LocalLegacyPillBoxData,
 } from "./pillbox-sync"
+import { recordAreaSyncError, recordAreaSyncSuccess } from "./sync-status-store"
 
 const PILLBOX_SLOTS_COLS = "id, user_id, medication_id, day_of_week, time_slot, quantity, updated_at"
 const PILLBOX_SETTINGS_COLS_V3 =
@@ -191,6 +192,7 @@ export async function fetchMyPillBox(
     const err = settingsErr || slotsRes.error
     if (err) {
       const msg = String(err.message || "Failed to load pill box")
+      recordAreaSyncError("pillbox", msg, { userId })
       return {
         includeAfternoon: false,
         rowOrder: "morning_first",
@@ -247,6 +249,7 @@ export async function fetchMyPillBox(
     }
     myCacheUserId = userId
     myCache = result
+    recordAreaSyncSuccess("pillbox", { userId, syncedAt: nowIso })
     return result
   } catch (e: any) {
     const msg = String(e?.message || "Failed to load pill box")
@@ -327,8 +330,10 @@ export async function saveMyPillBoxSettings(
     if (error) {
       if (isOfflineNetworkError(String(error.message || ""))) {
         enqueueOfflinePillBoxSave(userId, { kind: "settings", updates, queuedAt: nowIso })
+        recordAreaSyncError("pillbox", "Saved on this device; will sync when online", { userId, unsyncedCount: loadOfflinePillBoxQueue(userId).length })
         return { ok: false, queuedOffline: true, error: "Saved on this device; will sync when online" }
       }
+      recordAreaSyncError("pillbox", error.message, { userId })
       return { ok: false, error: error.message }
     }
 
@@ -346,6 +351,7 @@ export async function saveMyPillBoxSettings(
         lastSyncedAt: nowIso,
       }
     }
+    recordAreaSyncSuccess("pillbox", { userId, syncedAt: nowIso })
     return { ok: true, updatedAt: nowIso }
   } catch (e: any) {
     const msg = String(e?.message || "Failed to save setting")

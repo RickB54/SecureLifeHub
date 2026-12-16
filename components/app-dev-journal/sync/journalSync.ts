@@ -9,6 +9,15 @@
 import { supabase } from "@/lib/supabase"
 import { gzipCompress, gzipDecompress, getContentHash, getByteLength } from "./compression"
 import { getActiveStorageUserId, userScopedKey } from "@/lib/user-storage"
+import {
+  mergeJournalCollectionById,
+  shouldRefetchJournalOnReturn,
+} from "@/lib/journal-sync-helpers"
+import {
+  recordAreaSyncError,
+  recordAreaSyncSuccess,
+  updateAreaUnsyncedCount,
+} from "@/lib/sync-status-store"
 
 const COLLECTION_KEYS = new Set<string>(["projects", "ideas", "todos", "customFields", "journal-paid-services"])
 
@@ -97,6 +106,16 @@ export interface KeySyncMeta {
 export interface JournalSyncMeta {
   lastSyncAt: string
   keys: Record<string, KeySyncMeta>
+  unsyncedKeys?: string[]
+  lastError?: string | null
+}
+
+export interface JournalSyncSnapshot {
+  state: SyncState
+  message: string
+  unsyncedCount: number
+  lastError: string | null
+  lastSyncAt: string
 }
 
 const META_STORAGE_KEY = "slh-journal-sync-meta"
@@ -118,11 +137,12 @@ function saveSyncMeta(meta: JournalSyncMeta, userId?: string | null) {
 class JournalSyncService {
   private state: SyncState = "synced"
   private statusMessage: string = "Synced"
-  private listeners: Set<(state: SyncState, message: string) => void> = new Set()
+  private lastError: string | null = null
+  private listeners: Set<(state: SyncState, message: string, snapshot?: JournalSyncSnapshot) => void> = new Set()
   private pushTimeout: NodeJS.Timeout | null = null
   private pendingPushKeys: Set<string> = new Set()
   private offlineQueue: Set<string> = new Set()
-  private lastActiveTimestamp: number = Date.now()
+  private hiddenAtTimestamp: number | null = null
   private isMounted: boolean = false
   private originalSetItem: typeof localStorage.setItem | null = null
   private originalRemoveItem: typeof localStorage.removeItem | null = null
@@ -135,20 +155,57 @@ class JournalSyncService {
     }
   }
 
-  public subscribe(listener: (state: SyncState, message: string) => void) {
+  private getUnsyncedCount(): number {
+    const meta = loadSyncMeta()
+    const persisted = Array.isArray(meta.unsyncedKeys) ? meta.unsyncedKeys : []
+    const combined = new Set<string>([
+      ...persisted,
+      ...Array.from(this.pendingPushKeys),
+      ...Array.from(this.offlineQueue),
+    ])
+    return combined.size
+  }
+
+  private persistUnsyncedKeys(keys: Iterable<string>, errMsg: string | null, userId?: string | null) {
+    const meta = loadSyncMeta(userId)
+    const unique = Array.from(new Set(keys))
+    meta.unsyncedKeys = unique
+    meta.lastError = errMsg
+    saveSyncMeta(meta, userId)
+    updateAreaUnsyncedCount("dev-journal", unique.length, userId)
+  }
+
+  public getSnapshot(): JournalSyncSnapshot {
+    const meta = loadSyncMeta()
+    return {
+      state: this.state,
+      message: this.statusMessage,
+      unsyncedCount: this.getUnsyncedCount(),
+      lastError: this.lastError ?? meta.lastError ?? null,
+      lastSyncAt: meta.lastSyncAt || "",
+    }
+  }
+
+  public subscribe(listener: (state: SyncState, message: string, snapshot?: JournalSyncSnapshot) => void) {
     this.listeners.add(listener)
-    listener(this.state, this.statusMessage)
+    listener(this.state, this.statusMessage, this.getSnapshot())
     return () => {
       this.listeners.delete(listener)
     }
   }
 
-  private setState(state: SyncState, message: string) {
+  private setState(state: SyncState, message: string, errorDetail?: string | null) {
     this.state = state
     this.statusMessage = message
+    if (errorDetail !== undefined) {
+      this.lastError = errorDetail
+    } else if (state === "synced") {
+      this.lastError = null
+    }
+    const snap = this.getSnapshot()
     const notify = () => {
       for (const listener of this.listeners) {
-        listener(this.state, this.statusMessage)
+        listener(this.state, this.statusMessage, snap)
       }
     }
     if (typeof queueMicrotask === "function") {
@@ -166,7 +223,7 @@ class JournalSyncService {
   public mount() {
     if (this.isMounted || typeof window === "undefined") return
     this.isMounted = true
-    this.lastActiveTimestamp = Date.now()
+    this.hiddenAtTimestamp = null
 
     this.originalSetItem = localStorage.setItem.bind(localStorage)
     this.originalRemoveItem = localStorage.removeItem.bind(localStorage)
@@ -240,58 +297,71 @@ class JournalSyncService {
 
   private handleVisibilityChange = () => {
     if (document.visibilityState === "hidden") {
-      // Flush any debounced pushes immediately when tab is hidden
+      this.hiddenAtTimestamp = Date.now()
+      // Flush any pending pushes immediately when tab is hidden
       if (this.pendingPushKeys.size > 0) {
         void this.flushPendingPushes()
       }
     } else if (document.visibilityState === "visible") {
-      // If tab was away for more than 15 minutes, pull metadata
+      // Refetch incrementally ONLY when returning after 60+ seconds (no polling)
       const now = Date.now()
-      if (now - this.lastActiveTimestamp > 15 * 60 * 1000) {
+      if (shouldRefetchJournalOnReturn(this.hiddenAtTimestamp, now)) {
         void this.pullMetadataOnly()
       }
-      this.lastActiveTimestamp = now
+      this.hiddenAtTimestamp = null
     }
   }
 
   private schedulePush(key: string) {
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       this.offlineQueue.add(key)
+      this.persistUnsyncedKeys([...this.offlineQueue, ...this.pendingPushKeys], "Offline — waiting to sync")
       this.setState("offline", "Offline (changes queued)")
       return
     }
 
     this.pendingPushKeys.add(key)
+    this.persistUnsyncedKeys([...this.offlineQueue, ...this.pendingPushKeys], null)
     this.setState("syncing", "Syncing…")
 
     if (this.pushTimeout) {
       clearTimeout(this.pushTimeout)
     }
 
+    // Push promptly to Supabase (400ms batch window)
     this.pushTimeout = setTimeout(() => {
       void this.flushPendingPushes()
-    }, 3000)
+    }, 400)
   }
 
   public async flushPendingPushes() {
-    if (this.pendingPushKeys.size === 0) return
+    const meta = loadSyncMeta()
+    const persistedUnsynced = Array.isArray(meta.unsyncedKeys) ? meta.unsyncedKeys : []
+    const keysToPush = Array.from(new Set([...persistedUnsynced, ...this.pendingPushKeys]))
+    if (keysToPush.length === 0) return
+
     if (typeof navigator !== "undefined" && !navigator.onLine) {
-      for (const k of this.pendingPushKeys) this.offlineQueue.add(k)
+      for (const k of keysToPush) this.offlineQueue.add(k)
       this.pendingPushKeys.clear()
+      this.persistUnsyncedKeys(this.offlineQueue, "Offline — waiting to sync")
       this.setState("offline", "Offline (changes queued)")
       return
     }
 
-    const keysToPush = Array.from(this.pendingPushKeys)
     this.pendingPushKeys.clear()
 
     try {
       this.setState("syncing", "Syncing…")
       await this.pushKeys(keysToPush)
-      this.setState("synced", "Synced")
+      this.persistUnsyncedKeys([], null)
+      recordAreaSyncSuccess("dev-journal", { unsyncedCount: 0 })
+      this.setState("synced", "Synced", null)
     } catch (err: any) {
-      console.warn("Journal sync push skipped (local storage mode active):", err?.message || err)
-      this.setState("offline", "Local storage mode")
+      const msg = String(err?.message || "Failed to save Dev Journal to Supabase")
+      for (const k of keysToPush) this.pendingPushKeys.add(k)
+      this.persistUnsyncedKeys(this.pendingPushKeys, msg)
+      recordAreaSyncError("dev-journal", msg, { unsyncedCount: this.pendingPushKeys.size })
+      this.setState("error", msg, msg)
     }
   }
 
@@ -360,38 +430,43 @@ class JournalSyncService {
     }
 
     if (recordsToUpsert.length > 0) {
-      try {
-        const { error } = await supabase
-          .from("app_dev_journal_data")
-          .upsert(recordsToUpsert, { onConflict: "user_id,key" })
+      const { error } = await supabase
+        .from("app_dev_journal_data")
+        .upsert(recordsToUpsert, { onConflict: "user_id,key" })
 
-        if (error) {
-          this.setState("offline", "Local storage mode")
-          return
-        }
-      } catch {
-        this.setState("offline", "Local storage mode")
-        return
+      if (error) {
+        throw new Error(error.message || "Could not save Dev Journal changes to Supabase")
       }
     }
 
     meta.lastSyncAt = nowIso
+    meta.unsyncedKeys = []
+    meta.lastError = null
     saveSyncMeta(meta, user.id)
   }
 
-  // Metadata-first pull: select key, updated_at only
+  // Metadata-first incremental pull: select key, updated_at only (rows changed since lastSyncAt)
   private async pullMetadataOnly(): Promise<boolean> {
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return false
 
     try {
-      const meta = loadSyncMeta()
-      const { data: remoteMeta, error } = await supabase
+      const meta = loadSyncMeta(user.id)
+      let query = supabase
         .from("app_dev_journal_data")
         .select("key, updated_at")
         .eq("user_id", user.id)
+      if (meta.lastSyncAt) {
+        query = query.gt("updated_at", meta.lastSyncAt)
+      }
+      const { data: remoteMeta, error } = await query
 
-      if (error || !remoteMeta) return false
+      if (error) {
+        recordAreaSyncError("dev-journal", error.message, { userId: user.id, unsyncedCount: this.getUnsyncedCount() })
+        this.setState("error", error.message, error.message)
+        return false
+      }
+      if (!remoteMeta) return false
 
       const keysToDownload: string[] = []
       for (const row of remoteMeta) {
@@ -402,11 +477,21 @@ class JournalSyncService {
       }
 
       if (keysToDownload.length > 0) {
-        return await this.downloadAndApplyKeys(keysToDownload, user.id)
+        const changed = await this.downloadAndApplyKeys(keysToDownload, user.id)
+        recordAreaSyncSuccess("dev-journal", { userId: user.id, unsyncedCount: this.getUnsyncedCount() })
+        if (changed && typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("slh_remount_journal"))
+        }
+        return changed
       }
+      meta.lastSyncAt = new Date().toISOString()
+      saveSyncMeta(meta, user.id)
+      recordAreaSyncSuccess("dev-journal", { userId: user.id, unsyncedCount: this.getUnsyncedCount() })
       return false
-    } catch (err) {
-      console.warn("Pull metadata check failed:", err)
+    } catch (err: any) {
+      const msg = String(err?.message || "Pull metadata check failed")
+      recordAreaSyncError("dev-journal", msg, { userId: user.id, unsyncedCount: this.getUnsyncedCount() })
+      this.setState("error", msg, msg)
       return false
     }
   }
@@ -475,14 +560,17 @@ class JournalSyncService {
     try {
       const res = await Promise.race([reconcilePromise, timeoutPromise])
       if (res && typeof res === "object" && "timedOut" in res && res.timedOut) {
-        console.warn("Journal sync reconcile timed out (8s) - proceeding with local data.")
-        this.setState("offline", "Local storage mode")
+        const msg = "Sync timed out (8s) — tap Retry"
+        recordAreaSyncError("dev-journal", msg, { unsyncedCount: this.getUnsyncedCount() })
+        this.setState("error", msg, msg)
         return
       }
-      this.setState("synced", "Synced")
+      recordAreaSyncSuccess("dev-journal", { unsyncedCount: this.getUnsyncedCount() })
+      this.setState("synced", "Synced", null)
     } catch (err: any) {
-      console.warn("Reconcile on open skipped (local storage mode active):", err?.message || err)
-      this.setState("offline", "Local storage mode")
+      const msg = String(err?.message || "Dev Journal sync failed")
+      recordAreaSyncError("dev-journal", msg, { unsyncedCount: this.getUnsyncedCount() })
+      this.setState("error", msg, msg)
     }
   }
 
@@ -500,8 +588,7 @@ class JournalSyncService {
       .eq("user_id", user.id)
 
     if (metaError) {
-      this.setState("offline", "Local storage mode")
-      return
+      throw new Error(metaError.message || "Failed to load Dev Journal cloud metadata")
     }
 
     const remoteMap = new Map<string, string>()
@@ -609,55 +696,66 @@ class JournalSyncService {
     }
   }
 
-  // Merge values for array and non-array keys
-  private mergeValues(key: string, localStr: string, remoteStr: string): string {
+  // Merge values for array and non-array keys (cloud wins on ties)
+  private mergeValues(_key: string, localStr: string, remoteStr: string): string {
     try {
       const localParsed = JSON.parse(localStr)
       const remoteParsed = JSON.parse(remoteStr)
 
-      // If array: merge items by id
       if (Array.isArray(localParsed) && Array.isArray(remoteParsed)) {
-        const itemMap = new Map<string, any>()
-        for (const item of remoteParsed) {
-          if (item && item.id) itemMap.set(String(item.id), item)
-        }
-        for (const item of localParsed) {
-          if (!item || !item.id) continue
-          const id = String(item.id)
-          const remoteItem = itemMap.get(id)
-          if (!remoteItem) {
-            itemMap.set(id, item)
-          } else {
-            // Newer updatedAt / modifiedAt wins, otherwise local
-            const localTime = new Date(item.modifiedAt || item.updatedAt || item.lastUpdated || 0).getTime()
-            const remoteTime = new Date(remoteItem.modifiedAt || remoteItem.updatedAt || remoteItem.lastUpdated || 0).getTime()
-            if (remoteTime > localTime) {
-              itemMap.set(id, remoteItem)
-            } else {
-              itemMap.set(id, item)
-            }
-          }
-        }
-        return JSON.stringify(Array.from(itemMap.values()))
+        return JSON.stringify(mergeJournalCollectionById(localParsed, remoteParsed))
       }
     } catch {
       // JSON parse failed, non-array fallback
     }
 
-    // Non-arrays prefer local
-    return localStr
+    // Non-arrays: cloud wins on ties
+    return remoteStr || localStr
   }
 
-  // Manual trigger
+  // Explicit "Upload this browser's saved data" flow (merges by id + updated_at, skips duplicates)
+  public async uploadBrowserSavedData(): Promise<{ ok: boolean; uploadedCount: number; error?: string }> {
+    this.setState("syncing", "Uploading browser data…")
+    try {
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user) {
+        const msg = "Sign in to upload this browser's Dev Journal data"
+        this.setState("error", msg, msg)
+        return { ok: false, uploadedCount: 0, error: msg }
+      }
+      // Run full reconcile which merges local + cloud by id & updated_at (cloud wins ties) and pushes merged keys
+      await this.performReconcile()
+      const keysWithData = SYNCED_KEYS.filter((k) => {
+        const v = localStorage.getItem(resolveScopedStorageKey(k, user.id))
+        return !isEmptyJournalValue(v)
+      })
+      if (keysWithData.length > 0) {
+        await this.pushKeys([...keysWithData])
+      }
+      this.persistUnsyncedKeys([], null, user.id)
+      recordAreaSyncSuccess("dev-journal", { userId: user.id, unsyncedCount: 0 })
+      this.setState("synced", "Synced", null)
+      return { ok: true, uploadedCount: keysWithData.length }
+    } catch (err: any) {
+      const msg = String(err?.message || "Upload failed")
+      recordAreaSyncError("dev-journal", msg, { unsyncedCount: this.getUnsyncedCount() })
+      this.setState("error", msg, msg)
+      return { ok: false, uploadedCount: 0, error: msg }
+    }
+  }
+
+  // Manual trigger (Refresh / Retry)
   public async syncNow(): Promise<void> {
     this.setState("syncing", "Syncing…")
     try {
       await this.flushPendingPushes()
       await this.performReconcile()
-      this.setState("synced", "Synced")
-    } catch (err) {
-      console.error("Manual sync failed:", err)
-      this.setState("error", "Sync error")
+      recordAreaSyncSuccess("dev-journal", { unsyncedCount: this.getUnsyncedCount() })
+      this.setState("synced", "Synced", null)
+    } catch (err: any) {
+      const msg = String(err?.message || "Sync failed")
+      recordAreaSyncError("dev-journal", msg, { unsyncedCount: this.getUnsyncedCount() })
+      this.setState("error", msg, msg)
     }
   }
 

@@ -389,12 +389,12 @@ function App() {
                 <h1 className="min-w-0 truncate font-bold">{currentView === 'favorites' ? 'Favorite Records' : currentView === 'slh' ? 'SLH Apps' : currentView === 'hidden' ? 'Hidden Records' : 'App Development Journal'}</h1>
                 <p role="status" aria-label="Record count" className="text-xs text-journal-label shrink-0">{filteredProjects.length} of {projects.length} records</p>
               </div>
-              <div className="journal-header-exports flex items-center gap-1">
-                <span className="sm:hidden text-journal-label text-[10px]" aria-label="Mobile record count">{filteredProjects.length}/{projects.length}</span>
+              <div className="journal-header-exports flex items-center flex-nowrap gap-1.5 shrink-0">
+                <span className="sm:hidden text-journal-label text-[10px] shrink-0 whitespace-nowrap" aria-label="Mobile record count">{filteredProjects.length}/{projects.length}</span>
                 <ExportMenu kind="pdf" projects={pageProjects} filtered={filteredProjects} sort={spreadsheetSort} direction={sortDirection} filter={filterLabel} search={searchTerm} defaultScope={settings.exportScope} defaultOrientation={settings.pdfOrientation} />
                 <ExportMenu kind="xlsx" projects={pageProjects} filtered={filteredProjects} sort={spreadsheetSort} direction={sortDirection} filter={filterLabel} search={searchTerm} defaultScope={settings.exportScope} defaultOrientation={settings.pdfOrientation} />
                 <PaidSubscriptionButton returnTo="type-app-dev-journal" category="AI Agents & Platforms" compact />
-                <Button variant="secondary" size="icon" aria-label="Help" title="Help" onClick={() => setShowHelp(true)}><HelpCircle size={18} /></Button>
+                <Button variant="secondary" size="icon" className="shrink-0" aria-label="Help" title="Help" onClick={() => setShowHelp(true)}><HelpCircle size={18} /></Button>
               </div>
               <div className="journal-header-filters">
                 <select aria-label="Sort records" value={spreadsheetSort} onChange={e => changeSort(e.target.value as RecordSort)} className="journal-sort-menu min-w-0 rounded border border-input bg-secondary text-secondary-foreground px-2 h-8 text-xs">

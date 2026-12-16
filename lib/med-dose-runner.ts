@@ -9,6 +9,7 @@ import {
   buildUndoDoseMetadata,
   type PillBoxTimeSlot,
 } from "@/lib/pillbox"
+import { recordAreaSyncError, recordAreaSyncSuccess } from "@/lib/sync-status-store"
 
 export function calculateMedNextDose(
   med: any,
@@ -75,9 +76,11 @@ export async function executeMedTakeDose(params: {
   try {
     const res = await updateItem(med.id, { item_metadata: built.updatedMeta })
     if (res === false) {
+      recordAreaSyncError("meds", "Could not save taken dose.")
       return { ok: false, error: "Could not save taken dose. Please try again." }
     }
     upsertSharedHealthRecord({ ...med, item_metadata: built.updatedMeta })
+    recordAreaSyncSuccess("meds")
     return {
       ok: true,
       duplicate: false,
@@ -85,7 +88,9 @@ export async function executeMedTakeDose(params: {
       logIndex: built.logIndex,
     }
   } catch (err: any) {
-    return { ok: false, error: err?.message || "Could not save taken dose." }
+    const msg = err?.message || "Could not save taken dose."
+    recordAreaSyncError("meds", msg)
+    return { ok: false, error: msg }
   }
 }
 
@@ -128,9 +133,11 @@ export async function executeMedSkipDose(params: {
   try {
     const res = await updateItem(med.id, { item_metadata: finalMeta })
     if (res === false) {
+      recordAreaSyncError("meds", "Could not save skipped dose.")
       return { ok: false, error: "Could not save skipped dose. Please try again." }
     }
     upsertSharedHealthRecord({ ...med, item_metadata: finalMeta })
+    recordAreaSyncSuccess("meds")
     return {
       ok: true,
       duplicate: false,
@@ -138,7 +145,9 @@ export async function executeMedSkipDose(params: {
       logIndex: built.logIndex,
     }
   } catch (err: any) {
-    return { ok: false, error: err?.message || "Could not save skipped dose." }
+    const msg = err?.message || "Could not save skipped dose."
+    recordAreaSyncError("meds", msg)
+    return { ok: false, error: msg }
   }
 }
 
@@ -166,11 +175,15 @@ export async function executeMedUndoDose(params: {
   try {
     const res = await updateItem(med.id, { item_metadata: finalMeta })
     if (res === false) {
+      recordAreaSyncError("meds", "Could not undo dose entry.")
       return { ok: false, error: "Could not undo dose entry. Please try again." }
     }
     upsertSharedHealthRecord({ ...med, item_metadata: finalMeta })
+    recordAreaSyncSuccess("meds")
     return { ok: true, updatedMeta: finalMeta }
   } catch (err: any) {
-    return { ok: false, error: err?.message || "Could not undo dose entry." }
+    const msg = err?.message || "Could not undo dose entry."
+    recordAreaSyncError("meds", msg)
+    return { ok: false, error: msg }
   }
 }
