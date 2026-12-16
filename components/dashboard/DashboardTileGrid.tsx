@@ -72,7 +72,7 @@ import {
   type VisibleDashboardTileId,
 } from "@/lib/dashboard-settings"
 import { getControlledAppIdForPage } from "@/lib/app-access-control"
-import { computeTileQuickView } from "@/lib/dashboard-quick-views"
+import { computeDashboardTodayStrip, computeTileQuickView } from "@/lib/dashboard-quick-views"
 import { DashboardSettingsPanel } from "./DashboardSettingsPanel"
 import { AdminEgressBar } from "./AdminEgressBar"
 
@@ -242,6 +242,13 @@ export function DashboardTileGrid({
   const [favBarWidth, setFavBarWidth] = useState(1024)
   const gridContainerRef = useRef<HTMLDivElement | null>(null)
   const favBarRef = useRef<HTMLDivElement | null>(null)
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null)
+  const didTouchScrollRef = useRef(false)
+
+  const todayStrip = useMemo(
+    () => computeDashboardTodayStrip(records, hideAllDetails),
+    [records, hideAllDetails]
+  )
 
   // Measure screen & Favorites bar width in useEffect (hydration-safe)
   useEffect(() => {
@@ -536,12 +543,57 @@ export function DashboardTileGrid({
       }
     }
 
+    const handleCardClick = (e: React.MouseEvent<HTMLDivElement>) => {
+      if (didTouchScrollRef.current) {
+        didTouchScrollRef.current = false
+        return
+      }
+      if (typeof window !== "undefined" && window.getSelection()?.toString().trim()) {
+        return
+      }
+      const target = e.target as HTMLElement | null
+      if (target && target.closest("button, a, input, select, textarea, [role='menuitem']")) {
+        return
+      }
+      handleTileClick()
+    }
+
+    const handleCardTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+      const t = e.touches[0]
+      if (t) {
+        touchStartRef.current = { x: t.clientX, y: t.clientY }
+        didTouchScrollRef.current = false
+      }
+    }
+
+    const handleCardTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+      const t = e.touches[0]
+      const start = touchStartRef.current
+      if (t && start && (Math.abs(t.clientX - start.x) > 10 || Math.abs(t.clientY - start.y) > 10)) {
+        didTouchScrollRef.current = true
+      }
+    }
+
+    const hasFooterTotal = Boolean(parentAllowed && qv.footerTotal && qv.footerTotal.count > 0)
+
     return (
       <div
         key={id}
         data-tile-submenu={id}
         data-tile-expanded={isExpanded ? "true" : "false"}
-        className={`group relative ${isSubmenuOpen ? "z-20 border-blue-500/50" : "z-0"} rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-white/10 hover:border-white/20 p-3 sm:p-3.5 flex flex-col justify-between gap-2 transition-colors select-none shadow-lg`}
+        role="button"
+        tabIndex={0}
+        aria-label={`Open ${label} hub`}
+        onClick={handleCardClick}
+        onTouchStart={handleCardTouchStart}
+        onTouchMove={handleCardTouchMove}
+        onKeyDown={(e) => {
+          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault()
+            handleTileClick()
+          }
+        }}
+        className={`group relative ${isSubmenuOpen ? "z-20 border-blue-500/50" : "z-0"} rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-white/10 hover:border-blue-500/40 active:scale-[0.99] p-3 sm:p-3.5 flex flex-col justify-between gap-2 transition-all cursor-pointer select-none shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70`}
       >
         {/* Faint watermark icon clipped strictly inside the box */}
         <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl">
@@ -627,12 +679,19 @@ export function DashboardTileGrid({
           </div>
         )}
 
-        {/* Line 2: Large number left + optional submenu dropdown trigger + OPEN HUB button right */}
-        <div className="relative z-10 flex items-center justify-between gap-2 pt-1.5 border-t border-white/5">
-          <div className="text-xl sm:text-2xl font-black tracking-tight text-white leading-none tabular-nums">
-            {parentAllowed ? qv.bigNumber : subItems.length}
-          </div>
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        {/* Line 2: Optional non-duplicate total + description left, Menu (N) + OPEN HUB right (single line, no wrap) */}
+        <div className={`relative z-10 flex flex-nowrap items-center ${hasFooterTotal ? "justify-between" : "justify-end"} gap-2 pt-1.5 border-t border-white/5 min-w-0`}>
+          {hasFooterTotal && qv.footerTotal && (
+            <div className="flex items-baseline gap-1 min-w-0 flex-1 overflow-hidden whitespace-nowrap">
+              <span className="text-sm sm:text-base font-black tracking-tight text-white leading-none tabular-nums shrink-0">
+                {qv.footerTotal.count}
+              </span>
+              <span className="text-[11px] font-semibold text-slate-400 truncate">
+                {qv.footerTotal.label}
+              </span>
+            </div>
+          )}
+          <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
             {subItems.length > 0 && (
               <HealthTooltip content={`Show ${label} menu items & merged apps`}>
                 <button
@@ -641,7 +700,7 @@ export function DashboardTileGrid({
                   aria-expanded={isSubmenuOpen}
                   aria-haspopup="menu"
                   aria-label={`${label} menu`}
-                  className={`px-2 py-1 rounded-lg border text-[10px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                  className={`px-2 py-1 rounded-lg border text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer ${
                     isSubmenuOpen
                       ? "bg-blue-600/25 border-blue-400/50 text-blue-200"
                       : "bg-white/5 hover:bg-white/10 border-white/10 text-slate-300 hover:text-white"
@@ -658,10 +717,10 @@ export function DashboardTileGrid({
                 e.stopPropagation()
                 handleTileClick()
               }}
-              className="px-2 py-1 rounded-lg bg-blue-500/10 hover:bg-blue-500/20 border border-blue-400/25 inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-blue-300 hover:text-blue-200 transition-colors cursor-pointer"
+              className="px-2 py-1 rounded-lg bg-blue-500/10 hover:bg-blue-500/20 border border-blue-400/25 inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-blue-300 hover:text-blue-200 whitespace-nowrap transition-colors cursor-pointer"
             >
               <span>{parentAllowed ? "OPEN HUB" : "OPEN MENU"}</span>
-              <ArrowRight className="h-3 w-3" />
+              <ArrowRight className="h-3 w-3 shrink-0" />
             </button>
           </div>
         </div>
@@ -871,6 +930,67 @@ export function DashboardTileGrid({
           </div>
         </div>
       </div>
+
+      {/* TODAY STRIP (scrolls normally below pinned Favorites bar; uses only already-loaded dashboard data) */}
+      {(() => {
+        const chips: Array<{ key: string; label: string; onClick: () => void; tone: string }> = []
+        if (todayStrip.medsDue > 0 && canAccessItem("type-health-records")) {
+          chips.push({
+            key: "meds",
+            label: `${todayStrip.medsDue} ${todayStrip.medsDue === 1 ? "med" : "meds"} due`,
+            onClick: () => router.push("/?page=type-health-records&tab=meds", { scroll: false }),
+            tone: "bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/30 text-rose-200",
+          })
+        }
+        if (todayStrip.appointmentsToday > 0 && canAccessItem("type-health-records")) {
+          chips.push({
+            key: "appts",
+            label: `${todayStrip.appointmentsToday} ${todayStrip.appointmentsToday === 1 ? "appointment" : "appointments"}`,
+            onClick: () => router.push("/?page=type-health-records&tab=appointments", { scroll: false }),
+            tone: "bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/30 text-cyan-200",
+          })
+        }
+        if (todayStrip.billsDue > 0 && canAccessItem(todayStrip.billsTarget)) {
+          chips.push({
+            key: "bills",
+            label: `${todayStrip.billsDue} ${todayStrip.billsDue === 1 ? "bill" : "bills"}`,
+            onClick: () => onOpenTile(todayStrip.billsTarget),
+            tone: "bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/30 text-amber-200",
+          })
+        }
+        return (
+          <div
+            data-dashboard-today-strip="true"
+            className="px-2.5 py-1.5 rounded-2xl bg-slate-900/80 border border-white/10 flex flex-nowrap items-center gap-1.5 overflow-x-auto whitespace-nowrap overscroll-x-contain no-scrollbar"
+          >
+            <span className="text-[10px] font-black uppercase tracking-widest text-cyan-400 shrink-0 pr-1">
+              Today:
+            </span>
+            {chips.length === 0 ? (
+              <span className="text-xs text-slate-400 min-h-[36px] inline-flex items-center">
+                Nothing due today
+              </span>
+            ) : (
+              chips.map((chip, idx) => (
+                <React.Fragment key={chip.key}>
+                  {idx > 0 && (
+                    <span className="text-slate-600 text-xs select-none shrink-0" aria-hidden="true">
+                      ·
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={chip.onClick}
+                    className={`min-h-[36px] px-2.5 rounded-xl border text-xs font-bold inline-flex items-center shrink-0 whitespace-nowrap transition-colors cursor-pointer ${chip.tone}`}
+                  >
+                    {chip.label}
+                  </button>
+                </React.Fragment>
+              ))
+            )}
+          </div>
+        )
+      })()}
 
       {/* SECTION 1: CORE APPS (on top) */}
       {visibleCore.length > 0 && (

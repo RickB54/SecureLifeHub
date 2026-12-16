@@ -12,7 +12,115 @@ export interface TileQuickView {
   subheading: string
   lines: string[]
   bigNumber: number
+  /** Meaningful non-duplicate footer total (omitted when it duplicates the badge or is 0). */
+  footerTotal?: { count: number; label: string } | null
   emptyText?: string
+}
+
+export interface DashboardTodayStripData {
+  medsDue: number
+  appointmentsToday: number
+  billsDue: number
+  billsTarget: "type-subscriptions" | "type-bills"
+}
+
+function getLocalTodayIso(): string {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, "0")
+  const d = String(now.getDate()).padStart(2, "0")
+  return `${y}-${m}-${d}`
+}
+
+/**
+ * Computes Today strip counts strictly from already-loaded dashboard records (zero new queries).
+ * Respects hideAllDetails by omitting health & medication counts when hidden.
+ */
+export function computeDashboardTodayStrip(
+  records: any[],
+  hideAllDetails: boolean
+): DashboardTodayStripData {
+  const all = records || []
+  const todayIso = getLocalTodayIso()
+  let medsDue = 0
+  let appointmentsToday = 0
+  let subsDueToday = 0
+  let billsDueToday = 0
+
+  for (const r of all) {
+    if (!r) continue
+    const meta = r.item_metadata || {}
+
+    if (!hideAllDetails && !meta.archived) {
+      // 1. Active scheduled medications with doses not yet logged today
+      const isMed = r.category === "Medications" || Boolean(meta.isMedication)
+      if (isMed) {
+        const status = String(meta.status || "active").toLowerCase()
+        const isInactive =
+          status === "ended" ||
+          status === "discontinued" ||
+          status === "archived" ||
+          status === "stopped" ||
+          Boolean(meta.endDate && String(meta.endDate).slice(0, 10) < todayIso)
+        const freq = String(meta.frequency || "").toLowerCase()
+        const isPrn =
+          Boolean(meta.asNeeded) ||
+          Boolean(meta.isAsNeeded) ||
+          Boolean(meta.prn) ||
+          freq.includes("as needed") ||
+          freq === "prn"
+        if (!isInactive && !isPrn) {
+          const logs = Array.isArray(meta.adherenceLogs)
+            ? meta.adherenceLogs
+            : Array.isArray(meta.doseLogs)
+              ? meta.doseLogs
+              : []
+          const loggedToday = logs.some((log: any) => {
+            const rawDate = log?.date || log?.dateStr || log?.timestamp || log?.takenAt
+            if (!rawDate) return false
+            const s = String(rawDate)
+            if (s.slice(0, 10) === todayIso) return true
+            const dt = new Date(s)
+            if (isNaN(dt.getTime())) return false
+            const ly = dt.getFullYear()
+            const lm = String(dt.getMonth() + 1).padStart(2, "0")
+            const ld = String(dt.getDate()).padStart(2, "0")
+            return `${ly}-${lm}-${ld}` === todayIso
+          })
+          if (!loggedToday) {
+            medsDue += 1
+          }
+        }
+      }
+
+      // 2. Appointments scheduled for today
+      const isAppt = meta.recordType === "Appointment" || Boolean(meta.isAppointment)
+      if (isAppt) {
+        const apptDate = String(meta.date || meta.appointmentDate || "").slice(0, 10)
+        if (apptDate === todayIso) {
+          appointmentsToday += 1
+        }
+      }
+    }
+
+    // 3. Subscriptions & Bills due today
+    const isSub = r.category === "Subscriptions" || r.type === "subscription"
+    const isBill = r.category === "Bills" || r.type === "bill"
+    if (isSub || isBill) {
+      const dueRaw = meta.nextBillingDate || meta.renewalDate || meta.dueDate
+      if (dueRaw && daysUntilDate(String(dueRaw).slice(0, 10)) === 0) {
+        if (isSub) subsDueToday += 1
+        else billsDueToday += 1
+      }
+    }
+  }
+
+  return {
+    medsDue,
+    appointmentsToday,
+    billsDue: subsDueToday + billsDueToday,
+    billsTarget: subsDueToday > 0 ? "type-subscriptions" : "type-bills",
+  }
 }
 
 function fmtShortDate(raw?: string | null): string {
@@ -139,6 +247,7 @@ export function computeTileQuickView(
       sectionLabel: "BENEFITS & MEDICARE",
       subheading: "STATUS & DEADLINES",
       bigNumber: ss.length,
+      footerTotal: ss.length > 0 ? { count: ss.length, label: ss.length === 1 ? "record" : "records" } : null,
       lines: detailsAllowed ? lines.slice(0, 3) : [`${actionNotices.length} notice(s) · ${tasksDue.length} open task(s)`, "Details hidden (Settings > Dashboard)"],
       emptyText: "No upcoming items",
     }
@@ -187,11 +296,14 @@ export function computeTileQuickView(
   if (tileId === "type-gdft") {
     const cached = readDashboardAppSummary("gdft")
     const count = cached?.count ?? 0
+    const badge = cached?.badge || "WORKOUTS"
+    const badgeDuplicatesCount = count > 0 && badge.includes(String(count))
     return {
-      badge: cached?.badge || "WORKOUTS",
+      badge,
       sectionLabel: "FITNESS & LIFTING",
       subheading: cached ? `RECENT (${asOfLabel(cached.updatedAt)})` : "GYM DAY FIT TRACKER",
       bigNumber: count,
+      footerTotal: count > 0 && !badgeDuplicatesCount ? { count, label: count === 1 ? "workout" : "workouts" } : null,
       lines: hideAllDetails ? ["Details hidden"] : cached?.lines?.slice(0, 3) || ["Open to load workout summary"],
       emptyText: "Open to load",
     }
@@ -258,6 +370,7 @@ export function computeTileQuickView(
       sectionLabel: "RECURRING BILLS",
       subheading: "NEXT RENEWALS",
       bigNumber: subs.length,
+      footerTotal: subs.length > 0 ? { count: subs.length, label: subs.length === 1 ? "subscription" : "subscriptions" } : null,
       lines: hideAllDetails ? ["Details hidden"] : lines,
       emptyText: "No upcoming renewals",
     }
@@ -343,6 +456,7 @@ export function computeTileQuickView(
       sectionLabel: "PERSONAL JOURNAL",
       subheading: "RECENT ACTIVITY",
       bigNumber: entries.length,
+      footerTotal: entries.length > 0 ? { count: entries.length, label: entries.length === 1 ? "entry" : "entries" } : null,
       lines: hideAllDetails ? ["Details hidden"] : lines,
       emptyText: "No diary entries yet",
     }
@@ -361,6 +475,7 @@ export function computeTileQuickView(
       sectionLabel: "OBJECTIVES",
       subheading: "GOAL PROGRESS",
       bigNumber: goals.length,
+      footerTotal: goals.length > 0 ? { count: goals.length, label: goals.length === 1 ? "total goal" : "total goals" } : null,
       lines: hideAllDetails ? ["Details hidden"] : lines.slice(0, 3),
       emptyText: "No active goals",
     }
