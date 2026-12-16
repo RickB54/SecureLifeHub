@@ -23,6 +23,11 @@ import {
   Sliders,
 } from "lucide-react"
 import { toast } from "sonner"
+import {
+  extractFinancialCardDetails,
+  formatCardFieldDisplay,
+  formatCardNumberDisplay,
+} from "@/lib/financial-card-helpers"
 import AddFinancialCardModal from "./modals/add-financial-card-modal"
 import EditFinancialCardModal from "./modals/edit-financial-card-modal"
 import DeleteConfirmationModal from "./modals/delete-confirmation-modal"
@@ -59,9 +64,12 @@ interface FinancialCardsProps {
   addItem: (item: any) => Promise<any>
   updateItem: (id: string, item: any) => Promise<any>
   deleteItem: (id: string) => Promise<any>
+  fetchItemDetails?: (id: string) => Promise<any>
 }
 
-export default function FinancialCards({ records, addItem, updateItem, deleteItem }: FinancialCardsProps) {
+const REVEAL_AUTO_MASK_MS = 60_000
+
+export default function FinancialCards({ records, addItem, updateItem, deleteItem, fetchItemDetails }: FinancialCardsProps) {
   // State for view mode (grid or list)
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid") // Default to grid view
 
@@ -83,8 +91,22 @@ export default function FinancialCards({ records, addItem, updateItem, deleteIte
   // State for card actions menu
   const [activeMenu, setActiveMenu] = useState(null)
 
-  // State for visible card numbers
+  // State for visible card numbers & on-demand Tier 2 hydration
   const [visibleCardNumbers, setVisibleCardNumbers] = useState<Record<string, boolean>>({})
+  const [hydratedById, setHydratedById] = useState<Record<string, any>>({})
+  const [loadingCardIds, setLoadingCardIds] = useState<Record<string, boolean>>({})
+  const [revealErrors, setRevealErrors] = useState<Record<string, string>>({})
+  const revealTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
+
+  // Re-mask all revealed cards and clear 60s timers when leaving the page
+  useEffect(() => {
+    return () => {
+      for (const timer of Object.values(revealTimersRef.current)) {
+        clearTimeout(timer)
+      }
+      revealTimersRef.current = {}
+    }
+  }, [])
 
   // Ref for clicking outside to close menus
   const menuRef = useRef<HTMLDivElement>(null)
@@ -103,28 +125,95 @@ export default function FinancialCards({ records, addItem, updateItem, deleteIte
     }
   }, [])
 
-  // Get and normalize financial card records
+  // Get and normalize financial card records (merging on-demand hydrated details)
   const cardRecords = (records || [])
     .filter((record) => record.type === "financial-card")
-    .map(record => ({
-      ...record,
-      // Flatten metadata for easier access
-      cardType: record.item_metadata?.cardType || "credit",
-      name: record.item_metadata?.name || "",
-      cardNumber: record.item_metadata?.cardNumber || "",
-      expiry: record.item_metadata?.expiry || "",
-      cvv: record.item_metadata?.cvv || "",
-      cardColor: record.item_metadata?.cardColor || "",
-      custom_fields: record.item_metadata?.custom_fields || [],
-    }))
-
-  // Toggle card number visibility
-  const toggleCardNumberVisibility = (id: string) => {
-    setVisibleCardNumbers({
-      ...visibleCardNumbers,
-      [id]: !visibleCardNumbers[id],
+    .map((record) => {
+      const merged = hydratedById[record.id]
+        ? { ...record, ...hydratedById[record.id], _detailsLoaded: true }
+        : record
+      const details = extractFinancialCardDetails(merged)
+      return {
+        ...merged,
+        cardType: details.cardType,
+        name: details.cardHolder,
+        cardNumber: details.cardNumber,
+        expiry: details.expiry,
+        cvv: details.cvv,
+        bank: details.bank,
+        network: details.network,
+        cardColor: merged.item_metadata?.cardColor || "",
+        custom_fields: merged.item_metadata?.custom_fields || [],
+        _detailsLoaded: details.loaded,
+        _unreadable: details.unreadable,
+      }
     })
-    console.log("Card number toggled")
+
+  // Hydrate a single card's sensitive fields on demand (cached in memory for the session)
+  const ensureCardLoaded = async (id: string): Promise<any | null> => {
+    const existing = cardRecords.find((c) => c.id === id)
+    if (existing?._detailsLoaded) return existing
+    if (!fetchItemDetails) return existing || null
+    setLoadingCardIds((prev) => ({ ...prev, [id]: true }))
+    try {
+      const hydrated = await fetchItemDetails(id)
+      if (!hydrated) {
+        setRevealErrors((prev) => ({ ...prev, [id]: "Could not unlock this card's details" }))
+        return null
+      }
+      setHydratedById((prev) => ({ ...prev, [id]: hydrated }))
+      setRevealErrors((prev) => {
+        if (!prev[id]) return prev
+        const next = { ...prev }
+        delete next[id]
+        return next
+      })
+      const details = extractFinancialCardDetails({ ...existing, ...hydrated, _detailsLoaded: true })
+      return {
+        ...existing,
+        ...hydrated,
+        cardType: details.cardType,
+        name: details.cardHolder,
+        cardNumber: details.cardNumber,
+        expiry: details.expiry,
+        cvv: details.cvv,
+        bank: details.bank,
+        network: details.network,
+        cardColor: hydrated.item_metadata?.cardColor || "",
+        custom_fields: hydrated.item_metadata?.custom_fields || [],
+        _detailsLoaded: details.loaded,
+        _unreadable: details.unreadable,
+      }
+    } catch {
+      setRevealErrors((prev) => ({ ...prev, [id]: "Could not unlock this card's details" }))
+      return null
+    } finally {
+      setLoadingCardIds((prev) => ({ ...prev, [id]: false }))
+    }
+  }
+
+  // Toggle card details visibility (fetches on demand, auto-remasks after 60s)
+  const toggleCardNumberVisibility = async (id: string) => {
+    if (visibleCardNumbers[id]) {
+      if (revealTimersRef.current[id]) {
+        clearTimeout(revealTimersRef.current[id])
+        delete revealTimersRef.current[id]
+      }
+      setVisibleCardNumbers((prev) => ({ ...prev, [id]: false }))
+      return
+    }
+
+    const loaded = await ensureCardLoaded(id)
+    if (!loaded) return
+
+    setVisibleCardNumbers((prev) => ({ ...prev, [id]: true }))
+    if (revealTimersRef.current[id]) {
+      clearTimeout(revealTimersRef.current[id])
+    }
+    revealTimersRef.current[id] = setTimeout(() => {
+      setVisibleCardNumbers((prev) => ({ ...prev, [id]: false }))
+      delete revealTimersRef.current[id]
+    }, REVEAL_AUTO_MASK_MS)
   }
 
   // Add a function to filter cards based on selected filters
@@ -276,15 +365,17 @@ export default function FinancialCards({ records, addItem, updateItem, deleteIte
   }
 
   // Handle edit card
-  const handleEditCard = (id: string) => {
-    const cardToEdit = cardRecords.find((record) => record.id === id)
+  const handleEditCard = async (id: string) => {
+    const cardToEdit = (await ensureCardLoaded(id)) || cardRecords.find((record) => record.id === id)
+    if (!cardToEdit) return
     setSelectedCard(cardToEdit)
     setEditModalOpen(true)
   }
 
   // Handle view details
-  const handleViewCard = (id: string) => {
-    const cardToView = cardRecords.find((record) => record.id === id)
+  const handleViewCard = async (id: string) => {
+    const cardToView = (await ensureCardLoaded(id)) || cardRecords.find((record) => record.id === id)
+    if (!cardToView) return
     setSelectedCard(cardToView)
     setViewModalOpen(true)
   }
@@ -325,17 +416,24 @@ export default function FinancialCards({ records, addItem, updateItem, deleteIte
     setSelectedCard(null)
   }
 
-  // Copy card number to clipboard
-  const handleCopyCardNumber = (cardNumber: string) => {
-    if (!cardNumber) return
+  // Copy card number to clipboard (hydrates on demand if not yet loaded)
+  const handleCopyCardNumber = async (cardNumber: string, cardId?: string) => {
+    let numberToCopy = cardNumber
+    if (!numberToCopy && cardId) {
+      const loaded = await ensureCardLoaded(cardId)
+      numberToCopy = loaded?.cardNumber || ""
+    }
+    if (!numberToCopy) {
+      toast.info("Card number not saved")
+      return
+    }
 
     navigator.clipboard
-      .writeText(cardNumber)
+      .writeText(numberToCopy)
       .then(() => {
         toast.success("Card number copied to clipboard")
       })
-      .catch((err) => {
-        console.error("Failed to copy card number:", err)
+      .catch(() => {
         toast.error("Failed to copy card number")
       })
   }
@@ -394,34 +492,22 @@ export default function FinancialCards({ records, addItem, updateItem, deleteIte
     }
   }
 
-  // Format card number with dots and last 4 digits
-  const formatCardNumber = (number: string, id: string) => {
-    if (!number) return "•••• •••• •••• ••••"
-
-    if (visibleCardNumbers[id]) {
-      // Format with spaces for readability
-      return number.replace(/(\d{4})(?=\d)/g, "$1 ").trim()
-    } else {
-      const last4 = number.slice(-4)
-      return `•••• •••• •••• ${last4}`
-    }
+  // Format card number using shared reveal/missing-field helper
+  const formatCardNumber = (card: any) => {
+    const revealed = Boolean(visibleCardNumbers[card.id])
+    if (loadingCardIds[card.id]) return { text: "Loading...", isMissing: false }
+    return formatCardNumberDisplay(card.cardNumber || "", revealed, Boolean(card._detailsLoaded))
   }
 
-  // Get bank name and card type based on card details
+  // Get real bank name and network/type without fabricating fake banks
   const getBankAndType = (card: any) => {
-    if (card.title?.toLowerCase().includes("visa")) {
-      return "Bank of America • Visa"
-    } else if (card.title?.toLowerCase().includes("mastercard")) {
-      return "Bank of America • Mastercard"
-    } else if (card.title?.toLowerCase().includes("amex") || card.title?.toLowerCase().includes("american express")) {
-      return "American Express • American Express"
-    } else if (card.cardType === "credit") {
-      return "Bank of America • Mastercard"
-    } else if (card.cardType === "debit") {
-      return "Chase Bank • Visa"
-    } else {
-      return "Bank • Card"
+    const parts: string[] = []
+    if (card.bank) parts.push(card.bank)
+    if (card.network) parts.push(card.network)
+    if (parts.length === 0 && card.cardType) {
+      parts.push(card.cardType.charAt(0).toUpperCase() + card.cardType.slice(1) + " Card")
     }
+    return parts.join(" • ") || "Payment Card"
   }
 
   // Render table rows
@@ -438,37 +524,51 @@ export default function FinancialCards({ records, addItem, updateItem, deleteIte
       )
     }
 
-    return filteredCards.map((card) => (
+    return filteredCards.map((card) => {
+      const revealed = Boolean(visibleCardNumbers[card.id])
+      const loaded = Boolean(card._detailsLoaded)
+      const numDisp = formatCardNumber(card)
+      const holderDisp = formatCardFieldDisplay(card.name || "", revealed, loaded, "••••")
+      const expDisp = formatCardFieldDisplay(card.expiry || "", revealed, loaded, "••/••")
+      const cvvDisp = formatCardFieldDisplay(card.cvv || "", revealed, loaded, "•••")
+      const errMsg = revealErrors[card.id] || (revealed && card._unreadable ? "Could not unlock this card's details" : "")
+
+      return (
       <tr key={card.id} className="border-b border-gray-700">
         <td className="py-3 px-4">{card.cardType}</td>
         <td className="py-3 px-4">{card.title}</td>
-        <td className="py-3 px-4">{card.name}</td>
+        <td className={`py-3 px-4 ${holderDisp.isMissing ? "italic text-gray-400" : ""}`}>{holderDisp.text}</td>
         <td className="py-3 px-4">
-          <div className="flex items-center">
-            <span 
-              className="cursor-pointer hover:text-blue-400 transition-colors" 
-              onClick={(e) => {
-                e.stopPropagation();
-                handleCopyCardNumber(card.cardNumber);
-              }}
-              title="Click to Copy"
-            >
-              {formatCardNumber(card.cardNumber, card.id)}
-            </span>
-            <button className="ml-2 text-gray-400 hover:text-white" onClick={(e) => { e.stopPropagation(); toggleCardNumberVisibility(card.id); }}>
-              {visibleCardNumbers[card.id] ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            </button>
-            <button
-              className="ml-2 text-gray-400 hover:text-white"
-              onClick={() => handleCopyCardNumber(card.cardNumber)}
-            >
-              <Copy className="h-4 w-4" />
-            </button>
-          </div>
+          {errMsg ? (
+            <span className="text-xs text-amber-300">{errMsg}</span>
+          ) : (
+            <div className="flex items-center">
+              <span
+                className={`cursor-pointer hover:text-blue-400 transition-colors ${numDisp.isMissing ? "italic text-gray-400" : "font-mono"}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  handleCopyCardNumber(card.cardNumber, card.id)
+                }}
+                title="Click to Copy"
+              >
+                {numDisp.text}
+              </span>
+              <button className="ml-2 text-gray-400 hover:text-white" onClick={(e) => { e.stopPropagation(); toggleCardNumberVisibility(card.id) }} aria-label={revealed ? "Hide card details" : "Reveal card details"}>
+                {revealed ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+              <button
+                className="ml-2 text-gray-400 hover:text-white"
+                onClick={() => handleCopyCardNumber(card.cardNumber, card.id)}
+                aria-label="Copy card number"
+              >
+                <Copy className="h-4 w-4" />
+              </button>
+            </div>
+          )}
         </td>
-        <td className="py-3 px-4">{card.expiry}</td>
+        <td className={`py-3 px-4 ${expDisp.isMissing ? "italic text-gray-400" : ""}`}>{expDisp.text}</td>
         <td className="py-3 px-4">
-          <span className={visibleCardNumbers[card.id] ? "" : "filter blur-sm"}>{card.cvv}</span>
+          <span className={revealed ? (cvvDisp.isMissing ? "italic text-gray-400" : "font-mono") : "filter blur-sm"}>{cvvDisp.text}</span>
         </td>
         <td className="py-3 px-4">
           <div className="flex items-center space-x-2">
@@ -493,7 +593,8 @@ export default function FinancialCards({ records, addItem, updateItem, deleteIte
           </div>
         </td>
       </tr>
-    ))
+      )
+    })
   }
 
   // Render grid items
@@ -627,33 +728,68 @@ export default function FinancialCards({ records, addItem, updateItem, deleteIte
               </div>
             </div>
 
-            <div 
-              className="mb-6 cursor-pointer hover:text-blue-400 transition-colors"
-              onClick={(e) => {
-                e.stopPropagation();
-                handleCopyCardNumber(card.cardNumber);
-              }}
-              title="Click to Copy"
-            >
-              <div className="text-lg font-mono tracking-wider">{formatCardNumber(card.cardNumber, card.id)}</div>
-              {visibleCardNumbers[card.id] && (
-                <div className="mt-2 text-sm">
-                  <span className="text-gray-400">CVV: </span>
-                  <span className="font-mono">{card.cvv || "---"}</span>
-                </div>
-              )}
-            </div>
+            {(() => {
+              const revealed = Boolean(visibleCardNumbers[card.id])
+              const loaded = Boolean(card._detailsLoaded)
+              const numDisp = formatCardNumber(card)
+              const holderDisp = formatCardFieldDisplay(card.name || "", revealed, loaded, "••••")
+              const expDisp = formatCardFieldDisplay(card.expiry || "", revealed, loaded, "••/••")
+              const cvvDisp = formatCardFieldDisplay(card.cvv || "", revealed, loaded, "•••")
+              const errMsg = revealErrors[card.id] || (revealed && card._unreadable ? "Could not unlock this card's details" : "")
 
-            <div className="flex justify-between items-end">
-              <div>
-                <div className="text-xs text-gray-400">Card Holder</div>
-                <div className="font-semibold uppercase">{card.name}</div>
-              </div>
-              <div className="text-right">
-                <div className="text-xs text-gray-400">Expires</div>
-                <div>{card.expiry}</div>
-              </div>
-            </div>
+              if (errMsg) {
+                return (
+                  <div className="mb-6 rounded-lg bg-amber-950/60 border border-amber-500/40 px-3 py-2 text-xs text-amber-200">
+                    {errMsg}
+                  </div>
+                )
+              }
+
+              return (
+                <>
+                  <div
+                    className="mb-6 cursor-pointer hover:text-blue-400 transition-colors"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      handleCopyCardNumber(card.cardNumber, card.id)
+                    }}
+                    title="Click to Copy"
+                  >
+                    <div className={`text-lg font-mono tracking-wider ${numDisp.isMissing ? "italic text-gray-300/70 text-sm font-sans" : ""}`}>
+                      {numDisp.text}
+                    </div>
+                    {revealed && (
+                      <div className="mt-2 text-sm flex items-center gap-3 flex-wrap">
+                        <span>
+                          <span className="text-gray-400">CVV: </span>
+                          <span className={cvvDisp.isMissing ? "italic text-gray-300/70" : "font-mono"}>{cvvDisp.text}</span>
+                        </span>
+                        {(card.bank || card.network) && (
+                          <span className="text-xs text-gray-300">
+                            {[card.bank, card.network].filter(Boolean).join(" • ")}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex justify-between items-end gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs text-gray-400">Card Holder</div>
+                      <div className={`font-semibold truncate ${holderDisp.isMissing ? "italic text-gray-300/70 text-xs font-normal" : "uppercase"}`}>
+                        {holderDisp.text}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-xs text-gray-400">Expires</div>
+                      <div className={expDisp.isMissing ? "italic text-gray-300/70 text-xs" : "font-mono"}>
+                        {expDisp.text}
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )
+            })()}
           </div>
 
           <div className="bg-black bg-opacity-30 p-3">
@@ -663,7 +799,8 @@ export default function FinancialCards({ records, addItem, updateItem, deleteIte
                 <button
                   className="text-gray-400 hover:text-white"
                   onClick={() => toggleCardNumberVisibility(card.id)}
-                  aria-label={visibleCardNumbers[card.id] ? "Hide card number" : "View card number"}
+                  aria-label={visibleCardNumbers[card.id] ? "Hide card details" : "Reveal card details"}
+                  title={visibleCardNumbers[card.id] ? "Hide card details" : "Reveal card details (auto-hides in 60s)"}
                 >
                   {visibleCardNumbers[card.id] ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
@@ -683,7 +820,7 @@ export default function FinancialCards({ records, addItem, updateItem, deleteIte
                 </button>
                 <button
                   className="text-gray-400 hover:text-white"
-                  onClick={() => handleCopyCardNumber(card.cardNumber)}
+                  onClick={() => handleCopyCardNumber(card.cardNumber, card.id)}
                   aria-label="Copy card number"
                 >
                   <Copy className="h-4 w-4" />

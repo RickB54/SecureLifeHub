@@ -73,6 +73,7 @@ import {
 } from "@/lib/dashboard-settings"
 import { getControlledAppIdForPage } from "@/lib/app-access-control"
 import { computeDashboardTodayStrip, computeTileQuickView } from "@/lib/dashboard-quick-views"
+import { subscribeHealthStore } from "@/lib/health-store"
 import { DashboardSettingsPanel } from "./DashboardSettingsPanel"
 import { AdminEgressBar } from "./AdminEgressBar"
 
@@ -245,9 +246,19 @@ export function DashboardTileGrid({
   const touchStartRef = useRef<{ x: number; y: number } | null>(null)
   const didTouchScrollRef = useRef(false)
 
+  const [healthStoreTick, setHealthStoreTick] = useState(0)
+
+  // Subscribe to already-loaded Health store so taking/skipping doses in Meds or Pill Box updates Dashboard immediately (0 queries)
+  useEffect(() => {
+    return subscribeHealthStore(() => {
+      setHealthStoreTick((t) => t + 1)
+    })
+  }, [])
+
   const todayStrip = useMemo(
     () => computeDashboardTodayStrip(records, hideAllDetails),
-    [records, hideAllDetails]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [records, hideAllDetails, healthStoreTick]
   )
 
   // Measure screen & Favorites bar width in useEffect (hydration-safe)
@@ -441,7 +452,8 @@ export function DashboardTileGrid({
       map[id] = computeTileQuickView(id, records, settings, hideAllDetails, extras)
     }
     return map
-  }, [visibleCore, visibleQuick, records, settings, hideAllDetails, calendarNext7, calendarCacheLoaded, dbCount, journalCount, contactsCount, todoOpenCount])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleCore, visibleQuick, records, settings, hideAllDetails, calendarNext7, calendarCacheLoaded, dbCount, journalCount, contactsCount, todoOpenCount, healthStoreTick])
 
   const favoriteItems = useMemo(
     () =>
@@ -667,7 +679,41 @@ export function DashboardTileGrid({
         {isExpanded && !settings.compactTiles && (
           <div className="relative z-10 space-y-1 pt-1">
             <div className={`text-[9px] font-black uppercase tracking-widest ${vis.accent}`}>{qv.subheading}</div>
-            {qv.lines.length === 0 ? (
+            {id === "type-subscriptions" && !hideAllDetails && qv.renewingSoon && qv.renewingSoon.length > 0 ? (
+              <div className="space-y-1">
+                {qv.renewingSoon.slice(0, 3).map((sub) => (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      router.push(`/?page=type-subscriptions&highlight=${encodeURIComponent(sub.id)}`, { scroll: false })
+                    }}
+                    className={`w-full text-left text-[11px] font-semibold truncate leading-snug hover:underline cursor-pointer ${
+                      sub.urgency === "red"
+                        ? "text-rose-300"
+                        : sub.urgency === "amber"
+                          ? "text-amber-300"
+                          : "text-slate-200"
+                    }`}
+                  >
+                    • {sub.label}
+                  </button>
+                ))}
+                {qv.renewingSoon.length > 3 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onOpenTile("type-subscriptions")
+                    }}
+                    className="text-[11px] font-bold text-blue-300 hover:text-blue-200 hover:underline cursor-pointer"
+                  >
+                    +{qv.renewingSoon.length - 3} more
+                  </button>
+                )}
+              </div>
+            ) : qv.lines.length === 0 ? (
               <p className="text-[11px] text-slate-500">{qv.emptyText || "No upcoming items"}</p>
             ) : (
               qv.lines.slice(0, 3).map((line, i) => (
@@ -934,15 +980,24 @@ export function DashboardTileGrid({
       {/* TODAY STRIP (scrolls normally below pinned Favorites bar; uses only already-loaded dashboard data) */}
       {(() => {
         const chips: Array<{ key: string; label: string; onClick: () => void; tone: string }> = []
-        if (todayStrip.medsDue > 0 && canAccessItem("type-health-records")) {
-          chips.push({
-            key: "meds",
-            label: `${todayStrip.medsDue} ${todayStrip.medsDue === 1 ? "med" : "meds"} due`,
-            onClick: () => router.push("/?page=type-health-records&tab=meds", { scroll: false }),
-            tone: "bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/30 text-rose-200",
-          })
+        if (!hideAllDetails && todayStrip.hasMedDetails && canAccessItem("type-health-records")) {
+          if (todayStrip.dosesDue > 0) {
+            chips.push({
+              key: "meds",
+              label: `${todayStrip.dosesDue} ${todayStrip.dosesDue === 1 ? "dose" : "doses"} due`,
+              onClick: () => router.push("/?page=type-health-records&tab=meds", { scroll: false }),
+              tone: "bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/30 text-rose-200",
+            })
+          } else if (todayStrip.totalScheduledDosesToday > 0) {
+            chips.push({
+              key: "meds-done",
+              label: "Meds done for today",
+              onClick: () => router.push("/?page=type-health-records&tab=meds", { scroll: false }),
+              tone: "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/30 text-emerald-200",
+            })
+          }
         }
-        if (todayStrip.appointmentsToday > 0 && canAccessItem("type-health-records")) {
+        if (!hideAllDetails && todayStrip.appointmentsToday > 0 && canAccessItem("type-health-records")) {
           chips.push({
             key: "appts",
             label: `${todayStrip.appointmentsToday} ${todayStrip.appointmentsToday === 1 ? "appointment" : "appointments"}`,
@@ -957,6 +1012,31 @@ export function DashboardTileGrid({
             onClick: () => onOpenTile(todayStrip.billsTarget),
             tone: "bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/30 text-amber-200",
           })
+        }
+        if (todayStrip.renewingSoonSubs.length > 0 && canAccessItem("type-subscriptions")) {
+          for (const sub of todayStrip.renewingSoonSubs.slice(0, 3)) {
+            const subTone =
+              sub.urgency === "red"
+                ? "bg-rose-500/20 hover:bg-rose-500/30 border-rose-500/40 text-rose-200"
+                : sub.urgency === "amber"
+                  ? "bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/35 text-amber-200"
+                  : "bg-white/5 hover:bg-white/15 border-white/15 text-slate-200"
+            chips.push({
+              key: `sub-${sub.id}`,
+              label: sub.label,
+              onClick: () =>
+                router.push(`/?page=type-subscriptions&highlight=${encodeURIComponent(sub.id)}`, { scroll: false }),
+              tone: subTone,
+            })
+          }
+          if (todayStrip.renewingSoonSubs.length > 3) {
+            chips.push({
+              key: "sub-more",
+              label: `+${todayStrip.renewingSoonSubs.length - 3} more`,
+              onClick: () => onOpenTile("type-subscriptions"),
+              tone: "bg-white/5 hover:bg-white/15 border-white/15 text-blue-300",
+            })
+          }
         }
         return (
           <div

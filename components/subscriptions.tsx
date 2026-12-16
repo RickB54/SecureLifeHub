@@ -28,6 +28,10 @@ import {
   type PaidServiceItem,
 } from "./app-dev-journal/PaidServicesModal"
 import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
+import {
+  computeSubscriptionCancelDays,
+  formatCancelCountdown,
+} from "@/lib/subscription-countdown"
 import { supabase } from "@/lib/supabase"
 import { useAuth } from "@/components/auth-provider"
 import { useDemoMode } from "@/lib/demo-mode"
@@ -61,14 +65,8 @@ const CATEGORIES = [
 
 type SortOption = "renewal" | "price_desc" | "price_asc" | "name_az" | "name_za"
 
-function getDaysUntil(dateStr?: string): number | null {
-  if (!dateStr) return null
-  const d = new Date(dateStr)
-  if (Number.isNaN(d.getTime())) return null
-  const now = new Date()
-  now.setHours(0, 0, 0, 0)
-  d.setHours(0, 0, 0, 0)
-  return Math.ceil((d.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+function getDaysUntil(dateStr?: string, cancelBeforeDays?: number): number | null {
+  return computeSubscriptionCancelDays(dateStr, cancelBeforeDays)
 }
 
 function formatMMDDYYYY(dateStr?: string): string {
@@ -127,10 +125,24 @@ export default function Subscriptions({
           .order("created_at", { ascending: false })
         if (!cancelled && !error && Array.isArray(data)) {
           const map: Record<string, any> = {}
+          const slimCache: Array<Record<string, any>> = []
           for (const row of data) {
             map[row.id] = row
+            const m = row.item_metadata || {}
+            slimCache.push({
+              id: row.id,
+              title: row.title || "",
+              renewal_date: m.renewal_date || m.renewalDate || m.nextBillingDate || m.dueDate || "",
+              cancel_before_days: m.cancel_before_days ?? m.cancelBeforeDays ?? 0,
+              status: m.status || "Active",
+              cost: m.cost || "0",
+              billing_cycle: m.billing_cycle || "Monthly",
+            })
           }
           setHydratedSubsById(map)
+          try {
+            setActiveLocalItem("slh_subs_dashboard_cache_v1", JSON.stringify(slimCache))
+          } catch {}
         }
       } catch (err) {
         console.error("[Subscriptions] Failed to load subscription details:", err)
@@ -1010,7 +1022,9 @@ export default function Subscriptions({
               const costNum = parseFloat(String(meta.cost || "0")) || 0
               const cycle = meta.billing_cycle || "Monthly"
               const { monthly, yearly } = getMonthlyAndYearly(costNum, cycle)
-              const days = getDaysUntil(meta.renewal_date)
+              const days = getDaysUntil(meta.renewal_date, meta.cancel_before_days ?? meta.cancelBeforeDays)
+              const highlightId = searchParams?.get("highlight")
+              const isHighlighted = Boolean(highlightId && (sub.id === highlightId || sub.title === highlightId))
               const status = String(meta.status || "Active")
               const autoRenew = meta.auto_renew !== false
               const linkedCard = paymentCards.find((c) => c.id === meta.paymentMethodId)
@@ -1019,7 +1033,9 @@ export default function Subscriptions({
               return (
                 <div
                   key={sub.id}
-                  className="p-4 rounded-xl bg-[#131926] hover:bg-[#171f2e] border border-slate-800/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors"
+                  className={`p-4 rounded-xl bg-[#131926] hover:bg-[#171f2e] border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                    isHighlighted ? "border-amber-400/80 ring-2 ring-amber-400/40" : "border-slate-800/90"
+                  }`}
                 >
                   <div className="min-w-0 flex-1 space-y-1">
                     {/* Row 1: Title + Plan + Category badge + Status badge */}
@@ -1069,8 +1085,8 @@ export default function Subscriptions({
                         </span>
                       )}
                       {days !== null && days >= 0 && days <= 30 && status === "Active" && (
-                        <span className="font-bold text-amber-400">
-                          {days === 0 ? "Renews today" : `${days}d left to cancel`}
+                        <span className={`font-bold ${days <= 3 ? "text-rose-400" : days <= 7 ? "text-amber-400" : "text-slate-200"}`}>
+                          {formatCancelCountdown(days)}
                         </span>
                       )}
                     </div>
