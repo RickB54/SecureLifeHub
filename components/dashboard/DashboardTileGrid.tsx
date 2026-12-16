@@ -1,7 +1,9 @@
 "use client"
 
 import React, { useState, useEffect, useMemo, useRef } from "react"
+import { createPortal } from "react-dom"
 import { useRouter } from "next/navigation"
+import { toast } from "sonner"
 import { ModuleIcon } from "@/components/module-icon"
 import { normalizeFavoriteId, resolveFavoriteItem } from "@/lib/favoritable-pages"
 import {
@@ -18,6 +20,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   ClipboardList,
   CreditCard,
   Database,
@@ -205,6 +208,8 @@ interface DashboardTileGridProps {
   journalCount?: number
   contactsCount?: number
   todoOpenCount?: number
+  recentsOpen?: boolean
+  onSetRecentsOpen?: (open: boolean) => void
 }
 
 export function DashboardTileGrid({
@@ -218,6 +223,8 @@ export function DashboardTileGrid({
   journalCount,
   contactsCount,
   todoOpenCount,
+  recentsOpen,
+  onSetRecentsOpen,
 }: DashboardTileGridProps) {
   const { user, getAppAccess } = useAuth()
   const { settings, updateSettings } = useDashboardSettings(user?.id)
@@ -230,6 +237,7 @@ export function DashboardTileGrid({
   })
   const [showHiddenTilesRow, setShowHiddenTilesRow] = useState(false)
   const [openSubmenuTileId, setOpenSubmenuTileId] = useState<VisibleDashboardTileId | null>(null)
+  const [submenuAnchorRect, setSubmenuAnchorRect] = useState<{ top: number; bottom: number; left: number; right: number; width: number } | null>(null)
   const [isNarrowScreen, setIsNarrowScreen] = useState(false)
   const [favBarWidth, setFavBarWidth] = useState(1024)
   const gridContainerRef = useRef<HTMLDivElement | null>(null)
@@ -256,22 +264,25 @@ export function DashboardTileGrid({
     }
   }, [])
 
-  // Close open tile submenu on outside click or Escape
+  // Close open tile submenu on outside click, Escape, or scroll/resize
   useEffect(() => {
     if (!openSubmenuTileId) return
     const handlePointerDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null
-      if (target && target.closest(`[data-tile-submenu="${openSubmenuTileId}"]`)) return
+      if (target && (target.closest(`[data-tile-submenu="${openSubmenuTileId}"]`) || target.closest(`[data-tile-submenu-portal="${openSubmenuTileId}"]`))) return
       setOpenSubmenuTileId(null)
     }
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpenSubmenuTileId(null)
     }
+    const handleResize = () => setOpenSubmenuTileId(null)
     document.addEventListener("mousedown", handlePointerDown)
     document.addEventListener("keydown", handleKeyDown)
+    window.addEventListener("resize", handleResize)
     return () => {
       document.removeEventListener("mousedown", handlePointerDown)
       document.removeEventListener("keydown", handleKeyDown)
+      window.removeEventListener("resize", handleResize)
     }
   }, [openSubmenuTileId])
 
@@ -326,10 +337,26 @@ export function DashboardTileGrid({
     e.stopPropagation()
     const norm = normalizeFavoriteId(id)
     if (!norm) return
+    const wasFav = favorites.includes(norm)
     updateSettings((prev) => {
       const cur = prev.favorites || []
       const next = cur.includes(norm) ? cur.filter((x) => x !== norm) : [...cur, norm]
       return { ...prev, favorites: next }
+    })
+    toast.success(wasFav ? "Removed from Favorites" : "Added to Favorites")
+  }
+
+  const toggleTileExpanded = (id: VisibleDashboardTileId, e: React.MouseEvent) => {
+    e.stopPropagation()
+    updateSettings((prev) => {
+      const cur = prev.expandedTiles || {}
+      return {
+        ...prev,
+        expandedTiles: {
+          ...cur,
+          [id]: !cur[id],
+        },
+      }
     })
   }
 
@@ -362,7 +389,8 @@ export function DashboardTileGrid({
 
   const allOpen =
     (visibleCore.length === 0 || sectionsOpen.core) &&
-    (visibleQuick.length === 0 || sectionsOpen.quick)
+    (visibleQuick.length === 0 || sectionsOpen.quick) &&
+    (recentsOpen === undefined || recentsOpen)
 
   // Counts for Social Security submenu sections from already-loaded records (zero extra queries)
   const ssSectionCounts = useMemo(() => {
@@ -443,6 +471,7 @@ export function DashboardTileGrid({
     const label = DASHBOARD_TILE_LABELS[id]
     const isLocked = Boolean(securitySettings?.[id]?.isLocked)
     const isFav = favorites.includes(id)
+    const isExpanded = Boolean(settings.expandedTiles?.[id])
     const parentAllowed = canAccessItem(id)
     const rawSubItems = TILE_SUBMENU_ITEMS[id] || []
     const subItems = rawSubItems.filter((item) => canAccessItem(item.id))
@@ -461,20 +490,58 @@ export function DashboardTileGrid({
       }
     }
 
+    const handleOpenSubmenu = (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.stopPropagation()
+      if (isSubmenuOpen) {
+        setOpenSubmenuTileId(null)
+        return
+      }
+      const rect = e.currentTarget.getBoundingClientRect()
+      setSubmenuAnchorRect({
+        top: rect.top,
+        bottom: rect.bottom,
+        left: rect.left,
+        right: rect.right,
+        width: rect.width,
+      })
+      setOpenSubmenuTileId(id)
+    }
+
+    const portalMenuStyle = (): React.CSSProperties => {
+      if (!submenuAnchorRect || typeof window === "undefined") return {}
+      const vw = window.innerWidth
+      const vh = window.innerHeight
+      const menuWidth = Math.min(280, vw - 16)
+      const menuMaxH = 288
+      const left = Math.max(8, Math.min(submenuAnchorRect.right - menuWidth, vw - menuWidth - 8))
+      const spaceBelow = vh - submenuAnchorRect.bottom - 12
+      const openUp = spaceBelow < 180 && submenuAnchorRect.top > spaceBelow
+      if (openUp) {
+        return {
+          position: "fixed",
+          left,
+          width: menuWidth,
+          bottom: Math.max(8, vh - submenuAnchorRect.top + 6),
+          maxHeight: Math.min(menuMaxH, submenuAnchorRect.top - 16),
+          zIndex: 9999,
+        }
+      }
+      return {
+        position: "fixed",
+        left,
+        width: menuWidth,
+        top: submenuAnchorRect.bottom + 6,
+        maxHeight: Math.min(menuMaxH, Math.max(140, spaceBelow)),
+        zIndex: 9999,
+      }
+    }
+
     return (
       <div
         key={id}
         data-tile-submenu={id}
-        role="button"
-        tabIndex={0}
-        onClick={handleTileClick}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault()
-            handleTileClick()
-          }
-        }}
-        className={`group relative ${isSubmenuOpen ? "z-30 border-blue-500/50" : "z-0"} rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-white/10 hover:border-blue-500/40 p-3.5 sm:p-4 flex flex-col justify-between gap-2.5 transition-all cursor-pointer select-none shadow-lg`}
+        data-tile-expanded={isExpanded ? "true" : "false"}
+        className={`group relative ${isSubmenuOpen ? "z-20 border-blue-500/50" : "z-0"} rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-white/10 hover:border-white/20 p-3 sm:p-3.5 flex flex-col justify-between gap-2 transition-colors select-none shadow-lg`}
       >
         {/* Faint watermark icon clipped strictly inside the box */}
         <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl">
@@ -483,35 +550,34 @@ export function DashboardTileGrid({
           </div>
         </div>
 
-        {/* Top row: icon + name + badge + star + help */}
-        <div className="flex items-start justify-between gap-2 relative z-10">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className={`h-9 w-9 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center shrink-0 ${vis.accent}`}>
+        {/* Line 1: icon + title + subtitle + badge + star + help + expand/collapse chevron */}
+        <div className="flex items-center justify-between gap-1.5 relative z-10 min-w-0">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <div className={`h-8 w-8 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center shrink-0 ${vis.accent}`}>
               {vis.icon}
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <h3 className="text-sm font-black text-white truncate">{label}</h3>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1 min-w-0">
+                <h3 className="text-xs sm:text-sm font-black text-white truncate">{label}</h3>
                 {isLocked && <Lock className="h-3 w-3 text-amber-400 shrink-0" />}
               </div>
-              {!settings.compactTiles && (
-                <div className="text-[9px] font-black uppercase tracking-widest text-slate-400 truncate">
-                  {qv.sectionLabel}
-                </div>
-              )}
+              <div className="text-[9px] font-black uppercase tracking-widest text-slate-400 truncate">
+                {qv.sectionLabel}
+              </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
-            <span className={`px-2 py-0.5 rounded-full border text-[9px] font-black uppercase tracking-wider ${vis.badgeBg}`}>
+          <div className="flex items-center gap-0.5 shrink-0">
+            <span className={`px-1.5 py-0.5 rounded-full border text-[9px] font-black uppercase tracking-wider whitespace-nowrap ${vis.badgeBg}`}>
               {qv.badge}
             </span>
-            <HealthTooltip content={isFav ? `Unpin ${label} from Favorites` : `Pin ${label} to top Favorites bar`}>
+            <HealthTooltip content={isFav ? "Remove from dashboard favorites" : "Add to dashboard favorites"}>
               <button
                 type="button"
                 onClick={(e) => toggleFavorite(id, e)}
-                aria-label={isFav ? `Unpin ${label}` : `Pin ${label}`}
-                className="min-h-[32px] min-w-[32px] rounded-lg hover:bg-white/10 flex items-center justify-center cursor-pointer"
+                title={isFav ? "Remove from dashboard favorites" : "Add to dashboard favorites"}
+                aria-label={isFav ? `Remove ${label} from dashboard favorites` : `Add ${label} to dashboard favorites`}
+                className="min-h-[30px] min-w-[30px] rounded-lg hover:bg-white/10 flex items-center justify-center cursor-pointer"
               >
                 <Star className={`h-3.5 w-3.5 ${isFav ? "text-amber-400 fill-amber-400" : "text-slate-500 hover:text-slate-300"}`} />
               </button>
@@ -525,18 +591,29 @@ export function DashboardTileGrid({
                     onOpenHelp(vis.helpId)
                   }}
                   aria-label={`${label} Help`}
-                  className="min-h-[32px] min-w-[32px] rounded-lg hover:bg-white/10 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer"
+                  className="min-h-[30px] min-w-[30px] rounded-lg hover:bg-white/10 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer"
                 >
                   <HelpCircle className="h-3.5 w-3.5" />
                 </button>
               </HealthTooltip>
             )}
+            <HealthTooltip content={isExpanded ? `Collapse ${label} details` : `Expand ${label} details`}>
+              <button
+                type="button"
+                onClick={(e) => toggleTileExpanded(id, e)}
+                aria-expanded={isExpanded}
+                aria-label={isExpanded ? `Collapse ${label} card` : `Expand ${label} card`}
+                className="min-h-[30px] min-w-[30px] rounded-lg hover:bg-white/10 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer"
+              >
+                {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              </button>
+            </HealthTooltip>
           </div>
         </div>
 
-        {/* Middle: Highlighted subheading + up to 3 short data lines (hidden in compactTiles mode) */}
-        {!settings.compactTiles && (
-          <div className="relative z-10 space-y-1 min-h-[54px]">
+        {/* Middle: Highlighted subheading + up to 3 short data lines (only shown when expanded and not in compactTiles mode) */}
+        {isExpanded && !settings.compactTiles && (
+          <div className="relative z-10 space-y-1 pt-1">
             <div className={`text-[9px] font-black uppercase tracking-widest ${vis.accent}`}>{qv.subheading}</div>
             {qv.lines.length === 0 ? (
               <p className="text-[11px] text-slate-500">{qv.emptyText || "No upcoming items"}</p>
@@ -550,20 +627,17 @@ export function DashboardTileGrid({
           </div>
         )}
 
-        {/* Bottom row: Large number left + optional submenu dropdown trigger + OPEN HUB right */}
-        <div className="relative z-10 flex items-center justify-between gap-2 pt-1 border-t border-white/5">
-          <div className="text-2xl font-black tracking-tight text-white leading-none">
+        {/* Line 2: Large number left + optional submenu dropdown trigger + OPEN HUB button right */}
+        <div className="relative z-10 flex items-center justify-between gap-2 pt-1.5 border-t border-white/5">
+          <div className="text-xl sm:text-2xl font-black tracking-tight text-white leading-none tabular-nums">
             {parentAllowed ? qv.bigNumber : subItems.length}
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {subItems.length > 0 && (
               <HealthTooltip content={`Show ${label} menu items & merged apps`}>
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    setOpenSubmenuTileId((cur) => (cur === id ? null : id))
-                  }}
+                  onClick={handleOpenSubmenu}
                   aria-expanded={isSubmenuOpen}
                   aria-haspopup="menu"
                   aria-label={`${label} menu`}
@@ -578,89 +652,101 @@ export function DashboardTileGrid({
                 </button>
               </HealthTooltip>
             )}
-            <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-blue-300 group-hover:text-blue-200">
-              {parentAllowed ? "OPEN HUB" : "OPEN MENU"} <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
-            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                handleTileClick()
+              }}
+              className="px-2 py-1 rounded-lg bg-blue-500/10 hover:bg-blue-500/20 border border-blue-400/25 inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-blue-300 hover:text-blue-200 transition-colors cursor-pointer"
+            >
+              <span>{parentAllowed ? "OPEN HUB" : "OPEN MENU"}</span>
+              <ArrowRight className="h-3 w-3" />
+            </button>
           </div>
         </div>
 
-        {/* Floating dropdown menu (only mounts when opened; never disturbs box structure when closed) */}
-        {isSubmenuOpen && subItems.length > 0 && (
-          <div
-            role="menu"
-            onClick={(e) => e.stopPropagation()}
-            className="absolute left-2.5 right-2.5 top-full mt-1.5 z-40 rounded-xl bg-slate-950/98 border border-slate-700/90 shadow-2xl p-1.5 max-h-72 overflow-y-auto backdrop-blur-md space-y-0.5"
-          >
-            <div className="px-2 py-1 text-[9px] font-black uppercase tracking-widest text-slate-400 flex items-center justify-between border-b border-white/10 mb-1">
-              <span>{label} Menu</span>
-              <button
-                type="button"
-                onClick={() => setOpenSubmenuTileId(null)}
-                aria-label="Close submenu"
-                className="text-slate-400 hover:text-white p-0.5 cursor-pointer"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-            {subItems.map((item) => {
-              const itemCount =
-                item.id in ssSectionCounts
-                  ? ssSectionCounts[item.id]
-                  : (item.isMergedApp || item.showCount) && quickViews[item.id]
-                  ? quickViews[item.id].bigNumber
-                  : undefined
-              const isItemFav = favorites.includes(normalizeFavoriteId(item.id))
-              const canFav = true
-              return (
-                <React.Fragment key={item.id}>
-                  {item.groupLabel && (
-                    <div className="px-2 pt-1.5 pb-0.5 text-[9px] font-black uppercase tracking-widest text-blue-300/80">
-                      {item.groupLabel}
-                    </div>
-                  )}
-                  <div className="flex items-center gap-1 rounded-lg hover:bg-white/10 transition-colors">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setOpenSubmenuTileId(null)
-                        onOpenTile(item.id)
-                      }}
-                      className="flex-1 min-w-0 px-2.5 py-2 text-left text-xs font-semibold text-slate-200 hover:text-white flex items-center justify-between gap-2 cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <span className="shrink-0">{item.icon}</span>
-                        <span className="truncate">{item.label}</span>
-                      </span>
-                      {itemCount !== undefined && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-white/10 text-[10px] font-bold text-slate-300 shrink-0 tabular-nums">
-                          {itemCount}
-                        </span>
-                      )}
-                    </button>
-                    {canFav && (
+        {/* Portaled dropdown menu (never clipped by collapsed card or sticky bar) */}
+        {isSubmenuOpen && subItems.length > 0 && typeof document !== "undefined" &&
+          createPortal(
+            <div
+              role="menu"
+              data-tile-submenu-portal={id}
+              style={portalMenuStyle()}
+              onClick={(e) => e.stopPropagation()}
+              className="rounded-xl bg-slate-950/98 border border-slate-700/90 shadow-2xl p-1.5 overflow-y-auto overscroll-contain backdrop-blur-md space-y-0.5"
+            >
+              <div className="px-2 py-1 text-[9px] font-black uppercase tracking-widest text-slate-400 flex items-center justify-between border-b border-white/10 mb-1">
+                <span>{label} Menu</span>
+                <button
+                  type="button"
+                  onClick={() => setOpenSubmenuTileId(null)}
+                  aria-label="Close submenu"
+                  className="text-slate-400 hover:text-white p-0.5 cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+              {subItems.map((item) => {
+                const itemCount =
+                  item.id in ssSectionCounts
+                    ? ssSectionCounts[item.id]
+                    : (item.isMergedApp || item.showCount) && quickViews[item.id]
+                    ? quickViews[item.id].bigNumber
+                    : undefined
+                const isItemFav = favorites.includes(normalizeFavoriteId(item.id))
+                const canFav = true
+                return (
+                  <React.Fragment key={item.id}>
+                    {item.groupLabel && (
+                      <div className="px-2 pt-1.5 pb-0.5 text-[9px] font-black uppercase tracking-widest text-blue-300/80">
+                        {item.groupLabel}
+                      </div>
+                    )}
+                    <div className="flex items-center gap-1 rounded-lg hover:bg-white/10 transition-colors">
                       <button
                         type="button"
-                        onClick={(e) => toggleFavorite(item.id, e)}
-                        aria-label={isItemFav ? `Unpin ${item.label} from Favorites` : `Pin ${item.label} to Favorites`}
-                        title={isItemFav ? `Unpin ${item.label} from Favorites` : `Pin ${item.label} to Favorites`}
-                        className="p-1.5 mr-1 rounded-md hover:bg-white/10 shrink-0 cursor-pointer"
+                        role="menuitem"
+                        onClick={() => {
+                          setOpenSubmenuTileId(null)
+                          onOpenTile(item.id)
+                        }}
+                        className="flex-1 min-w-0 px-2.5 py-2 text-left text-xs font-semibold text-slate-200 hover:text-white flex items-center justify-between gap-2 cursor-pointer"
                       >
-                        <Star className={`h-3.5 w-3.5 ${isItemFav ? "text-amber-400 fill-amber-400" : "text-slate-500 hover:text-slate-300"}`} />
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span className="shrink-0">{item.icon}</span>
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {itemCount !== undefined && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-white/10 text-[10px] font-bold text-slate-300 shrink-0 tabular-nums">
+                            {itemCount}
+                          </span>
+                        )}
                       </button>
-                    )}
-                  </div>
-                </React.Fragment>
-              )
-            })}
-          </div>
-        )}
+                      {canFav && (
+                        <button
+                          type="button"
+                          onClick={(e) => toggleFavorite(item.id, e)}
+                          aria-label={isItemFav ? `Remove ${item.label} from dashboard favorites` : `Add ${item.label} to dashboard favorites`}
+                          title={isItemFav ? "Remove from dashboard favorites" : "Add to dashboard favorites"}
+                          className="p-1.5 mr-1 rounded-md hover:bg-white/10 shrink-0 cursor-pointer"
+                        >
+                          <Star className={`h-3.5 w-3.5 ${isItemFav ? "text-amber-400 fill-amber-400" : "text-slate-500 hover:text-slate-300"}`} />
+                        </button>
+                      )}
+                    </div>
+                  </React.Fragment>
+                )
+              })}
+            </div>,
+            document.body
+          )}
       </div>
     )
   }
 
   return (
-    <div ref={gridContainerRef} className="space-y-4 w-full max-w-full overflow-x-clip">
+    <div ref={gridContainerRef} className="space-y-4 w-full max-w-full">
       {/* TOP HEADER ROW: Dashboard title left + Hide Details, Collapse all, and Settings cog right */}
       <div className="flex items-center justify-between gap-2 px-1">
         <h2 className="text-base sm:text-lg font-black italic uppercase tracking-tight text-white/85">
@@ -686,7 +772,11 @@ export function DashboardTileGrid({
 
           <CollapseAllToggle
             allExpanded={allOpen}
-            onToggle={() => updateSections(() => ({ core: !allOpen, quick: !allOpen }))}
+            onToggle={() => {
+              const nextOpen = !allOpen
+              updateSections(() => ({ core: nextOpen, quick: nextOpen }))
+              onSetRecentsOpen?.(nextOpen)
+            }}
           />
 
           <HealthTooltip content="Dashboard Layout, Favorites order & Privacy Settings">
@@ -702,84 +792,83 @@ export function DashboardTileGrid({
         </div>
       </div>
 
-      {/* ADMIN-ONLY SLIM SUPABASE EGRESS BAR (renders nothing for non-admins) */}
-      <AdminEgressBar onOpenSettings={() => onOpenTile("settings")} />
-
-      {/* COMPACT FAVORITES BAR */}
+      {/* STICKY PINNED BAR: Admin Egress (1 slim line, admin only) + Icons-only Favorites (max 3 rows, scrolls inside) */}
       <div
-        ref={favBarRef}
-        className="p-2.5 rounded-2xl bg-slate-900/80 border border-white/10 space-y-2"
+        data-dashboard-sticky-bar="true"
+        className="sticky -top-4 md:-top-6 z-30 -mx-4 md:-mx-6 px-4 md:px-6 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] bg-[#0a0d14]/95 backdrop-blur-md border-b border-white/10 space-y-1.5 shadow-md"
       >
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[10px] font-black uppercase tracking-widest text-amber-400 inline-flex items-center gap-1 shrink-0">
-            <Star className="h-3.5 w-3.5 fill-amber-400" /> Favorites
-          </span>
-        </div>
+        {/* ADMIN-ONLY SLIM SUPABASE EGRESS BAR (renders nothing for non-admins, zero gap) */}
+        <AdminEgressBar slimPinned onOpenSettings={() => onOpenTile("settings")} />
 
-        {/* Favorites chips row (supports any app OR sub-page; compact 40px round chips in icons mode) */}
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {favoriteItems.length === 0 ? (
-            <span className="text-[11px] text-slate-500">Tap the star on any page, tile, or Menu item to add favorites.</span>
-          ) : (
-            favoriteItems.map((fav) => {
-              if (fav.isUnavailable) {
+        {/* COMPACT ICONS-ONLY FAVORITES BAR (max 3 rows, internal scroll if more) */}
+        <div
+          ref={favBarRef}
+          className="px-2.5 py-2 rounded-2xl bg-slate-900/90 border border-white/10 space-y-1.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-black uppercase tracking-widest text-amber-400 inline-flex items-center gap-1 shrink-0">
+              <Star className="h-3.5 w-3.5 fill-amber-400" /> Favorites
+            </span>
+          </div>
+
+          <div
+            data-favorites-scroll="true"
+            className="flex items-center gap-1.5 flex-wrap max-h-[136px] overflow-y-auto overscroll-contain pr-0.5 custom-scrollbar"
+          >
+            {favoriteItems.length === 0 ? (
+              <span className="text-[11px] text-slate-500">Tap the star on any page, tile, or Menu item to add favorites.</span>
+            ) : (
+              favoriteItems.map((fav) => {
+                if (fav.isUnavailable) {
+                  return (
+                    <HealthTooltip key={fav.id} content={fav.tooltip}>
+                      <span className="min-h-[40px] px-2.5 rounded-full bg-rose-500/10 border border-rose-500/30 text-[11px] font-semibold text-rose-200 inline-flex items-center gap-1.5">
+                        <span>Unavailable</span>
+                        <button
+                          type="button"
+                          onClick={(e) => toggleFavorite(fav.id, e)}
+                          aria-label="Remove unavailable favorite"
+                          className="p-0.5 rounded hover:bg-rose-500/30 cursor-pointer"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    </HealthTooltip>
+                  )
+                }
+
+                const handleOpenFav = () => {
+                  if (fav.isSubPage && fav.href) {
+                    router.push(fav.href, { scroll: false })
+                    return
+                  }
+                  onOpenTile(fav.id)
+                }
+
                 return (
                   <HealthTooltip key={fav.id} content={fav.tooltip}>
-                    <span className="min-h-[36px] px-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-[11px] font-semibold text-rose-200 inline-flex items-center gap-1.5">
-                      <span>Unavailable</span>
-                      <button
-                        type="button"
-                        onClick={(e) => toggleFavorite(fav.id, e)}
-                        aria-label="Remove unavailable favorite"
-                        className="p-0.5 rounded hover:bg-rose-500/30 cursor-pointer"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </span>
+                    <button
+                      type="button"
+                      onClick={handleOpenFav}
+                      title={fav.tooltip}
+                      aria-label={fav.tooltip}
+                      className="relative h-10 w-10 min-h-[40px] min-w-[40px] rounded-full bg-white/[0.06] hover:bg-white/15 border border-white/15 inline-flex items-center justify-center cursor-pointer transition-transform active:scale-95 shrink-0"
+                    >
+                      <ModuleIcon id={fav.iconId} size={18} badge={false} />
+                      {fav.isSubPage && fav.parentId && (
+                        <span
+                          className="absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full bg-slate-950 border border-white/25 inline-flex items-center justify-center"
+                          aria-hidden="true"
+                        >
+                          <ModuleIcon id={fav.parentId} size={10} badge={false} />
+                        </span>
+                      )}
+                    </button>
                   </HealthTooltip>
                 )
-              }
-
-              const handleOpenFav = () => {
-                if (fav.isSubPage && fav.href) {
-                  router.push(fav.href, { scroll: false })
-                  return
-                }
-                onOpenTile(fav.id)
-              }
-
-              return (
-                <HealthTooltip key={fav.id} content={fav.tooltip}>
-                  <button
-                    type="button"
-                    onClick={handleOpenFav}
-                    title={fav.tooltip}
-                    aria-label={fav.tooltip}
-                    className={
-                      favIconOnly
-                        ? "relative h-10 w-10 rounded-full bg-white/[0.06] hover:bg-white/15 border border-white/15 inline-flex items-center justify-center cursor-pointer transition-transform active:scale-95"
-                        : "min-h-[40px] px-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                    }
-                  >
-                    <ModuleIcon id={fav.iconId} size={18} badge={false} />
-                    {!favIconOnly && <span>{fav.label}</span>}
-                    {fav.isSubPage && fav.parentId && (
-                      <span
-                        className={
-                          favIconOnly
-                            ? "absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full bg-slate-950 border border-white/25 inline-flex items-center justify-center"
-                            : "inline-flex items-center justify-center h-4 w-4 rounded-full bg-slate-900/90 border border-white/15 shrink-0"
-                        }
-                        aria-hidden="true"
-                      >
-                        <ModuleIcon id={fav.parentId} size={10} badge={false} />
-                      </span>
-                    )}
-                  </button>
-                </HealthTooltip>
-              )
-            })
-          )}
+              })
+            )}
+          </div>
         </div>
       </div>
 

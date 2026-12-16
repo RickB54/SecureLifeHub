@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { toast } from "sonner"
 import { supabase } from "@/lib/supabase"
 import { migrateFavoritesList, normalizeFavoriteId } from "./favoritable-pages"
 
@@ -241,6 +242,8 @@ export interface DashboardSettings {
   favoritesStyle: "auto" | "names" | "icons"
   favorites?: string[]
   includeSensitiveInRecents: boolean
+  /** Per-tile expanded state (default collapsed: false/absent). Saved in dashboard settings. */
+  expandedTiles?: Record<string, boolean>
 }
 
 const LS_KEY = "slh_dashboard_settings_v1"
@@ -270,6 +273,7 @@ export function getDefaultDashboardSettings(): DashboardSettings {
     },
     favoritesStyle: "auto",
     includeSensitiveInRecents: false,
+    expandedTiles: {},
   }
 }
 
@@ -389,6 +393,15 @@ export function sanitizeDashboardSettings(raw: unknown): DashboardSettings {
   const defaultQuickOpen =
     r.defaultQuickOpen !== undefined ? Boolean(r.defaultQuickOpen) : r.defaultExternalOpen !== false
 
+  const expandedTiles: Record<string, boolean> = {}
+  if (r.expandedTiles && typeof r.expandedTiles === "object") {
+    for (const [k, v] of Object.entries(r.expandedTiles)) {
+      if (typeof k === "string" && typeof v === "boolean") {
+        expandedTiles[k] = v
+      }
+    }
+  }
+
   return {
     version: 2,
     coreOrder,
@@ -408,6 +421,7 @@ export function sanitizeDashboardSettings(raw: unknown): DashboardSettings {
       r.favoritesStyle === "names" || r.favoritesStyle === "icons" ? r.favoritesStyle : "auto",
     ...(favorites !== undefined ? { favorites } : {}),
     includeSensitiveInRecents: Boolean(r.includeSensitiveInRecents),
+    expandedTiles,
   }
 }
 
@@ -546,6 +560,7 @@ export function useUnifiedFavorites(userId?: string | null) {
   const toggleFavorite = (id: string) => {
     const norm = normalizeFavoriteId(id)
     if (!norm) return
+    const wasFavorite = favorites.includes(norm)
     updateSettings((prev) => {
       const current = Array.isArray(prev.favorites) ? prev.favorites : []
       const exists = current.includes(norm)
@@ -554,6 +569,7 @@ export function useUnifiedFavorites(userId?: string | null) {
         favorites: exists ? current.filter((x) => x !== norm) : [...current, norm],
       }
     })
+    toast.success(wasFavorite ? "Removed from Favorites" : "Added to Favorites")
   }
 
   const setFavorites = (next: string[]) => {

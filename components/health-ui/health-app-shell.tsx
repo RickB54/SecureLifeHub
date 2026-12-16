@@ -313,11 +313,12 @@ export function HealthAppShell({
             </HealthTooltip>
 
             {currentHealthFavId && (
-              <HealthTooltip content={currentHealthIsFav ? `Remove ${displayTitle} from Favorites` : `Add ${displayTitle} to Favorites`}>
+              <HealthTooltip content={currentHealthIsFav ? "Remove from dashboard favorites" : "Add to dashboard favorites"}>
                 <button
                   type="button"
                   onClick={() => toggleFavorite(currentHealthFavId)}
-                  aria-label={currentHealthIsFav ? `Remove ${displayTitle} from Favorites` : `Add ${displayTitle} to Favorites`}
+                  title={currentHealthIsFav ? "Remove from dashboard favorites" : "Add to dashboard favorites"}
+                  aria-label={currentHealthIsFav ? `Remove ${displayTitle} from dashboard favorites` : `Add ${displayTitle} to dashboard favorites`}
                   className={`min-h-[40px] min-w-[36px] sm:min-w-[40px] rounded-xl border inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                     currentHealthIsFav
                       ? "bg-amber-500/20 border-amber-400/50 text-amber-300"

@@ -27,9 +27,11 @@ import {
 
 interface AdminEgressBarProps {
   onOpenSettings?: () => void
+  /** When pinned in the sticky dashboard bar, keep to ONE slim single line (hide cycle dates until expanded). */
+  slimPinned?: boolean
 }
 
-export function AdminEgressBar({ onOpenSettings }: AdminEgressBarProps) {
+export function AdminEgressBar({ onOpenSettings, slimPinned = false }: AdminEgressBarProps) {
   const { user, isAdmin } = useAuth()
   const router = useRouter()
   const isAllowed = Boolean(isAdmin && user?.id && isEgressAdminEmail(user.email))
@@ -130,56 +132,58 @@ export function AdminEgressBar({ onOpenSettings }: AdminEgressBarProps) {
           }
         }}
         title={expanded ? "Collapse Supabase usage details" : "Expand to view all Supabase usage areas"}
-        className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 cursor-pointer hover:brightness-110 transition-all"
+        className={`px-2.5 sm:px-3 py-1.5 flex ${slimPinned ? "flex-nowrap" : "flex-wrap"} items-center justify-between gap-x-2 gap-y-1 cursor-pointer hover:brightness-110 transition-all`}
       >
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 flex-1">
+        <div className={`flex ${slimPinned ? "flex-nowrap" : "flex-wrap"} items-center gap-x-2 gap-y-1 min-w-0 flex-1`}>
           <div className="flex items-center gap-1.5 min-w-0">
             {expanded ? (
               <ChevronDown className={`h-3.5 w-3.5 shrink-0 ${tier.text}`} />
             ) : (
               <ChevronRight className={`h-3.5 w-3.5 shrink-0 ${tier.text}`} />
             )}
-            <span className={`text-[11px] font-bold whitespace-nowrap ${tier.text}`}>
+            <span className={`text-[11px] font-bold truncate sm:whitespace-nowrap ${tier.text}`}>
               Egress {usedDisplay} / {limitDisplay} GB ({pctDisplay})
             </span>
           </div>
 
-          <div className="h-1.5 w-24 sm:w-32 rounded-full bg-slate-900/90 overflow-hidden shrink-0 hidden sm:block">
+          <div className="h-1.5 w-20 sm:w-28 rounded-full bg-slate-900/90 overflow-hidden shrink-0 hidden md:block">
             <div
               className={`h-full rounded-full ${tier.bar}`}
               style={{ width: `${Math.min(100, Math.max(usedGb > 0 ? 2 : 0, stats.percentUsed))}%` }}
             />
           </div>
 
-          {cycleRangeText ? (
-            <span className="text-[10px] font-medium text-slate-300 whitespace-nowrap">
-              Cycle: {cycleRangeText}
-            </span>
-          ) : (
-            <button
-              type="button"
-              onClick={goToEgressSettings}
-              className="text-[10px] font-semibold text-amber-300 hover:text-amber-200 underline whitespace-nowrap cursor-pointer"
-            >
-              Cycle: not set
-            </button>
+          {!slimPinned && (
+            cycleRangeText ? (
+              <span className="text-[10px] font-medium text-slate-300 whitespace-nowrap">
+                Cycle: {cycleRangeText}
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={goToEgressSettings}
+                className="text-[10px] font-semibold text-amber-300 hover:text-amber-200 underline whitespace-nowrap cursor-pointer"
+              >
+                Cycle: not set
+              </button>
+            )
           )}
 
-          {stats.isStale && (
+          {!slimPinned && stats.isStale && (
             <span className="text-[10px] font-semibold text-amber-300 hidden lg:inline whitespace-nowrap">
               · Update your egress number
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={goToEgressSettings}
             title="Jump directly to Settings > Supabase Egress to update"
             className="text-[11px] font-semibold text-slate-200 hover:text-white inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/5 hover:bg-white/15 border border-white/10 whitespace-nowrap cursor-pointer"
           >
-            <Settings className="h-3 w-3 text-sky-400" />
+            <Settings className="h-3 w-3 text-sky-400 shrink-0" />
             <span>Update</span>
           </button>
 
@@ -192,7 +196,7 @@ export function AdminEgressBar({ onOpenSettings }: AdminEgressBarProps) {
               className="text-[11px] font-semibold text-blue-300 hover:text-blue-200 inline-flex items-center gap-1 whitespace-nowrap"
             >
               <span>Check usage</span>
-              <ExternalLink className="h-3 w-3" />
+              <ExternalLink className="h-3 w-3 shrink-0" />
             </a>
           )}
         </div>

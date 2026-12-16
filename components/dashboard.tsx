@@ -473,6 +473,13 @@ export default function Dashboard({
         journalCount={journalCount}
         contactsCount={contactsCount}
         todoOpenCount={todoOpenCount}
+        recentsOpen={recentsOpen}
+        onSetRecentsOpen={(open) => {
+          setRecentsOpen(open)
+          try {
+            localStorage.setItem("slh_dash_recents_open_v1", String(open))
+          } catch {}
+        }}
       />
 
       {/* Recents Log (collapsible, collapsed by default, 2-tap Clear confirm) */}
