@@ -36,12 +36,18 @@ import {
   QUANTITY_PRESETS,
   autoFillFromSchedules,
   buildMedSyncSnapshot,
+  buildSkipDoseMetadata,
+  buildSlotDoseIsoTimestamp,
+  buildTakeDoseMetadata,
+  buildUndoDoseMetadata,
   classifyMedGroup,
   computeDoorInteractionWarnings,
   computePillBoxSyncChanges,
   copyDaySlots,
   copyDoorSlotToAllDays,
+  getDateForWeekdayInCurrentWeek,
   getLocalDateStr,
+  getMedDoseStateForSlot,
   getPillVisualFromMed,
   getScheduleMismatchWarning,
   getVisibleRows,
@@ -51,6 +57,7 @@ import {
   isMedEndedForPillBox,
   isMedOtcOrSupplement,
   isMedShortTerm,
+  isPillBoxDayActionable,
   movePillBetweenDoors,
   type AutoFillPreviewResult,
   type DayOfWeek,
@@ -58,11 +65,17 @@ import {
   type MedSyncSnapshotMap,
   type PillBoxDisplayItem,
   type PillBoxLayoutSnapshot,
+  type PillBoxMedDoseState,
   type PillBoxRowOrder,
   type PillBoxSlot,
   type PillBoxSyncChange,
   type PillBoxTimeSlot,
 } from "@/lib/pillbox"
+import {
+  executeMedSkipDose,
+  executeMedTakeDose,
+  executeMedUndoDose,
+} from "@/lib/med-dose-runner"
 import {
   createPillBoxLayoutSnapshot,
   deletePillBoxLayoutSnapshot,
@@ -96,6 +109,7 @@ export interface PillBoxModalProps {
   userId?: string | null
   isLocked?: boolean
   allMedRecords: any[]
+  updateItem?: (id: string, updates: any) => Promise<any>
   onOpenAddMed: () => void
   onOpenEditMed: (med: any) => void
 }
@@ -117,12 +131,15 @@ export function PillBoxModal({
   userId,
   isLocked = false,
   allMedRecords,
+  updateItem,
   onOpenAddMed,
   onOpenEditMed,
 }: PillBoxModalProps) {
   const [activeTab, setActiveTab] = useState<"mine" | "other">("mine")
   const [subView, setSubView] = useState<"organizer" | "setup" | "grid" | "guide">(initialSubView)
   const [editMode, setEditMode] = useState(false)
+  const [optimisticMetaByMedId, setOptimisticMetaByMedId] = useState<Record<string, any>>({})
+  const [busyDoseKeys, setBusyDoseKeys] = useState<Record<string, boolean>>({})
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -370,10 +387,52 @@ export function PillBoxModal({
   }, [allMedRecords, displayedSlots])
 
   // Compartment display map (including low-supply flag & schedule mismatch)
+  const effectiveMedById = useMemo(() => {
+    const map = new Map<string, any>()
+    for (const m of allMedRecords) {
+      if (!m?.id) continue
+      const id = String(m.id)
+      const optMeta = optimisticMetaByMedId[id]
+      map.set(id, optMeta ? { ...m, item_metadata: optMeta } : m)
+    }
+    return map
+  }, [allMedRecords, optimisticMetaByMedId])
+
+  const slotsByMedDay = useMemo(() => {
+    const map = new Map<string, PillBoxTimeSlot[]>()
+    for (const s of displayedSlots) {
+      const k = `${s.medication_id}:${s.day_of_week}`
+      const arr = map.get(k) || []
+      if (!arr.includes(s.time_slot)) arr.push(s.time_slot)
+      map.set(k, arr)
+    }
+    return map
+  }, [displayedSlots])
+
+  const doseStateMap = useMemo(() => {
+    const out: Record<string, Record<string, PillBoxMedDoseState>> = {}
+    const now = new Date()
+    for (const s of displayedSlots) {
+      const med = effectiveMedById.get(s.medication_id)
+      if (!med) continue
+      const doorKey = `${s.day_of_week}:${s.time_slot}`
+      if (!out[doorKey]) out[doorKey] = {}
+      const dateStr = getDateForWeekdayInCurrentWeek(s.day_of_week, now)
+      const medSlotsOnDay = slotsByMedDay.get(`${s.medication_id}:${s.day_of_week}`)
+      out[doorKey][String(med.id)] = getMedDoseStateForSlot(
+        med,
+        dateStr,
+        s.time_slot,
+        medSlotsOnDay
+      )
+    }
+    return out
+  }, [displayedSlots, effectiveMedById, slotsByMedDay])
+
   const compartmentMap = useMemo(() => {
     const map: Record<string, PillBoxDisplayItem[]> = {}
     for (const s of displayedSlots) {
-      const med = medById.get(s.medication_id)
+      const med = effectiveMedById.get(s.medication_id)
       if (!med) continue
       const visual = getPillVisualFromMed(med)
       const estimate = calculatePillCountEstimate(med.item_metadata)
@@ -398,7 +457,7 @@ export function PillBoxModal({
       })
     }
     return map
-  }, [displayedSlots, medById, mismatchByMedId])
+  }, [displayedSlots, effectiveMedById, mismatchByMedId])
 
   // Optional label-based interaction warnings on doors (default OFF; cached labels only!)
   const doorWarnings = useMemo(() => {
@@ -596,6 +655,178 @@ export function PillBoxModal({
       saveWeeklyTakenMap(userId || undefined, "mine", next)
       return next
     })
+  }
+
+  // Real Take / Skip / Undo / Take All handlers (same code path as normal Meds view)
+  const setDoseBusy = (busyKey: string, val: boolean) => {
+    setBusyDoseKeys((prev) => {
+      if (val) return { ...prev, [busyKey]: true }
+      const next = { ...prev }
+      delete next[busyKey]
+      return next
+    })
+  }
+
+  const clearOptimisticMed = (medId: string) => {
+    setOptimisticMetaByMedId((prev) => {
+      if (!(medId in prev)) return prev
+      const next = { ...prev }
+      delete next[medId]
+      return next
+    })
+  }
+
+  const handleTakeMedInSlot = async (medId: string, day: DayOfWeek, slot: PillBoxTimeSlot) => {
+    if (!updateItem) return
+    const check = isPillBoxDayActionable(day, new Date(), true)
+    if (!check.allowed) {
+      toast.info(check.disabledReason || "Not available yet")
+      return
+    }
+    const med = effectiveMedById.get(medId)
+    if (!med) return
+    const busyKey = `${day}:${slot}:${medId}`
+    if (busyDoseKeys[busyKey]) return
+
+    const now = new Date()
+    const isoTimestamp = buildSlotDoseIsoTimestamp(day, slot, med, now)
+    const medSlotsOnDay = slotsByMedDay.get(`${medId}:${day}`)
+    const slotObj = displayedSlots.find(
+      (s) => s.medication_id === medId && s.day_of_week === day && s.time_slot === slot
+    )
+    const parsedQty = slotObj ? parseFloat(slotObj.quantity) : NaN
+    const doseQty = Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : undefined
+
+    const preview = buildTakeDoseMetadata(med, {
+      isoTimestamp,
+      doseQty,
+      pillboxSlot: slot,
+      dateStr: check.dateStr,
+      medSlotsOnDay,
+    })
+    if (preview.duplicate || !preview.changed) return
+
+    setDoseBusy(busyKey, true)
+    setOptimisticMetaByMedId((prev) => ({ ...prev, [medId]: preview.updatedMeta }))
+
+    const res = await executeMedTakeDose({
+      med,
+      updateItem,
+      isoTimestamp,
+      doseQty,
+      pillboxSlot: slot,
+      dateStr: check.dateStr,
+      medSlotsOnDay,
+    })
+    setDoseBusy(busyKey, false)
+    if (!res.ok) {
+      clearOptimisticMed(medId)
+      toast.error(res.error || "Could not save taken dose")
+      return
+    }
+    clearOptimisticMed(medId)
+  }
+
+  const handleSkipMedInSlot = async (medId: string, day: DayOfWeek, slot: PillBoxTimeSlot) => {
+    if (!updateItem) return
+    const check = isPillBoxDayActionable(day, new Date(), true)
+    if (!check.allowed) {
+      toast.info(check.disabledReason || "Not available yet")
+      return
+    }
+    const med = effectiveMedById.get(medId)
+    if (!med) return
+    const busyKey = `${day}:${slot}:${medId}`
+    if (busyDoseKeys[busyKey]) return
+
+    const now = new Date()
+    const isoTimestamp = buildSlotDoseIsoTimestamp(day, slot, med, now)
+    const medSlotsOnDay = slotsByMedDay.get(`${medId}:${day}`)
+
+    const preview = buildSkipDoseMetadata(med, {
+      isoTimestamp,
+      reason: "Skipped",
+      pillboxSlot: slot,
+      dateStr: check.dateStr,
+      medSlotsOnDay,
+    })
+    if (preview.duplicate || !preview.changed) return
+
+    setDoseBusy(busyKey, true)
+    setOptimisticMetaByMedId((prev) => ({ ...prev, [medId]: preview.updatedMeta }))
+
+    const res = await executeMedSkipDose({
+      med,
+      updateItem,
+      isoTimestamp,
+      reason: "Skipped",
+      pillboxSlot: slot,
+      dateStr: check.dateStr,
+      medSlotsOnDay,
+    })
+    setDoseBusy(busyKey, false)
+    if (!res.ok) {
+      clearOptimisticMed(medId)
+      toast.error(res.error || "Could not save skipped dose")
+      return
+    }
+    clearOptimisticMed(medId)
+  }
+
+  const handleUndoMedInSlot = async (medId: string, day: DayOfWeek, slot: PillBoxTimeSlot) => {
+    if (!updateItem) return
+    const med = effectiveMedById.get(medId)
+    if (!med) return
+    const doorKey = `${day}:${slot}`
+    const state = doseStateMap[doorKey]?.[medId]
+    if (!state || !state.logType || typeof state.logIndex !== "number" || state.logIndex < 0) return
+
+    const busyKey = `${day}:${slot}:${medId}`
+    if (busyDoseKeys[busyKey]) return
+
+    const preview = buildUndoDoseMetadata(med, state.logType, state.logIndex)
+    if (!preview.changed) return
+
+    setDoseBusy(busyKey, true)
+    setOptimisticMetaByMedId((prev) => ({ ...prev, [medId]: preview.updatedMeta }))
+
+    const res = await executeMedUndoDose({
+      med,
+      updateItem,
+      logType: state.logType,
+      logIndex: state.logIndex,
+    })
+    setDoseBusy(busyKey, false)
+    if (!res.ok) {
+      clearOptimisticMed(medId)
+      toast.error(res.error || "Could not undo dose")
+      return
+    }
+    clearOptimisticMed(medId)
+  }
+
+  const handleTakeAllInSlot = async (day: DayOfWeek, slot: PillBoxTimeSlot) => {
+    if (!updateItem) return
+    const check = isPillBoxDayActionable(day, new Date(), true)
+    if (!check.allowed) {
+      toast.info(check.disabledReason || "Not available yet")
+      return
+    }
+    const doorKey = `${day}:${slot}`
+    const items = compartmentMap[doorKey] || []
+    const untaken = items.filter((item) => doseStateMap[doorKey]?.[item.id]?.status !== "taken")
+    if (untaken.length === 0) return
+
+    const allBusyKey = `${doorKey}:all`
+    if (busyDoseKeys[allBusyKey]) return
+    setDoseBusy(allBusyKey, true)
+    try {
+      for (const item of untaken) {
+        await handleTakeMedInSlot(item.id, day, slot)
+      }
+    } finally {
+      setDoseBusy(allBusyKey, false)
+    }
   }
 
   // Draft slot mutation callbacks
@@ -1682,6 +1913,13 @@ export function PillBoxModal({
                     compartmentMap={compartmentMap}
                     takenMap={takenMap}
                     onToggleTaken={handleToggleTaken}
+                    enableRealDoseActions={Boolean(updateItem)}
+                    doseStateMap={doseStateMap}
+                    busyDoseKeys={busyDoseKeys}
+                    onTakeMedInSlot={(medId, day, slot) => void handleTakeMedInSlot(medId, day, slot)}
+                    onSkipMedInSlot={(medId, day, slot) => void handleSkipMedInSlot(medId, day, slot)}
+                    onUndoMedInSlot={(medId, day, slot) => void handleUndoMedInSlot(medId, day, slot)}
+                    onTakeAllInSlot={(day, slot) => void handleTakeAllInSlot(day, slot)}
                     doorWarnings={doorWarnings}
                     allAddableMeds={allAddableMeds}
                     recentMedIds={recentMedIds}

@@ -808,3 +808,441 @@ export function getPillSlotAriaLabel(
   const takenText = isTaken ? ", marked taken" : ""
   return `${dayName} ${slotLabel}, ${countText}, ${stateText}${takenText}`
 }
+
+export const PILLBOX_ANIMATION_HELP_TEXT =
+  "Lids not animating? Your device may have animations turned off. Android: Settings > Accessibility > turn OFF 'Remove animations' (Samsung: Settings > Accessibility > Visual enhancements > Reduce animations). iPhone: Settings > Accessibility > Motion > turn OFF 'Reduce Motion'. Windows: Settings > Visual effects > turn ON 'Animation effects'. Mac: System Settings > Accessibility > Display > turn OFF 'Reduce motion'. Battery saver or low-power mode can also reduce animations."
+
+export const PILLBOX_REDUCED_MOTION_NOTICE_TEXT =
+  "Animations are reduced because of your device settings. Tap ? for how to change this."
+
+export interface PillBoxMedDoseState {
+  status: "taken" | "skipped" | "pending"
+  logType?: "taken" | "skipped"
+  logIndex?: number
+  timestamp?: string
+  timeLabel?: string
+}
+
+export interface PillBoxDoorProgress {
+  takenCount: number
+  skippedCount: number
+  totalCount: number
+  allTaken: boolean
+}
+
+export function getDateForWeekdayInCurrentWeek(
+  dayOfWeek: DayOfWeek,
+  referenceDate: Date = new Date()
+): string {
+  const sunday = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate() - referenceDate.getDay()
+  )
+  const target = new Date(
+    sunday.getFullYear(),
+    sunday.getMonth(),
+    sunday.getDate() + dayOfWeek
+  )
+  return getLocalDateStr(target)
+}
+
+export function isPillBoxDayActionable(
+  dayOfWeek: DayOfWeek,
+  referenceDate: Date = new Date(),
+  allowPastThisWeek: boolean = true
+): {
+  allowed: boolean
+  isToday: boolean
+  isPast: boolean
+  isFuture: boolean
+  dateStr: string
+  disabledReason?: string
+} {
+  const todayStr = getLocalDateStr(referenceDate)
+  const dateStr = getDateForWeekdayInCurrentWeek(dayOfWeek, referenceDate)
+  const isToday = dateStr === todayStr
+  const isFuture = dateStr > todayStr
+  const isPast = dateStr < todayStr
+  if (isFuture) {
+    return {
+      allowed: false,
+      isToday: false,
+      isPast: false,
+      isFuture: true,
+      dateStr,
+      disabledReason: "Not available yet",
+    }
+  }
+  if (isPast && !allowPastThisWeek) {
+    return {
+      allowed: false,
+      isToday: false,
+      isPast: true,
+      isFuture: false,
+      dateStr,
+      disabledReason: "Past day logging is disabled",
+    }
+  }
+  return {
+    allowed: true,
+    isToday,
+    isPast,
+    isFuture: false,
+    dateStr,
+  }
+}
+
+export function getSlotHourRange(slot: PillBoxTimeSlot): [number, number] {
+  if (slot === "morning") return [0, 11]
+  if (slot === "afternoon") return [12, 16]
+  return [17, 23]
+}
+
+export function getSlotDoseTime(
+  med: any,
+  slot: PillBoxTimeSlot
+): { hh: number; mm: number; timeStr: string } {
+  const [minH, maxH] = getSlotHourRange(slot)
+  const reminders: string[] = Array.isArray(med?.item_metadata?.reminders)
+    ? med.item_metadata.reminders
+    : []
+  for (const r of reminders) {
+    const m = String(r || "").trim().match(/^(\d{1,2}):(\d{2})$/)
+    if (!m) continue
+    const hh = parseInt(m[1], 10)
+    const mm = parseInt(m[2], 10)
+    if (hh >= minH && hh <= maxH && mm >= 0 && mm <= 59) {
+      return {
+        hh,
+        mm,
+        timeStr: `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`,
+      }
+    }
+  }
+  if (slot === "morning") return { hh: 8, mm: 0, timeStr: "08:00" }
+  if (slot === "afternoon") return { hh: 13, mm: 0, timeStr: "13:00" }
+  return { hh: 21, mm: 0, timeStr: "21:00" }
+}
+
+export function formatLocalTime12hFromIso(iso: string): string {
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return ""
+  const hh = d.getHours()
+  const mm = d.getMinutes()
+  const suffix = hh >= 12 ? "PM" : "AM"
+  const h12 = hh % 12 === 0 ? 12 : hh % 12
+  return `${h12}:${String(mm).padStart(2, "0")} ${suffix}`
+}
+
+export function buildSlotDoseIsoTimestamp(
+  dayOfWeek: DayOfWeek,
+  slot: PillBoxTimeSlot,
+  med: any,
+  referenceDate: Date = new Date()
+): string {
+  const dateStr = getDateForWeekdayInCurrentWeek(dayOfWeek, referenceDate)
+  const todayStr = getLocalDateStr(referenceDate)
+  const [yStr, mStr, dStr] = dateStr.split("-")
+  const y = Number(yStr)
+  const m = Number(mStr) - 1
+  const d = Number(dStr)
+
+  if (dateStr === todayStr) {
+    const nowH = referenceDate.getHours()
+    const [minH, maxH] = getSlotHourRange(slot)
+    if (nowH >= minH && nowH <= maxH) {
+      return referenceDate.toISOString()
+    }
+  }
+  const { hh, mm } = getSlotDoseTime(med, slot)
+  return new Date(y, m, d, hh, mm, 0, 0).toISOString()
+}
+
+function doesEntryMatchSlot(
+  entry: any,
+  entryDate: Date,
+  slot: PillBoxTimeSlot,
+  medSlotsOnDay?: PillBoxTimeSlot[]
+): boolean {
+  if (entry && typeof entry === "object" && typeof entry.pillboxSlot === "string") {
+    return entry.pillboxSlot === slot
+  }
+  const [minH, maxH] = getSlotHourRange(slot)
+  const hh = entryDate.getHours()
+  if (hh >= minH && hh <= maxH) return true
+  if (medSlotsOnDay && medSlotsOnDay.length === 1 && medSlotsOnDay[0] === slot) {
+    return true
+  }
+  return false
+}
+
+export function getMedDoseStateForSlot(
+  med: any,
+  dateStr: string,
+  slot: PillBoxTimeSlot,
+  medSlotsOnDay?: PillBoxTimeSlot[]
+): PillBoxMedDoseState {
+  const meta = med?.item_metadata || {}
+  const takenLog: any[] = Array.isArray(meta.takenLog) ? meta.takenLog : []
+  const skippedLog: any[] = Array.isArray(meta.skippedLog) ? meta.skippedLog : []
+
+  let best: {
+    status: "taken" | "skipped"
+    logType: "taken" | "skipped"
+    logIndex: number
+    timestamp: string
+    ms: number
+  } | null = null
+
+  const scan = (arr: any[], kind: "taken" | "skipped") => {
+    for (let i = 0; i < arr.length; i++) {
+      const entry = arr[i]
+      const ts = typeof entry === "string" ? entry : entry?.timestamp
+      if (!ts) continue
+      const d = new Date(ts)
+      if (isNaN(d.getTime())) continue
+      if (getLocalDateStr(d) !== dateStr) continue
+      if (!doesEntryMatchSlot(entry, d, slot, medSlotsOnDay)) continue
+      const ms = d.getTime()
+      if (!best || ms >= best.ms) {
+        best = { status: kind, logType: kind, logIndex: i, timestamp: String(ts), ms }
+      }
+    }
+  }
+
+  scan(skippedLog, "skipped")
+  scan(takenLog, "taken")
+
+  if (!best) return { status: "pending" }
+  const match = best as {
+    status: "taken" | "skipped"
+    logType: "taken" | "skipped"
+    logIndex: number
+    timestamp: string
+    ms: number
+  }
+  return {
+    status: match.status,
+    logType: match.logType,
+    logIndex: match.logIndex,
+    timestamp: match.timestamp,
+    timeLabel: formatLocalTime12hFromIso(match.timestamp),
+  }
+}
+
+export function computeDoorDoseProgress(
+  items: PillBoxDisplayItem[],
+  doseStateByMedId: Record<string, PillBoxMedDoseState>
+): PillBoxDoorProgress {
+  const totalCount = items.length
+  let takenCount = 0
+  let skippedCount = 0
+  for (const item of items) {
+    const st = doseStateByMedId[item.id]?.status
+    if (st === "taken") takenCount += 1
+    else if (st === "skipped") skippedCount += 1
+  }
+  return {
+    takenCount,
+    skippedCount,
+    totalCount,
+    allTaken: totalCount > 0 && takenCount === totalCount,
+  }
+}
+
+function getLatestTakenTimestamp(takenLog: any[]): string | null {
+  if (!takenLog.length) return null
+  const sorted = takenLog
+    .map((e: any) => (typeof e === "string" ? e : e?.timestamp))
+    .filter(Boolean)
+    .sort((a: string, b: string) => new Date(b).getTime() - new Date(a).getTime())
+  return sorted[0] || null
+}
+
+export function buildTakeDoseMetadata(
+  med: any,
+  options: {
+    isoTimestamp: string
+    doseQty?: number
+    pillboxSlot?: PillBoxTimeSlot
+    dateStr?: string
+    medSlotsOnDay?: PillBoxTimeSlot[]
+    nextDoseIso?: string
+    isTracked?: boolean
+  }
+): {
+  changed: boolean
+  duplicate: boolean
+  updatedMeta: any
+  logIndex: number
+} {
+  const meta = med?.item_metadata || {}
+  const takenLog = Array.isArray(meta.takenLog) ? [...meta.takenLog] : []
+  const skippedLog = Array.isArray(meta.skippedLog) ? [...meta.skippedLog] : []
+
+  if (options.pillboxSlot && options.dateStr) {
+    const existing = getMedDoseStateForSlot(
+      med,
+      options.dateStr,
+      options.pillboxSlot,
+      options.medSlotsOnDay
+    )
+    if (existing.status === "taken") {
+      return {
+        changed: false,
+        duplicate: true,
+        updatedMeta: meta,
+        logIndex: existing.logIndex ?? -1,
+      }
+    }
+    if (existing.status === "skipped" && typeof existing.logIndex === "number" && existing.logIndex >= 0) {
+      skippedLog.splice(existing.logIndex, 1)
+    }
+  }
+
+  const doseQty = options.doseQty ?? (parseFloat(String(meta.pillsPerDose ?? "1")) || 1)
+  takenLog.push({
+    timestamp: options.isoTimestamp,
+    dosage: meta.dosage,
+    doseQty,
+    ...(options.pillboxSlot ? { pillboxSlot: options.pillboxSlot } : {}),
+  })
+
+  const updatedMeta: any = {
+    ...meta,
+    takenLog,
+    skippedLog,
+    lastTaken: getLatestTakenTimestamp(takenLog) || options.isoTimestamp,
+    ...(options.nextDoseIso !== undefined ? { nextDose: options.nextDoseIso } : {}),
+  }
+
+  const tracked = options.isTracked ?? Boolean(meta.trackInventory)
+  if (tracked && isMedAsNeededForPillBox(med)) {
+    const pillsStep = parseFloat(String(meta.pillsPerDose ?? doseQty ?? "1")) || 1
+    const currentQty = parseFloat(String(meta.quantity ?? "0")) || 0
+    updatedMeta.quantity = Math.max(0, Math.round((currentQty - pillsStep) * 100) / 100)
+  }
+
+  return {
+    changed: true,
+    duplicate: false,
+    updatedMeta,
+    logIndex: takenLog.length - 1,
+  }
+}
+
+export function buildSkipDoseMetadata(
+  med: any,
+  options: {
+    isoTimestamp: string
+    reason?: string
+    pillboxSlot?: PillBoxTimeSlot
+    dateStr?: string
+    medSlotsOnDay?: PillBoxTimeSlot[]
+    nextDoseIso?: string
+    isTracked?: boolean
+  }
+): {
+  changed: boolean
+  duplicate: boolean
+  updatedMeta: any
+  logIndex: number
+} {
+  const meta = med?.item_metadata || {}
+  const takenLog = Array.isArray(meta.takenLog) ? [...meta.takenLog] : []
+  const skippedLog = Array.isArray(meta.skippedLog) ? [...meta.skippedLog] : []
+  let restoredAsNeededQty = false
+
+  if (options.pillboxSlot && options.dateStr) {
+    const existing = getMedDoseStateForSlot(
+      med,
+      options.dateStr,
+      options.pillboxSlot,
+      options.medSlotsOnDay
+    )
+    if (existing.status === "skipped") {
+      return {
+        changed: false,
+        duplicate: true,
+        updatedMeta: meta,
+        logIndex: existing.logIndex ?? -1,
+      }
+    }
+    if (existing.status === "taken" && typeof existing.logIndex === "number" && existing.logIndex >= 0) {
+      takenLog.splice(existing.logIndex, 1)
+      restoredAsNeededQty = true
+    }
+  }
+
+  skippedLog.push({
+    timestamp: options.isoTimestamp,
+    reason: options.reason?.trim() || "Skipped",
+    ...(options.pillboxSlot ? { pillboxSlot: options.pillboxSlot } : {}),
+  })
+
+  const updatedMeta: any = {
+    ...meta,
+    takenLog,
+    skippedLog,
+    lastTaken: getLatestTakenTimestamp(takenLog),
+    ...(options.nextDoseIso !== undefined ? { nextDose: options.nextDoseIso } : {}),
+  }
+
+  const tracked = options.isTracked ?? Boolean(meta.trackInventory)
+  if (restoredAsNeededQty && tracked && isMedAsNeededForPillBox(med)) {
+    const pillsStep = parseFloat(String(meta.pillsPerDose ?? "1")) || 1
+    const currentQty = parseFloat(String(meta.quantity ?? "0")) || 0
+    updatedMeta.quantity = Math.round((currentQty + pillsStep) * 100) / 100
+  }
+
+  return {
+    changed: true,
+    duplicate: false,
+    updatedMeta,
+    logIndex: skippedLog.length - 1,
+  }
+}
+
+export function buildUndoDoseMetadata(
+  med: any,
+  logType: "taken" | "skipped",
+  logIndex: number,
+  options?: { nextDoseIso?: string; isTracked?: boolean }
+): {
+  changed: boolean
+  updatedMeta: any
+} {
+  const meta = med?.item_metadata || {}
+  const takenLog = Array.isArray(meta.takenLog) ? [...meta.takenLog] : []
+  const skippedLog = Array.isArray(meta.skippedLog) ? [...meta.skippedLog] : []
+
+  if (logType === "taken") {
+    if (logIndex < 0 || logIndex >= takenLog.length) {
+      return { changed: false, updatedMeta: meta }
+    }
+    takenLog.splice(logIndex, 1)
+  } else {
+    if (logIndex < 0 || logIndex >= skippedLog.length) {
+      return { changed: false, updatedMeta: meta }
+    }
+    skippedLog.splice(logIndex, 1)
+  }
+
+  const updatedMeta: any = {
+    ...meta,
+    takenLog,
+    skippedLog,
+    lastTaken: getLatestTakenTimestamp(takenLog),
+    ...(options?.nextDoseIso !== undefined ? { nextDose: options.nextDoseIso } : {}),
+  }
+
+  const tracked = options?.isTracked ?? Boolean(meta.trackInventory)
+  if (logType === "taken" && tracked && isMedAsNeededForPillBox(med)) {
+    const pillsStep = parseFloat(String(meta.pillsPerDose ?? "1")) || 1
+    const currentQty = parseFloat(String(meta.quantity ?? "0")) || 0
+    updatedMeta.quantity = Math.round((currentQty + pillsStep) * 100) / 100
+  }
+
+  return { changed: true, updatedMeta }
+}

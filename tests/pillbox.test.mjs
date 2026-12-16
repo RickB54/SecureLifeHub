@@ -5,20 +5,31 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 import {
-  PILLBOX_SHAPES,
+  PILLBOX_ANIMATION_HELP_TEXT,
   PILLBOX_COLOR_PALETTE,
+  PILLBOX_REDUCED_MOTION_NOTICE_TEXT,
+  PILLBOX_SHAPES,
   autoFillFromSchedules,
   buildMedSyncSnapshot,
+  buildSkipDoseMetadata,
+  buildSlotDoseIsoTimestamp,
+  buildTakeDoseMetadata,
+  buildUndoDoseMetadata,
   classifyMedGroup,
+  computeDoorDoseProgress,
   computeDoorInteractionWarnings,
   computePillBoxSyncChanges,
   copyDaySlots,
   copyDoorSlotToAllDays,
+  getDateForWeekdayInCurrentWeek,
+  getMedDoseStateForSlot,
   getPillSlotAriaLabel,
   getPillVisualFromMed,
   getScheduleMismatchWarning,
+  getSlotDoseTime,
   getVisibleRows,
   isMedActiveForPillBox,
+  isPillBoxDayActionable,
   movePillBetweenDoors,
   normalizePillShapeId,
   parseQuantityForDrawing,
@@ -199,4 +210,204 @@ test("Hard isolation & SQL v2 migration RLS checks", () => {
   assert.ok(sqlV2.includes("ALTER TABLE public.pillbox_layouts ENABLE ROW LEVEL SECURITY"))
   assert.ok(sqlV2.includes("DROP POLICY IF EXISTS"))
   assert.ok(sqlV2.includes("NOTIFY pgrst, 'reload schema';"))
+})
+
+test("Pill Box Take, Skip, Undo, double-tap deduplication, and door progress", () => {
+  // Reference date: Wednesday 2026-12-16 09:15 local time (dayOfWeek = 3)
+  const wedRef = new Date(2026, 11, 16, 9, 15, 0, 0)
+  const wedDate = getDateForWeekdayInCurrentWeek(3, wedRef)
+  assert.equal(wedDate, "2026-12-16")
+
+  const med1 = {
+    id: "syn-med-1",
+    title: "SynthMed Alpha",
+    item_metadata: {
+      dosage: "25mg",
+      frequency: "Once Daily - Night",
+      reminders: ["21:30"],
+      takenLog: [],
+      skippedLog: [],
+    },
+  }
+  const med2 = {
+    id: "syn-med-2",
+    title: "SynthMed Beta",
+    item_metadata: {
+      dosage: "10mg",
+      frequency: "Once Daily - Night",
+      takenLog: [],
+      skippedLog: [],
+    },
+  }
+
+  // Slot dose time respects med reminder when present, falls back to 21:00 for night
+  assert.equal(getSlotDoseTime(med1, "night").timeStr, "21:30")
+  assert.equal(getSlotDoseTime(med2, "night").timeStr, "21:00")
+
+  const iso1 = buildSlotDoseIsoTimestamp(3, "night", med1, wedRef)
+  const taken1 = buildTakeDoseMetadata(med1, {
+    isoTimestamp: iso1,
+    pillboxSlot: "night",
+    dateStr: wedDate,
+    medSlotsOnDay: ["night"],
+  })
+  assert.equal(taken1.changed, true)
+  assert.equal(taken1.duplicate, false)
+  assert.equal(taken1.updatedMeta.takenLog.length, 1)
+
+  const med1AfterTake = { ...med1, item_metadata: taken1.updatedMeta }
+  const state1 = getMedDoseStateForSlot(med1AfterTake, wedDate, "night", ["night"])
+  assert.equal(state1.status, "taken")
+  assert.equal(state1.logIndex, 0)
+
+  // Double-tap Take must NEVER create a duplicate log
+  const dupTake = buildTakeDoseMetadata(med1AfterTake, {
+    isoTimestamp: iso1,
+    pillboxSlot: "night",
+    dateStr: wedDate,
+    medSlotsOnDay: ["night"],
+  })
+  assert.equal(dupTake.changed, false)
+  assert.equal(dupTake.duplicate, true)
+  assert.equal(dupTake.updatedMeta.takenLog.length, 1)
+
+  // Door progress: 1/2 taken
+  const doorItems = [
+    { id: "syn-med-1", name: "SynthMed Alpha", strength: "25mg", quantity: "1", shape: "round", primaryColor: "#FFFFFF" },
+    { id: "syn-med-2", name: "SynthMed Beta", strength: "10mg", quantity: "1", shape: "oval", primaryColor: "#2563EB" },
+  ]
+  const progHalf = computeDoorDoseProgress(doorItems, {
+    "syn-med-1": state1,
+    "syn-med-2": getMedDoseStateForSlot(med2, wedDate, "night", ["night"]),
+  })
+  assert.deepEqual(progHalf, { takenCount: 1, skippedCount: 0, totalCount: 2, allTaken: false })
+
+  // Skip med2 -> progress shows 1 taken, 1 skipped
+  const iso2 = buildSlotDoseIsoTimestamp(3, "night", med2, wedRef)
+  const skipped2 = buildSkipDoseMetadata(med2, {
+    isoTimestamp: iso2,
+    pillboxSlot: "night",
+    dateStr: wedDate,
+    medSlotsOnDay: ["night"],
+  })
+  assert.equal(skipped2.changed, true)
+  const med2AfterSkip = { ...med2, item_metadata: skipped2.updatedMeta }
+  const state2Skip = getMedDoseStateForSlot(med2AfterSkip, wedDate, "night", ["night"])
+  assert.equal(state2Skip.status, "skipped")
+
+  // Take med2 (transitions from skipped -> taken cleanly) -> allTaken = true (2/2)
+  const taken2 = buildTakeDoseMetadata(med2AfterSkip, {
+    isoTimestamp: iso2,
+    pillboxSlot: "night",
+    dateStr: wedDate,
+    medSlotsOnDay: ["night"],
+  })
+  assert.equal(taken2.changed, true)
+  assert.equal(taken2.updatedMeta.skippedLog.length, 0)
+  assert.equal(taken2.updatedMeta.takenLog.length, 1)
+  const med2AfterTake = { ...med2, item_metadata: taken2.updatedMeta }
+  const progAll = computeDoorDoseProgress(doorItems, {
+    "syn-med-1": state1,
+    "syn-med-2": getMedDoseStateForSlot(med2AfterTake, wedDate, "night", ["night"]),
+  })
+  assert.deepEqual(progAll, { takenCount: 2, skippedCount: 0, totalCount: 2, allTaken: true })
+
+  // Undo med1 taken -> back to pending
+  const undone1 = buildUndoDoseMetadata(med1AfterTake, "taken", 0)
+  assert.equal(undone1.changed, true)
+  assert.equal(undone1.updatedMeta.takenLog.length, 0)
+  const state1AfterUndo = getMedDoseStateForSlot(
+    { ...med1, item_metadata: undone1.updatedMeta },
+    wedDate,
+    "night",
+    ["night"]
+  )
+  assert.equal(state1AfterUndo.status, "pending")
+})
+
+test("Sync with normal Meds view, future day disabled, and As-Needed pill count decrement/restore", () => {
+  const wedRef = new Date(2026, 11, 16, 10, 0, 0, 0) // Wed Dec 16, 2026
+  const todayCheck = isPillBoxDayActionable(3, wedRef, true)
+  assert.equal(todayCheck.allowed, true)
+  assert.equal(todayCheck.isToday, true)
+
+  const pastCheck = isPillBoxDayActionable(1, wedRef, true) // Mon Dec 14
+  assert.equal(pastCheck.allowed, true)
+  assert.equal(pastCheck.isPast, true)
+
+  const futureCheck = isPillBoxDayActionable(5, wedRef, true) // Fri Dec 18
+  assert.equal(futureCheck.allowed, false)
+  assert.equal(futureCheck.isFuture, true)
+  assert.equal(futureCheck.disabledReason, "Not available yet")
+
+  // Normal Meds view logs a dose WITHOUT pillboxSlot -> Pill Box sees it immediately
+  const normalLoggedMed = {
+    id: "syn-sync-1",
+    title: "SynthSync",
+    item_metadata: {
+      dosage: "5mg",
+      frequency: "Once Daily - Morning",
+      takenLog: [{ timestamp: new Date(2026, 11, 16, 8, 12, 0, 0).toISOString(), dosage: "5mg", doseQty: 1 }],
+      skippedLog: [],
+    },
+  }
+  const syncState = getMedDoseStateForSlot(normalLoggedMed, "2026-12-16", "morning", ["morning"])
+  assert.equal(syncState.status, "taken")
+  assert.equal(syncState.timeLabel, "8:12 AM")
+
+  // As-needed tracked med decrements pill count on Take and restores on Undo
+  const prnMed = {
+    id: "syn-prn-1",
+    title: "SynthPRN",
+    item_metadata: {
+      dosage: "25mg",
+      frequency: "As needed",
+      trackInventory: true,
+      quantity: 20,
+      pillsPerDose: 1,
+      takenLog: [],
+      skippedLog: [],
+    },
+  }
+  const prnTake = buildTakeDoseMetadata(prnMed, {
+    isoTimestamp: wedRef.toISOString(),
+    pillboxSlot: "morning",
+    dateStr: "2026-12-16",
+    medSlotsOnDay: ["morning"],
+    isTracked: true,
+  })
+  assert.equal(prnTake.updatedMeta.quantity, 19)
+  const prnUndo = buildUndoDoseMetadata(
+    { ...prnMed, item_metadata: prnTake.updatedMeta },
+    "taken",
+    0,
+    { isTracked: true }
+  )
+  assert.equal(prnUndo.updatedMeta.quantity, 20)
+})
+
+test("Hinged-lid CSS animation rules, reduced-motion notice, and animation help text", () => {
+  const organizerSrc = fs.readFileSync(
+    path.join(repoRoot, "components/health-ui/pillbox-organizer.tsx"),
+    "utf8"
+  )
+  assert.ok(organizerSrc.includes("transform-origin: top center"))
+  assert.ok(organizerSrc.includes("rotateX(-100deg)"))
+  assert.ok(organizerSrc.includes("500ms cubic-bezier"))
+  assert.ok(organizerSrc.includes("350ms ease-in"))
+  assert.ok(organizerSrc.includes("pillIdx * 40"))
+  assert.ok(organizerSrc.includes("@media (prefers-reduced-motion: reduce)"))
+  assert.ok(organizerSrc.includes("opacity 150ms ease"))
+  assert.ok(organizerSrc.includes("PILLBOX_ANIMATION_HELP_TEXT"))
+  assert.ok(organizerSrc.includes("PILLBOX_REDUCED_MOTION_NOTICE_TEXT"))
+
+  // Verify exact wording in both lib/pillbox.ts constant and lib/helpContent.ts
+  assert.ok(PILLBOX_ANIMATION_HELP_TEXT.includes("Lids not animating?"))
+  assert.ok(PILLBOX_ANIMATION_HELP_TEXT.includes("Reduce animations"))
+  assert.ok(PILLBOX_ANIMATION_HELP_TEXT.includes("Reduce Motion"))
+  assert.ok(PILLBOX_ANIMATION_HELP_TEXT.includes("Animation effects"))
+  assert.ok(PILLBOX_REDUCED_MOTION_NOTICE_TEXT.includes("Animations are reduced because of your device settings."))
+
+  const helpSrc = fs.readFileSync(path.join(repoRoot, "lib/helpContent.ts"), "utf8")
+  assert.ok(helpSrc.includes("Lids not animating? Your device may have animations turned off."))
 })

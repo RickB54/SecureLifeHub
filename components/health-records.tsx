@@ -3540,6 +3540,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                             userId={user?.id}
                             isLocked={false}
                             allMedRecords={medRecords}
+                            updateItem={updateItem}
                             onOpenAddMed={() => router.push("/?page=type-health-records&tab=meds", { scroll: false })}
                             onOpenEditMed={(med) =>
                                 router.push(

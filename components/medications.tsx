@@ -84,6 +84,7 @@ import {
     normalizePillShapeId,
 } from '@/lib/pillbox'
 import { removeMedicationsFromPillBox } from '@/lib/pillbox-api'
+import { executeMedSkipDose, executeMedTakeDose, executeMedUndoDose } from '@/lib/med-dose-runner'
 import {
     UNCATEGORIZED_MED_CATEGORY,
     downloadMedicationTimelinePDF,
@@ -1676,39 +1677,25 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         overrideTime?: string,
         options?: { fromAlarm?: boolean; skipPrompt?: boolean }
     ) => {
-        const takenLog = Array.isArray(med.item_metadata?.takenLog) ? med.item_metadata.takenLog : []
-        const tracked = isMedTracked(med.item_metadata)
-        const asNeeded = isMedAsNeeded(med.item_metadata)
-        const quantity = parseFloat(med.item_metadata?.quantity || "0")
         const timestamp = overrideTime || new Date().toISOString()
         const doseQty = getCurrentDoseQuantity(med)
-
-        // Calculate next dose based on the time we took it
-        const nextDoseTime = calculateNextDose(med, new Date(timestamp), true)
-
-        const newTakenLog = [...takenLog, { timestamp, dosage: med.item_metadata?.dosage, doseQty }]
-        const updatedMeta: any = {
-            ...med.item_metadata,
-            takenLog: newTakenLog,
-            lastTaken: timestamp,
-            nextDose: nextDoseTime
-        }
-        // Only decrement stored quantity on Take for "as needed" meds;
-        // scheduled meds already count each scheduled dose once via calculatePillCountEstimate.
-        if (tracked && asNeeded) {
-            const pillsStep = parseFloat(med.item_metadata?.pillsPerDose ?? doseQty ?? "1") || 1
-            updatedMeta.quantity = Math.max(0, Math.round((quantity - pillsStep) * 100) / 100)
+        const res = await executeMedTakeDose({
+            med,
+            updateItem,
+            isoTimestamp: timestamp,
+            doseQty,
+        })
+        if (!res.ok) {
+            toast.error(res.error || "Could not log taken dose")
+            return
         }
 
-        await updateItem(med.id, { item_metadata: updatedMeta })
-        upsertSharedHealthRecord({ ...med, item_metadata: updatedMeta })
-
-        if (!options?.skipPrompt) {
+        if (!options?.skipPrompt && typeof res.logIndex === "number" && res.logIndex >= 0) {
             setPendingDoseNote({
                 medId: med.id,
                 medTitle: med.title || "Medication",
                 logType: "taken",
-                index: newTakenLog.length - 1,
+                index: res.logIndex,
                 timestamp,
             })
         }
@@ -1778,24 +1765,27 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
 
 
     const handleSkipMed = async (med: any) => {
-        const skippedLog = Array.isArray(med.item_metadata?.skippedLog) ? med.item_metadata.skippedLog : []
         const timestamp = new Date().toISOString()
-        const nextSkippedLog = [...skippedLog, { timestamp, reason: "Skipped" }]
-        const updatedMeta = {
-            ...med.item_metadata,
-            skippedLog: nextSkippedLog
+        const res = await executeMedSkipDose({
+            med,
+            updateItem,
+            isoTimestamp: timestamp,
+            reason: "Skipped",
+        })
+        if (!res.ok) {
+            toast.error(res.error || "Could not log skipped dose")
+            return
         }
 
-        await updateItem(med.id, { item_metadata: updatedMeta })
-        upsertSharedHealthRecord({ ...med, item_metadata: updatedMeta })
-
-        setPendingDoseNote({
-            medId: med.id,
-            medTitle: med.title || "Medication",
-            logType: "skipped",
-            index: nextSkippedLog.length - 1,
-            timestamp,
-        })
+        if (typeof res.logIndex === "number" && res.logIndex >= 0) {
+            setPendingDoseNote({
+                medId: med.id,
+                medTitle: med.title || "Medication",
+                logType: "skipped",
+                index: res.logIndex,
+                timestamp,
+            })
+        }
 
         // Visual feedback
         toast.success(`✓ Skipped ${med.title}`)
@@ -1803,43 +1793,16 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
 
     const handleDeleteAdherenceLog = async (med: any, logType: "taken" | "skipped", index: number) => {
         if (!confirm(`Remove this ${logType === "taken" ? "Taken" : "Skipped"} log entry?`)) return
-        const meta = med.item_metadata || {}
-        const takenLog = Array.isArray(meta.takenLog) ? [...meta.takenLog] : []
-        const skippedLog = Array.isArray(meta.skippedLog) ? [...meta.skippedLog] : []
-
-        if (logType === "taken") {
-            if (index < 0 || index >= takenLog.length) return
-            takenLog.splice(index, 1)
-        } else {
-            if (index < 0 || index >= skippedLog.length) return
-            skippedLog.splice(index, 1)
+        const res = await executeMedUndoDose({
+            med,
+            updateItem,
+            logType,
+            logIndex: index,
+        })
+        if (!res.ok) {
+            toast.error(res.error || "Could not remove dose log entry")
+            return
         }
-
-        const latestTaken = takenLog.length > 0
-            ? takenLog
-                .map((e: any) => e?.timestamp || e)
-                .filter(Boolean)
-                .sort((a: string, b: string) => new Date(b).getTime() - new Date(a).getTime())[0] || null
-            : null
-
-        const updatedMeta: any = {
-            ...meta,
-            takenLog,
-            skippedLog,
-            lastTaken: latestTaken,
-        }
-
-        // For as-needed tracked meds only, restore pill count when undoing a Taken entry
-        if (logType === "taken" && isMedTracked(meta) && isMedAsNeeded(meta)) {
-            const pillsStep = parseFloat(meta.pillsPerDose ?? "1") || 1
-            const currentQty = parseFloat(meta.quantity ?? "0") || 0
-            updatedMeta.quantity = Math.round((currentQty + pillsStep) * 100) / 100
-        }
-
-        updatedMeta.nextDose = calculateNextDose({ item_metadata: updatedMeta })
-
-        await updateItem(med.id, { item_metadata: updatedMeta })
-        upsertSharedHealthRecord({ ...med, item_metadata: updatedMeta })
         toast.success("Dose log entry removed")
     }
 
@@ -5966,6 +5929,7 @@ ${selectedMed ? `
                     userId={user?.id}
                     isLocked={isLocked}
                     allMedRecords={allMedRecords}
+                    updateItem={updateItem}
                     onOpenAddMed={() => {
                         setSelectedMed(null)
                         setShowEditModal(false)
