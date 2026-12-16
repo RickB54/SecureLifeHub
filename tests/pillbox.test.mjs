@@ -392,7 +392,8 @@ test("Hinged-lid CSS animation rules, reduced-motion notice, and animation help 
     "utf8"
   )
   assert.ok(organizerSrc.includes("transform-origin: top center"))
-  assert.ok(organizerSrc.includes("rotateX(-100deg)"))
+  assert.ok(organizerSrc.includes("rotateX(-110deg)"))
+  assert.ok(organizerSrc.includes("pillbox-lid-back"))
   assert.ok(organizerSrc.includes("500ms cubic-bezier"))
   assert.ok(organizerSrc.includes("350ms ease-in"))
   assert.ok(organizerSrc.includes("pillIdx * 40"))

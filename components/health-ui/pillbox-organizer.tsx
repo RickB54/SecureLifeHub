@@ -1,6 +1,7 @@
 "use client"
 
 import React, { useEffect, useMemo, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -15,6 +16,7 @@ import {
   RotateCcw,
   Search,
   SkipForward,
+  Smartphone,
   Sun,
   Sunrise,
   Trash2,
@@ -105,6 +107,11 @@ export interface PillBoxOrganizerProps {
   onSkipMedInSlot?: (medId: string, day: DayOfWeek, slot: PillBoxTimeSlot) => void
   onUndoMedInSlot?: (medId: string, day: DayOfWeek, slot: PillBoxTimeSlot) => void
   onTakeAllInSlot?: (day: DayOfWeek, slot: PillBoxTimeSlot) => void
+  /** Phone layout preference (ignored on desktop >= 768px) */
+  phoneLayout?: "portrait" | "landscape"
+  onChangePhoneLayout?: (layout: "portrait" | "landscape") => void
+  /** Increment to replay a sample lid open/close animation */
+  replaySignal?: number
 }
 
 const PILLBOX_RM_NOTICE_STORAGE_KEY = "slh_pillbox_rm_notice_dismissed_v1"
@@ -115,6 +122,7 @@ const ROW_META: Record<
     label: string
     shortCode: string
     lidClosedBg: string
+    lidBackBg: string
     lidBorder: string
     lidText: string
     badgeBg: string
@@ -127,6 +135,7 @@ const ROW_META: Record<
     label: "Morning",
     shortCode: "am",
     lidClosedBg: "from-sky-400/95 via-sky-500/90 to-blue-500/95",
+    lidBackBg: "from-sky-900 via-sky-950 to-slate-950 border-sky-400/60",
     lidBorder: "border-sky-200/70",
     lidText: "text-slate-950",
     badgeBg: "bg-sky-950/80 text-sky-100 border-sky-200/50",
@@ -138,6 +147,7 @@ const ROW_META: Record<
     label: "Afternoon",
     shortCode: "aft",
     lidClosedBg: "from-amber-300/95 via-yellow-400/95 to-amber-400/95",
+    lidBackBg: "from-amber-900 via-amber-950 to-slate-950 border-amber-400/60",
     lidBorder: "border-amber-200/80",
     lidText: "text-slate-950",
     badgeBg: "bg-amber-950/80 text-amber-100 border-amber-200/50",
@@ -149,6 +159,7 @@ const ROW_META: Record<
     label: "Night",
     shortCode: "pm",
     lidClosedBg: "from-purple-500/95 via-purple-600/90 to-purple-700/95",
+    lidBackBg: "from-purple-900 via-purple-950 to-slate-950 border-purple-400/60",
     lidBorder: "border-purple-300/60",
     lidText: "text-white",
     badgeBg: "bg-purple-950/75 text-purple-100 border-purple-300/40",
@@ -191,6 +202,9 @@ export function PillBoxOrganizer({
   onSkipMedInSlot,
   onUndoMedInSlot,
   onTakeAllInSlot,
+  phoneLayout = "portrait",
+  onChangePhoneLayout,
+  replaySignal = 0,
 }: PillBoxOrganizerProps) {
   const [openDoorKey, setOpenDoorKey] = useState<string | null>(() => {
     if (highlightDoorParam === "today") {
@@ -205,7 +219,100 @@ export function PillBoxOrganizer({
   const [animHelpOpen, setAnimHelpOpen] = useState(false)
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false)
   const [rmNoticeDismissed, setRmNoticeDismissed] = useState(true)
+  const [isPhoneViewport, setIsPhoneViewport] = useState(false)
+  const [isPortraitOrientation, setIsPortraitOrientation] = useState(false)
+  const [mountedClient, setMountedClient] = useState(false)
   const animHelpRef = useRef<HTMLDivElement | null>(null)
+  const replayTimersRef = useRef<number[]>([])
+
+  useEffect(() => {
+    setMountedClient(true)
+    if (typeof window === "undefined") return
+    const updateViewport = () => {
+      const w = window.innerWidth
+      const h = window.innerHeight
+      // Treat narrow viewports (or phone rotated to landscape with short height < 520px and width < 960px) as phone
+      const isPhone = w < 768 || (h < 520 && w < 960)
+      setIsPhoneViewport(isPhone)
+      setIsPortraitOrientation(h > w)
+    }
+    updateViewport()
+    window.addEventListener("resize", updateViewport)
+    window.addEventListener("orientationchange", updateViewport)
+    return () => {
+      window.removeEventListener("resize", updateViewport)
+      window.removeEventListener("orientationchange", updateViewport)
+    }
+  }, [])
+
+  const isPhoneLandscapeActive = isPhoneViewport && phoneLayout === "landscape"
+  const isPhonePortraitActive = isPhoneViewport && phoneLayout !== "landscape"
+
+  // Attempt fullscreen + landscape orientation lock when Phone Landscape mode is active
+  useEffect(() => {
+    if (!isPhoneLandscapeActive || typeof window === "undefined") return
+    let active = true
+    const tryLock = async () => {
+      try {
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen()
+        }
+      } catch {
+        // Ignore fullscreen rejection (browser policy / iOS)
+      }
+      if (!active) return
+      try {
+        const orient = (window.screen as any)?.orientation
+        if (orient && typeof orient.lock === "function") {
+          await orient.lock("landscape")
+        }
+      } catch {
+        // Ignore orientation lock failure; CSS 90deg fallback handles portrait screens
+      }
+    }
+    void tryLock()
+    return () => {
+      active = false
+      try {
+        const orient = (window.screen as any)?.orientation
+        if (orient && typeof orient.unlock === "function") {
+          orient.unlock()
+        }
+      } catch {
+        // Ignore
+      }
+      try {
+        if (document.fullscreenElement && document.exitFullscreen) {
+          void document.exitFullscreen()
+        }
+      } catch {
+        // Ignore
+      }
+    }
+  }, [isPhoneLandscapeActive])
+
+  // Replay sample lid animation when requested from Options
+  useEffect(() => {
+    if (!replaySignal || replaySignal <= 0) return
+    replayTimersRef.current.forEach((id) => window.clearTimeout(id))
+    replayTimersRef.current = []
+
+    const targetRow = getVisibleRows(includeAfternoon, rowOrder)[0] || "morning"
+    const sampleKey = `${todayDayIndex}:${targetRow}`
+    setOpenDoorKey(null)
+    const t1 = window.setTimeout(() => {
+      setOpenDoorKey(sampleKey)
+    }, 60)
+    const t2 = window.setTimeout(() => {
+      setOpenDoorKey((prev) => (prev === sampleKey ? null : prev))
+    }, 1050)
+    replayTimersRef.current = [t1, t2]
+
+    return () => {
+      replayTimersRef.current.forEach((id) => window.clearTimeout(id))
+      replayTimersRef.current = []
+    }
+  }, [replaySignal, includeAfternoon, rowOrder, todayDayIndex])
 
   useEffect(() => {
     if (typeof window === "undefined") return
@@ -351,88 +458,616 @@ export function PillBoxOrganizer({
     return computeDoorDoseProgress(openDetails.items, openSlotDoseMap)
   }, [openDetails, openSlotDoseMap])
 
-  return (
-    <div className="space-y-4">
-      <style>{`
-        .pillbox-door-stage {
-          perspective: 900px;
-          transform-style: preserve-3d;
-        }
+  const renderDoorCompartment = (
+    day: { index: DayOfWeek; short: string; full: string },
+    slot: PillBoxTimeSlot,
+    compactPortrait: boolean
+  ) => {
+    const meta = ROW_META[slot]
+    const key = `${day.index}:${slot}`
+    const items = compartmentMap[key] || []
+    const isOpen = openDoorKey === key
+    const isToday = day.index === todayDayIndex
+    const slotDoseStates = doseStateMap[key] || {}
+    const doorProgress = enableRealDoseActions
+      ? computeDoorDoseProgress(items, slotDoseStates)
+      : null
+    const isTaken = enableRealDoseActions
+      ? Boolean(doorProgress?.allTaken)
+      : Boolean(takenMap[key])
+    const hasMismatch = items.some((it) => Boolean(it.mismatchWarning))
+    const warnings = doorWarnings[key] || []
+    const hasInteractionWarn = warnings.length > 0
+
+    const pillIcons: Array<{
+      renderKey: string
+      item: PillBoxDisplayItem
+      isFraction: boolean
+    }> = []
+    for (const item of items) {
+      const parsed = parseQuantityForDrawing(item.quantity)
+      for (let i = 0; i < parsed.wholeCount; i++) {
+        pillIcons.push({
+          renderKey: `${item.id}-${i}`,
+          item,
+          isFraction: parsed.hasFraction && i === parsed.wholeCount - 1,
+        })
+      }
+    }
+
+    const visiblePills = pillIcons.slice(0, compactPortrait ? 4 : MAX_PILLS_DRAWN)
+    const overflowCount = Math.max(0, pillIcons.length - visiblePills.length)
+    const totalPillUnits = pillIcons.length
+    const ariaLabel = getPillSlotAriaLabel(day.index, slot, totalPillUnits, isOpen, isTaken)
+    const isDragTarget = dragOverKey === key
+    const allTakenGreen = Boolean(enableRealDoseActions && doorProgress?.allTaken)
+
+    return (
+      <div
+        key={key}
+        data-open={isOpen ? "true" : "false"}
+        data-door-key={key}
+        onDragOver={(e) => {
+          if (!editMode || !onDropMedOnDoor) return
+          e.preventDefault()
+          e.dataTransfer.dropEffect = e.ctrlKey || e.altKey || copyDragMode ? "copy" : "move"
+          if (dragOverKey !== key) setDragOverKey(key)
+        }}
+        onDragLeave={() => {
+          if (dragOverKey === key) setDragOverKey(null)
+        }}
+        onDrop={(e) => {
+          if (!editMode || !onDropMedOnDoor) return
+          e.preventDefault()
+          setDragOverKey(null)
+          try {
+            const raw = e.dataTransfer.getData("application/json")
+            if (!raw) return
+            const parsed = JSON.parse(raw)
+            if (!parsed?.medId) return
+            onDropMedOnDoor({
+              medId: String(parsed.medId),
+              toDay: day.index,
+              toSlot: slot,
+              fromDay: parsed.fromDay !== undefined ? (Number(parsed.fromDay) as DayOfWeek) : undefined,
+              fromSlot: parsed.fromSlot as PillBoxTimeSlot | undefined,
+              copyMode: Boolean(e.ctrlKey || e.altKey || copyDragMode || parsed.fromDay === undefined),
+            })
+          } catch {
+            // Ignore malformed drag payload
+          }
+        }}
+        className={`pillbox-door-stage relative ${
+          compactPortrait ? "min-h-[58px]" : "min-h-[106px] sm:min-h-[116px]"
+        } rounded-xl ${isOpen ? "z-30" : "z-10"} ${
+          isDragTarget
+            ? "ring-2 ring-sky-400"
+            : selectedTrayMedId && editMode
+              ? "ring-2 ring-dashed ring-purple-500/80"
+              : isToday && !compactPortrait
+                ? "ring-2 ring-emerald-500 ring-offset-1 ring-offset-white"
+                : ""
+        }`}
+      >
+        {/* Recessed Compartment Tray (always mounted beneath the hinged lid) */}
+        <div
+          className={`pillbox-tray absolute inset-0 rounded-xl border-2 ${
+            compactPortrait ? "p-1" : "p-1.5"
+          } flex flex-col justify-between ${meta.trayBg} shadow-inner`}
+        >
+          {/* Subtle interior brightness boost while lid is open */}
+          <div
+            data-open={isOpen ? "true" : "false"}
+            className="pillbox-tray-glow absolute inset-0 rounded-xl bg-gradient-to-b from-white/[0.14] via-white/[0.04] to-transparent"
+          />
+
+          {items.length === 0 ? (
+            <div className="relative z-10 flex-1 flex flex-col items-center justify-center text-center px-1">
+              <span className="text-[10px] font-semibold text-slate-400">Empty</span>
+              {editMode && isOpen && onAddPillToDoor && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setAddPickerOpen(true)
+                  }}
+                  className="mt-0.5 text-[10px] font-bold text-sky-300 hover:text-sky-200 underline cursor-pointer"
+                >
+                  + Add
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="relative z-10 flex-1 flex flex-wrap items-center justify-center content-center gap-1 p-0.5">
+              {visiblePills.map((p, pillIdx) => {
+                const tipKey = `${key}:${p.renderKey}`
+                const medDoseState = enableRealDoseActions ? slotDoseStates[p.item.id] : undefined
+                const isPillSelected = isOpen && selectedPillId === p.item.id
+                return (
+                  <button
+                    key={p.renderKey}
+                    type="button"
+                    style={{
+                      transitionDelay: isOpen ? `${pillIdx * 40}ms` : "0ms",
+                    }}
+                    draggable={editMode && Boolean(onDropMedOnDoor)}
+                    onDragStart={(e) => {
+                      if (!editMode) return
+                      e.dataTransfer.setData(
+                        "application/json",
+                        JSON.stringify({
+                          medId: p.item.id,
+                          fromDay: day.index,
+                          fromSlot: slot,
+                        })
+                      )
+                      e.dataTransfer.effectAllowed = "copyMove"
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setActiveTooltipPillKey((prev) => (prev === tipKey ? null : tipKey))
+                      setSelectedPillId((prev) => (prev === p.item.id ? null : p.item.id))
+                    }}
+                    title={`${p.item.name}${p.item.strength ? ` (${p.item.strength})` : ""} • Qty: ${p.item.quantity}${p.item.imprint ? ` • ${p.item.imprint}` : ""}`}
+                    className={`pillbox-pill-reveal relative group/pill rounded-full p-0.5 hover:scale-110 focus:outline-none focus:ring-2 focus:ring-white ${
+                      isPillSelected ? "ring-2 ring-emerald-300 bg-emerald-500/20 scale-105" : ""
+                    } ${editMode ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`}
+                    aria-label={`${p.item.name} ${p.item.strength}, quantity ${p.item.quantity}${medDoseState?.status === "taken" ? ", taken" : medDoseState?.status === "skipped" ? ", skipped" : ""}`}
+                    aria-pressed={isPillSelected}
+                  >
+                    <PillSvg
+                      shape={p.item.shape}
+                      primaryColor={p.item.primaryColor}
+                      secondaryColor={p.item.secondaryColor}
+                      imprint={p.item.imprint}
+                      size={compactPortrait ? 18 : visiblePills.length > 4 ? 20 : 24}
+                    />
+                    {p.isFraction && (
+                      <span className="absolute -bottom-1 -right-1 px-1 rounded bg-slate-950/90 border border-white/25 text-[8px] font-black text-amber-300 leading-tight">
+                        {p.item.quantity}
+                      </span>
+                    )}
+                    {enableRealDoseActions && medDoseState?.status === "taken" && (
+                      <span
+                        className="absolute -top-1 -right-1 h-3.5 w-3.5 rounded-full bg-emerald-500 text-white border border-slate-950 inline-flex items-center justify-center shadow"
+                        title={`Taken${medDoseState.timeLabel ? ` at ${medDoseState.timeLabel}` : ""}`}
+                      >
+                        <Check className="h-2.5 w-2.5 stroke-[3]" />
+                      </span>
+                    )}
+                    {enableRealDoseActions && medDoseState?.status === "skipped" && (
+                      <span
+                        className="absolute -top-1 -right-1 h-3.5 w-3.5 rounded-full bg-slate-500 text-white border border-slate-950 inline-flex items-center justify-center shadow"
+                        title="Skipped"
+                      >
+                        <SkipForward className="h-2 w-2" />
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+              {overflowCount > 0 && (
+                <span className="pillbox-pill-reveal px-1.5 py-0.5 rounded-full bg-white/15 border border-white/25 text-[10px] font-black text-white">
+                  +{overflowCount}
+                </span>
+              )}
+            </div>
+          )}
+
+          {isOpen && (
+            <div className="relative z-10 flex items-center justify-between gap-1 pt-0.5 border-t border-white/10">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setOpenDoorKey(null)
+                  setActiveTooltipPillKey(null)
+                  setSelectedPillId(null)
+                }}
+                className="text-[10px] font-bold text-slate-300 hover:text-white px-1 py-0.5 rounded hover:bg-white/10 cursor-pointer"
+              >
+                Close
+              </button>
+              {enableRealDoseActions && doorProgress && doorProgress.totalCount > 0 ? (
+                <span
+                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border ${
+                    doorProgress.allTaken
+                      ? "bg-emerald-500/25 border-emerald-400/60 text-emerald-200"
+                      : "bg-white/5 border-white/15 text-slate-300"
+                  }`}
+                >
+                  {doorProgress.allTaken && <Check className="h-2.5 w-2.5" />}
+                  <span>
+                    {doorProgress.takenCount}/{doorProgress.totalCount}
+                  </span>
+                </span>
+              ) : !enableRealDoseActions ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onToggleTaken(key)
+                  }}
+                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border transition-colors cursor-pointer ${
+                    isTaken
+                      ? "bg-emerald-500/25 border-emerald-400/60 text-emerald-200"
+                      : "bg-white/5 border-white/15 text-slate-300 hover:bg-white/10"
+                  }`}
+                  title="Optional weekly check-off (stored locally per week; separate from adherence logs)"
+                >
+                  <Check className="h-2.5 w-2.5" />
+                  <span>{isTaken ? "Taken" : "Mark"}</span>
+                </button>
+              ) : null}
+            </div>
+          )}
+        </div>
+
+        {/* Soft shadow cast by hinged lid onto the compartment */}
+        <div
+          data-open={isOpen ? "true" : "false"}
+          aria-hidden="true"
+          className="pillbox-lid-shadow absolute inset-x-1 top-0 h-5 rounded-b-xl bg-gradient-to-b from-black/75 via-black/30 to-transparent z-10"
+        />
+
+        {/* ONE Persistent 3D Hinged Lid Element (stays visible & tilted back when open) */}
+        <button
+          type="button"
+          data-open={isOpen ? "true" : "false"}
+          data-pillbox-lid={key}
+          aria-label={ariaLabel}
+          aria-expanded={isOpen}
+          onClick={() => handleDoorClick(day.index, slot, key)}
+          className="pillbox-lid absolute inset-0 z-20 w-full h-full rounded-xl cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500"
+        >
+          {/* Front Face of the Lid */}
+          <span
+            className={`pillbox-lid-face pillbox-lid-front rounded-xl bg-gradient-to-b ${
+              allTakenGreen
+                ? "from-emerald-400/95 via-emerald-500/90 to-green-600/95 border-emerald-200/80"
+                : `${meta.lidClosedBg} ${meta.lidBorder}`
+            } border-2 shadow-[inset_0_2px_4px_rgba(255,255,255,0.45),0_3px_8px_rgba(15,23,42,0.22)] flex flex-col items-center justify-between ${
+              compactPortrait ? "p-1" : "p-2"
+            }`}
+          >
+            {/* Top hinge ridge + optional warning badges */}
+            <span className="w-full flex items-center justify-between gap-1">
+              <span className="w-3" />
+              <span className="w-7 h-1 rounded-full bg-white/55" />
+              <span className="flex items-center gap-0.5">
+                {hasInteractionWarn && (
+                  <span
+                    className="h-3.5 w-3.5 rounded-full bg-amber-500 text-slate-950 inline-flex items-center justify-center shadow"
+                    title={warnings.map((w) => w.message).join(" ")}
+                  >
+                    <AlertTriangle className="h-2 w-2" />
+                  </span>
+                )}
+                {hasMismatch && !hasInteractionWarn && (
+                  <span
+                    className="h-3.5 w-3.5 rounded-full bg-amber-950/85 text-amber-300 border border-amber-300/60 inline-flex items-center justify-center text-[8px] font-black"
+                    title="One or more medications in this door differ from their saved schedule"
+                  >
+                    !
+                  </span>
+                )}
+              </span>
+            </span>
+
+            {/* Day + AM/PM label */}
+            {!compactPortrait ? (
+              <span className="text-center leading-tight block">
+                <span
+                  className={`block text-sm font-black tracking-wide ${
+                    allTakenGreen ? "text-white" : meta.lidText
+                  }`}
+                >
+                  {day.short}
+                </span>
+                <span
+                  className={`block text-[11px] font-bold uppercase opacity-90 ${
+                    allTakenGreen ? "text-emerald-50" : meta.lidText
+                  }`}
+                >
+                  {meta.shortCode}
+                </span>
+              </span>
+            ) : (
+              <span
+                className={`text-[11px] font-black uppercase leading-none ${
+                  allTakenGreen ? "text-white" : meta.lidText
+                }`}
+              >
+                {meta.shortCode}
+              </span>
+            )}
+
+            {/* Pill-count / Progress badge + Taken check */}
+            <span className="flex items-center justify-center gap-1 w-full">
+              {enableRealDoseActions && doorProgress && doorProgress.totalCount > 0 ? (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold border leading-none ${
+                    doorProgress.allTaken
+                      ? "bg-emerald-950/75 text-emerald-100 border-emerald-200/60"
+                      : meta.badgeBg
+                  }`}
+                  title={`${doorProgress.takenCount} of ${doorProgress.totalCount} medications taken`}
+                >
+                  {doorProgress.takenCount}/{doorProgress.totalCount}
+                </span>
+              ) : (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold border leading-none ${meta.badgeBg}`}
+                >
+                  {totalPillUnits === 0
+                    ? "Empty"
+                    : compactPortrait
+                      ? `${totalPillUnits}`
+                      : `${totalPillUnits} ${totalPillUnits === 1 ? "pill" : "pills"}`}
+                </span>
+              )}
+              {isTaken && (
+                <span
+                  className="h-4 w-4 rounded-full bg-emerald-600 text-white inline-flex items-center justify-center border border-white/70"
+                  title={
+                    enableRealDoseActions
+                      ? "All medications in this door taken"
+                      : "Checked off for this week"
+                  }
+                >
+                  <Check className="h-2.5 w-2.5" />
+                </span>
+              )}
+            </span>
+          </span>
+
+          {/* Darker Inner/Back Face of the Lid (visible when tilted open at -110deg) */}
+          <span
+            aria-hidden="true"
+            className={`pillbox-lid-face pillbox-lid-back rounded-xl bg-gradient-to-b ${
+              allTakenGreen
+                ? "from-emerald-900 via-emerald-950 to-slate-950 border-emerald-400/70"
+                : meta.lidBackBg
+            } border-2 shadow-[inset_0_3px_10px_rgba(0,0,0,0.65),0_-4px_12px_rgba(0,0,0,0.45)] flex flex-col items-center justify-between p-1.5`}
+          >
+            <span className="w-8 h-1 rounded-full bg-white/25" />
+            <span className="text-[9px] font-bold uppercase tracking-wider text-white/80">
+              {day.short} {meta.shortCode}
+            </span>
+            <span className="text-[8px] font-semibold text-white/60">Tap to close</span>
+          </span>
+        </button>
+      </div>
+    )
+  }
+
+  const organizerStyles = (
+    <style>{`
+      .pillbox-door-stage {
+        perspective: 900px;
+        transform-style: preserve-3d;
+        overflow: visible;
+      }
+      .pillbox-lid {
+        transform-style: preserve-3d;
+        transform-origin: top center;
+        transform: rotateX(0deg);
+        opacity: 1;
+        transition: transform 350ms ease-in;
+        will-change: transform;
+        background: transparent;
+        border: 0;
+        padding: 0;
+      }
+      .pillbox-lid[data-open="true"] {
+        transform: rotateX(-110deg);
+        transition: transform 500ms cubic-bezier(0.34, 1.28, 0.64, 1);
+      }
+      .pillbox-lid-face {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        backface-visibility: hidden;
+        -webkit-backface-visibility: hidden;
+      }
+      .pillbox-lid-front {
+        transform: rotateX(0deg);
+      }
+      .pillbox-lid-back {
+        transform: rotateX(180deg);
+      }
+      .pillbox-lid-shadow {
+        transform-origin: top center;
+        transform: scaleY(0.08);
+        opacity: 0;
+        transition: transform 350ms ease-in, opacity 280ms ease-in;
+        will-change: transform, opacity;
+        pointer-events: none;
+      }
+      .pillbox-lid-shadow[data-open="true"] {
+        transform: scaleY(1);
+        opacity: 0.5;
+        transition: transform 500ms cubic-bezier(0.34, 1.28, 0.64, 1), opacity 420ms ease-out;
+      }
+      .pillbox-tray-glow {
+        opacity: 0;
+        transition: opacity 350ms ease-in;
+        will-change: opacity;
+        pointer-events: none;
+      }
+      .pillbox-tray-glow[data-open="true"] {
+        opacity: 1;
+        transition: opacity 480ms ease-out;
+      }
+      .pillbox-pill-reveal {
+        opacity: 0;
+        transform: translateY(8px) scale(0.92);
+        transition: transform 220ms ease-in, opacity 180ms ease-in;
+        will-change: transform, opacity;
+      }
+      .pillbox-door-stage[data-open="true"] .pillbox-pill-reveal {
+        opacity: 1;
+        transform: translateY(0px) scale(1);
+        transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 260ms ease-out;
+      }
+      @media (prefers-reduced-motion: reduce) {
         .pillbox-lid {
-          transform-origin: top center;
-          transform: rotateX(0deg);
-          opacity: 1;
-          transition: transform 350ms ease-in, opacity 220ms ease-in;
-          backface-visibility: hidden;
-          will-change: transform, opacity;
+          transition: opacity 150ms ease !important;
+          transform: none !important;
         }
         .pillbox-lid[data-open="true"] {
-          transform: rotateX(-100deg);
-          opacity: 0.92;
-          pointer-events: none;
-          transition: transform 500ms cubic-bezier(0.34, 1.32, 0.64, 1), opacity 260ms ease-out;
+          transform: none !important;
+          opacity: 0 !important;
+          pointer-events: none !important;
         }
-        .pillbox-lid-shadow {
-          transform-origin: top center;
-          transform: scaleY(0.08);
-          opacity: 0;
-          transition: transform 350ms ease-in, opacity 280ms ease-in;
-          will-change: transform, opacity;
-          pointer-events: none;
-        }
+        .pillbox-lid-shadow,
         .pillbox-lid-shadow[data-open="true"] {
-          transform: scaleY(1);
-          opacity: 0.45;
-          transition: transform 500ms cubic-bezier(0.34, 1.32, 0.64, 1), opacity 420ms ease-out;
+          transition: opacity 150ms ease !important;
+          transform: none !important;
+          opacity: 0 !important;
         }
-        .pillbox-tray-glow {
-          opacity: 0;
-          transition: opacity 350ms ease-in;
-          will-change: opacity;
-          pointer-events: none;
-        }
+        .pillbox-tray-glow,
         .pillbox-tray-glow[data-open="true"] {
-          opacity: 1;
-          transition: opacity 480ms ease-out;
+          transition: opacity 150ms ease !important;
         }
-        .pillbox-pill-reveal {
-          opacity: 0;
-          transform: translateY(8px) scale(0.92);
-          transition: transform 220ms ease-in, opacity 180ms ease-in;
-          will-change: transform, opacity;
-        }
+        .pillbox-pill-reveal,
         .pillbox-door-stage[data-open="true"] .pillbox-pill-reveal {
-          opacity: 1;
-          transform: translateY(0px) scale(1);
-          transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 260ms ease-out;
+          transition: opacity 150ms ease !important;
+          transition-delay: 0ms !important;
+          transform: none !important;
         }
-        @media (prefers-reduced-motion: reduce) {
-          .pillbox-lid {
-            transition: opacity 150ms ease !important;
-            transform: none !important;
-          }
-          .pillbox-lid[data-open="true"] {
-            transform: none !important;
-            opacity: 0 !important;
-          }
-          .pillbox-lid-shadow,
-          .pillbox-lid-shadow[data-open="true"] {
-            transition: opacity 150ms ease !important;
-            transform: none !important;
-            opacity: 0 !important;
-          }
-          .pillbox-tray-glow,
-          .pillbox-tray-glow[data-open="true"] {
-            transition: opacity 150ms ease !important;
-          }
-          .pillbox-pill-reveal,
-          .pillbox-door-stage[data-open="true"] .pillbox-pill-reveal {
-            transition: opacity 150ms ease !important;
-            transition-delay: 0ms !important;
-            transform: none !important;
-          }
-        }
-      `}</style>
+      }
+    `}</style>
+  )
+
+  const wideOrganizerCase = (
+    <div className="pt-10 sm:pt-12 pb-2 overflow-visible">
+      <div className="w-full rounded-2xl bg-gradient-to-b from-slate-100 via-white to-slate-200 p-3 sm:p-4 shadow-[0_18px_45px_rgba(0,0,0,0.45)] border-2 border-white/90 overflow-visible">
+        <div className="space-y-3 overflow-visible">
+          {rows.map((slot) => {
+            const meta = ROW_META[slot]
+            const RowIcon = meta.icon
+            return (
+              <div
+                key={slot}
+                className="grid grid-cols-[58px_repeat(7,minmax(0,1fr))] gap-1.5 sm:gap-2 items-stretch overflow-visible"
+              >
+                <div className="flex flex-col items-center justify-center rounded-xl bg-slate-200/90 border border-slate-300 text-slate-700 px-1 py-2 select-none">
+                  <RowIcon className="h-4 w-4 mb-0.5" />
+                  <span className="text-[10px] font-black uppercase tracking-tight leading-none text-center">
+                    {meta.label}
+                  </span>
+                </div>
+
+                {PILLBOX_DAYS.map((day) => renderDoorCompartment(day, slot, false))}
+              </div>
+            )
+          })}
+        </div>
+
+        {/* White Molded Front Base with Bold Day Labels (SUN - SAT) */}
+        <div className="mt-3 pt-2.5 border-t-2 border-slate-300/90 grid grid-cols-[58px_repeat(7,minmax(0,1fr))] gap-1.5 sm:gap-2 items-center">
+          <div className="text-[9px] font-black uppercase tracking-widest text-slate-500 text-center">
+            WEEK
+          </div>
+          {PILLBOX_DAYS.map((day) => {
+            const isToday = day.index === todayDayIndex
+            return (
+              <div
+                key={`base-${day.index}`}
+                className={`text-center py-1 rounded-lg font-black tracking-wider text-xs sm:text-sm ${
+                  isToday ? "bg-emerald-600 text-white shadow-sm" : "text-slate-900"
+                }`}
+              >
+                {day.short}
+                {isToday && (
+                  <span className="ml-1 text-[9px] font-bold uppercase opacity-90">Today</span>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    </div>
+  )
+
+  const portraitPhoneOrganizerCase = (
+    <div
+      data-pillbox-layout="portrait"
+      className="pt-8 pb-2 overflow-visible w-full"
+    >
+      <div className="w-full rounded-2xl bg-gradient-to-b from-slate-100 via-white to-slate-200 p-2.5 shadow-[0_14px_34px_rgba(0,0,0,0.4)] border-2 border-white/90 overflow-visible">
+        {/* Column headers: Day + Morning / [Afternoon] / Night */}
+        <div
+          className={`grid ${
+            rows.length === 3
+              ? "grid-cols-[46px_repeat(3,minmax(0,1fr))]"
+              : "grid-cols-[48px_repeat(2,minmax(0,1fr))]"
+          } gap-1.5 mb-2 items-center`}
+        >
+          <div className="text-[9px] font-black uppercase tracking-wider text-slate-500 text-center">
+            DAY
+          </div>
+          {rows.map((slot) => {
+            const meta = ROW_META[slot]
+            const RowIcon = meta.icon
+            return (
+              <div
+                key={`ph-hdr-${slot}`}
+                className="flex items-center justify-center gap-1 py-1 rounded-lg bg-slate-200/90 border border-slate-300 text-slate-800"
+              >
+                <RowIcon className="h-3 w-3 shrink-0" />
+                <span className="text-[10px] font-black uppercase leading-none">
+                  {meta.label}
+                </span>
+              </div>
+            )
+          })}
+        </div>
+
+        {/* 7 Day Rows (SUN-SAT) — zero horizontal scroll, >=44px touch targets */}
+        <div className="space-y-2 overflow-visible">
+          {PILLBOX_DAYS.map((day) => {
+            const isToday = day.index === todayDayIndex
+            return (
+              <div
+                key={`ph-row-${day.index}`}
+                className={`grid ${
+                  rows.length === 3
+                    ? "grid-cols-[46px_repeat(3,minmax(0,1fr))]"
+                    : "grid-cols-[48px_repeat(2,minmax(0,1fr))]"
+                } gap-1.5 items-stretch overflow-visible`}
+              >
+                <div
+                  className={`flex flex-col items-center justify-center rounded-xl border px-1 py-1 select-none ${
+                    isToday
+                      ? "bg-emerald-600 border-emerald-500 text-white shadow-sm"
+                      : "bg-slate-200/90 border-slate-300 text-slate-800"
+                  }`}
+                >
+                  <span className="text-xs font-black tracking-wide leading-none">
+                    {day.short}
+                  </span>
+                  {isToday && (
+                    <span className="text-[8px] font-bold uppercase mt-0.5 leading-none opacity-95">
+                      Today
+                    </span>
+                  )}
+                </div>
+
+                {rows.map((slot) => renderDoorCompartment(day, slot, true))}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    </div>
+  )
+
+  return (
+    <div className="space-y-4">
+      {organizerStyles}
 
       {/* Dismissible Reduced-Motion Notice */}
       {prefersReducedMotion && !rmNoticeDismissed && (
@@ -516,393 +1151,158 @@ export function PillBoxOrganizer({
         </span>
       </div>
 
-      {/* Physical Weekly Pill Organizer Case */}
-      <div className="overflow-x-auto pb-2">
-        <div className="min-w-[680px] rounded-2xl bg-gradient-to-b from-slate-100 via-white to-slate-200 p-3 sm:p-4 shadow-[0_18px_45px_rgba(0,0,0,0.45)] border-2 border-white/90">
-          <div className="space-y-2.5">
-            {rows.map((slot) => {
-              const meta = ROW_META[slot]
-              const RowIcon = meta.icon
-              return (
-                <div
-                  key={slot}
-                  className="grid grid-cols-[58px_repeat(7,minmax(0,1fr))] gap-1.5 sm:gap-2 items-stretch"
-                >
-                  <div className="flex flex-col items-center justify-center rounded-xl bg-slate-200/90 border border-slate-300 text-slate-700 px-1 py-2 select-none">
-                    <RowIcon className="h-4 w-4 mb-0.5" />
-                    <span className="text-[10px] font-black uppercase tracking-tight leading-none text-center">
-                      {meta.label}
-                    </span>
-                  </div>
+      {/* Physical Weekly Pill Organizer Case (Desktop wide OR Phone Portrait) */}
+      {isPhonePortraitActive ? portraitPhoneOrganizerCase : wideOrganizerCase}
 
-                  {PILLBOX_DAYS.map((day) => {
-                    const key = `${day.index}:${slot}`
-                    const items = compartmentMap[key] || []
-                    const isOpen = openDoorKey === key
-                    const isToday = day.index === todayDayIndex
-                    const slotDoseStates = doseStateMap[key] || {}
-                    const doorProgress = enableRealDoseActions
-                      ? computeDoorDoseProgress(items, slotDoseStates)
-                      : null
-                    const isTaken = enableRealDoseActions
-                      ? Boolean(doorProgress?.allTaken)
-                      : Boolean(takenMap[key])
-                    const hasMismatch = items.some((it) => Boolean(it.mismatchWarning))
-                    const warnings = doorWarnings[key] || []
-                    const hasInteractionWarn = warnings.length > 0
-
-                    const pillIcons: Array<{
-                      renderKey: string
-                      item: PillBoxDisplayItem
-                      isFraction: boolean
-                    }> = []
-                    for (const item of items) {
-                      const parsed = parseQuantityForDrawing(item.quantity)
-                      for (let i = 0; i < parsed.wholeCount; i++) {
-                        pillIcons.push({
-                          renderKey: `${item.id}-${i}`,
-                          item,
-                          isFraction: parsed.hasFraction && i === parsed.wholeCount - 1,
-                        })
-                      }
+      {/* Phone Landscape Full-Screen Portal (with CSS 90deg fallback if device stays portrait) */}
+      {mountedClient &&
+        isPhoneLandscapeActive &&
+        createPortal(
+          <div
+            data-pillbox-layout="landscape"
+            className="fixed inset-0 z-[130] bg-[#0e111b] text-white overflow-hidden"
+          >
+            {organizerStyles}
+            <div
+              style={
+                isPortraitOrientation
+                  ? {
+                      position: "fixed",
+                      top: "50%",
+                      left: "50%",
+                      width: "100dvh",
+                      height: "100dvw",
+                      transform: "translate(-50%, -50%) rotate(90deg)",
+                      transformOrigin: "center center",
                     }
-
-                    const visiblePills = pillIcons.slice(0, MAX_PILLS_DRAWN)
-                    const overflowCount = Math.max(0, pillIcons.length - MAX_PILLS_DRAWN)
-                    const totalPillUnits = pillIcons.length
-                    const ariaLabel = getPillSlotAriaLabel(day.index, slot, totalPillUnits, isOpen, isTaken)
-                    const isDragTarget = dragOverKey === key
-
-                    return (
-                      <div
-                        key={key}
-                        data-open={isOpen ? "true" : "false"}
-                        onDragOver={(e) => {
-                          if (!editMode || !onDropMedOnDoor) return
-                          e.preventDefault()
-                          e.dataTransfer.dropEffect = e.ctrlKey || e.altKey || copyDragMode ? "copy" : "move"
-                          if (dragOverKey !== key) setDragOverKey(key)
-                        }}
-                        onDragLeave={() => {
-                          if (dragOverKey === key) setDragOverKey(null)
-                        }}
-                        onDrop={(e) => {
-                          if (!editMode || !onDropMedOnDoor) return
-                          e.preventDefault()
-                          setDragOverKey(null)
-                          try {
-                            const raw = e.dataTransfer.getData("application/json")
-                            if (!raw) return
-                            const parsed = JSON.parse(raw)
-                            if (!parsed?.medId) return
-                            onDropMedOnDoor({
-                              medId: String(parsed.medId),
-                              toDay: day.index,
-                              toSlot: slot,
-                              fromDay: parsed.fromDay !== undefined ? (Number(parsed.fromDay) as DayOfWeek) : undefined,
-                              fromSlot: parsed.fromSlot as PillBoxTimeSlot | undefined,
-                              copyMode: Boolean(e.ctrlKey || e.altKey || copyDragMode || parsed.fromDay === undefined),
-                            })
-                          } catch {
-                            // Ignore malformed drag payload
-                          }
-                        }}
-                        className={`pillbox-door-stage relative min-h-[106px] sm:min-h-[116px] rounded-xl transition-all ${
-                          isDragTarget
-                            ? "ring-2 ring-sky-400 scale-[1.02]"
-                            : selectedTrayMedId && editMode
-                              ? "ring-2 ring-dashed ring-purple-500/80"
-                              : isToday
-                                ? "ring-2 ring-emerald-500 ring-offset-1 ring-offset-white"
-                                : ""
-                        }`}
-                      >
-                        {/* Recessed Compartment Tray */}
-                        <div
-                          className={`absolute inset-0 rounded-xl border-2 p-1.5 flex flex-col justify-between overflow-hidden ${meta.trayBg} shadow-inner`}
-                        >
-                          {/* Subtle interior brightness boost while lid is open */}
-                          <div
-                            data-open={isOpen ? "true" : "false"}
-                            className="pillbox-tray-glow absolute inset-0 rounded-xl bg-gradient-to-b from-white/[0.12] via-white/[0.04] to-transparent"
-                          />
-
-                          {items.length === 0 ? (
-                            <div className="relative z-10 flex-1 flex flex-col items-center justify-center text-center px-1">
-                              <span className="text-[11px] font-semibold text-slate-400">Empty</span>
-                              {editMode && isOpen && onAddPillToDoor && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    setAddPickerOpen(true)
-                                  }}
-                                  className="mt-1 text-[10px] font-bold text-sky-300 hover:text-sky-200 underline cursor-pointer"
-                                >
-                                  + Add pill
-                                </button>
-                              )}
-                            </div>
-                          ) : (
-                            <div className="relative z-10 flex-1 flex flex-wrap items-center justify-center content-center gap-1 p-0.5">
-                              {visiblePills.map((p, pillIdx) => {
-                                const tipKey = `${key}:${p.renderKey}`
-                                const medDoseState = enableRealDoseActions
-                                  ? slotDoseStates[p.item.id]
-                                  : undefined
-                                const isPillSelected = isOpen && selectedPillId === p.item.id
-                                return (
-                                  <button
-                                    key={p.renderKey}
-                                    type="button"
-                                    style={{
-                                      transitionDelay: isOpen ? `${pillIdx * 40}ms` : "0ms",
-                                    }}
-                                    draggable={editMode && Boolean(onDropMedOnDoor)}
-                                    onDragStart={(e) => {
-                                      if (!editMode) return
-                                      e.dataTransfer.setData(
-                                        "application/json",
-                                        JSON.stringify({
-                                          medId: p.item.id,
-                                          fromDay: day.index,
-                                          fromSlot: slot,
-                                        })
-                                      )
-                                      e.dataTransfer.effectAllowed = "copyMove"
-                                    }}
-                                    onClick={(e) => {
-                                      e.stopPropagation()
-                                      setActiveTooltipPillKey((prev) => (prev === tipKey ? null : tipKey))
-                                      setSelectedPillId((prev) => (prev === p.item.id ? null : p.item.id))
-                                    }}
-                                    title={`${p.item.name}${p.item.strength ? ` (${p.item.strength})` : ""} • Qty: ${p.item.quantity}${p.item.imprint ? ` • ${p.item.imprint}` : ""}`}
-                                    className={`pillbox-pill-reveal relative group/pill rounded-full p-0.5 hover:scale-110 focus:outline-none focus:ring-2 focus:ring-white ${
-                                      isPillSelected ? "ring-2 ring-emerald-300 bg-emerald-500/20 scale-105" : ""
-                                    } ${
-                                      editMode ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
-                                    }`}
-                                    aria-label={`${p.item.name} ${p.item.strength}, quantity ${p.item.quantity}${medDoseState?.status === "taken" ? ", taken" : medDoseState?.status === "skipped" ? ", skipped" : ""}`}
-                                    aria-pressed={isPillSelected}
-                                  >
-                                    <PillSvg
-                                      shape={p.item.shape}
-                                      primaryColor={p.item.primaryColor}
-                                      secondaryColor={p.item.secondaryColor}
-                                      imprint={p.item.imprint}
-                                      size={visiblePills.length > 4 ? 20 : 24}
-                                    />
-                                    {p.isFraction && (
-                                      <span className="absolute -bottom-1 -right-1 px-1 rounded bg-slate-950/90 border border-white/25 text-[8px] font-black text-amber-300 leading-tight">
-                                        {p.item.quantity}
-                                      </span>
-                                    )}
-                                    {enableRealDoseActions && medDoseState?.status === "taken" && (
-                                      <span
-                                        className="absolute -top-1 -right-1 h-3.5 w-3.5 rounded-full bg-emerald-500 text-white border border-slate-950 inline-flex items-center justify-center shadow"
-                                        title={`Taken${medDoseState.timeLabel ? ` at ${medDoseState.timeLabel}` : ""}`}
-                                      >
-                                        <Check className="h-2.5 w-2.5 stroke-[3]" />
-                                      </span>
-                                    )}
-                                    {enableRealDoseActions && medDoseState?.status === "skipped" && (
-                                      <span
-                                        className="absolute -top-1 -right-1 h-3.5 w-3.5 rounded-full bg-slate-500 text-white border border-slate-950 inline-flex items-center justify-center shadow"
-                                        title="Skipped"
-                                      >
-                                        <SkipForward className="h-2 w-2" />
-                                      </span>
-                                    )}
-                                  </button>
-                                )
-                              })}
-                              {overflowCount > 0 && (
-                                <span className="pillbox-pill-reveal px-1.5 py-0.5 rounded-full bg-white/15 border border-white/25 text-[10px] font-black text-white">
-                                  +{overflowCount}
-                                </span>
-                              )}
-                            </div>
-                          )}
-
-                          {isOpen && (
-                            <div className="relative z-10 flex items-center justify-between gap-1 pt-1 border-t border-white/10">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  setOpenDoorKey(null)
-                                  setActiveTooltipPillKey(null)
-                                  setSelectedPillId(null)
-                                }}
-                                className="text-[10px] font-bold text-slate-300 hover:text-white px-1 py-0.5 rounded hover:bg-white/10 cursor-pointer"
-                              >
-                                Close
-                              </button>
-                              {enableRealDoseActions && doorProgress && doorProgress.totalCount > 0 ? (
-                                <span
-                                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border ${
-                                    doorProgress.allTaken
-                                      ? "bg-emerald-500/25 border-emerald-400/60 text-emerald-200"
-                                      : "bg-white/5 border-white/15 text-slate-300"
-                                  }`}
-                                >
-                                  {doorProgress.allTaken && <Check className="h-2.5 w-2.5" />}
-                                  <span>
-                                    {doorProgress.takenCount}/{doorProgress.totalCount}
-                                  </span>
-                                </span>
-                              ) : !enableRealDoseActions ? (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    onToggleTaken(key)
-                                  }}
-                                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border transition-colors cursor-pointer ${
-                                    isTaken
-                                      ? "bg-emerald-500/25 border-emerald-400/60 text-emerald-200"
-                                      : "bg-white/5 border-white/15 text-slate-300 hover:bg-white/10"
-                                  }`}
-                                  title="Optional weekly check-off (stored locally per week; separate from adherence logs)"
-                                >
-                                  <Check className="h-2.5 w-2.5" />
-                                  <span>{isTaken ? "Taken" : "Mark"}</span>
-                                </button>
-                              ) : null}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Soft shadow under hinged lid that follows the swing */}
-                        <div
-                          data-open={isOpen ? "true" : "false"}
-                          aria-hidden="true"
-                          className="pillbox-lid-shadow absolute inset-x-1 top-0 h-5 rounded-b-xl bg-gradient-to-b from-black/75 via-black/30 to-transparent z-10"
-                        />
-
-                        {/* Persistent Hinged Translucent Lid (never conditionally unmounted) */}
-                        <button
-                          type="button"
-                          data-open={isOpen ? "true" : "false"}
-                          aria-label={ariaLabel}
-                          aria-expanded={isOpen}
-                          onClick={() => handleDoorClick(day.index, slot, key)}
-                          className={`pillbox-lid absolute inset-0 z-20 w-full h-full rounded-xl bg-gradient-to-b ${
-                            enableRealDoseActions && doorProgress?.allTaken
-                              ? "from-emerald-400/95 via-emerald-500/90 to-green-600/95 border-emerald-200/80"
-                              : `${meta.lidClosedBg} ${meta.lidBorder}`
-                          } border-2 shadow-[inset_0_2px_4px_rgba(255,255,255,0.45),0_3px_8px_rgba(15,23,42,0.22)] flex flex-col items-center justify-between p-2 cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500`}
-                        >
-                          {/* Top hinge ridge + optional warning badges */}
-                          <div className="w-full flex items-center justify-between gap-1">
-                            <span className="w-4" />
-                            <div className="w-8 h-1 rounded-full bg-white/50" />
-                            <div className="flex items-center gap-0.5">
-                              {hasInteractionWarn && (
-                                <span
-                                  className="h-4 w-4 rounded-full bg-amber-500 text-slate-950 inline-flex items-center justify-center shadow"
-                                  title={warnings.map((w) => w.message).join(" ")}
-                                >
-                                  <AlertTriangle className="h-2.5 w-2.5" />
-                                </span>
-                              )}
-                              {hasMismatch && !hasInteractionWarn && (
-                                <span
-                                  className="h-4 w-4 rounded-full bg-amber-950/85 text-amber-300 border border-amber-300/60 inline-flex items-center justify-center text-[9px] font-black"
-                                  title="One or more medications in this door differ from their saved schedule"
-                                >
-                                  !
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Day + AM/PM label */}
-                          <div className="text-center leading-tight">
-                            <div
-                              className={`text-sm font-black tracking-wide ${
-                                enableRealDoseActions && doorProgress?.allTaken ? "text-white" : meta.lidText
-                              }`}
-                            >
-                              {day.short}
-                            </div>
-                            <div
-                              className={`text-[11px] font-bold uppercase opacity-90 ${
-                                enableRealDoseActions && doorProgress?.allTaken ? "text-emerald-50" : meta.lidText
-                              }`}
-                            >
-                              {meta.shortCode}
-                            </div>
-                          </div>
-
-                          {/* Pill-count / Progress badge + Taken check */}
-                          <div className="flex items-center justify-center gap-1 w-full">
-                            {enableRealDoseActions && doorProgress && doorProgress.totalCount > 0 ? (
-                              <span
-                                className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold border leading-none ${
-                                  doorProgress.allTaken
-                                    ? "bg-emerald-950/75 text-emerald-100 border-emerald-200/60"
-                                    : meta.badgeBg
-                                }`}
-                                title={`${doorProgress.takenCount} of ${doorProgress.totalCount} medications taken`}
-                              >
-                                {doorProgress.takenCount}/{doorProgress.totalCount}
-                              </span>
-                            ) : (
-                              <span
-                                className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold border leading-none ${meta.badgeBg}`}
-                              >
-                                {totalPillUnits === 0
-                                  ? "Empty"
-                                  : `${totalPillUnits} ${totalPillUnits === 1 ? "pill" : "pills"}`}
-                              </span>
-                            )}
-                            {isTaken && (
-                              <span
-                                className="h-4 w-4 rounded-full bg-emerald-600 text-white inline-flex items-center justify-center border border-white/70"
-                                title={
-                                  enableRealDoseActions
-                                    ? "All medications in this door taken"
-                                    : "Checked off for this week"
-                                }
-                              >
-                                <Check className="h-2.5 w-2.5" />
-                              </span>
-                            )}
-                          </div>
-                        </button>
-                      </div>
-                    )
-                  })}
-                </div>
-              )
-            })}
-          </div>
-
-          {/* White Molded Front Base with Bold Day Labels (SUN - SAT) */}
-          <div className="mt-3 pt-2.5 border-t-2 border-slate-300/90 grid grid-cols-[58px_repeat(7,minmax(0,1fr))] gap-1.5 sm:gap-2 items-center">
-            <div className="text-[9px] font-black uppercase tracking-widest text-slate-500 text-center">
-              WEEK
-            </div>
-            {PILLBOX_DAYS.map((day) => {
-              const isToday = day.index === todayDayIndex
-              return (
-                <div
-                  key={`base-${day.index}`}
-                  className={`text-center py-1 rounded-lg font-black tracking-wider text-xs sm:text-sm ${
-                    isToday ? "bg-emerald-600 text-white shadow-sm" : "text-slate-900"
-                  }`}
-                >
-                  {day.short}
-                  {isToday && (
-                    <span className="ml-1 text-[9px] font-bold uppercase opacity-90">Today</span>
+                  : {
+                      position: "fixed",
+                      inset: 0,
+                      width: "100dvw",
+                      height: "100dvh",
+                    }
+              }
+              className="flex flex-col bg-[#0e111b] overflow-y-auto p-2.5 sm:p-3 space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2 shrink-0 px-1">
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-200">
+                  <Smartphone className="h-4 w-4 text-purple-400 rotate-90" />
+                  <span>Weekly Pill Box — Landscape</span>
+                  {isPortraitOrientation && (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-semibold">
+                      Rotate your phone sideways
+                    </span>
                   )}
                 </div>
-              )
-            })}
-          </div>
-        </div>
-      </div>
+                <button
+                  type="button"
+                  onClick={() => onChangePhoneLayout?.("portrait")}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-white cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>Exit Landscape</span>
+                </button>
+              </div>
+              {wideOrganizerCase}
+              {openDetails && (
+                <div className="rounded-xl bg-[#191d2b] border border-white/15 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-white">
+                      {PILLBOX_DAYS[openDetails.dayIdx]?.full} — {ROW_META[openDetails.slot].label}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {enableRealDoseActions && openDetails.items.length > 0 && onTakeAllInSlot && (
+                        <button
+                          type="button"
+                          disabled={
+                            !openDayActionable?.allowed ||
+                            openSlotProgress.allTaken ||
+                            Boolean(busyDoseKeys[`${openDoorKey}:all`])
+                          }
+                          onClick={() => onTakeAllInSlot(openDetails.dayIdx, openDetails.slot)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-[11px] font-bold text-white cursor-pointer"
+                        >
+                          <CheckCheck className="h-3 w-3" />
+                          <span>Take all</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setOpenDoorKey(null)}
+                        className="px-2 py-1 rounded bg-white/10 text-[11px] text-slate-200 cursor-pointer"
+                      >
+                        Close lid
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {openDetails.items.map((item) => {
+                      const doseState = enableRealDoseActions ? openSlotDoseMap[item.id] : undefined
+                      const isBusy = Boolean(
+                        busyDoseKeys[`${openDoorKey}:${item.id}`] || busyDoseKeys[`${openDoorKey}:all`]
+                      )
+                      return (
+                        <div
+                          key={`ls-${item.id}`}
+                          className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs"
+                        >
+                          <PillSvg
+                            shape={item.shape}
+                            primaryColor={item.primaryColor}
+                            secondaryColor={item.secondaryColor}
+                            size={20}
+                          />
+                          <span className="font-bold text-white">{item.name}</span>
+                          {enableRealDoseActions && (
+                            doseState?.status === "taken" ? (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => onUndoMedInSlot?.(item.id, openDetails.dayIdx, openDetails.slot)}
+                                className="px-2 py-0.5 rounded bg-emerald-600/30 border border-emerald-400/50 text-emerald-200 text-[10px] font-bold cursor-pointer"
+                              >
+                                Taken · Undo
+                              </button>
+                            ) : doseState?.status === "skipped" ? (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => onUndoMedInSlot?.(item.id, openDetails.dayIdx, openDetails.slot)}
+                                className="px-2 py-0.5 rounded bg-slate-600/40 border border-slate-400/50 text-slate-200 text-[10px] font-bold cursor-pointer"
+                              >
+                                Skipped · Undo
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={!openDayActionable?.allowed || isBusy}
+                                  onClick={() => onTakeMedInSlot?.(item.id, openDetails.dayIdx, openDetails.slot)}
+                                  className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-[10px] font-bold cursor-pointer"
+                                >
+                                  Take
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!openDayActionable?.allowed || isBusy}
+                                  onClick={() => onSkipMedInSlot?.(item.id, openDetails.dayIdx, openDetails.slot)}
+                                  className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 disabled:opacity-40 text-slate-200 text-[10px] font-semibold cursor-pointer"
+                                >
+                                  Skip
+                                </button>
+                              </>
+                            )
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Expanded Open Door Panel & Editor */}
       {openDetails && (

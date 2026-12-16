@@ -114,6 +114,8 @@ export interface PillBoxModalProps {
   onOpenEditMed: (med: any) => void
 }
 
+const PILLBOX_PHONE_LAYOUT_STORAGE_KEY = "slh_pillbox_phone_layout_v1"
+
 const GROUP_ORDER: MedGroupKey[] = [
   "scheduled",
   "as_needed",
@@ -149,7 +151,33 @@ export function PillBoxModal({
   const [includeAfternoon, setIncludeAfternoon] = useState(false)
   const [rowOrder, setRowOrder] = useState<PillBoxRowOrder>("morning_first")
   const [showInteractionWarnings, setShowInteractionWarnings] = useState(false)
+  const [phoneLayout, setPhoneLayout] = useState<"portrait" | "landscape">("portrait")
+  const [replaySignal, setReplaySignal] = useState(0)
+  const [afternoonHiddenNotice, setAfternoonHiddenNotice] = useState<string | null>(null)
   const [medSnapshot, setMedSnapshot] = useState<MedSyncSnapshotMap>({})
+
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    try {
+      const saved = window.localStorage.getItem(PILLBOX_PHONE_LAYOUT_STORAGE_KEY)
+      if (saved === "landscape" || saved === "portrait") {
+        setPhoneLayout(saved)
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [])
+
+  const handleChangePhoneLayout = (nextLayout: "portrait" | "landscape") => {
+    setPhoneLayout(nextLayout)
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(PILLBOX_PHONE_LAYOUT_STORAGE_KEY, nextLayout)
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }
   const [showSettingsDrawer, setShowSettingsDrawer] = useState(false)
 
   // Saved vs Draft slots + Undo/Redo stack
@@ -629,6 +657,18 @@ export function PillBoxModal({
 
   // Settings handlers
   const handleToggleAfternoon = async (nextVal: boolean) => {
+    if (!nextVal) {
+      const afternoonSlotCount = displayedSlots.filter((s) => s.time_slot === "afternoon").length
+      if (afternoonSlotCount > 0) {
+        const msg = `Afternoon row hidden — ${afternoonSlotCount} Afternoon placement${afternoonSlotCount === 1 ? "" : "s"} kept safely and will reappear if you turn Afternoon back on.`
+        setAfternoonHiddenNotice(msg)
+        toast.warning(msg)
+      } else {
+        setAfternoonHiddenNotice(null)
+      }
+    } else {
+      setAfternoonHiddenNotice(null)
+    }
     setIncludeAfternoon(nextVal)
     if (!userId) return
     const res = await saveMyPillBoxSettings(userId, { includeAfternoon: nextVal })
@@ -1496,43 +1536,99 @@ export function PillBoxModal({
                 </div>
               </div>
 
-              {/* Options Drawer: Include Afternoon, Row Order, Label-based Interaction Warnings */}
+              {/* Options Drawer: Include Afternoon (top), Phone Layout, Row Order, Replay Animation, Interaction Warnings */}
               {showSettingsDrawer && (
-                <div className="p-3.5 rounded-xl bg-[#181c2a] border border-white/15 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                  <label className="flex items-center gap-2 p-2 rounded-lg bg-amber-500/10 border border-amber-400/25 text-amber-100 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={includeAfternoon}
-                      onChange={(e) => void handleToggleAfternoon(e.target.checked)}
-                      className="h-4 w-4 rounded border-amber-400 text-amber-500 cursor-pointer"
-                    />
-                    <span>
-                      <strong>Include Afternoon</strong> (Yellow middle row)
+                <div className="p-3.5 rounded-xl bg-[#181c2a] border border-white/15 space-y-3 text-xs">
+                  {/* Top prominent toggle: Include Afternoon */}
+                  <label className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-100 cursor-pointer select-none">
+                    <span className="flex items-center gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={includeAfternoon}
+                        onChange={(e) => void handleToggleAfternoon(e.target.checked)}
+                        className="h-4 w-4 rounded border-amber-400 text-amber-500 cursor-pointer"
+                      />
+                      <span>
+                        <strong>Include Afternoon (yellow middle row)</strong>
+                        <span className="block text-[11px] text-amber-200/80">
+                          Shows Top: Morning / Middle: Afternoon / Bottom: Night
+                        </span>
+                      </span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-400/20 border border-amber-300/40 text-amber-100">
+                      {includeAfternoon ? "ON" : "OFF"}
                     </span>
                   </label>
 
-                  <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white/[0.03] border border-white/10">
-                    <span className="font-semibold text-slate-200">Row order:</span>
-                    <select
-                      aria-label="Row order"
-                      value={rowOrder}
-                      onChange={(e) => void handleChangeRowOrder(e.target.value as PillBoxRowOrder)}
-                      className="px-2 py-1 rounded bg-[#232736] border border-white/15 text-xs text-white"
+                  {afternoonHiddenNotice && (
+                    <div
+                      role="status"
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-amber-950/60 border border-amber-400/40 text-amber-100 text-[11px]"
                     >
-                      <option value="morning_first">Morning first (default)</option>
-                      <option value="night_first">Night first</option>
-                    </select>
-                  </div>
+                      <span>{afternoonHiddenNotice}</span>
+                      <button
+                        type="button"
+                        onClick={() => setAfternoonHiddenNotice(null)}
+                        aria-label="Dismiss afternoon notice"
+                        className="p-0.5 rounded hover:bg-white/10 text-amber-200 cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
 
-                  <label className="flex items-center gap-2 p-2 rounded-lg bg-white/[0.03] border border-white/10 text-slate-200 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={showInteractionWarnings}
-                      onChange={(e) => void handleToggleInteractionWarnings(e.target.checked)}
-                      className="h-4 w-4 rounded border-gray-500 text-amber-500 cursor-pointer"
-                    />
-                    <span>Show label-based interaction warnings on doors</span>
-                  </label>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white/[0.03] border border-white/10">
+                      <span className="font-semibold text-slate-200">Pill box layout:</span>
+                      <select
+                        aria-label="Pill box layout"
+                        value={phoneLayout}
+                        onChange={(e) =>
+                          handleChangePhoneLayout(e.target.value as "portrait" | "landscape")
+                        }
+                        className="px-2 py-1 rounded bg-[#232736] border border-white/15 text-xs text-white"
+                      >
+                        <option value="portrait">Portrait (default)</option>
+                        <option value="landscape">Landscape</option>
+                      </select>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white/[0.03] border border-white/10">
+                      <span className="font-semibold text-slate-200">Row order:</span>
+                      <select
+                        aria-label="Row order"
+                        value={rowOrder}
+                        onChange={(e) => void handleChangeRowOrder(e.target.value as PillBoxRowOrder)}
+                        className="px-2 py-1 rounded bg-[#232736] border border-white/15 text-xs text-white"
+                      >
+                        <option value="morning_first">Morning first (default)</option>
+                        <option value="night_first">Night first</option>
+                      </select>
+                    </div>
+
+                    <label className="flex items-center gap-2 p-2 rounded-lg bg-white/[0.03] border border-white/10 text-slate-200 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={showInteractionWarnings}
+                        onChange={(e) => void handleToggleInteractionWarnings(e.target.checked)}
+                        className="h-4 w-4 rounded border-gray-500 text-amber-500 cursor-pointer"
+                      />
+                      <span>Door interaction warnings</span>
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSubView("organizer")
+                        setReplaySignal((n) => n + 1)
+                      }}
+                      title="Open and close a sample lid to test animations on your device"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-purple-600/25 hover:bg-purple-600/40 border border-purple-400/40 text-purple-100 font-bold cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Replay animation</span>
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -1920,6 +2016,9 @@ export function PillBoxModal({
                     onSkipMedInSlot={(medId, day, slot) => void handleSkipMedInSlot(medId, day, slot)}
                     onUndoMedInSlot={(medId, day, slot) => void handleUndoMedInSlot(medId, day, slot)}
                     onTakeAllInSlot={(day, slot) => void handleTakeAllInSlot(day, slot)}
+                    phoneLayout={phoneLayout}
+                    onChangePhoneLayout={handleChangePhoneLayout}
+                    replaySignal={replaySignal}
                     doorWarnings={doorWarnings}
                     allAddableMeds={allAddableMeds}
                     recentMedIds={recentMedIds}
@@ -2002,6 +2101,16 @@ export function PillBoxModal({
                           className="h-3.5 w-3.5 rounded border-gray-500 text-purple-500 cursor-pointer"
                         />
                         <span>Show ended / archived</span>
+                      </label>
+
+                      <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/35 text-xs text-amber-100 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={includeAfternoon}
+                          onChange={(e) => void handleToggleAfternoon(e.target.checked)}
+                          className="h-3.5 w-3.5 rounded border-amber-400 text-amber-500 cursor-pointer"
+                        />
+                        <span>Include Afternoon</span>
                       </label>
                     </div>
 
