@@ -10,6 +10,8 @@ import Image from "next/image"
 import Logo from "./logo"
 import { toast } from "sonner"
 import { useAuth } from "@/components/auth-provider"
+import { SECURITY_SETTINGS_KEY, verifyPin } from "@/lib/pin-security"
+import { SESSION_EXPIRED_MESSAGE, isRefreshFailureError } from "@/lib/session-lock"
 
 interface LoginProps {
   isUnlockMode?: boolean
@@ -30,7 +32,17 @@ export default function Login({ isUnlockMode = false }: LoginProps) {
   const [imgError, setImgError] = useState(false)
   const router = useRouter()
   const searchParams = useSearchParams()
-  const { setIsLocked, signOut } = useAuth()
+  const { user, setIsLocked, signOut, sessionExpiredNotice, clearSessionExpiredNotice } = useAuth()
+  const [pinInput, setPinInput] = useState("")
+  const [showPasswordUnlock, setShowPasswordUnlock] = useState(false)
+  const [biometricAvailable, setBiometricAvailable] = useState(false)
+
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    try {
+      setBiometricAvailable(localStorage.getItem("biometric_enabled") === "true")
+    } catch {}
+  }, [])
   const [rememberLogin, setRememberLogin] = useState(true)
   const [hasRememberedEmail, setHasRememberedEmail] = useState(false)
 
@@ -186,38 +198,41 @@ export default function Login({ isUnlockMode = false }: LoginProps) {
       })
 
       if (assertion) {
-        // Biometric verify success on device
-        console.log("Biometric verification successful")
-        
-        let session = null;
+        let session = null
         try {
-          const { data: { session: refreshedSession } } = await supabase.auth.refreshSession();
-          session = refreshedSession;
+          const { data: { session: refreshedSession }, error: refreshError } = await supabase.auth.refreshSession()
+          if (refreshError && isRefreshFailureError(refreshError)) {
+            setError(SESSION_EXPIRED_MESSAGE)
+            await supabase.auth.signOut({ scope: "local" }).catch(() => {})
+            return
+          }
+          session = refreshedSession
         } catch (refreshErr) {
-          console.warn("Refresh session failed during biometric unlock:", refreshErr);
+          if (isRefreshFailureError(refreshErr)) {
+            setError(SESSION_EXPIRED_MESSAGE)
+            await supabase.auth.signOut({ scope: "local" }).catch(() => {})
+            return
+          }
         }
 
         if (!session) {
           const { data: { session: currentSession } } = await supabase.auth.getSession()
-          session = currentSession;
+          session = currentSession
         }
 
         if (session) {
-          console.log("Active session found, unlocking UI...")
+          clearSessionExpiredNotice()
           setIsLocked(false)
-          const isRecoveryFlow = searchParams.get('type') === 'recovery' || window.location.hash.includes('type=recovery')
-          const target = searchParams.get('page')
-          
-          if (target) {
-            router.push(`/?page=${target}`)
-          } else {
-            // Always go to root to let startup logic take over after unlock
-            router.push('/')
+          if (!isUnlockMode) {
+            const target = searchParams.get('page')
+            if (target) {
+              router.push(`/?page=${target}`)
+            } else {
+              router.push('/')
+            }
           }
         } else {
-          console.warn("No active Supabase session found after biometric success.")
-          setError("Your secure session has fully expired. Please sign in with your Master Password once to re-enable biometrics for this visit.")
-          // We do NOT remove biometric_enabled here to avoid button disappearing if they just need to re-auth
+          setError(SESSION_EXPIRED_MESSAGE)
         }
       }
     } catch (err: any) {
@@ -287,7 +302,7 @@ export default function Login({ isUnlockMode = false }: LoginProps) {
         setEmail(existingSession.user.email)
       }
 
-      if (existingSession && !isRecovery) {
+      if (existingSession && !isRecovery && !isUnlockMode) {
         // Mark session as fresh for biometric purposes
         localStorage.setItem('full_login_timestamp', Date.now().toString())
         const target = searchParams.get('page')
@@ -358,12 +373,67 @@ export default function Login({ isUnlockMode = false }: LoginProps) {
     handleSSO()
   }, [router, searchParams, isUnlockMode])
 
+  const handlePinUnlock = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setError(null)
+    const cleanPin = pinInput.trim()
+    if (!cleanPin) {
+      setError("Enter your PIN to unlock.")
+      return
+    }
+    setLoading(true)
+    try {
+      let expectedPin = "1234"
+      try {
+        const raw = localStorage.getItem(SECURITY_SETTINGS_KEY)
+        if (raw) {
+          const parsed = JSON.parse(raw)
+          const candidate =
+            parsed?.passwords?.pin ||
+            (Object.values(parsed || {}) as any[]).find((v: any) => v && typeof v.pin === "string" && v.pin.trim())?.pin
+          if (typeof candidate === "string" && candidate.trim()) {
+            expectedPin = candidate.trim()
+          }
+        }
+      } catch {}
+
+      const ok = await verifyPin(cleanPin, expectedPin)
+      if (!ok) {
+        setError("Incorrect PIN. Please try again.")
+        setPinInput("")
+        return
+      }
+
+      // Ensure Supabase session is still alive when unlocking
+      const { data: { session: activeSession }, error: sessErr } = await supabase.auth.getSession()
+      if (sessErr && isRefreshFailureError(sessErr)) {
+        setError(SESSION_EXPIRED_MESSAGE)
+        await supabase.auth.signOut({ scope: "local" }).catch(() => {})
+        return
+      }
+      if (!activeSession) {
+        const { data: refData, error: refErr } = await supabase.auth.refreshSession()
+        if (refErr || !refData?.session) {
+          setError(SESSION_EXPIRED_MESSAGE)
+          await supabase.auth.signOut({ scope: "local" }).catch(() => {})
+          return
+        }
+      }
+
+      setPinInput("")
+      clearSessionExpiredNotice()
+      setIsLocked(false)
+    } finally {
+      setLoading(false)
+    }
+  }
+
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault()
     setLoading(true)
     setError(null)
     try {
-      const trimmedEmail = email.trim().toLowerCase()
+      const trimmedEmail = (isUnlockMode && user?.email ? user.email : email).trim().toLowerCase()
       if (isSignUp) {
         const { error } = await supabase.auth.signUp({ email: trimmedEmail, password, options: { emailRedirectTo: window.location.origin } })
         if (error) throw error
@@ -380,14 +450,17 @@ export default function Login({ isUnlockMode = false }: LoginProps) {
         }
 
         persistRememberedEmail(rememberLogin, trimmedEmail)
-        // Stamp the time of full master-password login so biometric session duration can be enforced
         localStorage.setItem('full_login_timestamp', Date.now().toString())
-        const target = searchParams.get('page')
+        clearSessionExpiredNotice()
+        setPassword("")
         setIsLocked(false)
-        if (target) {
-          router.push(`/?page=${target}`)
-        } else {
-          router.push('/')
+        if (!isUnlockMode) {
+          const target = searchParams.get('page')
+          if (target) {
+            router.push(`/?page=${target}`)
+          } else {
+            router.push('/')
+          }
         }
       }
     } catch (err: any) { 
@@ -576,8 +649,94 @@ export default function Login({ isUnlockMode = false }: LoginProps) {
                 Back to Login
              </button>
           </form>
+        ) : isUnlockMode ? (
+        <div className="space-y-5">
+          {/* 1. Fingerprint / Biometrics FIRST when enabled */}
+          {biometricAvailable && (
+            <button
+              type="button"
+              onClick={handleBiometricLogin}
+              disabled={loading}
+              className="w-full py-4 rounded-xl bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white font-semibold flex flex-col items-center justify-center transition-all shadow-lg disabled:opacity-70 cursor-pointer"
+            >
+              <div className="flex items-center gap-2">
+                {loading ? <Loader2 className="h-5 w-5 animate-spin" /> : <Fingerprint className="h-6 w-6" />}
+                <span className="text-base font-bold">Unlock with Fingerprint</span>
+              </div>
+              <span className="text-[10px] opacity-80 uppercase tracking-widest mt-1">Stays signed in — keeps your screen</span>
+            </button>
+          )}
+
+          {/* 2. PIN fallback */}
+          <form onSubmit={handlePinUnlock} className="space-y-3">
+            <label className="text-xs font-bold uppercase tracking-wider text-slate-400 block text-center">
+              {biometricAvailable ? "Or unlock with PIN" : "Unlock with PIN"}
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="password"
+                inputMode="numeric"
+                autoComplete="off"
+                value={pinInput}
+                onChange={(e) => setPinInput(e.target.value.replace(/\D/g, "").slice(0, 8))}
+                placeholder="Enter PIN"
+                className="flex-1 bg-black/25 border border-white/15 text-white text-center text-lg tracking-[0.4em] font-mono rounded-xl py-2.5 px-3 focus:outline-none focus:border-blue-500/60 placeholder:tracking-normal placeholder:text-sm placeholder:text-gray-500"
+              />
+              <button
+                type="submit"
+                disabled={loading || !pinInput.trim()}
+                className="px-4 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-50 border border-white/15 text-white text-sm font-bold transition-colors cursor-pointer"
+              >
+                Unlock
+              </button>
+            </div>
+          </form>
+
+          {/* 3. Master Password option (always preserved) */}
+          <div className="pt-1 border-t border-white/10">
+            <button
+              type="button"
+              onClick={() => setShowPasswordUnlock((v) => !v)}
+              className="w-full text-center text-xs font-semibold text-blue-300 hover:text-blue-200 py-1 cursor-pointer"
+            >
+              {showPasswordUnlock ? "Hide Master Password" : "Use Master Password instead"}
+            </button>
+            {showPasswordUnlock && (
+              <form onSubmit={handleAuth} className="space-y-3 mt-3">
+                <div className="relative group">
+                  <Lock className="absolute left-3 top-3 h-5 w-5 text-gray-500 group-focus-within:text-blue-400 transition-colors" />
+                  <PasswordInput
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    className="w-full bg-black/20 border border-white/10 text-white rounded-xl py-3 pl-10 focus:outline-none focus:border-blue-500/50 transition-all placeholder:text-gray-600"
+                    placeholder="Master Password"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full bg-white/10 hover:bg-white/20 border border-white/15 text-white font-semibold py-2.5 rounded-xl flex items-center justify-center gap-2 transition-all disabled:opacity-70 cursor-pointer"
+                >
+                  {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <>Unlock with Password <ArrowRight className="h-4 w-4" /></>}
+                </button>
+              </form>
+            )}
+          </div>
+
+          {(error || sessionExpiredNotice) && (
+            <div className="p-3.5 rounded-xl text-sm border bg-red-500/10 border-red-500/20 text-red-300 text-center">
+              {error || sessionExpiredNotice}
+            </div>
+          )}
+        </div>
         ) : (
         <form onSubmit={handleAuth} className="space-y-6">
+          {sessionExpiredNotice && !error && (
+            <div className="p-3.5 rounded-xl text-sm border bg-amber-500/15 border-amber-400/40 text-amber-200 text-center font-semibold">
+              {sessionExpiredNotice}
+            </div>
+          )}
           <div className="space-y-4">
             {!isUnlockMode && (
               <div className="space-y-2">

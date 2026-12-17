@@ -1071,6 +1071,47 @@ export default function Settings({
               </button>
             </div>
 
+            {/* Auto-lock after inactivity (per-device) */}
+            <div className="p-4 rounded-xl bg-black/20 border border-white/5 space-y-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <div className="font-bold">Auto-lock after inactivity</div>
+                  <div className="text-xs text-purple-300/90 mt-0.5">
+                    Locks the screen without signing you out. Saved per device.
+                  </div>
+                </div>
+                <select
+                  aria-label="Auto-lock after inactivity"
+                  value={
+                    [5, 15, 30, 60, 0].includes(Number(autoLockTimeout))
+                      ? Number(autoLockTimeout)
+                      : 30
+                  }
+                  onChange={(e) => {
+                    const val = Number(e.target.value)
+                    handleAutoLockChange(val)
+                    localStorage.setItem("auto_lock_timeout", String(val))
+                    window.dispatchEvent(new CustomEvent("autoLockTimeoutChanged", { detail: { timeout: val } }))
+                    toast.success(
+                      val === 0
+                        ? "Auto-lock set to When I close the app"
+                        : `Auto-lock set to ${val} minutes`
+                    )
+                  }}
+                  className="bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-sm outline-none focus:border-purple-500/50 transition-colors cursor-pointer"
+                >
+                  <option value={5}>5 minutes</option>
+                  <option value={15}>15 minutes</option>
+                  <option value={30}>30 minutes (Default)</option>
+                  <option value={60}>60 minutes</option>
+                  <option value={0}>When I close the app</option>
+                </select>
+              </div>
+              <p className="text-[11px] text-gray-400">
+                Resets on touch, scroll, key press, and click; pauses while saving or syncing; does not sign you out.
+              </p>
+            </div>
+
             {/* Biometric Login */}
             <div className="flex items-center justify-between p-4 rounded-xl bg-black/20 border border-white/5">
               <div className="flex items-center gap-3">

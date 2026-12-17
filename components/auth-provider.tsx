@@ -18,6 +18,15 @@ import { clearSharedCalendarCache } from "@/lib/calendar-section-config"
 import { resetVitalsProfileCache } from "@/lib/vitalsProfile"
 import { useNotesStore } from "@/store/notes"
 import { ForcePasswordChangeScreen } from "@/components/security/force-password-change-screen"
+import { toast } from "sonner"
+import {
+    AUTO_LOCK_STORAGE_KEY,
+    SESSION_EXPIRED_MESSAGE,
+    getAutoLockDurationMs,
+    isRefreshFailureError,
+    parseAutoLockMinutes,
+    shouldRefreshSessionOnWake,
+} from "@/lib/session-lock"
 
 interface AuthContextType {
     user: User | null
@@ -25,6 +34,8 @@ interface AuthContextType {
     loading: boolean
     isLocked: boolean
     timeLeft: number | null
+    sessionExpiredNotice: string | null
+    clearSessionExpiredNotice: () => void
     isAdmin: boolean
     mustChangePassword: boolean
     accessSnapshot: UserAccessSnapshot | null
@@ -40,6 +51,8 @@ const AuthContext = createContext<AuthContextType>({
     loading: true,
     isLocked: false,
     timeLeft: null,
+    sessionExpiredNotice: null,
+    clearSessionExpiredNotice: () => { },
     isAdmin: false,
     mustChangePassword: false,
     accessSnapshot: null,
@@ -59,7 +72,9 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     const [loading, setLoading] = useState(true)
     const [isLocked, setIsLocked] = useState(false)
     const [timeLeft, setTimeLeft] = useState<number | null>(null)
+    const [sessionExpiredNotice, setSessionExpiredNotice] = useState<string | null>(null)
     const [accessSnapshot, setAccessSnapshot] = useState<UserAccessSnapshot | null>(null)
+    const clearSessionExpiredNotice = useCallback(() => setSessionExpiredNotice(null), [])
     const router = useRouter()
 
     const mustChangePassword = Boolean(user?.app_metadata?.must_change_password)
@@ -148,83 +163,72 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
         }
     }
 
-    // Separate effect for Auto-lock Activity Listeners
+    // Separate effect for Auto-lock Activity Listeners (never counts time on lock screen; pauses during saves/uploads/syncs)
     useEffect(() => {
-        if (loading || isLocked) {
+        if (loading || !user || isLocked) {
             setTimeLeft(null)
             return
         }
 
-        let inactivityTimer: NodeJS.Timeout
-        let countdownInterval: NodeJS.Timeout
+        let inactivityTimer: NodeJS.Timeout | undefined
+        let countdownInterval: NodeJS.Timeout | undefined
 
-        const getTimeoutDuration = () => {
-            const saved = typeof window !== 'undefined' ? localStorage.getItem("auto_lock_timeout") : null
-            if (saved === "0" || saved === "disabled") return null
-            // Support fractional minutes (like 0.083 for 5 seconds)
-            return (saved ? parseFloat(saved) : 15) * 60 * 1000
+        const getTimeoutDuration = (): number | null => {
+            const saved = typeof window !== "undefined" ? localStorage.getItem(AUTO_LOCK_STORAGE_KEY) : null
+            const mins = parseAutoLockMinutes(saved)
+            return getAutoLockDurationMs(mins)
         }
 
         let currentLimit = getTimeoutDuration()
-        let expiryTime = currentLimit ? Date.now() + currentLimit : null
-        let isSuspended = false
+        let expiryTime: number | null = currentLimit ? Date.now() + currentLimit : null
+        let suspendCount = 0
+
+        const playBeep = () => {
+            try {
+                const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)()
+                const oscillator = audioCtx.createOscillator()
+                const gainNode = audioCtx.createGain()
+                oscillator.connect(gainNode)
+                gainNode.connect(audioCtx.destination)
+                oscillator.type = "sine"
+                oscillator.frequency.setValueAtTime(880, audioCtx.currentTime)
+                gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime)
+                gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5)
+                oscillator.start(audioCtx.currentTime)
+                oscillator.stop(audioCtx.currentTime + 0.5)
+            } catch {}
+        }
 
         const resetTimer = () => {
             if (inactivityTimer) clearTimeout(inactivityTimer)
             if (countdownInterval) clearInterval(countdownInterval)
-            
-            if (currentLimit === null || isSuspended) {
+
+            if (currentLimit === null || suspendCount > 0) {
                 setTimeLeft(null)
                 return
             }
 
-            const playBeep = () => {
-                try {
-                    const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-                    const oscillator = audioCtx.createOscillator();
-                    const gainNode = audioCtx.createGain();
-
-                    oscillator.connect(gainNode);
-                    gainNode.connect(audioCtx.destination);
-
-                    oscillator.type = 'sine';
-                    oscillator.frequency.setValueAtTime(880, audioCtx.currentTime); // A5
-                    gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
-                    gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
-
-                    oscillator.start(audioCtx.currentTime);
-                    oscillator.stop(audioCtx.currentTime + 0.5);
-                } catch (e) {
-                    console.warn("Audio beep failed", e);
-                }
-            };
-
             expiryTime = Date.now() + currentLimit
-            
-            // Start the auto-lock timer
-            inactivityTimer = setTimeout(async () => {
-                console.log("Vault auto-locked due to inactivity")
-                playBeep();
+
+            // Lock (never sign out) when inactivity timer fires
+            inactivityTimer = setTimeout(() => {
+                playBeep()
                 setLockedWithPersistence(true)
             }, currentLimit)
 
-            // Start the visual countdown interval
+            // Visual countdown interval
             countdownInterval = setInterval(() => {
-                if (expiryTime) {
+                if (expiryTime && suspendCount === 0) {
                     const remaining = Math.max(0, Math.ceil((expiryTime - Date.now()) / 1000))
                     setTimeLeft(remaining)
                 }
             }, 1000)
-            
-            // Initial set
-            if (expiryTime) {
-                setTimeLeft(Math.max(0, Math.ceil((expiryTime - Date.now()) / 1000)))
-            }
+
+            setTimeLeft(Math.max(0, Math.ceil((expiryTime - Date.now()) / 1000)))
         }
 
-        const events = ['mousedown', 'keydown', 'touchstart', 'click']
-        
-        // Throttled activity handler for mousemove
+        const windowEvents = ["mousedown", "pointerdown", "keydown", "touchstart", "touchmove", "click"]
+
         let lastActivity = Date.now()
         const handleActivity = () => {
             const now = Date.now()
@@ -235,43 +239,114 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
 
         const handleTimeoutChange = (e: CustomEvent) => {
             if (e.detail?.timeout !== undefined) {
-                const timeoutVal = e.detail.timeout
-                if (timeoutVal === 0 || timeoutVal === "disabled") {
-                    currentLimit = null
-                } else {
-                    currentLimit = parseFloat(timeoutVal) * 60 * 1000
-                }
+                const mins = parseAutoLockMinutes(e.detail.timeout)
+                currentLimit = getAutoLockDurationMs(mins)
                 resetTimer()
             }
         }
 
         const handleSuspend = () => {
-            isSuspended = true;
-            resetTimer();
-        }
-        
-        const handleResume = () => {
-            isSuspended = false;
-            resetTimer();
+            suspendCount += 1
+            resetTimer()
         }
 
-        events.forEach(event => window.addEventListener(event, handleActivity, { passive: true }))
-        window.addEventListener('autoLockTimeoutChanged', handleTimeoutChange as EventListener)
-        window.addEventListener('autoLockSuspend', handleSuspend)
-        window.addEventListener('autoLockResume', handleResume)
-        
-        // Initial timer start
+        const handleResume = () => {
+            suspendCount = Math.max(0, suspendCount - 1)
+            resetTimer()
+        }
+
+        windowEvents.forEach((event) => window.addEventListener(event, handleActivity, { passive: true }))
+        // Capture scroll events from inner scroll containers (e.g. #main-scroll-container)
+        document.addEventListener("scroll", handleActivity, { passive: true, capture: true })
+        window.addEventListener("autoLockTimeoutChanged", handleTimeoutChange as EventListener)
+        window.addEventListener("autoLockSuspend", handleSuspend)
+        window.addEventListener("autoLockResume", handleResume)
+        window.addEventListener("slh-sync-start", handleSuspend)
+        window.addEventListener("slh-sync-end", handleResume)
+
         resetTimer()
 
         return () => {
             if (inactivityTimer) clearTimeout(inactivityTimer)
             if (countdownInterval) clearInterval(countdownInterval)
-            events.forEach(event => window.removeEventListener(event, handleActivity))
-            window.removeEventListener('autoLockTimeoutChanged', handleTimeoutChange as EventListener)
-            window.removeEventListener('autoLockSuspend', handleSuspend)
-            window.removeEventListener('autoLockResume', handleResume)
+            windowEvents.forEach((event) => window.removeEventListener(event, handleActivity))
+            document.removeEventListener("scroll", handleActivity, true)
+            window.removeEventListener("autoLockTimeoutChanged", handleTimeoutChange as EventListener)
+            window.removeEventListener("autoLockSuspend", handleSuspend)
+            window.removeEventListener("autoLockResume", handleResume)
+            window.removeEventListener("slh-sync-start", handleSuspend)
+            window.removeEventListener("slh-sync-end", handleResume)
         }
-    }, [isLocked, loading])
+    }, [isLocked, loading, user])
+
+    // Keep Supabase login session alive when returning to foreground / after phone wakes (zero polling)
+    const lastHiddenAtRef = useRef<number | null>(null)
+    const lastRefreshAttemptRef = useRef<number>(0)
+    useEffect(() => {
+        if (typeof window === "undefined" || !user) return
+
+        const attemptForegroundRefresh = async () => {
+            const now = Date.now()
+            if (now - lastRefreshAttemptRef.current < 30_000) return
+            if (!shouldRefreshSessionOnWake(session?.expires_at ?? null, lastHiddenAtRef.current, now)) {
+                return
+            }
+            lastRefreshAttemptRef.current = now
+            lastHiddenAtRef.current = null
+            try {
+                const { data, error } = await supabase.auth.refreshSession()
+                if (error && isRefreshFailureError(error)) {
+                    await supabase.auth.signOut({ scope: "local" }).catch(() => {})
+                    setSession(null)
+                    setUser(null)
+                    setIsLocked(false)
+                    try { localStorage.removeItem("vault_locked") } catch {}
+                    setSessionExpiredNotice(SESSION_EXPIRED_MESSAGE)
+                    toast.error(SESSION_EXPIRED_MESSAGE)
+                } else if (data?.session) {
+                    setSession(data.session)
+                    setUser(data.session.user ?? null)
+                }
+            } catch (err) {
+                if (isRefreshFailureError(err)) {
+                    await supabase.auth.signOut({ scope: "local" }).catch(() => {})
+                    setSession(null)
+                    setUser(null)
+                    setIsLocked(false)
+                    try { localStorage.removeItem("vault_locked") } catch {}
+                    setSessionExpiredNotice(SESSION_EXPIRED_MESSAGE)
+                    toast.error(SESSION_EXPIRED_MESSAGE)
+                }
+            }
+        }
+
+        const onVisibilityChange = () => {
+            if (document.visibilityState === "hidden") {
+                lastHiddenAtRef.current = Date.now()
+            } else if (document.visibilityState === "visible") {
+                void attemptForegroundRefresh()
+            }
+        }
+
+        const onPageShow = (e: PageTransitionEvent) => {
+            if (e.persisted) {
+                void attemptForegroundRefresh()
+            }
+        }
+
+        const onOnline = () => {
+            void attemptForegroundRefresh()
+        }
+
+        document.addEventListener("visibilitychange", onVisibilityChange)
+        window.addEventListener("pageshow", onPageShow)
+        window.addEventListener("online", onOnline)
+        return () => {
+            document.removeEventListener("visibilitychange", onVisibilityChange)
+            window.removeEventListener("pageshow", onPageShow)
+            window.removeEventListener("online", onOnline)
+        }
+    }, [user, session?.expires_at])
 
     // Auth state listener
     useEffect(() => {
@@ -283,10 +358,14 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
                 setUser(null)
                 setIsLocked(false)
                 localStorage.removeItem('vault_locked')
+                if (event === 'TOKEN_REFRESHED' && !session) {
+                    setSessionExpiredNotice(SESSION_EXPIRED_MESSAGE)
+                }
             } else {
                 setSession(session)
                 setUser(session?.user ?? null)
                 if (event === 'SIGNED_IN') {
+                    setSessionExpiredNotice(null)
                     setLockedWithPersistence(false)
                 }
                 if (event === 'PASSWORD_RECOVERY') {
@@ -299,17 +378,9 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
         const initSession = async () => {
             try {
                 const { data: { session: currentSession }, error } = await supabase.auth.getSession()
-                if (error) {
-                    const msg = error.message || ""
-                    if (
-                        msg.includes("Refresh Token Not Found") ||
-                        msg.includes("Invalid Refresh Token") ||
-                        msg.includes("invalid_refresh_token") ||
-                        msg.includes("Already Used")
-                    ) {
-                        console.warn("Auth session expired or already rotated, clearing local session:", msg)
-                        await supabase.auth.signOut({ scope: "local" }).catch(() => {})
-                    }
+                if (error && isRefreshFailureError(error)) {
+                    await supabase.auth.signOut({ scope: "local" }).catch(() => {})
+                    setSessionExpiredNotice(SESSION_EXPIRED_MESSAGE)
                 }
                 if (!initialized) {
                     setSession(currentSession)
@@ -318,16 +389,11 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
                     initialized = true
                 }
             } catch (err: any) {
-                const msg = err?.message || ""
-                if (
-                    msg.includes("Refresh Token") ||
-                    msg.includes("Already Used") ||
-                    msg.includes("invalid_refresh_token")
-                ) {
-                    console.warn("Caught stale refresh token error, clearing local session:", msg)
+                if (isRefreshFailureError(err)) {
                     await supabase.auth.signOut({ scope: "local" }).catch(() => {})
                     setSession(null)
                     setUser(null)
+                    setSessionExpiredNotice(SESSION_EXPIRED_MESSAGE)
                 }
                 setLoading(false)
                 initialized = true
@@ -493,6 +559,8 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
         loading,
         isLocked,
         timeLeft,
+        sessionExpiredNotice,
+        clearSessionExpiredNotice,
         isAdmin: Boolean(accessSnapshot?.isAdmin),
         mustChangePassword,
         accessSnapshot,

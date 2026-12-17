@@ -503,15 +503,15 @@ function HomeContent() {
     )
   }
 
-  // Render login page if not authenticated or locked
-  if (!user || isLocked) {
+  // Render full sign-in page only when not signed in (when locked, keep app mounted underneath to preserve unsaved screen state)
+  if (!user) {
     return (
       <Suspense fallback={
         <div className="min-h-screen flex items-center justify-center bg-[#0F172A] text-white">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500" />
         </div>
       }>
-        <Login isUnlockMode={isLocked} />
+        <Login isUnlockMode={false} />
       </Suspense>
     )
   }
@@ -978,6 +978,17 @@ function HomeContent() {
           )
         })()}
         <HelpModal isOpen={helpOpen} onClose={() => setHelpOpen(false)} theme={theme} initialPageId={helpInitialPage || activePage} />
+        {isLocked && (
+          <div className="fixed inset-0 z-[9999] overflow-y-auto bg-[#0F172A]">
+            <Suspense fallback={
+              <div className="min-h-screen flex items-center justify-center bg-[#0F172A] text-white">
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500" />
+              </div>
+            }>
+              <Login isUnlockMode={true} />
+            </Suspense>
+          </div>
+        )}
       </div>
     </ErrorBoundary>
   )
