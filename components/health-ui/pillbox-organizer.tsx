@@ -608,7 +608,7 @@ export function PillBoxOrganizer({
                       setActiveTooltipPillKey((prev) => (prev === tipKey ? null : tipKey))
                       setSelectedPillId((prev) => (prev === p.item.id ? null : p.item.id))
                     }}
-                    title={`${p.item.name}${p.item.strength ? ` (${p.item.strength})` : ""} • Qty: ${p.item.quantity}${p.item.imprint ? ` • ${p.item.imprint}` : ""}`}
+                    title={`${p.item.name}${p.item.strength ? ` ${p.item.strength}` : ""} • Qty: ${p.item.quantity}${p.item.imprint ? ` • ${p.item.imprint}` : ""}`}
                     className={`pillbox-pill-reveal relative group/pill rounded-full p-0.5 hover:scale-110 focus:outline-none focus:ring-2 focus:ring-white ${
                       isPillSelected ? "ring-2 ring-emerald-300 bg-emerald-500/20 scale-105" : ""
                     } ${editMode ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`}
@@ -1234,72 +1234,86 @@ export function PillBoxOrganizer({
                     {openDetails.items.length === 0 ? (
                       <p className="text-xs text-slate-400">This compartment is empty.</p>
                     ) : (
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="space-y-1.5">
                         {openDetails.items.map((item) => {
                           const doseState = enableRealDoseActions ? openSlotDoseMap[item.id] : undefined
                           const isBusy = Boolean(
                             busyDoseKeys[`${openDoorKey}:${item.id}`] || busyDoseKeys[`${openDoorKey}:all`]
                           )
+                          const medFullLabel = `${item.name}${item.strength ? ` ${item.strength}` : ""}`
                           return (
                             <div
                               key={`ls-${item.id}`}
-                              className="flex items-center gap-2 px-2 py-1 rounded-lg bg-white/5 border border-white/10 text-xs"
+                              data-pillbox-med-card="landscape"
+                              className="w-full flex flex-col gap-1.5 px-2.5 py-2 rounded-lg bg-white/5 border border-white/10"
                             >
-                              <PillSvg
-                                shape={item.shape}
-                                primaryColor={item.primaryColor}
-                                secondaryColor={item.secondaryColor}
-                                size={18}
-                              />
-                              <span className="font-bold text-white">
-                                {item.name}
-                                {item.strength ? (
-                                  <span className="text-slate-300 font-normal ml-1">{item.strength}</span>
-                                ) : null}
-                              </span>
-                              <span className="px-1 py-0.5 rounded bg-sky-500/20 text-[10px] font-bold text-sky-200">
-                                Qty {item.quantity}
-                              </span>
-                              {enableRealDoseActions && (
-                                doseState?.status === "taken" ? (
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => onUndoMedInSlot?.(item.id, openDetails.dayIdx, openDetails.slot)}
-                                    className="px-2 py-0.5 rounded bg-emerald-600/30 border border-emerald-400/50 text-emerald-200 text-[10px] font-bold cursor-pointer"
-                                  >
-                                    Taken · Undo
-                                  </button>
-                                ) : doseState?.status === "skipped" ? (
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => onUndoMedInSlot?.(item.id, openDetails.dayIdx, openDetails.slot)}
-                                    className="px-2 py-0.5 rounded bg-slate-600/40 border border-slate-400/50 text-slate-200 text-[10px] font-bold cursor-pointer"
-                                  >
-                                    Skipped · Undo
-                                  </button>
-                                ) : (
-                                  <>
+                              {/* Row 1: Pill icon + full readable name & strength (wraps up to 2 lines) */}
+                              <div className="flex items-start gap-2 min-w-0">
+                                <span className="shrink-0 mt-0.5">
+                                  <PillSvg
+                                    shape={item.shape}
+                                    primaryColor={item.primaryColor}
+                                    secondaryColor={item.secondaryColor}
+                                    size={20}
+                                  />
+                                </span>
+                                <span
+                                  title={medFullLabel}
+                                  aria-label={medFullLabel}
+                                  className="text-sm font-bold text-white leading-snug line-clamp-2 break-words min-w-0 flex-1"
+                                >
+                                  {item.name}
+                                  {item.strength ? (
+                                    <span className="text-slate-200 font-semibold ml-1">{item.strength}</span>
+                                  ) : null}
+                                </span>
+                              </div>
+                              {/* Row 2: Qty badge + status + Take/Skip/Undo */}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/30 text-[11px] font-bold text-sky-200 leading-none">
+                                  Qty {item.quantity}
+                                </span>
+                                {enableRealDoseActions && (
+                                  doseState?.status === "taken" ? (
                                     <button
                                       type="button"
-                                      disabled={!openDayActionable?.allowed || isBusy}
-                                      onClick={() => onTakeMedInSlot?.(item.id, openDetails.dayIdx, openDetails.slot)}
-                                      className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-[10px] font-bold cursor-pointer"
+                                      disabled={isBusy}
+                                      onClick={() => onUndoMedInSlot?.(item.id, openDetails.dayIdx, openDetails.slot)}
+                                      className="px-2 py-0.5 rounded bg-emerald-600/30 border border-emerald-400/50 text-emerald-200 text-[11px] font-bold cursor-pointer"
                                     >
-                                      Take
+                                      Taken{doseState.timeLabel ? ` · ${doseState.timeLabel}` : ""} · Undo
                                     </button>
+                                  ) : doseState?.status === "skipped" ? (
                                     <button
                                       type="button"
-                                      disabled={!openDayActionable?.allowed || isBusy}
-                                      onClick={() => onSkipMedInSlot?.(item.id, openDetails.dayIdx, openDetails.slot)}
-                                      className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 disabled:opacity-40 text-slate-200 text-[10px] font-semibold cursor-pointer"
+                                      disabled={isBusy}
+                                      onClick={() => onUndoMedInSlot?.(item.id, openDetails.dayIdx, openDetails.slot)}
+                                      className="px-2 py-0.5 rounded bg-slate-600/40 border border-slate-400/50 text-slate-200 text-[11px] font-bold cursor-pointer"
                                     >
-                                      Skip
+                                      Skipped · Undo
                                     </button>
-                                  </>
-                                )
-                              )}
+                                  ) : (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={!openDayActionable?.allowed || isBusy}
+                                        onClick={() => onTakeMedInSlot?.(item.id, openDetails.dayIdx, openDetails.slot)}
+                                        className="px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
+                                      >
+                                        Take
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={!openDayActionable?.allowed || isBusy}
+                                        onClick={() => onSkipMedInSlot?.(item.id, openDetails.dayIdx, openDetails.slot)}
+                                        className="px-2.5 py-0.5 rounded bg-white/10 hover:bg-white/20 disabled:opacity-40 text-slate-200 text-[11px] font-semibold cursor-pointer"
+                                      >
+                                        Skip
+                                      </button>
+                                    </>
+                                  )
+                                )}
+                              </div>
                             </div>
                           )
                         })}
@@ -1487,8 +1501,13 @@ export function PillBoxOrganizer({
                           size={22}
                         />
                         <div className="min-w-0 flex-1">
-                          <div className="text-xs font-bold text-white truncate">{med.name}</div>
-                          <div className="text-[10px] text-slate-400 truncate">
+                          <div
+                            title={`${med.name}${med.strength ? ` ${med.strength}` : ""}`}
+                            className="text-sm font-bold text-white leading-snug line-clamp-2 break-words"
+                          >
+                            {med.name}
+                          </div>
+                          <div className="text-[11px] text-slate-400 break-words">
                             {med.strength || "No strength"}
                             {med.frequency ? ` • ${med.frequency}` : ""}
                             {med.statusChip ? ` • ${med.statusChip}` : ""}
@@ -1530,7 +1549,8 @@ export function PillBoxOrganizer({
                 return (
                   <div
                     key={item.id}
-                    className={`flex flex-col gap-1.5 px-2.5 py-1.5 rounded-lg border transition-colors ${
+                    data-pillbox-med-card="main"
+                    className={`w-full flex flex-col gap-2 px-3 py-2 rounded-lg border transition-colors ${
                       isSelectedTip
                         ? "bg-emerald-500/15 border-emerald-400/70 ring-1 ring-emerald-400/60"
                         : doseState?.status === "taken"
@@ -1540,82 +1560,95 @@ export function PillBoxOrganizer({
                             : "bg-white/[0.03] border-white/10"
                     }`}
                   >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <PillSvg
-                        shape={item.shape}
-                        primaryColor={item.primaryColor}
-                        secondaryColor={item.secondaryColor}
-                        imprint={item.imprint}
-                        size={22}
-                      />
+                    {/* Row 1: Pill icon + full readable name & strength (at least 14px bold, wraps up to 2 lines) */}
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <span className="shrink-0 mt-0.5">
+                        <PillSvg
+                          shape={item.shape}
+                          primaryColor={item.primaryColor}
+                          secondaryColor={item.secondaryColor}
+                          imprint={item.imprint}
+                          size={22}
+                        />
+                      </span>
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="text-xs font-bold text-white truncate" title={medLabel}>
-                            {item.name}
-                          </span>
-                          {item.strength && (
-                            <span className="text-[11px] text-slate-300 truncate shrink-0">
+                        <div
+                          title={medLabel}
+                          aria-label={medLabel}
+                          className="text-sm font-bold text-white leading-snug line-clamp-2 break-words"
+                        >
+                          {item.name}
+                          {item.strength ? (
+                            <span className="text-slate-200 font-semibold ml-1.5">
                               {item.strength}
                             </span>
-                          )}
-                          <span className="shrink-0 px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/30 text-[10px] font-bold text-sky-200 leading-none">
-                            Qty {item.quantity}
-                          </span>
+                          ) : null}
                         </div>
                         {item.mismatchWarning && (
-                          <div className="text-[10px] text-amber-300 truncate" title={item.mismatchWarning}>
+                          <div
+                            className="text-[11px] text-amber-300 leading-snug break-words mt-0.5"
+                            title={item.mismatchWarning}
+                          >
                             Schedule mismatch: {item.mismatchWarning}
                           </div>
                         )}
                       </div>
+                    </div>
 
-                      {/* Inline Take / Skip / Undo Dose Controls */}
+                    {/* Row 2: Qty badge + status (Taken time / Skipped) + Take / Skip / Undo buttons */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="shrink-0 px-2 py-0.5 rounded bg-sky-500/20 border border-sky-400/30 text-[11px] font-bold text-sky-200 leading-tight">
+                          Qty {item.quantity}
+                        </span>
+                        {enableRealDoseActions && doseState?.status === "taken" && (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-300">
+                            <Check className="h-3.5 w-3.5 shrink-0" />
+                            <span>
+                              Taken{doseState.timeLabel ? ` · ${doseState.timeLabel}` : ""}
+                            </span>
+                          </span>
+                        )}
+                        {enableRealDoseActions && doseState?.status === "skipped" && (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-300">
+                            <SkipForward className="h-3.5 w-3.5 shrink-0" />
+                            <span>Skipped</span>
+                          </span>
+                        )}
+                      </div>
+
                       {enableRealDoseActions && (
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           {doseState?.status === "taken" ? (
-                            <>
-                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-300">
-                                <Check className="h-3 w-3" />
-                                <span>
-                                  Taken{doseState.timeLabel ? ` · ${doseState.timeLabel}` : ""}
-                                </span>
-                              </span>
-                              {onUndoMedInSlot && (
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() =>
-                                    onUndoMedInSlot(item.id, openDetails.dayIdx, openDetails.slot)
-                                  }
-                                  aria-label={`Undo taken ${medLabel}, ${dayLabel} ${openDetails.slot}`}
-                                  className="inline-flex items-center gap-1 min-h-[32px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-45 text-[11px] font-semibold text-slate-200 cursor-pointer"
-                                >
-                                  <RotateCcw className="h-3 w-3" />
-                                  <span>Undo</span>
-                                </button>
-                              )}
-                            </>
+                            onUndoMedInSlot && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  onUndoMedInSlot(item.id, openDetails.dayIdx, openDetails.slot)
+                                }
+                                aria-label={`Undo taken ${medLabel}, ${dayLabel} ${openDetails.slot}`}
+                                className="inline-flex items-center gap-1 min-h-[32px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-45 text-xs font-semibold text-slate-200 cursor-pointer"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                <span>Undo</span>
+                              </button>
+                            )
                           ) : doseState?.status === "skipped" ? (
-                            <>
-                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-300">
-                                <SkipForward className="h-3 w-3" />
-                                <span>Skipped</span>
-                              </span>
-                              {onUndoMedInSlot && (
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() =>
-                                    onUndoMedInSlot(item.id, openDetails.dayIdx, openDetails.slot)
-                                  }
-                                  aria-label={`Undo skipped ${medLabel}, ${dayLabel} ${openDetails.slot}`}
-                                  className="inline-flex items-center gap-1 min-h-[32px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-45 text-[11px] font-semibold text-slate-200 cursor-pointer"
-                                >
-                                  <RotateCcw className="h-3 w-3" />
-                                  <span>Undo</span>
-                                </button>
-                              )}
-                            </>
+                            onUndoMedInSlot && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  onUndoMedInSlot(item.id, openDetails.dayIdx, openDetails.slot)
+                                }
+                                aria-label={`Undo skipped ${medLabel}, ${dayLabel} ${openDetails.slot}`}
+                                className="inline-flex items-center gap-1 min-h-[32px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-45 text-xs font-semibold text-slate-200 cursor-pointer"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                <span>Undo</span>
+                              </button>
+                            )
                           ) : (
                             <>
                               {onTakeMedInSlot && (
@@ -1937,22 +1970,32 @@ export function PillBoxOrganizer({
           </p>
         ) : (
           <div className="flex flex-wrap gap-2">
-            {legendItems.map(({ item, slotsUsed }) => (
+            {legendItems.map(({ item, slotsUsed }) => {
+              const legendFullLabel = `${item.name}${item.strength ? ` ${item.strength}` : ""}`
+              return (
               <div
                 key={`legend-${item.id}`}
-                title={`${item.name}${item.strength ? ` (${item.strength})` : ""}${item.imprint ? ` — ${item.imprint}` : ""}`}
-                className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#1c2030] border border-white/10 max-w-[260px]"
+                title={`${legendFullLabel}${item.imprint ? ` — ${item.imprint}` : ""}`}
+                aria-label={legendFullLabel}
+                className="inline-flex items-start gap-2 px-2.5 py-1.5 rounded-lg bg-[#1c2030] border border-white/10 max-w-full"
               >
-                <PillSvg
-                  shape={item.shape}
-                  primaryColor={item.primaryColor}
-                  secondaryColor={item.secondaryColor}
-                  imprint={item.imprint}
-                  size={22}
-                />
+                <span className="shrink-0 mt-0.5">
+                  <PillSvg
+                    shape={item.shape}
+                    primaryColor={item.primaryColor}
+                    secondaryColor={item.secondaryColor}
+                    imprint={item.imprint}
+                    size={22}
+                  />
+                </span>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-semibold text-white truncate">{item.name}</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-sm font-bold text-white leading-snug line-clamp-2 break-words">
+                      {item.name}
+                      {item.strength ? (
+                        <span className="text-slate-200 font-semibold ml-1">{item.strength}</span>
+                      ) : null}
+                    </span>
                     {item.isLowStock && (
                       <span
                         className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/40 text-[9px] font-black text-rose-200 uppercase shrink-0"
@@ -1966,8 +2009,7 @@ export function PillBoxOrganizer({
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
-                    {item.strength && <span className="truncate">{item.strength}</span>}
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400 mt-0.5">
                     <span className="inline-flex items-center gap-1 shrink-0">
                       {rows
                         .filter((s) => slotsUsed.has(s))
@@ -1991,7 +2033,8 @@ export function PillBoxOrganizer({
                   </div>
                 </div>
               </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </div>

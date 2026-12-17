@@ -3552,7 +3552,8 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                             mode="page"
                             isOpen
                             highlightDoorParam={searchParams?.get("door") || null}
-                            onClose={() => router.push("/?page=type-health-records&tab=meds", { scroll: false })}
+                            onClose={() => router.replace("/?page=type-health-records&tab=meds", { scroll: false })}
+                            onGoToMeds={() => router.replace("/?page=type-health-records&tab=meds", { scroll: false })}
                             userId={user?.id}
                             isLocked={false}
                             allMedRecords={medRecords}

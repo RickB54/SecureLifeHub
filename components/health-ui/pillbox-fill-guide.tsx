@@ -127,30 +127,41 @@ export function PillBoxFillGuide({
                             {SLOT_LABELS[slot]}
                           </div>
                           <ul className="space-y-1">
-                            {items.map((item) => (
+                            {items.map((item) => {
+                              const fullMedLabel = `${item.name}${item.strength ? ` ${item.strength}` : ""}`
+                              return (
                               <li
                                 key={`fg-${day.index}-${slot}-${item.id}`}
-                                className="flex items-center gap-2 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg px-2 py-1.5"
+                                className="flex items-start gap-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg px-2.5 py-2"
                               >
                                 <span
-                                  className="h-4 w-4 rounded border border-slate-400 shrink-0 inline-block"
+                                  className="h-4 w-4 mt-0.5 rounded border border-slate-400 shrink-0 inline-block"
                                   aria-hidden="true"
                                 />
-                                <PillSvg
-                                  shape={item.shape}
-                                  primaryColor={item.primaryColor}
-                                  secondaryColor={item.secondaryColor}
-                                  size={20}
-                                />
-                                <span className="font-bold truncate">{item.name}</span>
-                                {item.strength && (
-                                  <span className="text-slate-600 shrink-0">{item.strength}</span>
-                                )}
-                                <span className="ml-auto font-black text-slate-900 shrink-0">
+                                <span className="shrink-0 mt-0.5">
+                                  <PillSvg
+                                    shape={item.shape}
+                                    primaryColor={item.primaryColor}
+                                    secondaryColor={item.secondaryColor}
+                                    size={20}
+                                  />
+                                </span>
+                                <span
+                                  title={fullMedLabel}
+                                  aria-label={fullMedLabel}
+                                  className="font-bold leading-snug break-words min-w-0 flex-1"
+                                >
+                                  {item.name}
+                                  {item.strength && (
+                                    <span className="text-slate-600 font-semibold ml-1">{item.strength}</span>
+                                  )}
+                                </span>
+                                <span className="ml-auto font-black text-slate-900 shrink-0 text-xs mt-0.5">
                                   × {item.quantity}
                                 </span>
                               </li>
-                            ))}
+                              )
+                            })}
                           </ul>
                         </div>
                       )

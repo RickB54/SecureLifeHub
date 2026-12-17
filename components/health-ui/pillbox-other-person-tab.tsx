@@ -50,9 +50,14 @@ import { PillBoxFillGuide } from "./pillbox-fill-guide"
 export interface PillBoxOtherPersonTabProps {
   userId?: string | null
   rowOrder?: PillBoxRowOrder
+  onDirtyChange?: (dirty: boolean) => void
 }
 
-export function PillBoxOtherPersonTab({ userId, rowOrder = "morning_first" }: PillBoxOtherPersonTabProps) {
+export function PillBoxOtherPersonTab({
+  userId,
+  rowOrder = "morning_first",
+  onDirtyChange,
+}: PillBoxOtherPersonTabProps) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [missingTable, setMissingTable] = useState(false)
@@ -83,6 +88,10 @@ export function PillBoxOtherPersonTab({ userId, rowOrder = "morning_first" }: Pi
   const [draftSlots, setDraftSlots] = useState<OtherSlot[]>([])
   const [dirtySlots, setDirtySlots] = useState(false)
   const [savingSlots, setSavingSlots] = useState(false)
+
+  useEffect(() => {
+    onDirtyChange?.(dirtySlots)
+  }, [dirtySlots, onDirtyChange])
 
   // Quick single-slot modal inside organizer
   const [quickSlotTarget, setQuickSlotTarget] = useState<{
@@ -975,7 +984,12 @@ export function PillBoxOtherPersonTab({ userId, rowOrder = "morning_first" }: Pi
                               showImprint
                             />
                             <div className="min-w-0">
-                              <div className="text-sm font-bold text-white truncate">{pill.name}</div>
+                              <div
+                                title={`${pill.name}${pill.strength ? ` ${pill.strength}` : ""}`}
+                                className="text-sm font-bold text-white leading-snug line-clamp-2 break-words"
+                              >
+                                {pill.name}
+                              </div>
                               <div className="text-xs text-slate-400">
                                 {pill.strength || "No strength"} • Default Qty {pill.default_quantity}
                                 {pill.imprint ? ` • ${pill.imprint}` : ""}

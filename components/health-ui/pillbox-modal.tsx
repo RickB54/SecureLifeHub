@@ -127,6 +127,7 @@ export interface PillBoxModalProps {
   initialSubView?: "organizer" | "setup" | "grid"
   highlightDoorParam?: string | null
   onClose: () => void
+  onGoToMeds?: () => void
   userId?: string | null
   isLocked?: boolean
   allMedRecords: any[]
@@ -152,6 +153,7 @@ export function PillBoxModal({
   initialSubView = "organizer",
   highlightDoorParam = null,
   onClose,
+  onGoToMeds,
   userId,
   isLocked = false,
   allMedRecords,
@@ -239,6 +241,7 @@ export function PillBoxModal({
   const [undoStack, setUndoStack] = useState<PillBoxSlot[][]>([])
   const [redoStack, setRedoStack] = useState<PillBoxSlot[][]>([])
   const [dirty, setDirty] = useState(false)
+  const [otherPersonDirty, setOtherPersonDirty] = useState(false)
   const [saving, setSaving] = useState(false)
 
   // Sync Banner ignored items for current session
@@ -323,14 +326,30 @@ export function PillBoxModal({
     })
   }, [])
 
+  const hasUnsavedChanges =
+    (activeTab === "mine" && dirty) || (activeTab === "other" && otherPersonDirty) || dirty || otherPersonDirty
+
   const handleRequestClose = useCallback(() => {
-    if (dirty && activeTab === "mine") {
+    if (hasUnsavedChanges) {
       if (!confirm("You have unsaved Pill Box changes. Leave without saving?")) {
         return
       }
     }
     onClose()
-  }, [dirty, activeTab, onClose])
+  }, [hasUnsavedChanges, onClose])
+
+  const handleGoToMedsClick = useCallback(() => {
+    if (hasUnsavedChanges) {
+      if (!confirm("You have unsaved Pill Box changes. Leave without saving?")) {
+        return
+      }
+    }
+    if (onGoToMeds) {
+      onGoToMeds()
+    } else {
+      onClose()
+    }
+  }, [hasUnsavedChanges, onGoToMeds, onClose])
 
   // Reset transient filters when modal opens
   useEffect(() => {
@@ -1461,44 +1480,69 @@ export function PillBoxModal({
         }
       >
         {/* Top Header */}
-        <div className="px-4 sm:px-6 py-3 border-b border-white/10 bg-[#171b29] flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5">
-            <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-sky-500 to-purple-600 flex items-center justify-center shadow">
-              <Pill className="h-5 w-5 text-white" />
+        <div className="px-3 sm:px-6 py-3 border-b border-white/10 bg-[#171b29] flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center justify-between gap-2.5 w-full sm:w-auto">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="h-9 w-9 shrink-0 rounded-xl bg-gradient-to-br from-sky-500 to-purple-600 flex items-center justify-center shadow">
+                <Pill className="h-5 w-5 text-white" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-base sm:text-lg font-black text-white leading-tight">
+                  Weekly Pill Box {isPageMode ? "" : "View"}
+                </h2>
+                <p className="text-[11px] text-slate-400">
+                  Sun–Sat organizer, Grid &amp; Setup, Layouts, and printable Fill Guide
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-base sm:text-lg font-black text-white leading-tight">
-                Weekly Pill Box {isPageMode ? "" : "View"}
-              </h2>
-              <p className="text-[11px] text-slate-400">
-                Sun–Sat organizer, Grid &amp; Setup, Layouts, and printable Fill Guide
-              </p>
-            </div>
+            {!isPageMode && (
+              <button
+                type="button"
+                onClick={handleRequestClose}
+                aria-label="Close Pill Box View"
+                className="sm:hidden h-9 w-9 shrink-0 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            )}
           </div>
 
-          <div className="flex items-center gap-1.5 bg-black/30 p-1 rounded-xl border border-white/10">
+          <div className="flex items-center gap-1.5 flex-nowrap max-w-full">
+            <div className="flex items-center gap-1 bg-black/30 p-1 rounded-xl border border-white/10 shrink-0">
+              <button
+                type="button"
+                onClick={() => setActiveTab("mine")}
+                className={`px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                  activeTab === "mine"
+                    ? "bg-purple-600 text-white"
+                    : "text-slate-300 hover:text-white"
+                }`}
+              >
+                My Pill Box
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("other")}
+                className={`inline-flex items-center gap-1 px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                  activeTab === "other"
+                    ? "bg-indigo-600 text-white"
+                    : "text-slate-300 hover:text-white"
+                }`}
+              >
+                <Users className="h-3.5 w-3.5 shrink-0 hidden min-[400px]:inline" />
+                <span>Another Person</span>
+              </button>
+            </div>
             <button
               type="button"
-              onClick={() => setActiveTab("mine")}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                activeTab === "mine"
-                  ? "bg-purple-600 text-white"
-                  : "text-slate-300 hover:text-white"
-              }`}
+              data-pillbox-meds-btn="true"
+              onClick={handleGoToMedsClick}
+              title="Go to Medications"
+              aria-label="Go to Medications"
+              className="inline-flex items-center gap-1 px-2 sm:px-3 py-1.5 rounded-xl bg-sky-600/25 hover:bg-sky-600/40 border border-sky-400/45 text-sky-100 hover:text-white text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
-              My Pill Box
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("other")}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                activeTab === "other"
-                  ? "bg-indigo-600 text-white"
-                  : "text-slate-300 hover:text-white"
-              }`}
-            >
-              <Users className="h-3.5 w-3.5" />
-              <span>Another Person</span>
+              <Pill className="h-3.5 w-3.5 shrink-0" />
+              <span>Meds</span>
             </button>
           </div>
 
@@ -1507,7 +1551,7 @@ export function PillBoxModal({
               type="button"
               onClick={handleRequestClose}
               aria-label="Close Pill Box View"
-              className="h-9 w-9 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white inline-flex items-center justify-center cursor-pointer"
+              className="hidden sm:inline-flex h-9 w-9 shrink-0 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white items-center justify-center cursor-pointer"
             >
               <X className="h-5 w-5" />
             </button>
@@ -1576,7 +1620,11 @@ export function PillBoxModal({
               </p>
             </div>
           ) : activeTab === "other" ? (
-            <PillBoxOtherPersonTab userId={userId} rowOrder={rowOrder} />
+            <PillBoxOtherPersonTab
+              userId={userId}
+              rowOrder={rowOrder}
+              onDirtyChange={setOtherPersonDirty}
+            />
           ) : loading ? (
             <div className="py-16 flex flex-col items-center justify-center gap-2 text-slate-300">
               <Loader2 className="h-6 w-6 animate-spin text-purple-400" />
