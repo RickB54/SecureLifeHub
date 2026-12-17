@@ -48,3 +48,7 @@ lab-reports-local/
 *.lab.pdf
 *.lab.png
 *.lab.jpg
+
+# Generated SLH App Map scan / exports (NEVER commit)
+.slh-app-map-scan.json
+slh-app-map-*.json

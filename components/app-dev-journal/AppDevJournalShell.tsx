@@ -8,6 +8,9 @@ import SyncStatusIndicator from "./sync/SyncStatusIndicator"
 import { ExternalAppShell, type ExternalAppPageItem } from "@/components/shared/ExternalAppShell"
 import { readExternalAppEntry, writeDashboardAppSummary } from "@/lib/external-app-settings"
 import { getActiveLocalItem } from "@/lib/user-storage"
+import { useAuth } from "@/components/auth-provider"
+import { checkIsSlhAdmin } from "@/lib/slh-app-map-api"
+import SlhAppMapTab from "./SlhAppMapTab"
 
 // Dynamic import with ssr:false — the journal uses localStorage, window, Web Speech API
 const AppDevJournalInner = dynamic(
@@ -54,8 +57,43 @@ export default function AppDevJournalShell({
   onOpenHelp,
 }: AppDevJournalShellProps) {
   const router = useRouter()
+  const { user } = useAuth()
   const [isTrackerOpen, setIsTrackerOpen] = useState(Boolean(initialOpenTracker))
   const [activeSubPage, setActiveSubPage] = useState<string>(initialOpenTracker ? "ag-tracker" : "home")
+  const [isSlhAdmin, setIsSlhAdmin] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    if (!user?.id) {
+      setIsSlhAdmin(false)
+      return
+    }
+    void checkIsSlhAdmin(user.id).then((ok) => {
+      if (!active) return
+      setIsSlhAdmin(ok)
+      if (!ok) {
+        setActiveSubPage((cur) => (cur === "slh-app-map" ? "home" : cur))
+      }
+    })
+    return () => {
+      active = false
+    }
+  }, [user?.id])
+
+  const visibleJournalPages = useMemo<ExternalAppPageItem[]>(() => {
+    if (!isSlhAdmin) return JOURNAL_PAGES
+    return [
+      ...JOURNAL_PAGES.slice(0, 5),
+      {
+        id: "slh-app-map",
+        label: "SLH App Map",
+        groupId: "journal",
+        groupLabel: "App Dev Journal",
+        keywords: ["slh", "app map", "registry", "architecture", "admin"],
+      },
+      ...JOURNAL_PAGES.slice(5),
+    ]
+  }, [isSlhAdmin])
 
   useEffect(() => {
     if (initialOpenTracker) {
@@ -158,6 +196,11 @@ export default function AppDevJournalShell({
   }
 
   const handleSelectPage = (id: string) => {
+    // Hard guard: non-admins cannot reach slh-app-map
+    if (id === "slh-app-map" && !isSlhAdmin) {
+      setActiveSubPage("home")
+      return
+    }
     if (id === "paid-services") {
       router.push(
         "/?page=type-subscriptions&add=1&returnTo=type-app-dev-journal&category=AI%20Agents%20%26%20Platforms",
@@ -202,7 +245,7 @@ export default function AppDevJournalShell({
       }
       homePageId={initialOpenTracker ? "ag-tracker" : "home"}
       activePageId={activeSubPage}
-      pages={initialOpenTracker ? TRACKER_PAGES : JOURNAL_PAGES}
+      pages={initialOpenTracker ? TRACKER_PAGES : visibleJournalPages}
       onSelectPage={handleSelectPage}
       onBack={handleBack}
       onExit={handleExit}
@@ -212,9 +255,11 @@ export default function AppDevJournalShell({
       skipUnsavedPrompt={true}
     >
       <div className="flex-1 relative min-h-full bg-[#121212]">
-        <AppDevJournalInner
-          initialOpenTracker={initialOpenTracker}
-        />
+        {activeSubPage === "slh-app-map" && isSlhAdmin && !isTrackerOpen ? (
+          <SlhAppMapTab />
+        ) : (
+          <AppDevJournalInner initialOpenTracker={initialOpenTracker} />
+        )}
       </div>
     </ExternalAppShell>
   )

@@ -1,0 +1,6 @@
+# SLH App Map Notes
+
+- **Isolation:** `slh_app_map` and `slh_app_map_log` are standalone tables completely separate from `app_dev_journal_data` and `vault_items`. Records never appear in Dev Journal project counts, Dashboard badges, Recents, Search pages, Sticky Notes sources, Another Person, Doctor Visit Hub, or standard Vault exports (except when an admin explicitly checks "Include SLH App Map" in Settings > Export Vault).
+- **Server-enforced admin access:** Admin status is stored in `public.app_admins` (RLS: own-row `SELECT` only, no authenticated `INSERT`/`UPDATE`/`DELETE`) and checked by `public.is_slh_admin()` (`SECURITY DEFINER`, `SET search_path = public, pg_temp`). No `user_metadata` or email-claim checks are used for RLS authorization.
+- **Minimal egress & caching:** Tree view fetches light list columns only (`LIST_COLUMNS`), full details and changelog rows load only when opening a record drawer, sync/bulk/scan writes use batched upserts, and record content is cached in memory only (only UI sort/filter preferences are saved in `localStorage`).
+- **Naming & scan hygiene:** Prefix (`SLH-`) and separator (` › `) live in `lib/slh-app-map-constants.ts`. `npm run slh-map:scan` writes file paths and table names only to gitignored `.slh-app-map-scan.json`.

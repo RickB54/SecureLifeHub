@@ -595,6 +595,10 @@ const HELP_PAGES: HelpPage[] = [
                         <span className="text-yellow-400 font-bold text-xs uppercase block mb-1">Reference Library</span>
                         <p className="text-xs text-gray-400">Keep safe copies of manuals, code snippets, and research papers.</p>
                     </div>
+                    <div className="p-3 bg-violet-500/10 rounded-xl border border-violet-400/25">
+                        <span className="text-violet-300 font-bold text-xs uppercase block mb-1">SLH App Map (Admin Only)</span>
+                        <p className="text-xs text-gray-300">Inside App Dev Journal, admins see an isolated SLH App Map tab to sync apps and sub-apps from the registry, import file/table scans (<code className="px-1 rounded bg-black/40">npm run slh-map:scan</code>), track status/issues/changelogs, and export JSON or Markdown. Never store keys, passwords, or tokens here.</p>
+                    </div>
                 </div>
             </div>
         )

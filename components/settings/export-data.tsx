@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useMemo, useRef } from "react"
+import { useState, useMemo, useRef, useEffect } from "react"
 import {
   Download,
   Upload,
@@ -31,6 +31,8 @@ import {
 import { getRecordsForItem } from "@/lib/export-utils"
 import { getUserLocalItem } from "@/lib/user-storage"
 import { ModuleIcon } from "@/components/module-icon"
+import { checkIsSlhAdmin, fetchFullSlhAppMapForExport } from "@/lib/slh-app-map-api"
+import { exportAppMapAsJson } from "@/lib/slh-app-map"
 
 interface ExportDataProps {
   records: any[]
@@ -65,7 +67,23 @@ export default function ExportData({ records, theme, bulkAddItems, deleteItem }:
   const [includeImages, setIncludeImages] = useState(false)
   const [includeSSPaperwork, setIncludeSSPaperwork] = useState(false)
   const [includeSSSensitive, setIncludeSSSensitive] = useState(false)
+  const [includeSlhAppMap, setIncludeSlhAppMap] = useState(false)
+  const [isSlhMapAdmin, setIsSlhMapAdmin] = useState(false)
   const [encryptFile, setEncryptFile] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    if (!userId) {
+      setIsSlhMapAdmin(false)
+      return
+    }
+    void checkIsSlhAdmin(userId).then((ok) => {
+      if (active) setIsSlhMapAdmin(ok)
+    })
+    return () => {
+      active = false
+    }
+  }, [userId])
   const [encryptPassword, setEncryptPassword] = useState("")
   const [showEncryptPass, setShowEncryptPass] = useState(false)
 
@@ -170,6 +188,14 @@ export default function ExportData({ records, theme, bulkAddItems, deleteItem }:
       const suffix = encryptFile ? "_Encrypted" : ""
       const blob = new Blob([finalPayload], { type: "application/json" })
       saveAs(blob, `SecureLifeHub_AppsBackup${suffix}_${dateStamp}.json`)
+
+      if (isSlhMapAdmin && includeSlhAppMap) {
+        const mapRes = await fetchFullSlhAppMapForExport(userId)
+        if (mapRes.ok) {
+          const mapJson = exportAppMapAsJson(mapRes.records, mapRes.logsByRecordId)
+          saveAs(new Blob([mapJson], { type: "application/json" }), `slh-app-map-${dateStamp}.json`)
+        }
+      }
 
       const summaryParts = Object.values(bundle.apps)
         .slice(0, 3)
@@ -380,6 +406,21 @@ export default function ExportData({ records, theme, bulkAddItems, deleteItem }:
             <Lock className="h-3.5 w-3.5" />
             <span>Password-protect (encrypt) backup file</span>
           </label>
+
+          {isSlhMapAdmin && (
+            <label
+              className="inline-flex items-center gap-1.5 cursor-pointer select-none font-semibold text-violet-300"
+              title="Admin only: downloads a separate slh-app-map JSON alongside your backup"
+            >
+              <input
+                type="checkbox"
+                checked={includeSlhAppMap}
+                onChange={(e) => setIncludeSlhAppMap(e.target.checked)}
+                className="rounded accent-violet-500 cursor-pointer"
+              />
+              <span>Include SLH App Map</span>
+            </label>
+          )}
 
           <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-amber-300">
             <input
