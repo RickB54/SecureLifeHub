@@ -42,7 +42,7 @@ export async function checkIsSlhAdmin(userId?: string | null, force = false): Pr
     return Boolean(adminCache.get(userId))
   }
   try {
-    const { data, error } = await supabase.rpc("is_slh_admin")
+    const { data, error } = await supabase.rpc("is_slh_app_admin")
     if (error) {
       // Fallback: check own row in app_admins (RLS allows SELECT own row only)
       const fb = await supabase

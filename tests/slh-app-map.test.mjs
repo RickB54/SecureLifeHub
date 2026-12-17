@@ -175,8 +175,8 @@ test("SQL RLS review: non-admin and other users cannot read or write app_admins,
   // app_admins has NO insert/update/delete policies for authenticated users
   assert.doesNotMatch(sql, /CREATE POLICY[^\n]+ON public\.app_admins[\s\S]{0,80}FOR (INSERT|UPDATE|DELETE)/i)
 
-  // SECURITY DEFINER function with safe search_path
-  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.is_slh_admin\(\)/i)
+  // SECURITY DEFINER function with safe search_path (unambiguous name avoids overload collision)
+  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.is_slh_app_admin\(\)/i)
   assert.match(sql, /SECURITY DEFINER/i)
   assert.match(sql, /SET search_path = public, pg_temp/i)
 
@@ -184,7 +184,16 @@ test("SQL RLS review: non-admin and other users cannot read or write app_admins,
   const sqlNoComments = sql.replace(/--[^\n]*/g, "")
   assert.doesNotMatch(sqlNoComments, /user_metadata|jwt\(\)->>'email'/i)
 
-  // All 4 operations on slh_app_map and slh_app_map_log require BOTH auth.uid() = user_id AND public.is_slh_admin()
-  const adminGuardMatches = sql.match(/auth\.uid\(\)\s*=\s*user_id\s+AND\s+public\.is_slh_admin\(\)/gi) || []
+  // All 4 operations on slh_app_map and slh_app_map_log require BOTH auth.uid() = user_id AND public.is_slh_app_admin()
+  const adminGuardMatches = sql.match(/auth\.uid\(\)\s*=\s*user_id\s+AND\s+public\.is_slh_app_admin\(\)/gi) || []
   assert.ok(adminGuardMatches.length >= 10, `Expected >=10 RLS admin+owner guards, found ${adminGuardMatches.length}`)
+})
+
+test("Collapsed Dev Journal ProjectCard renders compact 2-line layout with Name, Platform, AI Agent, Google Keep, and Google Account", () => {
+  const card = read("components/app-dev-journal/journal/components/ProjectCard.tsx")
+  assert.match(card, /data-project-card-collapsed="true"/)
+  assert.match(card, /Platform:/)
+  assert.match(card, /AI:/)
+  assert.match(card, /Keep:/)
+  assert.match(card, /Account:/)
 })

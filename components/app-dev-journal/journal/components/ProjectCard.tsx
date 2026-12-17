@@ -339,6 +339,64 @@ function ProjectCard({
     }
   };
 
+  const collapsedPlatforms = (editedProject.platforms || []).join(', ');
+  const collapsedAgents = (editedProject.aiAgents || []).join(', ');
+  const collapsedKeep = (editedProject.googleKeepAccounts || []).join(', ');
+  const collapsedAccount = (editedProject.userNames || []).join(', ');
+
+  if (!isExpanded) {
+    return (
+      <div
+        ref={cardRef}
+        data-project-card-collapsed="true"
+        onClick={() => onToggleExpand(true)}
+        className={`rounded-lg border border-gray-700 ${color} px-3 py-2 cursor-pointer hover:border-gray-500 transition-colors`}
+      >
+        {/* Line 1: App Name + compact Open button */}
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <span
+            className="text-sm sm:text-base font-bold text-white truncate min-w-0 flex-1 leading-tight"
+            title={editedProject.appName || 'Untitled Project'}
+          >
+            {editedProject.appName || 'Untitled Project'}
+          </span>
+          <button
+            ref={topCloseBtnRef}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleExpand(true);
+            }}
+            aria-label="Open record"
+            title="Open record"
+            className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold leading-none border bg-blue-600/20 hover:bg-blue-600/35 border-blue-400/60 text-blue-200 cursor-pointer"
+          >
+            <ChevronDown size={12} />
+            <span>Open</span>
+          </button>
+        </div>
+
+        {/* Line 2: Platform, AI Agent, Google Keep, Google Account on ONE compact line (max 2 lines total per card) */}
+        <div
+          className="mt-1 text-[11px] leading-tight text-gray-300 truncate"
+          title={`Platform: ${collapsedPlatforms || '-'} | AI Agent: ${collapsedAgents || '-'} | Google Keep: ${collapsedKeep || '-'} | Google Account: ${collapsedAccount || '-'}`}
+        >
+          <span className="text-blue-400 font-medium">Platform: </span>
+          <span className="text-gray-300">{collapsedPlatforms || '—'}</span>
+          <span className="mx-1.5 text-gray-600">·</span>
+          <span className="text-journal-label font-medium">AI: </span>
+          <span className="text-gray-300">{collapsedAgents || '—'}</span>
+          <span className="mx-1.5 text-gray-600">·</span>
+          <span className="text-journal-keep font-medium">Keep: </span>
+          <span className="text-gray-300">{collapsedKeep || '—'}</span>
+          <span className="mx-1.5 text-gray-600">·</span>
+          <span className="text-purple-400 font-medium">Account: </span>
+          <span className="text-gray-300">{collapsedAccount || '—'}</span>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div ref={cardRef} className={`rounded-lg border border-gray-700 ${color}`}>
       <div className={`p-4 rounded-t-lg journal-cover ${isExpanded ? 'journal-cover-sticky' : ''} ${isExpanded && coverCollapsed ? 'journal-cover-collapsed' : ''}`}>

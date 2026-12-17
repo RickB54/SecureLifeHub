@@ -1,5 +1,5 @@
 -- Re-runnable, idempotent migration for Admin-only "SLH App Map" inside App Dev Journal.
--- Creates public.app_admins, public.is_slh_admin(), public.slh_app_map, and public.slh_app_map_log.
+-- Creates public.app_admins, public.is_slh_app_admin(), public.slh_app_map, and public.slh_app_map_log.
 -- Strict RLS on every table: NO user_metadata or email-claim checks; admin membership is server-enforced via app_admins.
 
 -- 1. Admin membership table (only writable via SQL Editor / service role; authenticated users have SELECT own row only)
@@ -23,7 +23,7 @@ DROP POLICY IF EXISTS "Admins update" ON public.app_admins;
 DROP POLICY IF EXISTS "Admins delete" ON public.app_admins;
 
 -- 2. SECURITY DEFINER helper function checking app_admins membership with safe search_path
-CREATE OR REPLACE FUNCTION public.is_slh_admin()
+CREATE OR REPLACE FUNCTION public.is_slh_app_admin()
 RETURNS BOOLEAN
 LANGUAGE sql
 STABLE
@@ -37,8 +37,8 @@ AS $$
   );
 $$;
 
-REVOKE ALL ON FUNCTION public.is_slh_admin() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.is_slh_admin() TO authenticated;
+REVOKE ALL ON FUNCTION public.is_slh_app_admin() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.is_slh_app_admin() TO authenticated;
 
 -- 3. SLH App Map records table (isolated from App Dev Journal projects and Vault items)
 CREATE TABLE IF NOT EXISTS public.slh_app_map (
@@ -80,29 +80,29 @@ CREATE POLICY "Admin select own slh_app_map"
   ON public.slh_app_map
   FOR SELECT
   TO authenticated
-  USING (auth.uid() = user_id AND public.is_slh_admin());
+  USING (auth.uid() = user_id AND public.is_slh_app_admin());
 
 DROP POLICY IF EXISTS "Admin insert own slh_app_map" ON public.slh_app_map;
 CREATE POLICY "Admin insert own slh_app_map"
   ON public.slh_app_map
   FOR INSERT
   TO authenticated
-  WITH CHECK (auth.uid() = user_id AND public.is_slh_admin());
+  WITH CHECK (auth.uid() = user_id AND public.is_slh_app_admin());
 
 DROP POLICY IF EXISTS "Admin update own slh_app_map" ON public.slh_app_map;
 CREATE POLICY "Admin update own slh_app_map"
   ON public.slh_app_map
   FOR UPDATE
   TO authenticated
-  USING (auth.uid() = user_id AND public.is_slh_admin())
-  WITH CHECK (auth.uid() = user_id AND public.is_slh_admin());
+  USING (auth.uid() = user_id AND public.is_slh_app_admin())
+  WITH CHECK (auth.uid() = user_id AND public.is_slh_app_admin());
 
 DROP POLICY IF EXISTS "Admin delete own slh_app_map" ON public.slh_app_map;
 CREATE POLICY "Admin delete own slh_app_map"
   ON public.slh_app_map
   FOR DELETE
   TO authenticated
-  USING (auth.uid() = user_id AND public.is_slh_admin());
+  USING (auth.uid() = user_id AND public.is_slh_app_admin());
 
 -- 4. SLH App Map changelog table
 CREATE TABLE IF NOT EXISTS public.slh_app_map_log (
@@ -125,28 +125,28 @@ CREATE POLICY "Admin select own slh_app_map_log"
   ON public.slh_app_map_log
   FOR SELECT
   TO authenticated
-  USING (auth.uid() = user_id AND public.is_slh_admin());
+  USING (auth.uid() = user_id AND public.is_slh_app_admin());
 
 DROP POLICY IF EXISTS "Admin insert own slh_app_map_log" ON public.slh_app_map_log;
 CREATE POLICY "Admin insert own slh_app_map_log"
   ON public.slh_app_map_log
   FOR INSERT
   TO authenticated
-  WITH CHECK (auth.uid() = user_id AND public.is_slh_admin());
+  WITH CHECK (auth.uid() = user_id AND public.is_slh_app_admin());
 
 DROP POLICY IF EXISTS "Admin update own slh_app_map_log" ON public.slh_app_map_log;
 CREATE POLICY "Admin update own slh_app_map_log"
   ON public.slh_app_map_log
   FOR UPDATE
   TO authenticated
-  USING (auth.uid() = user_id AND public.is_slh_admin())
-  WITH CHECK (auth.uid() = user_id AND public.is_slh_admin());
+  USING (auth.uid() = user_id AND public.is_slh_app_admin())
+  WITH CHECK (auth.uid() = user_id AND public.is_slh_app_admin());
 
 DROP POLICY IF EXISTS "Admin delete own slh_app_map_log" ON public.slh_app_map_log;
 CREATE POLICY "Admin delete own slh_app_map_log"
   ON public.slh_app_map_log
   FOR DELETE
   TO authenticated
-  USING (auth.uid() = user_id AND public.is_slh_admin());
+  USING (auth.uid() = user_id AND public.is_slh_app_admin());
 
 NOTIFY pgrst, 'reload schema';
