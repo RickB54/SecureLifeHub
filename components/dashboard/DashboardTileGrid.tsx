@@ -204,6 +204,7 @@ interface DashboardTileGridProps {
   onOpenTile: (tileId: string) => void
   onOpenHelp?: (topicId?: string) => void
   calendarNext7?: Array<{ id: string; summary?: string }>
+  calendarEvents?: any[]
   calendarCacheLoaded?: boolean
   dbCount?: number
   journalCount?: number
@@ -220,6 +221,7 @@ export function DashboardTileGrid({
   onOpenTile,
   onOpenHelp,
   calendarNext7,
+  calendarEvents,
   calendarCacheLoaded,
   dbCount,
   journalCount,
@@ -249,6 +251,8 @@ export function DashboardTileGrid({
   const didTouchScrollRef = useRef(false)
 
   const [healthStoreTick, setHealthStoreTick] = useState(0)
+  const [todayExpanded, setTodayExpanded] = useState(false)
+  const [comingUpExpanded, setComingUpExpanded] = useState(false)
 
   // Subscribe to already-loaded Health store so taking/skipping doses in Meds or Pill Box updates Dashboard immediately (0 queries)
   useEffect(() => {
@@ -258,9 +262,9 @@ export function DashboardTileGrid({
   }, [])
 
   const todayStrip = useMemo(
-    () => computeDashboardTodayStrip(records, hideAllDetails, dashboardAppointments),
+    () => computeDashboardTodayStrip(records, hideAllDetails, dashboardAppointments, calendarEvents),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [records, hideAllDetails, dashboardAppointments, healthStoreTick]
+    [records, hideAllDetails, dashboardAppointments, calendarEvents, healthStoreTick]
   )
 
   // Measure screen & Favorites bar width in useEffect (hydration-safe)
@@ -443,7 +447,7 @@ export function DashboardTileGrid({
   // Memoize quick views for all visible tiles + merged children + linked submenu apps (zero extra Supabase queries)
   const quickViews = useMemo(() => {
     const map: Record<string, ReturnType<typeof computeTileQuickView>> = {}
-    const extras = { calendarNext7, calendarCacheLoaded, dbCount, journalCount, contactsCount, todoOpenCount, dashboardAppointments }
+    const extras = { calendarNext7, calendarEvents, calendarCacheLoaded, dbCount, journalCount, contactsCount, todoOpenCount, dashboardAppointments }
     const idsToCompute = new Set<DashboardTileId>([...visibleCore, ...visibleQuick, "financial-cards"])
     for (const parentId of [...visibleCore, ...visibleQuick]) {
       for (const childId of MERGED_CHILDREN_BY_PARENT[parentId] || []) {
@@ -455,7 +459,7 @@ export function DashboardTileGrid({
     }
     return map
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleCore, visibleQuick, records, settings, hideAllDetails, calendarNext7, calendarCacheLoaded, dbCount, journalCount, contactsCount, todoOpenCount, dashboardAppointments, healthStoreTick])
+  }, [visibleCore, visibleQuick, records, settings, hideAllDetails, calendarNext7, calendarEvents, calendarCacheLoaded, dbCount, journalCount, contactsCount, todoOpenCount, dashboardAppointments, healthStoreTick])
 
   const favoriteItems = useMemo(
     () =>
@@ -979,159 +983,213 @@ export function DashboardTileGrid({
         </div>
       </div>
 
-      {/* TODAY STRIP (scrolls normally below pinned Favorites bar; uses only already-loaded dashboard data) */}
+      {/* COMPACT STACKED TODAY & COMING UP LISTS (zero horizontal scroll, fits 360-412px phones cleanly) */}
       {(() => {
-        const chips: Array<{ key: string; label: string; onClick: () => void; tone: string }> = []
+        type StackedRow = {
+          key: string
+          text: string
+          dotClass: string
+          textClass: string
+          onClick: () => void
+        }
+
+        const todayRows: StackedRow[] = []
         if (!hideAllDetails && todayStrip.hasMedDetails && canAccessItem("type-health-records")) {
           if (todayStrip.dosesDue > 0) {
-            chips.push({
+            todayRows.push({
               key: "meds",
-              label: `${todayStrip.dosesDue} ${todayStrip.dosesDue === 1 ? "dose" : "doses"} due`,
+              text: `${todayStrip.dosesDue} ${todayStrip.dosesDue === 1 ? "dose" : "doses"} due`,
+              dotClass: "bg-rose-400",
+              textClass: "text-rose-200",
               onClick: () => router.push("/?page=type-health-records&tab=meds", { scroll: false }),
-              tone: "bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/30 text-rose-200",
             })
           } else if (todayStrip.totalScheduledDosesToday > 0) {
-            chips.push({
+            todayRows.push({
               key: "meds-done",
-              label: "Meds done for today",
+              text: "Meds done for today",
+              dotClass: "bg-emerald-400",
+              textClass: "text-emerald-200",
               onClick: () => router.push("/?page=type-health-records&tab=meds", { scroll: false }),
-              tone: "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/30 text-emerald-200",
             })
           }
         }
-        if (todayStrip.appointmentsToday > 0 && canAccessItem("type-health-records")) {
-          chips.push({
-            key: "appts",
-            label: `${todayStrip.appointmentsToday} ${todayStrip.appointmentsToday === 1 ? "appointment" : "appointments"}`,
-            onClick: () => router.push("/?page=type-health-records&tab=appointments", { scroll: false }),
-            tone: "bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/30 text-cyan-200",
-          })
+
+        if (todayStrip.todayAppointments.length > 0 && canAccessItem("type-health-records")) {
+          for (const ap of todayStrip.todayAppointments) {
+            todayRows.push({
+              key: `today-ap-${ap.id}`,
+              text: ap.compactLine,
+              dotClass: ap.source === "health" ? "bg-emerald-400" : "bg-cyan-400",
+              textClass: "text-slate-100",
+              onClick: () =>
+                ap.source === "health"
+                  ? router.push(
+                      `/?page=type-health-records&tab=appointments&highlight=${encodeURIComponent(ap.id)}`,
+                      { scroll: false }
+                    )
+                  : router.push("/calendar", { scroll: false }),
+            })
+          }
         }
+
         if (todayStrip.billsDue > 0 && canAccessItem(todayStrip.billsTarget)) {
-          chips.push({
+          todayRows.push({
             key: "bills",
-            label: `${todayStrip.billsDue} ${todayStrip.billsDue === 1 ? "bill" : "bills"}`,
+            text: `${todayStrip.billsDue} ${todayStrip.billsDue === 1 ? "bill" : "bills"} due today`,
+            dotClass: "bg-amber-400",
+            textClass: "text-amber-200",
             onClick: () => onOpenTile(todayStrip.billsTarget),
-            tone: "bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/30 text-amber-200",
           })
         }
+
         if (todayStrip.renewingSoonSubs.length > 0 && canAccessItem("type-subscriptions")) {
-          for (const sub of todayStrip.renewingSoonSubs.slice(0, 3)) {
-            const subTone =
-              sub.urgency === "red"
-                ? "bg-rose-500/20 hover:bg-rose-500/30 border-rose-500/40 text-rose-200"
-                : sub.urgency === "amber"
-                  ? "bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/35 text-amber-200"
-                  : "bg-white/5 hover:bg-white/15 border-white/15 text-slate-200"
-            chips.push({
+          for (const sub of todayStrip.renewingSoonSubs) {
+            todayRows.push({
               key: `sub-${sub.id}`,
-              label: sub.label,
+              text: sub.label,
+              dotClass:
+                sub.urgency === "red"
+                  ? "bg-rose-400"
+                  : sub.urgency === "amber"
+                    ? "bg-amber-400"
+                    : "bg-slate-400",
+              textClass:
+                sub.urgency === "red"
+                  ? "text-rose-200"
+                  : sub.urgency === "amber"
+                    ? "text-amber-200"
+                    : "text-slate-200",
               onClick: () =>
                 router.push(`/?page=type-subscriptions&highlight=${encodeURIComponent(sub.id)}`, { scroll: false }),
-              tone: subTone,
-            })
-          }
-          if (todayStrip.renewingSoonSubs.length > 3) {
-            chips.push({
-              key: "sub-more",
-              label: `+${todayStrip.renewingSoonSubs.length - 3} more`,
-              onClick: () => onOpenTile("type-subscriptions"),
-              tone: "bg-white/5 hover:bg-white/15 border-white/15 text-blue-300",
             })
           }
         }
-        return (
-          <div
-            data-dashboard-today-strip="true"
-            className="px-2.5 py-1.5 rounded-2xl bg-slate-900/80 border border-white/10 flex flex-nowrap items-center gap-1.5 overflow-x-auto whitespace-nowrap overscroll-x-contain no-scrollbar"
-          >
-            <span className="text-[10px] font-black uppercase tracking-widest text-cyan-400 shrink-0 pr-1">
-              Today:
-            </span>
-            {chips.length === 0 ? (
-              <span className="text-xs text-slate-400 min-h-[36px] inline-flex items-center">
-                Nothing due today
-              </span>
-            ) : (
-              chips.map((chip, idx) => (
-                <React.Fragment key={chip.key}>
-                  {idx > 0 && (
-                    <span className="text-slate-600 text-xs select-none shrink-0" aria-hidden="true">
-                      ·
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={chip.onClick}
-                    className={`min-h-[36px] px-2.5 rounded-xl border text-xs font-bold inline-flex items-center shrink-0 whitespace-nowrap transition-colors cursor-pointer ${chip.tone}`}
-                  >
-                    {chip.label}
-                  </button>
-                </React.Fragment>
-              ))
-            )}
-          </div>
-        )
-      })()}
 
-      {/* COMING UP: Upcoming Health Appointments (next 14 days; shows title, date & time or count-only when Hide Details is ON) */}
-      {todayStrip.upcomingAppointments.length > 0 && canAccessItem("type-health-records") && (
-        <div
-          data-dashboard-coming-up="true"
-          className="px-2.5 py-1.5 rounded-2xl bg-slate-900/80 border border-white/10 flex flex-nowrap items-center gap-1.5 overflow-x-auto whitespace-nowrap overscroll-x-contain no-scrollbar"
-        >
-          <span className="text-[10px] font-black uppercase tracking-widest text-emerald-400 shrink-0 pr-1">
-            Coming up:
-          </span>
-          {hideAllDetails ? (
-            <button
-              type="button"
-              onClick={() => router.push("/?page=type-health-records&tab=appointments", { scroll: false })}
-              className="min-h-[36px] px-2.5 rounded-xl border bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/30 text-emerald-200 text-xs font-bold inline-flex items-center shrink-0 whitespace-nowrap transition-colors cursor-pointer"
+        const comingUpItems = todayStrip.upcomingAppointments.filter((a) => !a.isToday)
+        const visibleTodayRows = todayExpanded ? todayRows : todayRows.slice(0, 3)
+        const visibleComingUp = comingUpExpanded ? comingUpItems : comingUpItems.slice(0, 3)
+
+        return (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 w-full max-w-full">
+            {/* TODAY (stacked, max 3 lines + "+N more" in place) */}
+            <div
+              data-dashboard-today-strip="true"
+              className="px-3 py-2 rounded-2xl bg-slate-900/85 border border-white/10 space-y-1 min-w-0"
             >
-              {todayStrip.upcomingAppointments.length}{" "}
-              {todayStrip.upcomingAppointments.length === 1 ? "upcoming appointment" : "upcoming appointments"}
-            </button>
-          ) : (
-            <>
-              {todayStrip.upcomingAppointments.slice(0, 4).map((ap, idx) => (
-                <React.Fragment key={ap.id}>
-                  {idx > 0 && (
-                    <span className="text-slate-600 text-xs select-none shrink-0" aria-hidden="true">
-                      ·
-                    </span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-black uppercase tracking-widest text-cyan-400 inline-flex items-center gap-1.5">
+                  <span>Today</span>
+                  <span className="px-1.5 py-0.2 rounded-full bg-cyan-500/15 text-cyan-300 text-[10px] font-bold tabular-nums">
+                    {todayRows.length}
+                  </span>
+                </span>
+              </div>
+              {todayRows.length === 0 ? (
+                <div className="text-xs text-slate-400 py-0.5">Nothing due today</div>
+              ) : hideAllDetails ? (
+                <button
+                  type="button"
+                  onClick={() => router.push("/calendar", { scroll: false })}
+                  className="w-full text-left py-1 text-xs font-semibold text-slate-200 hover:text-white flex items-center gap-2 cursor-pointer"
+                >
+                  <span className="h-2 w-2 rounded-full bg-cyan-400 shrink-0" />
+                  <span className="truncate">
+                    {todayRows.length} {todayRows.length === 1 ? "item" : "items"} today (details hidden)
+                  </span>
+                </button>
+              ) : (
+                <div className="flex flex-col gap-0.5">
+                  {visibleTodayRows.map((row) => (
+                    <button
+                      key={row.key}
+                      type="button"
+                      onClick={row.onClick}
+                      className="w-full min-h-[30px] px-1.5 py-1 rounded-lg hover:bg-white/5 text-left text-xs font-semibold flex items-center gap-2 min-w-0 transition-colors cursor-pointer"
+                    >
+                      <span className={`h-2 w-2 rounded-full shrink-0 ${row.dotClass}`} aria-hidden="true" />
+                      <span className={`truncate ${row.textClass}`}>{row.text}</span>
+                    </button>
+                  ))}
+                  {todayRows.length > 3 && (
+                    <button
+                      type="button"
+                      onClick={() => setTodayExpanded((v) => !v)}
+                      className="self-start px-1.5 py-0.5 text-[11px] font-bold text-blue-300 hover:text-blue-200 hover:underline cursor-pointer"
+                    >
+                      {todayExpanded ? "Show less" : `+${todayRows.length - 3} more`}
+                    </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      router.push(
-                        `/?page=type-health-records&tab=appointments&highlight=${encodeURIComponent(ap.id)}`,
-                        { scroll: false }
-                      )
-                    }
-                    className="min-h-[36px] px-2.5 rounded-xl border bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/30 text-emerald-100 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors cursor-pointer"
-                  >
-                    <span className="font-bold text-white">{ap.title}</span>
-                    <span className="text-emerald-300/90">
-                      {ap.friendlyDate}
-                      {ap.timeLabel !== "All day" ? ` • ${ap.timeLabel}` : ""}
-                    </span>
-                  </button>
-                </React.Fragment>
-              ))}
-              {todayStrip.upcomingAppointments.length > 4 && (
+                </div>
+              )}
+            </div>
+
+            {/* COMING UP (stacked, max 3 lines + "+N more" in place, Health + Calendar deduplicated) */}
+            <div
+              data-dashboard-coming-up="true"
+              className="px-3 py-2 rounded-2xl bg-slate-900/85 border border-white/10 space-y-1 min-w-0"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-black uppercase tracking-widest text-emerald-400 inline-flex items-center gap-1.5">
+                  <span>Coming up</span>
+                  <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/15 text-emerald-300 text-[10px] font-bold tabular-nums">
+                    {comingUpItems.length}
+                  </span>
+                </span>
+              </div>
+              {comingUpItems.length === 0 ? (
+                <div className="text-xs text-slate-400 py-0.5">No upcoming appointments</div>
+              ) : hideAllDetails ? (
                 <button
                   type="button"
                   onClick={() => router.push("/?page=type-health-records&tab=appointments", { scroll: false })}
-                  className="min-h-[36px] px-2.5 rounded-xl border bg-white/5 hover:bg-white/15 border-white/15 text-blue-300 text-xs font-bold inline-flex items-center shrink-0 whitespace-nowrap cursor-pointer"
+                  className="w-full text-left py-1 text-xs font-semibold text-emerald-200 hover:text-white flex items-center gap-2 cursor-pointer"
                 >
-                  +{todayStrip.upcomingAppointments.length - 4} more
+                  <span className="h-2 w-2 rounded-full bg-emerald-400 shrink-0" />
+                  <span className="truncate">
+                    {comingUpItems.length}{" "}
+                    {comingUpItems.length === 1 ? "upcoming item" : "upcoming items"} (details hidden)
+                  </span>
                 </button>
+              ) : (
+                <div className="flex flex-col gap-0.5">
+                  {visibleComingUp.map((ap) => (
+                    <button
+                      key={`${ap.source}-${ap.id}`}
+                      type="button"
+                      onClick={() =>
+                        ap.source === "health"
+                          ? router.push(
+                              `/?page=type-health-records&tab=appointments&highlight=${encodeURIComponent(ap.id)}`,
+                              { scroll: false }
+                            )
+                          : router.push("/calendar", { scroll: false })
+                      }
+                      className="w-full min-h-[30px] px-1.5 py-1 rounded-lg hover:bg-white/5 text-left text-xs font-semibold flex items-center gap-2 min-w-0 transition-colors cursor-pointer"
+                    >
+                      <span
+                        className={`h-2 w-2 rounded-full shrink-0 ${
+                          ap.source === "health" ? "bg-emerald-400" : "bg-cyan-400"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate text-slate-100">{ap.compactLine}</span>
+                    </button>
+                  ))}
+                  {comingUpItems.length > 3 && (
+                    <button
+                      type="button"
+                      onClick={() => setComingUpExpanded((v) => !v)}
+                      className="self-start px-1.5 py-0.5 text-[11px] font-bold text-blue-300 hover:text-blue-200 hover:underline cursor-pointer"
+                    >
+                      {comingUpExpanded ? "Show less" : `+${comingUpItems.length - 3} more`}
+                    </button>
+                  )}
+                </div>
               )}
-            </>
-          )}
-        </div>
-      )}
+            </div>
+          </div>
+        )
+      })()}
 
       {/* SECTION 1: CORE APPS (on top) */}
       {visibleCore.length > 0 && (

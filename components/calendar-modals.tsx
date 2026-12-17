@@ -32,7 +32,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { getCachedHealthRecords } from "@/lib/health-store"
-import { findTrackedMedicationGoogleEvents } from "@/lib/google-calendar-med-guard"
+import { findAppCreatedMedGoogleEvents } from "@/lib/google-calendar-med-guard"
 import { supabase } from "@/lib/supabase"
 import type { GoogleCalendarItem } from "@/lib/google-calendar"
 import {
@@ -1328,6 +1328,7 @@ interface CalendarSettingsDrawerProps {
   onConnect: () => void
   onDisconnect: () => void
   calendars: GoogleCalendarItem[]
+  googleEvents?: any[]
   selectedCalendarIds: string[]
   onToggleCalendar: (id: string) => void
   settings: CalendarAppSettings
@@ -1342,6 +1343,7 @@ export function CalendarSettingsDrawer({
   onConnect,
   onDisconnect,
   calendars,
+  googleEvents = [],
   selectedCalendarIds,
   onToggleCalendar,
   settings,
@@ -1508,6 +1510,28 @@ export function CalendarSettingsDrawer({
             <label className="flex items-start justify-between gap-3 cursor-pointer">
               <div className="min-w-0">
                 <div className="text-xs font-bold text-white">
+                  Show medications on the Calendar page
+                </div>
+                <p className="text-[11px] text-gray-400 mt-0.5 leading-snug">
+                  Off by default. Keeps taken doses, refills, and medication reminders out of the in-app Calendar page.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(settings.showMedicationsOnCalendar)}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    showMedicationsOnCalendar: e.target.checked,
+                  })
+                }
+                className="mt-0.5 h-4 w-4 accent-blue-500 cursor-pointer shrink-0"
+              />
+            </label>
+
+            <label className="flex items-start justify-between gap-3 cursor-pointer pt-2 border-t border-white/10">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-white">
                   Include medication reminders in Google Calendar
                 </div>
                 <p className="text-[11px] text-gray-400 mt-0.5 leading-snug">
@@ -1533,22 +1557,27 @@ export function CalendarSettingsDrawer({
                   type="button"
                   onClick={async () => {
                     const cached = getCachedHealthRecords() || []
-                    const tracked = findTrackedMedicationGoogleEvents(cached)
-                    if (tracked.length === 0) {
+                    const matches = findAppCreatedMedGoogleEvents(googleEvents, cached)
+                    if (matches.length === 0) {
                       toast.info(
-                        "No medication Google Calendar event IDs were tracked by SLH. To remove existing ones in Google Calendar: open calendar.google.com, search the medication name or 'Taken:', open the event, click Delete, and choose 'All events' if recurring.",
+                        "No SLH-created medication events were found in Google Calendar. To remove any manually: open calendar.google.com, search the med name or 'Taken:', open the event, click Delete, and choose 'All events' if recurring.",
                         { duration: 9000 }
                       )
                       return
                     }
+                    const previewTitles = matches
+                      .slice(0, 8)
+                      .map((m) => `• ${m.title}`)
+                      .join("\n")
+                    const moreLine = matches.length > 8 ? `\n...and ${matches.length - 8} more` : ""
                     const ok = window.confirm(
-                      `Found ${tracked.length} medication event${tracked.length === 1 ? "" : "s"} created by SLH in Google Calendar. Remove only these ${tracked.length} medication event${tracked.length === 1 ? "" : "s"}? Your other Google Calendar events will not be touched.`
+                      `Found ${matches.length} SLH medication event${matches.length === 1 ? "" : "s"} in Google Calendar:\n\n${previewTitles}${moreLine}\n\nDelete only these ${matches.length} medication event${matches.length === 1 ? "" : "s"}? Your other events will not be touched.`
                     )
                     if (!ok) return
                     let removed = 0
                     const { data: sessData } = await supabase.auth.getSession()
                     const token = sessData?.session?.access_token
-                    for (const item of tracked) {
+                    for (const item of matches) {
                       try {
                         const resp = await fetch("/api/google-calendar/delete-event", {
                           method: "DELETE",
@@ -1557,8 +1586,8 @@ export function CalendarSettingsDrawer({
                             ...(token ? { Authorization: `Bearer ${token}` } : {}),
                           },
                           body: JSON.stringify({
-                            eventId: item.googleEventId,
-                            calendarId: item.googleCalendarId,
+                            eventId: item.eventId,
+                            calendarId: item.calendarId,
                           }),
                         })
                         if (resp.ok || resp.status === 404) {
@@ -1566,7 +1595,7 @@ export function CalendarSettingsDrawer({
                         }
                       } catch {}
                     }
-                    toast.success(`Removed ${removed} of ${tracked.length} tracked medication event${tracked.length === 1 ? "" : "s"} from Google Calendar.`)
+                    toast.success(`Removed ${removed} of ${matches.length} SLH medication event${matches.length === 1 ? "" : "s"} from Google Calendar.`)
                   }}
                   className="w-full py-2 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200 text-xs font-bold cursor-pointer transition-colors"
                 >

@@ -74,6 +74,8 @@ export interface CalendarAppSettings {
   defaultReminders: number[]
   /** Default OFF for all users: medications, doses, refills & pill box items never export to Google Calendar unless explicitly enabled. */
   includeMedicationReminders?: boolean
+  /** Default OFF for all users: hide medications, doses & refills from the in-app Calendar page unless explicitly enabled. */
+  showMedicationsOnCalendar?: boolean
 }
 
 export const DEFAULT_CALENDAR_SETTINGS: CalendarAppSettings = {
@@ -84,6 +86,7 @@ export const DEFAULT_CALENDAR_SETTINGS: CalendarAppSettings = {
   upcomingDays: 60,
   defaultReminders: [30],
   includeMedicationReminders: false,
+  showMedicationsOnCalendar: false,
 }
 
 export function loadSectionCalendarMapping(): SectionCalendarMapping {
@@ -414,7 +417,11 @@ export async function fetchSlhAppointmentsLightweight(userId?: string): Promise<
   return []
 }
 
-export function extractSlhItemsForSection(records: any[], section: CalendarSectionKey | null): SlhCalendarItem[] {
+export function extractSlhItemsForSection(
+  records: any[],
+  section: CalendarSectionKey | null,
+  options?: { showMedicationsOnCalendar?: boolean }
+): SlhCalendarItem[] {
   const out: SlhCalendarItem[] = []
   const seenIds = new Set<string>()
 
@@ -504,6 +511,7 @@ export function extractSlhItemsForSection(records: any[], section: CalendarSecti
       subtitle = meta.doctor || "Appointment"
       isAppointment = true
     } else if (cat === "medications" || type === "medication") {
+      if (!options?.showMedicationsOnCalendar) continue
       if (meta.is_archived || meta.archived || meta.is_preview) continue
       const medTitle = r.title || "Medication"
       const medDoctor = meta.prescribedBy || ""

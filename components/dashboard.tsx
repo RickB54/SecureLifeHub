@@ -110,11 +110,42 @@ export default function Dashboard({
 
   useEffect(() => {
     const cached = getSharedCalendarCache()
-    if (cached) {
-      setCachedCalEvents(cached.events || [])
+    if (cached && Array.isArray(cached.events)) {
+      setCachedCalEvents(cached.events)
       setCalendarCacheLoaded(true)
+      return
     }
-  }, [])
+    const token = session?.access_token
+    if (!token || !user?.id) return
+    let cancelled = false
+    // ONE small cached fetch for Google Calendar events (today through +14 days) so Dashboard Coming up includes them
+    ;(async () => {
+      try {
+        const now = new Date()
+        const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0)
+        const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 14, 23, 59, 59)
+        const params = new URLSearchParams({
+          timeMin: start.toISOString(),
+          timeMax: end.toISOString(),
+        })
+        const res = await fetch(`/api/google-calendar/events?${params.toString()}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        if (!res.ok) return
+        const data = await res.json().catch(() => null)
+        if (!cancelled && Array.isArray(data?.events)) {
+          setCachedCalEvents(data.events)
+          setCalendarCacheLoaded(true)
+          setSharedCalendarCache(data.events)
+        }
+      } catch {
+        // ignore if Google Calendar is not connected
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [session?.access_token, user?.id])
 
   // Contacts count: lightweight count-only HEAD query (cached per session, refreshed on Contacts mutations)
   useEffect(() => {
@@ -499,6 +530,7 @@ export default function Dashboard({
         }}
         onOpenHelp={onOpenHelp}
         calendarNext7={next7DaysEvents}
+        calendarEvents={cachedCalEvents}
         calendarCacheLoaded={calendarCacheLoaded}
         dbCount={dbCount}
         journalCount={journalCount}

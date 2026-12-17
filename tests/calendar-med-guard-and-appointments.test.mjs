@@ -2,13 +2,16 @@ import test from "node:test"
 import assert from "node:assert/strict"
 
 import {
+  findAppCreatedMedGoogleEvents,
   findTrackedMedicationGoogleEvents,
   isMedicationCalendarEvent,
   shouldBlockMedicationGoogleSync,
 } from "../lib/google-calendar-med-guard.ts"
 import {
+  abbreviateDashboardTitle,
   extractAppointmentLocalDateKey,
   getUpcomingDashboardAppointments,
+  mergeDashboardUpcomingAppointments,
 } from "../lib/dashboard-appointments.ts"
 
 test("Google Calendar med guard blocks med reminders, doses, refills, and Pill Box when toggle is OFF", () => {
@@ -104,4 +107,94 @@ test("Two appointments tomorrow (including evening time) and today appointment s
   assert.equal(tomorrowAppts[1].title, "Physical Therapy")
   assert.equal(tomorrowAppts[1].friendlyDate, "Tomorrow")
   assert.equal(tomorrowAppts[1].timeLabel, "8:30 PM")
+})
+
+test("findAppCreatedMedGoogleEvents finds SLH-marked med events and ignores non-SLH events", () => {
+  const googleEvents = [
+    {
+      id: "g-slh-ext",
+      summary: "Evening Med Reminder",
+      extendedProperties: { private: { slhApp: "securelifehub", slhMedEvent: "true" } },
+    },
+    {
+      id: "g-slh-desc",
+      summary: "Taken: ExampleMed 5mg",
+      description: "Logged from SecureLifeHub",
+    },
+    {
+      id: "g-other-med",
+      summary: "User manual med note",
+      description: "Created by user directly in Google Calendar",
+    },
+    {
+      id: "g-appt",
+      summary: "Annual Eye Exam",
+      description: "Created via SecureLifeHub",
+    },
+  ]
+  const found = findAppCreatedMedGoogleEvents(googleEvents, [
+    { id: "m1", title: "Tracked Med", category: "Medications", item_metadata: { google_event_id: "g-tracked" } },
+  ])
+  const ids = found.map((e) => e.eventId).sort()
+  assert.deepEqual(ids, ["g-slh-desc", "g-slh-ext", "g-tracked"])
+})
+
+test("abbreviateDashboardTitle drops Dr./middle initials/credentials and truncates cleanly", () => {
+  assert.equal(abbreviateDashboardTitle("Dr. Kirk", 22), "Kirk")
+  assert.equal(abbreviateDashboardTitle("Dr Thomas P. Sampleton M.D.", 22), "Thomas Sampleton")
+  const long = abbreviateDashboardTitle("Very Long Specialty Diagnostic Center Appointment", 22)
+  assert.ok(long.length <= 22)
+  assert.ok(long.endsWith("…"))
+})
+
+test("mergeDashboardUpcomingAppointments merges Health Hub + Google Calendar tomorrow, deduplicates, and excludes meds", () => {
+  const now = new Date(2026, 11, 16, 10, 0, 0) // Wed Dec 16, 2026
+  const healthRecords = [
+    {
+      id: "hh-1",
+      title: "Dr. Kirk",
+      category: "Health Records",
+      item_metadata: {
+        type: "Appointment",
+        date: "2026-12-17T09:00",
+        status: "Scheduled",
+        google_event_id: "g-dup",
+      },
+    },
+  ]
+  const googleEvents = [
+    // Duplicate of hh-1 by google_event_id
+    {
+      id: "g-dup",
+      summary: "Dr. Kirk",
+      start: { dateTime: "2026-12-17T09:00:00" },
+    },
+    // Separate Google Calendar appointment tomorrow
+    {
+      id: "g-eye",
+      summary: "Annual Eye Exam",
+      start: { dateTime: "2026-12-17T12:45:00" },
+    },
+    // Google Calendar med event (must be excluded)
+    {
+      id: "g-med",
+      summary: "Taken: ExampleMed 10mg",
+      start: { dateTime: "2026-12-17T08:00:00" },
+    },
+    // Cancelled Google Calendar event (must be excluded)
+    {
+      id: "g-cancel",
+      summary: "Cancelled: Dentist",
+      start: { dateTime: "2026-12-17T15:00:00" },
+    },
+  ]
+
+  const { upcomingAppointments } = mergeDashboardUpcomingAppointments(healthRecords, googleEvents, 14, now)
+  assert.equal(upcomingAppointments.length, 2)
+  assert.equal(upcomingAppointments[0].shortTitle, "Kirk")
+  assert.equal(upcomingAppointments[0].source, "health")
+  assert.equal(upcomingAppointments[0].compactLine, "Thu 12/17 9:00a Kirk")
+  assert.equal(upcomingAppointments[1].shortTitle, "Annual Eye Exam")
+  assert.equal(upcomingAppointments[1].source, "google")
+  assert.equal(upcomingAppointments[1].compactLine, "Thu 12/17 12:45p Annual Eye Exam")
 })

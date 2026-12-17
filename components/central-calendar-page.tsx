@@ -625,7 +625,9 @@ export default function CentralCalendarPage({
 
   // Merge Google events + SLH items + Due ToDo tasks + Search filter
   const slhItems = useMemo(() => {
-    const base = extractSlhItemsForSection(combinedRecords, activeSection)
+    const base = extractSlhItemsForSection(combinedRecords, activeSection, {
+      showMedicationsOnCalendar: Boolean(settings.showMedicationsOnCalendar),
+    })
     if (activeSection !== null && activeSection !== "tasks") return base
     const todoSlh: SlhCalendarItem[] = dueTodos
       .filter((t) => Boolean(t.due_date))
@@ -647,7 +649,7 @@ export default function CentralCalendarPage({
         calendarNameOverride: "ToDo",
       }))
     return [...base, ...todoSlh]
-  }, [combinedRecords, activeSection, dueTodos])
+  }, [combinedRecords, activeSection, dueTodos, settings.showMedicationsOnCalendar])
   const slhAppointments = useMemo(
     () => extractSlhItemsForSection(combinedRecords, "health").filter((i) => i.isAppointment),
     [combinedRecords]
@@ -2250,6 +2252,7 @@ export default function CentralCalendarPage({
         onConnect={handleConnect}
         onDisconnect={handleDisconnect}
         calendars={calendars}
+        googleEvents={googleEvents}
         selectedCalendarIds={selectedCalendarIds}
         onToggleCalendar={handleToggleCalendar}
         settings={settings}

@@ -97,3 +97,56 @@ export function findTrackedMedicationGoogleEvents(records: any[]): TrackedMedGoo
   }
   return out
 }
+
+export interface RemovableMedGoogleEvent {
+  eventId: string
+  calendarId: string
+  title: string
+  recordId?: string
+}
+
+/**
+ * Finds Google Calendar medication events created by SLH:
+ * 1. Any medication record with a tracked google_event_id in item_metadata.
+ * 2. Any Google Calendar event carrying SLH app markers (extendedProperties.private.slhMedEvent
+ *    or slhApp === "securelifehub" or "SecureLifeHub" marker in description) that is a med event.
+ * Never matches non-app Google Calendar events.
+ */
+export function findAppCreatedMedGoogleEvents(
+  googleEvents: any[],
+  healthRecords: any[]
+): RemovableMedGoogleEvent[] {
+  const byEventId = new Map<string, RemovableMedGoogleEvent>()
+
+  for (const t of findTrackedMedicationGoogleEvents(healthRecords)) {
+    byEventId.set(t.googleEventId, {
+      eventId: t.googleEventId,
+      calendarId: t.googleCalendarId,
+      title: t.title,
+      recordId: t.recordId,
+    })
+  }
+
+  for (const ev of googleEvents || []) {
+    if (!ev?.id) continue
+    const priv = ev.extendedProperties?.private || {}
+    const hasSlhMarker =
+      priv.slhMedEvent === "true" ||
+      priv.slhApp === "securelifehub" ||
+      String(ev.description || "").toLowerCase().includes("securelifehub")
+
+    if (!hasSlhMarker) continue
+    if (priv.slhMedEvent === "true" || isMedicationCalendarEvent({ summary: ev.summary, description: ev.description })) {
+      if (!byEventId.has(String(ev.id))) {
+        byEventId.set(String(ev.id), {
+          eventId: String(ev.id),
+          calendarId: String(ev.calendarId || "primary"),
+          title: String(ev.summary || "Medication event"),
+        })
+      }
+    }
+  }
+
+  return Array.from(byEventId.values())
+}
+

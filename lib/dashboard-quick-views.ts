@@ -9,6 +9,7 @@ import { computeMedsDueToday } from "./meds-due"
 import { getCachedHealthRecords } from "./health-store"
 import {
   getUpcomingDashboardAppointments,
+  mergeDashboardUpcomingAppointments,
   type DashboardAppointmentItem,
 } from "./dashboard-appointments"
 import { getActiveLocalItem } from "./user-storage"
@@ -38,6 +39,7 @@ export interface DashboardTodayStripData {
   totalScheduledDosesToday: number
   hasMedDetails: boolean
   appointmentsToday: number
+  todayAppointments: DashboardAppointmentItem[]
   upcomingAppointments: DashboardAppointmentItem[]
   billsDue: number
   billsTarget: "type-subscriptions" | "type-bills"
@@ -128,7 +130,8 @@ export function collectLoadedSubscriptions(records: any[]): RawSubscriptionLike[
 export function computeDashboardTodayStrip(
   records: any[],
   hideAllDetails: boolean,
-  dashboardAppointments?: any[]
+  dashboardAppointments?: any[],
+  calendarEvents?: any[]
 ): DashboardTodayStripData {
   const mergedHealth = mergeLoadedHealthRecords(records || [], dashboardAppointments)
 
@@ -136,7 +139,11 @@ export function computeDashboardTodayStrip(
     ? { dosesDue: 0, medsDue: 0, totalScheduledDosesToday: 0, scheduledMedsToday: 0, hasDetailedData: false }
     : computeMedsDueToday(mergedHealth)
 
-  const { todayAppointments, upcomingAppointments } = getUpcomingDashboardAppointments(mergedHealth, 14)
+  const { todayAppointments, upcomingAppointments } = mergeDashboardUpcomingAppointments(
+    mergedHealth,
+    calendarEvents || [],
+    14
+  )
 
   let billsDueToday = 0
   for (const r of mergedHealth) {
@@ -159,6 +166,7 @@ export function computeDashboardTodayStrip(
     totalScheduledDosesToday: medsSummary.totalScheduledDosesToday,
     hasMedDetails: medsSummary.hasDetailedData,
     appointmentsToday: todayAppointments.length,
+    todayAppointments,
     upcomingAppointments,
     billsDue: billsDueToday,
     billsTarget: "type-bills",
@@ -191,6 +199,7 @@ export function computeTileQuickView(
   hideAllDetails: boolean,
   extras?: {
     calendarNext7?: Array<{ id: string; summary?: string }>
+    calendarEvents?: any[]
     calendarCacheLoaded?: boolean
     dbCount?: number
     journalCount?: number
@@ -232,11 +241,14 @@ export function computeTileQuickView(
       } catch {}
     }
     const mergedForCal = mergeLoadedHealthRecords(all, extras?.dashboardAppointments)
-    const { upcomingAppointments: apptsNext7 } = getUpcomingDashboardAppointments(mergedForCal, 7)
-    const combinedCount = evs.length + apptsNext7.length
-    const apptLines = apptsNext7.slice(0, 3).map((a) => `${a.title} (${a.friendlyDate}${a.timeLabel !== "All day" ? ` ${a.timeLabel}` : ""})`)
-    const calLines = [...apptLines, ...evs.slice(0, 3).map((e) => e.summary || "(No title)")].slice(0, 3)
-    const hasAnyLoaded = loaded || apptsNext7.length > 0
+    const { upcomingAppointments: mergedNext7 } = mergeDashboardUpcomingAppointments(
+      mergedForCal,
+      extras?.calendarEvents || [],
+      7
+    )
+    const combinedCount = mergedNext7.length
+    const calLines = mergedNext7.slice(0, 3).map((a) => a.compactLine)
+    const hasAnyLoaded = loaded || combinedCount > 0
     return {
       badge: hasAnyLoaded ? `${combinedCount} NEXT 7D` : "SCHEDULE",
       sectionLabel: "SCHEDULE & DATES",

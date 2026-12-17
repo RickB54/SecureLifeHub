@@ -1,23 +1,77 @@
 // Pure timezone-safe Health Appointment filtering & Dashboard Coming Up helpers
 // (no React/Supabase imports, unit-testable in Node).
 
+function isLikelyMedGoogleEvent(ev: any): boolean {
+  if (!ev) return false
+  if (ev.extendedProperties?.private?.slhMedEvent === "true") return true
+  const text = `${ev.summary || ""} ${ev.description || ""}`.toLowerCase()
+  return (
+    /^taken:\s*/i.test(String(ev.summary || "").trim()) ||
+    text.includes("medication") ||
+    text.includes("pill box") ||
+    text.includes("pillbox") ||
+    text.includes("(refill)") ||
+    text.includes("refill due") ||
+    text.includes("next dose") ||
+    text.includes("skipped:")
+  )
+}
+
 export interface DashboardAppointmentItem {
   id: string
   title: string
+  shortTitle: string
+  compactLine: string
   dateRaw: string
   dateKey: string // local YYYY-MM-DD (no UTC shift)
   timeLabel: string // e.g. "2:30 PM" or "All day"
+  compactTime: string // e.g. "2:30p" or ""
   friendlyDate: string // e.g. "Today", "Tomorrow", "Thu, Dec 18"
+  compactDate: string // e.g. "Thu 12/17"
   isToday: boolean
   isTomorrow: boolean
   daysAway: number
   status: string
   doctor: string
+  source: "health" | "google"
+  googleEventId?: string | null
   sortTs: number
 }
 
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 const SHORT_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+/**
+ * Smartly abbreviates appointment/event titles for narrow phone rows:
+ * drops "Dr.", middle initials ("P."), and credentials ("M.D.", "DO", "Ph.D.", "NP", "PA-C", etc.),
+ * then truncates with an ellipsis after `maxLen` characters (~22).
+ */
+export function abbreviateDashboardTitle(rawTitle: string, maxLen: number = 22): string {
+  let s = String(rawTitle || "").trim()
+  if (!s) return "Appointment"
+  // Drop leading "Dr." / "Dr "
+  s = s.replace(/^dr\.?\s+/i, "")
+  // Drop trailing credentials like M.D., MD, D.O., Ph.D., NP, PA-C, DDS, RN, APRN
+  s = s.replace(/,?\s*\b(?:M\.?D\.?|D\.?O\.?|Ph\.?D\.?|N\.?P\.?|P\.?A\.?-?C?|D\.?D\.?S\.?|D\.?M\.?D\.?|R\.?N\.?|A\.?P\.?R\.?N\.?|F\.?A\.?C\.?S\.?)\b\.?/gi, "")
+  // Drop standalone middle initials between words (e.g. "Thomas P. Pappavaselio" -> "Thomas Pappavaselio")
+  s = s.replace(/\s+[A-Z]\.?\s+(?=[A-Z][a-z])/g, " ")
+  s = s.replace(/\s{2,}/g, " ").replace(/,\s*$/, "").trim()
+  if (s.length <= maxLen) return s
+  return `${s.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`
+}
+
+export function formatCompactTimeShort(timeLabel: string): string {
+  const m = String(timeLabel || "").match(/^(\d{1,2}:\d{2})\s*(AM|PM)$/i)
+  if (!m) return ""
+  return `${m[1]}${m[2].toLowerCase().startsWith("p") ? "p" : "a"}`
+}
+
+export function formatCompactDateShort(dateKey: string): string {
+  const parts = String(dateKey || "").split("-").map(Number)
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return dateKey
+  const d = new Date(parts[0], parts[1] - 1, parts[2])
+  return `${SHORT_DAYS[d.getDay()]} ${parts[1]}/${parts[2]}`
+}
 
 export function toLocalYmdString(d: Date): string {
   const y = d.getFullYear()
@@ -141,19 +195,30 @@ export function getUpcomingDashboardAppointments(
 
     const { label: timeLabel, minutesOfDay } = extractAppointmentTimeLabel(dateRaw)
     const sortTs = localDay.getTime() + minutesOfDay * 60_000
+    const title = String(r.title || meta.doctor || "Appointment").trim()
+    const shortTitle = abbreviateDashboardTitle(title, 22)
+    const compactDate = formatCompactDateShort(dateKey)
+    const compactTime = formatCompactTimeShort(timeLabel)
+    const compactLine = [compactDate, compactTime, shortTitle].filter(Boolean).join(" ")
 
     upcoming.push({
-      id: id || `${dateKey}-${r.title || "appt"}`,
-      title: String(r.title || meta.doctor || "Appointment").trim(),
+      id: id || `${dateKey}-${title}`,
+      title,
+      shortTitle,
+      compactLine,
       dateRaw,
       dateKey,
       timeLabel,
+      compactTime,
       friendlyDate,
+      compactDate,
       isToday,
       isTomorrow,
       daysAway,
       status: String(meta.status || r.status || "Scheduled").trim(),
       doctor: String(meta.doctor || "").trim(),
+      source: "health",
+      googleEventId: meta.google_event_id || meta.googleEventId || null,
       sortTs,
     })
   }
@@ -162,5 +227,114 @@ export function getUpcomingDashboardAppointments(
   return {
     todayAppointments: upcoming.filter((a) => a.isToday),
     upcomingAppointments: upcoming,
+  }
+}
+
+/**
+ * Merges Health Hub appointments AND Google Calendar events within `windowDays`,
+ * using local dates, excluding cancelled/completed and medication events,
+ * and deduplicating when the same item exists in both sources.
+ */
+export function mergeDashboardUpcomingAppointments(
+  healthRecords: any[],
+  googleEvents: any[],
+  windowDays: number = 14,
+  now: Date = new Date()
+): {
+  todayAppointments: DashboardAppointmentItem[]
+  upcomingAppointments: DashboardAppointmentItem[]
+} {
+  const base = getUpcomingDashboardAppointments(healthRecords, windowDays, now)
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const todayKey = toLocalYmdString(today)
+  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1)
+  const tomorrowKey = toLocalYmdString(tomorrow)
+  const endDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() + Math.max(1, windowDays))
+  const endKey = toLocalYmdString(endDate)
+
+  const merged = [...base.upcomingAppointments]
+  const seenGoogleIds = new Set<string>(
+    merged.map((a) => String(a.googleEventId || "")).filter(Boolean)
+  )
+  const seenDayTitle = new Set<string>(
+    merged.map((a) => `${a.dateKey}::${a.shortTitle.toLowerCase().slice(0, 14)}`)
+  )
+
+  for (const ev of googleEvents || []) {
+    if (!ev) continue
+    const status = String(ev.status || "confirmed").toLowerCase().trim()
+    if (status === "cancelled" || status === "canceled" || status === "completed") continue
+    const summary = String(ev.summary || "").trim()
+    if (!summary) continue
+    if (/^cancelled\b/i.test(summary)) continue
+    // Never include medication events in Dashboard appointments
+    if (isLikelyMedGoogleEvent(ev)) continue
+
+    const calName = String(ev.calendarName || "").toLowerCase()
+    if (calName.includes("holiday") || calName.includes("birthday")) continue
+
+    const evId = String(ev.id || "")
+    if (evId && seenGoogleIds.has(evId)) continue
+
+    const startRaw = String(ev.start?.dateTime || ev.start?.date || "").trim()
+    if (!startRaw) continue
+    const dateKey = extractAppointmentLocalDateKey(startRaw)
+    if (!dateKey || dateKey < todayKey || dateKey > endKey) continue
+
+    const shortTitle = abbreviateDashboardTitle(summary, 22)
+    const dedupeKey = `${dateKey}::${shortTitle.toLowerCase().slice(0, 14)}`
+    if (seenDayTitle.has(dedupeKey)) continue
+    seenDayTitle.add(dedupeKey)
+    if (evId) seenGoogleIds.add(evId)
+
+    const [y, m, d] = dateKey.split("-").map(Number)
+    const localDay = new Date(y, (m || 1) - 1, d || 1)
+    const daysAway = Math.round(
+      (Date.UTC(y, (m || 1) - 1, d || 1) - Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) /
+        86400000
+    )
+    const isToday = dateKey === todayKey
+    const isTomorrow = dateKey === tomorrowKey
+    const friendlyDate = isToday
+      ? "Today"
+      : isTomorrow
+        ? "Tomorrow"
+        : `${SHORT_DAYS[localDay.getDay()]}, ${SHORT_MONTHS[(m || 1) - 1]} ${d}`
+
+    const isAllDay = Boolean(ev.start?.date && !ev.start?.dateTime)
+    const { label: timeLabel, minutesOfDay } = isAllDay
+      ? { label: "All day", minutesOfDay: 0 }
+      : extractAppointmentTimeLabel(startRaw)
+    const sortTs = localDay.getTime() + minutesOfDay * 60_000
+    const compactDate = formatCompactDateShort(dateKey)
+    const compactTime = formatCompactTimeShort(timeLabel)
+    const compactLine = [compactDate, compactTime, shortTitle].filter(Boolean).join(" ")
+
+    merged.push({
+      id: evId || `${dateKey}-${summary}`,
+      title: summary,
+      shortTitle,
+      compactLine,
+      dateRaw: startRaw,
+      dateKey,
+      timeLabel,
+      compactTime,
+      friendlyDate,
+      compactDate,
+      isToday,
+      isTomorrow,
+      daysAway,
+      status: "Scheduled",
+      doctor: "",
+      source: "google",
+      googleEventId: evId || null,
+      sortTs,
+    })
+  }
+
+  merged.sort((a, b) => a.sortTs - b.sortTs || a.title.localeCompare(b.title))
+  return {
+    todayAppointments: merged.filter((a) => a.isToday),
+    upcomingAppointments: merged,
   }
 }

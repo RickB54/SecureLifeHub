@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { getAuthenticatedSupabase } from "@/lib/supabase-server"
 import { getValidAccessToken, invalidateUserCache } from "@/lib/google-calendar"
-import { shouldBlockMedicationGoogleSync } from "@/lib/google-calendar-med-guard"
+import { isMedicationCalendarEvent, shouldBlockMedicationGoogleSync } from "@/lib/google-calendar-med-guard"
 
 export async function POST(req: Request) {
   try {
@@ -73,6 +73,16 @@ export async function POST(req: Request) {
     if (!isMedical || includeDetails) {
       if (location && String(location).trim()) eventPayload.location = String(location).trim()
       if (description && String(description).trim()) eventPayload.description = String(description).trim()
+    }
+
+    // Tag app-created medication events so "Remove medication events" can always identify them safely
+    if (includeMedicationReminders && isMedicationCalendarEvent(body)) {
+      eventPayload.extendedProperties = {
+        private: {
+          slhApp: "securelifehub",
+          slhMedEvent: "true",
+        },
+      }
     }
 
     if (Array.isArray(reminders) && reminders.length > 0) {
