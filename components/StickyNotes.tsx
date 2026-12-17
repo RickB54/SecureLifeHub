@@ -996,9 +996,32 @@ export default function StickyNotes({
     };
   }, [hasUnsavedDraft, onUnsavedChange]);
 
+  const [isSavingNote, setIsSavingNote] = useState(false);
+  const [visualViewportHeight, setVisualViewportHeight] = useState<number | null>(null);
+
+  // Keep the sticky editor modal sized to the visible area above the mobile keyboard
+  useEffect(() => {
+    if (!isNoteModalOpen || typeof window === "undefined") {
+      setVisualViewportHeight(null);
+      return;
+    }
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const syncHeight = () => {
+      setVisualViewportHeight(Math.round(vv.height));
+    };
+    syncHeight();
+    vv.addEventListener("resize", syncHeight);
+    vv.addEventListener("scroll", syncHeight);
+    return () => {
+      vv.removeEventListener("resize", syncHeight);
+      vv.removeEventListener("scroll", syncHeight);
+    };
+  }, [isNoteModalOpen]);
+
   const handleCloseNoteModal = () => {
     if (hasUnsavedDraft) {
-      if (!window.confirm("You have unsaved text in your sticky note. Discard it and close?")) {
+      if (!window.confirm("Discard this sticky?")) {
         return;
       }
     }
@@ -1400,81 +1423,88 @@ export default function StickyNotes({
   };
 
   const handleSaveNote = async () => {
-    if (editingNote) {
-      const effectiveSource = sourceContext || resolveStickySourceContext();
-      const noteIsFromSubApp =
-        editingNote.id === 'new'
-          ? Boolean(effectiveSource?.source_app && effectiveSource.source_app !== "Sticky Notes")
-          : isSubAppNote(editingNote);
+    if (!editingNote || isSavingNote) return;
+    const hasTitleOrBody = Boolean(
+      (editingNote.title || "").trim() || getCleanContent(editingNote.content || "").trim()
+    );
+    if (!hasTitleOrBody) return;
 
-      // In popup / sub-app mode, never force the user to pick a regular category
-      if (!noteIsFromSubApp) {
-        const hasTag = !!editingNote.section_id || (editingNote.tags || []).some(t => !t.startsWith('__') || t.startsWith('__section:') || t.startsWith('__notebook:'));
-        if (!hasTag) {
-          if (!window.confirm("Save without a tag? If you are in a submenu, it will auto tag the note to that menu item name.")) {
-            setIsLabelModalOpen(true);
-            return;
-          }
+    const effectiveSource = sourceContext || resolveStickySourceContext();
+    const noteIsFromSubApp =
+      editingNote.id === 'new'
+        ? Boolean(effectiveSource?.source_app && effectiveSource.source_app !== "Sticky Notes")
+        : isSubAppNote(editingNote);
+
+    // In popup / sub-app mode, never force the user to pick a regular category
+    if (!noteIsFromSubApp) {
+      const hasTag = !!editingNote.section_id || (editingNote.tags || []).some(t => !t.startsWith('__') || t.startsWith('__section:') || t.startsWith('__notebook:'));
+      if (!hasTag) {
+        if (!window.confirm("Save without a tag? If you are in a submenu, it will auto tag the note to that menu item name.")) {
+          setIsLabelModalOpen(true);
+          return;
         }
       }
+    }
 
-      // Sub-app notes never attach to regular categories (section_id stays null, no __notebook:/__section: tags)
-      const cleanTagsForSubApp = (tags: string[]) =>
-        tags.filter((t) => !t.startsWith('__notebook:') && !t.startsWith('__section:'));
-      const sectionId = noteIsFromSubApp ? null : (editingNote.section_id || null);
+    // Sub-app notes never attach to regular categories (section_id stays null, no __notebook:/__section: tags)
+    const cleanTagsForSubApp = (tags: string[]) =>
+      tags.filter((t) => !t.startsWith('__notebook:') && !t.startsWith('__section:'));
+    const sectionId = noteIsFromSubApp ? null : (editingNote.section_id || null);
 
-      try {
-        if (editingNote.id === 'new') {
-          const baseTags = noteIsFromSubApp ? cleanTagsForSubApp(editingNote.tags || []) : [...(editingNote.tags || [])];
-          if (!baseTags.includes('__sticky-notes__')) baseTags.push('__sticky-notes__');
-          const newId = await notesStore.createNote(sectionId, editingNote.title, editingNote.content, baseTags, effectiveSource);
-          if (editingNote.is_pinned) {
-            await notesStore.updateNote(newId, { is_pinned: true });
-            setLocalNoteOrder(prev => {
-              const base = prev.length > 0 ? [...prev] : notesStore.notes.map(n => n.id);
-              return [newId, ...base.filter(id => id !== newId)];
-            });
-          }
-          toast({ title: "Note Created" });
+    setIsSavingNote(true);
+    try {
+      if (editingNote.id === 'new') {
+        const baseTags = noteIsFromSubApp ? cleanTagsForSubApp(editingNote.tags || []) : [...(editingNote.tags || [])];
+        if (!baseTags.includes('__sticky-notes__')) baseTags.push('__sticky-notes__');
+        const newId = await notesStore.createNote(sectionId, editingNote.title, editingNote.content, baseTags, effectiveSource);
+        if (editingNote.is_pinned) {
+          await notesStore.updateNote(newId, { is_pinned: true });
+          setLocalNoteOrder(prev => {
+            const base = prev.length > 0 ? [...prev] : notesStore.notes.map(n => n.id);
+            return [newId, ...base.filter(id => id !== newId)];
+          });
+        }
+        toast({ title: "Sticky saved" });
+      } else {
+        // Only write to DB if something actually changed to avoid bumping updated_at
+        const finalTags = noteIsFromSubApp ? cleanTagsForSubApp(editingNote.tags || []) : editingNote.tags;
+        const snap = originalNoteSnapshot;
+        const changed = !snap ||
+          snap.title !== editingNote.title ||
+          snap.content !== editingNote.content ||
+          snap.section_id !== sectionId ||
+          JSON.stringify(snap.tags) !== JSON.stringify(finalTags);
+        if (changed) {
+          await notesStore.updateNote(editingNote.id, {
+            section_id: sectionId,
+            title: editingNote.title,
+            content: editingNote.content,
+            tags: finalTags
+          });
+          toast({ title: "Sticky saved" });
         } else {
-          // Only write to DB if something actually changed to avoid bumping updated_at
-          const finalTags = noteIsFromSubApp ? cleanTagsForSubApp(editingNote.tags || []) : editingNote.tags;
-          const snap = originalNoteSnapshot;
-          const changed = !snap ||
-            snap.title !== editingNote.title ||
-            snap.content !== editingNote.content ||
-            snap.section_id !== sectionId ||
-            JSON.stringify(snap.tags) !== JSON.stringify(finalTags);
-          if (changed) {
-            await notesStore.updateNote(editingNote.id, {
-              section_id: sectionId,
-              title: editingNote.title,
-              content: editingNote.content,
-              tags: finalTags
-            });
-            toast({ title: "Note Updated" });
-          } else {
-            toast({ title: "No changes" });
-          }
-
-          if (editingNote.is_pinned) {
-            setLocalNoteOrder(prev => {
-              const base = prev.length > 0 ? [...prev] : notesStore.notes.map(n => n.id);
-              return [editingNote.id, ...base.filter(id => id !== editingNote.id)];
-            });
-          }
+          toast({ title: "No changes" });
         }
-        setIsNoteModalOpen(false);
-        setEditingNote(null);
-        setOriginalNoteSnapshot(null);
-      } catch (err: any) {
-        console.error("Failed to save sticky note:", err);
-        toast({
-          title: "Could not save note",
-          description: err?.message || "Please try again.",
-          variant: "destructive",
-        });
+
+        if (editingNote.is_pinned) {
+          setLocalNoteOrder(prev => {
+            const base = prev.length > 0 ? [...prev] : notesStore.notes.map(n => n.id);
+            return [editingNote.id, ...base.filter(id => id !== editingNote.id)];
+          });
+        }
       }
+      setIsNoteModalOpen(false);
+      setEditingNote(null);
+      setOriginalNoteSnapshot(null);
+    } catch (err: any) {
+      console.error("Failed to save sticky note:", err);
+      toast({
+        title: "Could not save note",
+        description: err?.message || "Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsSavingNote(false);
     }
   };
 
@@ -2592,16 +2622,20 @@ export default function StickyNotes({
         const editColor = STICKY_COLORS.find(c => c.id === editColorId) || STICKY_COLORS.find(c => c.id === 'gray')!;
         
         const isFlip = animStyle === 'flip';
+        const canSaveSticky = Boolean(
+          (editingNote.title || "").trim() || getCleanContent(editingNote.content || "").trim()
+        );
         return (
         <div
           onClick={handleCloseNoteModal}
-          className="fixed inset-0 z-[300] bg-black/60 flex items-center justify-center p-4 animate-in fade-in cursor-pointer"
+          style={visualViewportHeight ? { height: `${visualViewportHeight}px` } : undefined}
+          className="fixed inset-x-0 top-0 h-[100dvh] z-[300] bg-black/60 flex items-center justify-center p-2 sm:p-4 animate-in fade-in cursor-pointer"
         >
           <div 
             onClick={(e) => e.stopPropagation()}
-            className={`${editColor.bg} w-full max-w-5xl rounded-lg shadow-2xl overflow-hidden border-2 ${editColor.border} flex flex-col h-[95vh] cursor-default ${getAnimClass(prefs.anim, animStyle, neonBurst)}`}
+            className={`${editColor.bg} w-full max-w-5xl rounded-lg shadow-2xl overflow-hidden border-2 ${editColor.border} flex flex-col h-full max-h-[96dvh] sm:h-[92dvh] cursor-default ${getAnimClass(prefs.anim, animStyle, neonBurst)}`}
           >
-            <div className={`p-4 border-b border-black/10 flex justify-between items-start ${editColor.bg} brightness-95`}>
+            <div className={`px-3.5 py-2.5 sm:p-4 border-b border-black/10 flex justify-between items-start shrink-0 ${editColor.bg} brightness-95`}>
               <div className="flex flex-col gap-1">
                 <h2 className={`font-bold ${editColor.text}`}>{editingNote.id === 'new' ? 'New Sticky' : 'Edit Sticky'}</h2>
                 <div className={`text-[10px] ${editColor.text} opacity-80 font-bold tracking-wider`}>
@@ -2642,7 +2676,7 @@ export default function StickyNotes({
             )}
 
             <div 
-              className="p-6 flex-1 flex flex-col gap-4 overflow-hidden"
+              className="p-3.5 sm:p-6 flex-1 min-h-0 flex flex-col gap-3 sm:gap-4 overflow-hidden"
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault();
@@ -2942,8 +2976,9 @@ export default function StickyNotes({
                 </div>
               </div>
             </div>
-            <div className={`p-4 border-t border-black/10 flex justify-between items-center ${editColor.bg} brightness-95`}>
-              <div className="flex gap-2">
+            {/* Row 1: Scrollable toolbar icons (never pushes Save/Cancel off-screen on phone) */}
+            <div className={`px-3 sm:px-4 py-2 border-t border-black/10 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0 ${editColor.bg} brightness-95`}>
+              <div className="flex items-center gap-1.5 shrink-0">
                 <Button 
                   size="icon" 
                   variant="ghost" 
@@ -3187,14 +3222,31 @@ export default function StickyNotes({
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
-              <div className="flex gap-2 font-semibold">
-                <Button variant="outline" onClick={() => { setIsNoteModalOpen(false); setEditingNote(null); setOriginalNoteSnapshot(null); }} className={`border-black/20 ${editColor.text} hover:bg-black/10 bg-transparent px-2.5 sm:px-4 text-xs sm:text-sm`}>Cancel</Button>
+            </div>
 
-                <Button onClick={handleSaveNote} className={`bg-black/20 ${editColor.text} hover:bg-black/30 border border-black/10 px-3 sm:px-4`}>
-                  <Save className="w-4 h-4 sm:mr-2" />
-                  <span className="hidden sm:inline">Save Sticky</span>
-                </Button>
-              </div>
+            {/* Row 2: Fixed Save / Cancel footer row (always visible on phone & desktop, keyboard + safe-area aware) */}
+            <div
+              data-sticky-editor-footer="true"
+              className={`px-3 sm:px-4 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] border-t border-black/15 flex items-center justify-end gap-2.5 shrink-0 ${editColor.bg} brightness-90`}
+            >
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleCloseNoteModal}
+                className={`border-black/25 ${editColor.text} hover:bg-black/10 bg-transparent px-4 h-10 text-sm font-semibold cursor-pointer`}
+              >
+                Cancel
+              </Button>
+
+              <Button
+                type="button"
+                onClick={handleSaveNote}
+                disabled={!canSaveSticky || isSavingNote}
+                className="bg-blue-600 hover:bg-blue-500 disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold px-5 h-10 text-sm shadow-md inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Save className="w-4 h-4 shrink-0" />
+                <span>{isSavingNote ? "Saving..." : "Save"}</span>
+              </Button>
             </div>
           </div>
         </div>
