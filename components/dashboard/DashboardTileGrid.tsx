@@ -206,6 +206,9 @@ interface DashboardTileGridProps {
   calendarNext7?: Array<{ id: string; summary?: string }>
   calendarEvents?: any[]
   calendarCacheLoaded?: boolean
+  calendarLoading?: boolean
+  calendarError?: string | null
+  onRetryCalendar?: () => void
   dbCount?: number
   journalCount?: number
   contactsCount?: number
@@ -223,6 +226,9 @@ export function DashboardTileGrid({
   calendarNext7,
   calendarEvents,
   calendarCacheLoaded,
+  calendarLoading = false,
+  calendarError = null,
+  onRetryCalendar,
   dbCount,
   journalCount,
   contactsCount,
@@ -1085,7 +1091,22 @@ export function DashboardTileGrid({
                 </span>
               </div>
               {todayRows.length === 0 ? (
-                <div className="text-xs text-slate-400 py-0.5">Nothing due today</div>
+                calendarLoading ? (
+                  <div data-calendar-loading="today" className="text-xs text-slate-400 py-0.5">
+                    Loading calendar...
+                  </div>
+                ) : calendarError ? (
+                  <button
+                    type="button"
+                    data-calendar-error="today"
+                    onClick={onRetryCalendar}
+                    className="text-left text-xs text-amber-300 hover:text-amber-200 underline py-0.5 cursor-pointer"
+                  >
+                    {calendarError}
+                  </button>
+                ) : (
+                  <div className="text-xs text-slate-400 py-0.5">Nothing due today</div>
+                )
               ) : hideAllDetails ? (
                 <button
                   type="button"
@@ -1119,6 +1140,21 @@ export function DashboardTileGrid({
                       {todayExpanded ? "Show less" : `+${todayRows.length - 3} more`}
                     </button>
                   )}
+                  {calendarLoading && (
+                    <div data-calendar-loading="today" className="px-1.5 py-0.5 text-[11px] text-slate-400">
+                      Loading calendar...
+                    </div>
+                  )}
+                  {calendarError && (
+                    <button
+                      type="button"
+                      data-calendar-error="today"
+                      onClick={onRetryCalendar}
+                      className="self-start px-1.5 py-0.5 text-[11px] text-amber-300 hover:text-amber-200 underline cursor-pointer"
+                    >
+                      {calendarError}
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -1137,7 +1173,22 @@ export function DashboardTileGrid({
                 </span>
               </div>
               {comingUpItems.length === 0 ? (
-                <div className="text-xs text-slate-400 py-0.5">No upcoming appointments</div>
+                calendarLoading ? (
+                  <div data-calendar-loading="coming-up" className="text-xs text-slate-400 py-0.5">
+                    Loading calendar...
+                  </div>
+                ) : calendarError ? (
+                  <button
+                    type="button"
+                    data-calendar-error="coming-up"
+                    onClick={onRetryCalendar}
+                    className="text-left text-xs text-amber-300 hover:text-amber-200 underline py-0.5 cursor-pointer"
+                  >
+                    {calendarError}
+                  </button>
+                ) : (
+                  <div className="text-xs text-slate-400 py-0.5">No upcoming appointments</div>
+                )
               ) : hideAllDetails ? (
                 <button
                   type="button"
@@ -1182,6 +1233,21 @@ export function DashboardTileGrid({
                       className="self-start px-1.5 py-0.5 text-[11px] font-bold text-blue-300 hover:text-blue-200 hover:underline cursor-pointer"
                     >
                       {comingUpExpanded ? "Show less" : `+${comingUpItems.length - 3} more`}
+                    </button>
+                  )}
+                  {calendarLoading && (
+                    <div data-calendar-loading="coming-up" className="px-1.5 py-0.5 text-[11px] text-slate-400">
+                      Loading calendar...
+                    </div>
+                  )}
+                  {calendarError && (
+                    <button
+                      type="button"
+                      data-calendar-error="coming-up"
+                      onClick={onRetryCalendar}
+                      className="self-start px-1.5 py-0.5 text-[11px] text-amber-300 hover:text-amber-200 underline cursor-pointer"
+                    >
+                      {calendarError}
                     </button>
                   )}
                 </div>

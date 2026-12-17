@@ -15,6 +15,10 @@ import { migrateOwnerLocalStorageOnce, setActiveStorageUserId } from "@/lib/user
 import { resetHealthStoreCache } from "@/lib/health-store"
 import { resetPlanningStoreCache } from "@/lib/goals-store"
 import { clearSharedCalendarCache } from "@/lib/calendar-section-config"
+import {
+    prefetchDashboardCalendarEvents,
+    resetDashboardCalendarMemoryState,
+} from "@/lib/dashboard-calendar-cache"
 import { resetVitalsProfileCache } from "@/lib/vitalsProfile"
 import { useNotesStore } from "@/store/notes"
 import { ForcePasswordChangeScreen } from "@/components/security/force-password-change-screen"
@@ -90,6 +94,7 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
             resetHealthStoreCache()
             resetPlanningStoreCache()
             clearSharedCalendarCache()
+            resetDashboardCalendarMemoryState()
             resetVitalsProfileCache()
             useNotesStore.setState({ notes: [], sections: [], notebooks: [], lastFetchedAt: 0, lastUserId: null })
             setAccessSnapshot(null)
@@ -102,6 +107,7 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
             resetHealthStoreCache()
             resetPlanningStoreCache()
             clearSharedCalendarCache()
+            resetDashboardCalendarMemoryState()
             resetVitalsProfileCache()
             try { sessionStorage.clear() } catch {}
             window.dispatchEvent(new CustomEvent("slh-user-changed"))
@@ -119,6 +125,12 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
             active = false
         }
     }, [user?.id, user?.email, mustChangePassword])
+
+    // Start Google Calendar prefetch at app start as soon as user is signed in (in parallel with other loads)
+    useEffect(() => {
+        if (!user?.id || !session?.access_token) return
+        void prefetchDashboardCalendarEvents(user.id, session.access_token)
+    }, [user?.id, session?.access_token])
 
     const refreshAccessControl = useCallback(async () => {
         const { data } = await supabase.auth.getSession()

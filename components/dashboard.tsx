@@ -25,6 +25,11 @@ import { countActiveVaultRecords } from "@/lib/vault-count"
 import { readRecentPageVisits, RECENT_VISITS_EVENT, type RecentPageVisit } from "@/lib/recent-visits"
 import { useAuth } from "@/components/auth-provider"
 import { getSharedCalendarCache, setSharedCalendarCache } from "@/lib/calendar-section-config"
+import {
+  getDashboardCalendarState,
+  prefetchDashboardCalendarEvents,
+  subscribeDashboardCalendarState,
+} from "@/lib/dashboard-calendar-cache"
 import { CONTACTS_COUNT_CHANGED_EVENT, getActiveContactsCount } from "@/lib/contacts-service"
 import {
   DASHBOARD_APPOINTMENTS_CHANGED_EVENT,
@@ -104,47 +109,74 @@ export default function Dashboard({
   const [configOpen, setConfigOpen] = useState(false)
   const router = useRouter()
   const { session, user } = useAuth()
-  // Calendar cache: read ONLY from already-loaded shared cache (NO auto fetch on dashboard load)
-  const [calendarCacheLoaded, setCalendarCacheLoaded] = useState(false)
-  const [cachedCalEvents, setCachedCalEvents] = useState<GoogleCalendarEventItem[]>([])
-  const [loadingCalUpcoming, setLoadingCalUpcoming] = useState(false)
+  // Hydrate Google Calendar events synchronously from persistent client cache for instant first paint
+  const [calState, setCalState] = useState(() => {
+    const shared = getSharedCalendarCache()
+    const persisted = getDashboardCalendarState(user?.id)
+    if (shared && Array.isArray(shared.events) && shared.events.length > 0 && !persisted.hasCache) {
+      return {
+        ...persisted,
+        events: shared.events as any[],
+        hasCache: true,
+        loading: false,
+        error: null,
+      }
+    }
+    return persisted
+  })
+  const cachedCalEvents = calState.events as GoogleCalendarEventItem[]
+  const calendarCacheLoaded = calState.hasCache
+  const calendarLoading = calState.loading && !calState.hasCache
+  const calendarError = !calState.hasCache ? calState.error : null
+
+  const triggerCalendarFetch = (force = false) => {
+    const token = session?.access_token
+    const uid = user?.id
+    if (!token || !uid) return
+    void prefetchDashboardCalendarEvents(uid, token, {
+      force,
+      onEventsLoaded: (events) => {
+        setSharedCalendarCache({ events: events as any, calendars: [], cachedAt: Date.now() })
+      },
+    })
+  }
 
   useEffect(() => {
-    const cached = getSharedCalendarCache()
-    if (cached && Array.isArray(cached.events)) {
-      setCachedCalEvents(cached.events)
-      setCalendarCacheLoaded(true)
-      return
+    const uid = user?.id
+    const initial = getDashboardCalendarState(uid)
+    setCalState(initial)
+    if (initial.hasCache && initial.events.length > 0) {
+      setSharedCalendarCache({ events: initial.events as any, calendars: [], cachedAt: initial.fetchedAt || Date.now() })
     }
-    const token = session?.access_token
-    if (!token || !user?.id) return
-    let cancelled = false
-    // ONE small cached fetch for Google Calendar events (today through +14 days) so Dashboard Coming up includes them
-    ;(async () => {
-      try {
-        const now = new Date()
-        const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0)
-        const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 14, 23, 59, 59)
-        const params = new URLSearchParams({
-          timeMin: start.toISOString(),
-          timeMax: end.toISOString(),
-        })
-        const res = await fetch(`/api/google-calendar/events?${params.toString()}`, {
-          headers: { Authorization: `Bearer ${token}` },
-        })
-        if (!res.ok) return
-        const data = await res.json().catch(() => null)
-        if (!cancelled && Array.isArray(data?.events)) {
-          setCachedCalEvents(data.events)
-          setCalendarCacheLoaded(true)
-          setSharedCalendarCache(data.events)
-        }
-      } catch {
-        // ignore if Google Calendar is not connected
+
+    const unsub = subscribeDashboardCalendarState((next) => {
+      if (next.userId === uid || !next.userId) {
+        setCalState(next)
       }
-    })()
+    })
+
+    if (uid && session?.access_token) {
+      void prefetchDashboardCalendarEvents(uid, session.access_token, {
+        onEventsLoaded: (events) => {
+          setSharedCalendarCache(events as any)
+        },
+      })
+    }
+
+    const onManualRefresh = () => {
+      if (uid && session?.access_token) {
+        void prefetchDashboardCalendarEvents(uid, session.access_token, {
+          force: true,
+          onEventsLoaded: (events) => {
+            setSharedCalendarCache(events as any)
+          },
+        })
+      }
+    }
+    window.addEventListener("vault-refresh", onManualRefresh)
     return () => {
-      cancelled = true
+      unsub()
+      window.removeEventListener("vault-refresh", onManualRefresh)
     }
   }, [session?.access_token, user?.id])
 
@@ -288,40 +320,11 @@ export default function Dashboard({
   const handleLoadUpcomingCalendar = async (e: React.MouseEvent) => {
     e.stopPropagation()
     const token = session?.access_token
-    if (!token) {
+    if (!token || !user?.id) {
       router.push("/calendar")
       return
     }
-    setLoadingCalUpcoming(true)
-    try {
-      const calRes = await fetch("/api/google-calendar/calendars", {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      const calData = await calRes.json().catch(() => ({}))
-      if (!calRes.ok || calData.expired) {
-        router.push("/calendar")
-        return
-      }
-      const calList = calData.calendars || []
-      const primary = calList.find((c: any) => c.primary) || calList[0]
-      if (!primary) {
-        setCalendarCacheLoaded(true)
-        setCachedCalEvents([])
-        return
-      }
-      const evRes = await fetch(`/api/google-calendar/events?calendarIds=${encodeURIComponent(primary.id)}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      const evData = await evRes.json().catch(() => ({}))
-      const evList: GoogleCalendarEventItem[] = evData.events || []
-      setSharedCalendarCache({ events: evList, calendars: calList, cachedAt: evData.cachedAt || Date.now() })
-      setCachedCalEvents(evList)
-      setCalendarCacheLoaded(true)
-    } catch {
-      toast.error("Could not load upcoming calendar events")
-    } finally {
-      setLoadingCalUpcoming(false)
-    }
+    triggerCalendarFetch(true)
   }
 
   const isDark = theme !== "light"
@@ -558,6 +561,9 @@ export default function Dashboard({
         calendarNext7={next7DaysEvents}
         calendarEvents={cachedCalEvents}
         calendarCacheLoaded={calendarCacheLoaded}
+        calendarLoading={calendarLoading}
+        calendarError={calendarError}
+        onRetryCalendar={() => triggerCalendarFetch(true)}
         dbCount={dbCount}
         journalCount={journalCount}
         contactsCount={contactsCount}

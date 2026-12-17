@@ -83,22 +83,22 @@ export default function Header({
         theme === "light" ? "bg-white/95 border-gray-200 shadow-sm" : "bg-slate-950/95 border-white/10 shadow-md"
       }`}
     >
-      <div className="flex items-center justify-between gap-1 px-2 sm:px-4 py-2.5">
-        <div className="flex items-center min-w-0">
+      <div className="flex items-center justify-between gap-1 md:gap-2 px-1.5 sm:px-4 py-2 md:py-2.5 flex-nowrap">
+        <div className="flex items-center gap-1 md:gap-1.5 shrink-0">
 
           <HealthTooltip content="Back to previous page">
             <button
               type="button"
               onClick={onBack}
               aria-label="Back to previous page"
-              className={`mr-1 sm:mr-1.5 min-h-[36px] sm:min-h-[38px] min-w-[36px] sm:min-w-[38px] px-2 sm:px-3 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1 shrink-0 transition-colors cursor-pointer ${
+              className={`min-h-[34px] min-w-[34px] md:min-h-[38px] md:min-w-[38px] px-1.5 md:px-3 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1 shrink-0 transition-colors cursor-pointer ${
                 theme === "light"
                   ? "bg-gray-100 hover:bg-gray-200 border-gray-300 text-gray-800"
                   : "bg-white/5 hover:bg-white/10 border-white/15 text-gray-100 hover:text-white"
               }`}
             >
               <ArrowLeft className="h-4 w-4 shrink-0" />
-              <span className="hidden sm:inline">Back</span>
+              <span className="hidden md:inline">Back</span>
             </button>
           </HealthTooltip>
 
@@ -106,16 +106,17 @@ export default function Header({
             <HealthTooltip content="Go directly to SLH Dashboard">
               <button
                 type="button"
+                data-header-dashboard-btn="true"
                 onClick={() => onNavigate("dashboard")}
                 aria-label="Dashboard"
-                className={`mr-1 sm:mr-1.5 min-h-[36px] sm:min-h-[38px] px-2 sm:px-3 rounded-xl border text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 sm:gap-1.5 shrink-0 transition-colors cursor-pointer ${
+                className={`h-9 w-9 min-h-[36px] min-w-[36px] md:w-auto md:min-h-[38px] md:px-3 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
                   theme === "light"
                     ? "bg-blue-50 hover:bg-blue-100 border-blue-200 text-blue-700"
                     : "bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/35 text-cyan-200 hover:text-white"
                 }`}
               >
                 <LayoutDashboard className="h-4 w-4 shrink-0" />
-                <span className="hidden min-[400px]:inline">Dashboard</span>
+                <span className="hidden md:inline">Dashboard</span>
               </button>
             </HealthTooltip>
           )}
@@ -142,7 +143,7 @@ export default function Header({
             </div>
           )}
 
-          <div className="flex items-center min-w-0">
+          <div className="flex items-center gap-1 md:gap-2 shrink-0">
             <HealthTooltip content="Return to SLH Dashboard">
               <button
                 type="button"
@@ -152,10 +153,10 @@ export default function Header({
               >
                 <Logo
                   size="sm"
-                  className="mr-1 sm:mr-2"
+                  className="md:mr-2"
                   showText={false}
                 />
-                <h1 className={`text-lg md:text-xl font-bold ${theme === "light" ? "text-gray-800" : "text-white"} transition-all duration-300 ${timeLeft !== null && timeLeft > 0 ? 'hidden md:block' : 'hidden sm:block'}`}>
+                <h1 className={`text-lg md:text-xl font-bold ${theme === "light" ? "text-gray-800" : "text-white"} transition-all duration-300 hidden md:block`}>
                   Secure Life Hub
                 </h1>
               </button>
@@ -164,7 +165,8 @@ export default function Header({
             {/* Auto-lock countdown timer — compact, icon hidden on phone (<768px) */}
             {timeLeft !== null && timeLeft > 0 && (
               <div
-                className={`flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded-lg border shrink-0 ${timeLeft < 60 ? 'bg-red-500/10 border-red-500/20 text-red-500 animate-pulse' : 'bg-blue-500/10 border-blue-500/20 text-blue-400'} ml-1 sm:ml-2.5 transition-all duration-300 cursor-pointer hover:bg-opacity-20`}
+                data-header-session-timer="true"
+                className={`flex items-center gap-1 px-1.5 md:px-2 py-0.5 md:py-1 rounded-lg border shrink-0 ${timeLeft < 60 ? 'bg-red-500/10 border-red-500/20 text-red-500 animate-pulse' : 'bg-blue-500/10 border-blue-500/20 text-blue-400'} transition-all duration-300 cursor-pointer hover:bg-opacity-20`}
                 onClick={() => {
                   window.dispatchEvent(new CustomEvent('mousedown')); // Reset timer on click
                 }}
@@ -173,50 +175,50 @@ export default function Header({
                 <Clock className="hidden md:block h-3 w-3 shrink-0" />
                 <div className="flex items-center md:flex-col md:items-start leading-none">
                   <span className="hidden md:inline text-[9px] font-black uppercase tracking-wider opacity-70">Lock</span>
-                  <span className="text-[11px] font-mono font-bold tabular-nums">{formatTime(timeLeft)}</span>
+                  <span className="text-[10px] md:text-[11px] font-mono font-bold tabular-nums">{formatTime(timeLeft)}</span>
                 </div>
               </div>
             )}
           </div>
         </div>
-        <div className="flex items-center gap-1 sm:gap-2 md:gap-4 shrink-0 min-w-0">
+        <div className="flex items-center gap-0.5 sm:gap-1.5 md:gap-4 min-w-0 justify-end">
           <button
             onClick={onOpenHelp}
-            className={`flex items-center gap-1 p-1.5 sm:px-2 sm:py-1.5 rounded-xl transition-all shrink-0 ${theme === "light" ? "text-gray-600 hover:bg-blue-50 hover:text-blue-600" : "text-gray-300 hover:bg-blue-500/10 hover:text-blue-400"}`}
+            className={`flex items-center gap-1 p-1 md:px-2 md:py-1.5 rounded-xl transition-all shrink-0 ${theme === "light" ? "text-gray-600 hover:bg-blue-50 hover:text-blue-600" : "text-gray-300 hover:bg-blue-500/10 hover:text-blue-400"}`}
             aria-label="Help"
             title="App Manual & Help"
           >
-            <HelpCircle className="h-4 w-4 sm:h-5 sm:w-5" />
-            <span className="text-xs font-bold hidden sm:inline">Help</span>
+            <HelpCircle className="h-4 w-4 md:h-5 md:w-5" />
+            <span className="text-xs font-bold hidden md:inline">Help</span>
           </button>
           <button
             onClick={() => onNavigate("settings")}
             className={`p-1 shrink-0 ${theme === "light" ? "text-gray-800 hover:text-[#007bff]" : "text-white hover:text-[#007bff]"}`}
             aria-label="Settings"
           >
-            <Settings className="h-4 w-4 sm:h-5 sm:w-5" />
+            <Settings className="h-4 w-4 md:h-5 md:w-5" />
           </button>
           <button
             onClick={toggleFullscreen}
             className={`p-1 shrink-0 ${theme === "light" ? "text-gray-800 hover:text-[#007bff]" : "text-white hover:text-[#007bff]"}`}
             aria-label="Toggle Full Screen"
           >
-            {isFullscreen ? <Minimize className="h-4 w-4 sm:h-5 sm:w-5" /> : <Maximize className="h-4 w-4 sm:h-5 sm:w-5" />}
+            {isFullscreen ? <Minimize className="h-4 w-4 md:h-5 md:w-5" /> : <Maximize className="h-4 w-4 md:h-5 md:w-5" />}
           </button>
 
-          <div className="relative min-w-0">
+          <div className="relative min-w-0 shrink">
             <button
               onClick={() => setUserMenuOpen(!userMenuOpen)}
-              className={`flex items-center gap-1 min-w-0 ${theme === "light" ? "text-gray-800 hover:text-[#007bff]" : "text-white hover:text-[#007bff]"}`}
+              className={`flex items-center gap-1 min-w-0 max-w-full ${theme === "light" ? "text-gray-800 hover:text-[#007bff]" : "text-white hover:text-[#007bff]"}`}
             >
               <div className="bg-purple-600 rounded-full p-1 shrink-0">
-                <User className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-white" />
+                <User className="h-3.5 w-3.5 md:h-4 md:w-4 text-white" />
               </div>
-              <div className="flex flex-col items-start min-w-0 leading-none">
-                <span className="text-[11px] sm:text-xs font-black truncate max-w-[74px] sm:max-w-[110px]">{displayName}</span>
-                <span className="text-[9px] font-bold text-blue-400 opacity-100 truncate max-w-[74px] sm:max-w-[110px]">{email}</span>
+              <div className="flex flex-col items-start min-w-0 leading-none overflow-hidden">
+                <span className="text-[10px] md:text-xs font-black truncate max-w-[46px] min-[390px]:max-w-[66px] min-[412px]:max-w-[82px] md:max-w-[120px]">{displayName}</span>
+                <span className="text-[9px] font-bold text-blue-400 opacity-100 truncate max-w-[46px] min-[390px]:max-w-[66px] min-[412px]:max-w-[82px] md:max-w-[120px]">{email}</span>
               </div>
-              <ChevronDown className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+              <ChevronDown className="h-3.5 w-3.5 md:h-4 md:w-4 shrink-0" />
             </button>
             
             
