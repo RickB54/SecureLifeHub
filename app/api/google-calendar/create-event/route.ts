@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { getAuthenticatedSupabase } from "@/lib/supabase-server"
 import { getValidAccessToken, invalidateUserCache } from "@/lib/google-calendar"
+import { shouldBlockMedicationGoogleSync } from "@/lib/google-calendar-med-guard"
 
 export async function POST(req: Request) {
   try {
@@ -17,10 +18,21 @@ export async function POST(req: Request) {
       reminders,
       isMedical = false,
       includeDetails = false,
+      includeMedicationReminders = false,
     } = body
 
     if (!start) {
       return NextResponse.json({ error: "Start time is required" }, { status: 400 })
+    }
+
+    if (shouldBlockMedicationGoogleSync(body, Boolean(includeMedicationReminders))) {
+      return NextResponse.json(
+        {
+          error: "Medication reminders are excluded from Google Calendar by default.",
+          blockedByMedGuard: true,
+        },
+        { status: 403 }
+      )
     }
 
     const accessToken = await getValidAccessToken(supabase, userId)

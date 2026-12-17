@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { getAuthenticatedSupabase } from "@/lib/supabase-server"
 import { getValidAccessToken, invalidateUserCache } from "@/lib/google-calendar"
+import { shouldBlockMedicationGoogleSync } from "@/lib/google-calendar-med-guard"
 
 /**
  * Updates a linked Google Calendar event.
@@ -22,10 +23,21 @@ export async function PATCH(req: Request) {
       summary,
       location,
       description,
+      includeMedicationReminders = false,
     } = body
 
     if (!eventId) {
       return NextResponse.json({ error: "eventId is required" }, { status: 400 })
+    }
+
+    if (shouldBlockMedicationGoogleSync(body, Boolean(includeMedicationReminders))) {
+      return NextResponse.json(
+        {
+          error: "Medication reminders are excluded from Google Calendar by default.",
+          blockedByMedGuard: true,
+        },
+        { status: 403 }
+      )
     }
 
     const accessToken = await getValidAccessToken(supabase, userId)

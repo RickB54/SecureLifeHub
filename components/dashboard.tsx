@@ -26,6 +26,10 @@ import { readRecentPageVisits, RECENT_VISITS_EVENT, type RecentPageVisit } from 
 import { useAuth } from "@/components/auth-provider"
 import { getSharedCalendarCache, setSharedCalendarCache } from "@/lib/calendar-section-config"
 import { CONTACTS_COUNT_CHANGED_EVENT, getActiveContactsCount } from "@/lib/contacts-service"
+import {
+  DASHBOARD_APPOINTMENTS_CHANGED_EVENT,
+  fetchDashboardAppointmentsCached,
+} from "@/lib/dashboard-appointments-api"
 import { TODO_COUNT_CHANGED_EVENT, getOpenTodoCount } from "@/lib/todo-service"
 import { DATABASE_COUNT_CHANGED_EVENT, getDatabaseRecordCount } from "@/hooks/use-secure-database"
 import { getActiveLocalItem } from "@/lib/user-storage"
@@ -93,6 +97,7 @@ export default function Dashboard({
   const [journalCount, setJournalCount] = useState(0)
   const [contactsCount, setContactsCount] = useState(0)
   const [todoOpenCount, setTodoOpenCount] = useState(0)
+  const [dashboardAppointments, setDashboardAppointments] = useState<any[]>([])
   const [viewMode, setViewMode] = useState<'grid' | 'wheel'>('grid')
   const [localScores, setLocalScores] = useState<Record<string, number>>({})
   const [configOpen, setConfigOpen] = useState(false)
@@ -132,6 +137,32 @@ export default function Dashboard({
     return () => {
       cancelled = true
       window.removeEventListener(CONTACTS_COUNT_CHANGED_EVENT, onChanged)
+    }
+  }, [user?.id])
+
+  // Health appointments: ONE small cached query (0 queries if Health store already loaded; refreshed on manual refresh)
+  useEffect(() => {
+    const uid = user?.id
+    if (!uid) {
+      setDashboardAppointments([])
+      return
+    }
+    let cancelled = false
+    const loadAppts = (force = false) => {
+      fetchDashboardAppointmentsCached(uid, force)
+        .then((rows) => {
+          if (!cancelled) setDashboardAppointments(rows)
+        })
+        .catch(() => {})
+    }
+    loadAppts(false)
+    const onRefresh = () => loadAppts(true)
+    window.addEventListener(DASHBOARD_APPOINTMENTS_CHANGED_EVENT, onRefresh)
+    window.addEventListener("vault-refresh", onRefresh)
+    return () => {
+      cancelled = true
+      window.removeEventListener(DASHBOARD_APPOINTMENTS_CHANGED_EVENT, onRefresh)
+      window.removeEventListener("vault-refresh", onRefresh)
     }
   }, [user?.id])
 
@@ -473,6 +504,7 @@ export default function Dashboard({
         journalCount={journalCount}
         contactsCount={contactsCount}
         todoOpenCount={todoOpenCount}
+        dashboardAppointments={dashboardAppointments}
         recentsOpen={recentsOpen}
         onSetRecentsOpen={(open) => {
           setRecentsOpen(open)

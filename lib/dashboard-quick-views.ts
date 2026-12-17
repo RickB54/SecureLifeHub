@@ -7,6 +7,10 @@ import { isAppointmentUpcoming } from "./health-appointments"
 import { countActiveVaultRecords, countArchivedVaultRecords } from "./vault-count"
 import { computeMedsDueToday } from "./meds-due"
 import { getCachedHealthRecords } from "./health-store"
+import {
+  getUpcomingDashboardAppointments,
+  type DashboardAppointmentItem,
+} from "./dashboard-appointments"
 import { getActiveLocalItem } from "./user-storage"
 import { loadPaidServices } from "@/components/app-dev-journal/PaidServicesModal"
 import {
@@ -34,6 +38,7 @@ export interface DashboardTodayStripData {
   totalScheduledDosesToday: number
   hasMedDetails: boolean
   appointmentsToday: number
+  upcomingAppointments: DashboardAppointmentItem[]
   billsDue: number
   billsTarget: "type-subscriptions" | "type-bills"
   renewingSoonSubs: SubscriptionCountdownItem[]
@@ -50,17 +55,28 @@ function getLocalTodayIso(): string {
 /**
  * Merges already-loaded Vault records with already-cached Health Hub records (zero new queries).
  */
-export function mergeLoadedHealthRecords(records: any[]): any[] {
+export function mergeLoadedHealthRecords(records: any[], extraAppointments?: any[]): any[] {
   const cachedHealth = getCachedHealthRecords()
-  if (!cachedHealth || cachedHealth.length === 0) return records || []
+  const hasCached = Array.isArray(cachedHealth) && cachedHealth.length > 0
+  const hasExtra = Array.isArray(extraAppointments) && extraAppointments.length > 0
+  if (!hasCached && !hasExtra) return records || []
   const byId = new Map<string, any>()
   for (const r of records || []) {
     if (r?.id) byId.set(r.id, r)
   }
-  for (const hr of cachedHealth) {
-    if (!hr?.id) continue
-    const prev = byId.get(hr.id)
-    byId.set(hr.id, prev ? { ...prev, ...hr } : hr)
+  if (hasExtra) {
+    for (const ap of extraAppointments!) {
+      if (!ap?.id) continue
+      const prev = byId.get(ap.id)
+      byId.set(ap.id, prev ? { ...prev, ...ap } : ap)
+    }
+  }
+  if (hasCached) {
+    for (const hr of cachedHealth!) {
+      if (!hr?.id) continue
+      const prev = byId.get(hr.id)
+      byId.set(hr.id, prev ? { ...prev, ...hr } : hr)
+    }
   }
   return Array.from(byId.values())
 }
@@ -111,32 +127,21 @@ export function collectLoadedSubscriptions(records: any[]): RawSubscriptionLike[
  */
 export function computeDashboardTodayStrip(
   records: any[],
-  hideAllDetails: boolean
+  hideAllDetails: boolean,
+  dashboardAppointments?: any[]
 ): DashboardTodayStripData {
-  const mergedHealth = mergeLoadedHealthRecords(records || [])
-  const todayIso = getLocalTodayIso()
+  const mergedHealth = mergeLoadedHealthRecords(records || [], dashboardAppointments)
 
   const medsSummary = hideAllDetails
     ? { dosesDue: 0, medsDue: 0, totalScheduledDosesToday: 0, scheduledMedsToday: 0, hasDetailedData: false }
     : computeMedsDueToday(mergedHealth)
 
-  let appointmentsToday = 0
-  let billsDueToday = 0
+  const { todayAppointments, upcomingAppointments } = getUpcomingDashboardAppointments(mergedHealth, 14)
 
+  let billsDueToday = 0
   for (const r of mergedHealth) {
     if (!r) continue
     const meta = r.item_metadata || {}
-
-    if (!hideAllDetails && !meta.archived) {
-      const isAppt = meta.recordType === "Appointment" || Boolean(meta.isAppointment)
-      if (isAppt) {
-        const apptDate = String(meta.date || meta.appointmentDate || "").slice(0, 10)
-        if (apptDate === todayIso) {
-          appointmentsToday += 1
-        }
-      }
-    }
-
     const isBill = r.category === "Bills" || r.type === "bill"
     if (isBill) {
       const dueRaw = meta.nextBillingDate || meta.renewalDate || meta.dueDate
@@ -153,7 +158,8 @@ export function computeDashboardTodayStrip(
     dosesDue: medsSummary.dosesDue,
     totalScheduledDosesToday: medsSummary.totalScheduledDosesToday,
     hasMedDetails: medsSummary.hasDetailedData,
-    appointmentsToday,
+    appointmentsToday: todayAppointments.length,
+    upcomingAppointments,
     billsDue: billsDueToday,
     billsTarget: "type-bills",
     renewingSoonSubs,
@@ -190,6 +196,7 @@ export function computeTileQuickView(
     journalCount?: number
     contactsCount?: number
     todoOpenCount?: number
+    dashboardAppointments?: any[]
   }
 ): TileQuickView {
   const all = records || []
@@ -224,34 +231,40 @@ export function computeTileQuickView(
         }
       } catch {}
     }
+    const mergedForCal = mergeLoadedHealthRecords(all, extras?.dashboardAppointments)
+    const { upcomingAppointments: apptsNext7 } = getUpcomingDashboardAppointments(mergedForCal, 7)
+    const combinedCount = evs.length + apptsNext7.length
+    const apptLines = apptsNext7.slice(0, 3).map((a) => `${a.title} (${a.friendlyDate}${a.timeLabel !== "All day" ? ` ${a.timeLabel}` : ""})`)
+    const calLines = [...apptLines, ...evs.slice(0, 3).map((e) => e.summary || "(No title)")].slice(0, 3)
+    const hasAnyLoaded = loaded || apptsNext7.length > 0
     return {
-      badge: loaded ? `${evs.length} NEXT 7D` : "SCHEDULE",
+      badge: hasAnyLoaded ? `${combinedCount} NEXT 7D` : "SCHEDULE",
       sectionLabel: "SCHEDULE & DATES",
       subheading: asOf ? `NEXT 7 DAYS (${asOf})` : "NEXT 7 DAYS",
-      bigNumber: evs.length,
+      bigNumber: combinedCount,
       lines: !detailsAllowed
-        ? ["Details hidden"]
-        : loaded
-        ? evs.slice(0, 3).map((e) => e.summary || "(No title)")
+        ? [combinedCount > 0 ? `${combinedCount} upcoming` : "Details hidden"]
+        : hasAnyLoaded
+        ? calLines
         : ["Open Calendar to load"],
       emptyText: "No upcoming events",
     }
   }
 
   if (tileId === "type-health-records") {
-    const mergedHealth = mergeLoadedHealthRecords(all)
+    const mergedHealth = mergeLoadedHealthRecords(all, extras?.dashboardAppointments)
     const health = mergedHealth.filter(
       (r) =>
         !r.item_metadata?.archived &&
-        (r.type === "health-record" || r.category === "Health Records" || r.category === "Medications")
+        (r.type === "health-record" || r.category === "Health Records" || r.category === "Medications" || r.category === "Appointments")
     )
-    const appts = health
-      .filter((r) => (r.item_metadata?.recordType === "Appointment" || r.item_metadata?.isAppointment) && isAppointmentUpcoming(r))
-      .sort((a, b) => new Date(a.item_metadata?.date || 0).getTime() - new Date(b.item_metadata?.date || 0).getTime())
+    const { upcomingAppointments: appts } = getUpcomingDashboardAppointments(mergedHealth, 60)
     const medsSummary = computeMedsDueToday(mergedHealth)
     const followUps = health.filter((r) => r.item_metadata?.correspondence && r.item_metadata?.followUpStatus === "Open")
     const lines: string[] = []
-    if (appts[0]) lines.push(`Next appt: ${appts[0].item_metadata?.doctor || appts[0].title} (${fmtShortDate(appts[0].item_metadata.date)})`)
+    for (const ap of appts.slice(0, 2)) {
+      lines.push(`${ap.title} (${ap.friendlyDate}${ap.timeLabel !== "All day" ? ` • ${ap.timeLabel}` : ""})`)
+    }
     if (medsSummary.hasDetailedData) {
       if (medsSummary.dosesDue > 0) {
         lines.push(`${medsSummary.dosesDue} ${medsSummary.dosesDue === 1 ? "dose" : "doses"} due today`)
@@ -259,7 +272,7 @@ export function computeTileQuickView(
         lines.push("Meds done for today")
       }
     }
-    if (followUps.length > 0) lines.push(`${followUps.length} open follow-up(s)`)
+    if (followUps.length > 0 && lines.length < 3) lines.push(`${followUps.length} open follow-up(s)`)
     const hiddenSummary = medsSummary.hasDetailedData
       ? `${appts.length} upcoming · ${medsSummary.dosesDue > 0 ? `${medsSummary.dosesDue} due today` : "meds done"}`
       : `${appts.length} upcoming`

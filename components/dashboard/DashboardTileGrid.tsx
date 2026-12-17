@@ -209,6 +209,7 @@ interface DashboardTileGridProps {
   journalCount?: number
   contactsCount?: number
   todoOpenCount?: number
+  dashboardAppointments?: any[]
   recentsOpen?: boolean
   onSetRecentsOpen?: (open: boolean) => void
 }
@@ -224,6 +225,7 @@ export function DashboardTileGrid({
   journalCount,
   contactsCount,
   todoOpenCount,
+  dashboardAppointments,
   recentsOpen,
   onSetRecentsOpen,
 }: DashboardTileGridProps) {
@@ -256,9 +258,9 @@ export function DashboardTileGrid({
   }, [])
 
   const todayStrip = useMemo(
-    () => computeDashboardTodayStrip(records, hideAllDetails),
+    () => computeDashboardTodayStrip(records, hideAllDetails, dashboardAppointments),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [records, hideAllDetails, healthStoreTick]
+    [records, hideAllDetails, dashboardAppointments, healthStoreTick]
   )
 
   // Measure screen & Favorites bar width in useEffect (hydration-safe)
@@ -441,7 +443,7 @@ export function DashboardTileGrid({
   // Memoize quick views for all visible tiles + merged children + linked submenu apps (zero extra Supabase queries)
   const quickViews = useMemo(() => {
     const map: Record<string, ReturnType<typeof computeTileQuickView>> = {}
-    const extras = { calendarNext7, calendarCacheLoaded, dbCount, journalCount, contactsCount, todoOpenCount }
+    const extras = { calendarNext7, calendarCacheLoaded, dbCount, journalCount, contactsCount, todoOpenCount, dashboardAppointments }
     const idsToCompute = new Set<DashboardTileId>([...visibleCore, ...visibleQuick, "financial-cards"])
     for (const parentId of [...visibleCore, ...visibleQuick]) {
       for (const childId of MERGED_CHILDREN_BY_PARENT[parentId] || []) {
@@ -453,7 +455,7 @@ export function DashboardTileGrid({
     }
     return map
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleCore, visibleQuick, records, settings, hideAllDetails, calendarNext7, calendarCacheLoaded, dbCount, journalCount, contactsCount, todoOpenCount, healthStoreTick])
+  }, [visibleCore, visibleQuick, records, settings, hideAllDetails, calendarNext7, calendarCacheLoaded, dbCount, journalCount, contactsCount, todoOpenCount, dashboardAppointments, healthStoreTick])
 
   const favoriteItems = useMemo(
     () =>
@@ -997,7 +999,7 @@ export function DashboardTileGrid({
             })
           }
         }
-        if (!hideAllDetails && todayStrip.appointmentsToday > 0 && canAccessItem("type-health-records")) {
+        if (todayStrip.appointmentsToday > 0 && canAccessItem("type-health-records")) {
           chips.push({
             key: "appts",
             label: `${todayStrip.appointmentsToday} ${todayStrip.appointmentsToday === 1 ? "appointment" : "appointments"}`,
@@ -1071,6 +1073,65 @@ export function DashboardTileGrid({
           </div>
         )
       })()}
+
+      {/* COMING UP: Upcoming Health Appointments (next 14 days; shows title, date & time or count-only when Hide Details is ON) */}
+      {todayStrip.upcomingAppointments.length > 0 && canAccessItem("type-health-records") && (
+        <div
+          data-dashboard-coming-up="true"
+          className="px-2.5 py-1.5 rounded-2xl bg-slate-900/80 border border-white/10 flex flex-nowrap items-center gap-1.5 overflow-x-auto whitespace-nowrap overscroll-x-contain no-scrollbar"
+        >
+          <span className="text-[10px] font-black uppercase tracking-widest text-emerald-400 shrink-0 pr-1">
+            Coming up:
+          </span>
+          {hideAllDetails ? (
+            <button
+              type="button"
+              onClick={() => router.push("/?page=type-health-records&tab=appointments", { scroll: false })}
+              className="min-h-[36px] px-2.5 rounded-xl border bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/30 text-emerald-200 text-xs font-bold inline-flex items-center shrink-0 whitespace-nowrap transition-colors cursor-pointer"
+            >
+              {todayStrip.upcomingAppointments.length}{" "}
+              {todayStrip.upcomingAppointments.length === 1 ? "upcoming appointment" : "upcoming appointments"}
+            </button>
+          ) : (
+            <>
+              {todayStrip.upcomingAppointments.slice(0, 4).map((ap, idx) => (
+                <React.Fragment key={ap.id}>
+                  {idx > 0 && (
+                    <span className="text-slate-600 text-xs select-none shrink-0" aria-hidden="true">
+                      ·
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      router.push(
+                        `/?page=type-health-records&tab=appointments&highlight=${encodeURIComponent(ap.id)}`,
+                        { scroll: false }
+                      )
+                    }
+                    className="min-h-[36px] px-2.5 rounded-xl border bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/30 text-emerald-100 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors cursor-pointer"
+                  >
+                    <span className="font-bold text-white">{ap.title}</span>
+                    <span className="text-emerald-300/90">
+                      {ap.friendlyDate}
+                      {ap.timeLabel !== "All day" ? ` • ${ap.timeLabel}` : ""}
+                    </span>
+                  </button>
+                </React.Fragment>
+              ))}
+              {todayStrip.upcomingAppointments.length > 4 && (
+                <button
+                  type="button"
+                  onClick={() => router.push("/?page=type-health-records&tab=appointments", { scroll: false })}
+                  className="min-h-[36px] px-2.5 rounded-xl border bg-white/5 hover:bg-white/15 border-white/15 text-blue-300 text-xs font-bold inline-flex items-center shrink-0 whitespace-nowrap cursor-pointer"
+                >
+                  +{todayStrip.upcomingAppointments.length - 4} more
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       {/* SECTION 1: CORE APPS (on top) */}
       {visibleCore.length > 0 && (

@@ -72,6 +72,8 @@ export interface CalendarAppSettings {
   weekStartsOn: 0 | 1
   upcomingDays: 30 | 60 | 90
   defaultReminders: number[]
+  /** Default OFF for all users: medications, doses, refills & pill box items never export to Google Calendar unless explicitly enabled. */
+  includeMedicationReminders?: boolean
 }
 
 export const DEFAULT_CALENDAR_SETTINGS: CalendarAppSettings = {
@@ -81,6 +83,7 @@ export const DEFAULT_CALENDAR_SETTINGS: CalendarAppSettings = {
   weekStartsOn: 0,
   upcomingDays: 60,
   defaultReminders: [30],
+  includeMedicationReminders: false,
 }
 
 export function loadSectionCalendarMapping(): SectionCalendarMapping {
@@ -552,8 +555,8 @@ export function extractSlhItemsForSection(records: any[], section: CalendarSecti
             facility: medFacility,
             location: medFacility,
             notes: medNotes,
-            google_event_id: meta.google_event_id || meta.googleEventId || null,
-            google_calendar_id: meta.google_calendar_id || meta.googleCalendarId || null,
+            google_event_id: null,
+            google_calendar_id: null,
             isAppointment: false,
             colorOverride: "#a855f7",
             calendarNameOverride: "Medications",
