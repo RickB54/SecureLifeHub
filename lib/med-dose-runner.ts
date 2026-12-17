@@ -10,6 +10,9 @@ import {
   type PillBoxTimeSlot,
 } from "@/lib/pillbox"
 import { recordAreaSyncError, recordAreaSyncSuccess } from "@/lib/sync-status-store"
+import { enqueuePendingDoseWrite, removePendingDoseWrite } from "@/lib/med-dose-sync"
+import { dispatchMedDoseSynced } from "@/lib/med-dose-sync-api"
+import { getActiveStorageUserId } from "@/lib/user-storage"
 
 export function calculateMedNextDose(
   med: any,
@@ -35,6 +38,7 @@ export function calculateMedNextDose(
 export interface MedDosePersistResult {
   ok: boolean
   duplicate?: boolean
+  queuedOffline?: boolean
   updatedMeta?: any
   logIndex?: number
   error?: string
@@ -73,24 +77,53 @@ export async function executeMedTakeDose(params: {
     }
   }
 
+  const nowIso = new Date().toISOString()
+  const finalMeta = { ...built.updatedMeta, doseUpdatedAt: nowIso }
+  const activeUid = med?.user_id || getActiveStorageUserId()
+
   try {
-    const res = await updateItem(med.id, { item_metadata: built.updatedMeta })
+    const res = await updateItem(med.id, { item_metadata: finalMeta })
     if (res === false) {
+      enqueuePendingDoseWrite(activeUid, {
+        medId: String(med.id),
+        item_metadata: finalMeta,
+        updated_at: nowIso,
+        action: "take",
+      })
+      upsertSharedHealthRecord({ ...med, item_metadata: finalMeta, updated_at: nowIso })
+      dispatchMedDoseSynced([{ ...med, item_metadata: finalMeta, updated_at: nowIso }])
       recordAreaSyncError("meds", "Could not save taken dose.")
-      return { ok: false, error: "Could not save taken dose. Please try again." }
+      return {
+        ok: false,
+        queuedOffline: true,
+        updatedMeta: finalMeta,
+        logIndex: built.logIndex,
+        error: "Not synced — tap Retry",
+      }
     }
-    upsertSharedHealthRecord({ ...med, item_metadata: built.updatedMeta })
+    removePendingDoseWrite(activeUid, String(med.id))
+    const savedRec = { ...med, item_metadata: finalMeta, updated_at: nowIso }
+    upsertSharedHealthRecord(savedRec)
+    dispatchMedDoseSynced([savedRec])
     recordAreaSyncSuccess("meds")
     return {
       ok: true,
       duplicate: false,
-      updatedMeta: built.updatedMeta,
+      updatedMeta: finalMeta,
       logIndex: built.logIndex,
     }
   } catch (err: any) {
     const msg = err?.message || "Could not save taken dose."
+    enqueuePendingDoseWrite(activeUid, {
+      medId: String(med.id),
+      item_metadata: finalMeta,
+      updated_at: nowIso,
+      action: "take",
+    })
+    upsertSharedHealthRecord({ ...med, item_metadata: finalMeta, updated_at: nowIso })
+    dispatchMedDoseSynced([{ ...med, item_metadata: finalMeta, updated_at: nowIso }])
     recordAreaSyncError("meds", msg)
-    return { ok: false, error: msg }
+    return { ok: false, queuedOffline: true, updatedMeta: finalMeta, logIndex: built.logIndex, error: msg }
   }
 }
 
@@ -125,18 +158,38 @@ export async function executeMedSkipDose(params: {
     }
   }
 
+  const nowIso = new Date().toISOString()
   const finalMeta = {
     ...built.updatedMeta,
     nextDose: calculateMedNextDose({ item_metadata: built.updatedMeta }),
+    doseUpdatedAt: nowIso,
   }
+  const activeUid = med?.user_id || getActiveStorageUserId()
 
   try {
     const res = await updateItem(med.id, { item_metadata: finalMeta })
     if (res === false) {
+      enqueuePendingDoseWrite(activeUid, {
+        medId: String(med.id),
+        item_metadata: finalMeta,
+        updated_at: nowIso,
+        action: "skip",
+      })
+      upsertSharedHealthRecord({ ...med, item_metadata: finalMeta, updated_at: nowIso })
+      dispatchMedDoseSynced([{ ...med, item_metadata: finalMeta, updated_at: nowIso }])
       recordAreaSyncError("meds", "Could not save skipped dose.")
-      return { ok: false, error: "Could not save skipped dose. Please try again." }
+      return {
+        ok: false,
+        queuedOffline: true,
+        updatedMeta: finalMeta,
+        logIndex: built.logIndex,
+        error: "Not synced — tap Retry",
+      }
     }
-    upsertSharedHealthRecord({ ...med, item_metadata: finalMeta })
+    removePendingDoseWrite(activeUid, String(med.id))
+    const savedRec = { ...med, item_metadata: finalMeta, updated_at: nowIso }
+    upsertSharedHealthRecord(savedRec)
+    dispatchMedDoseSynced([savedRec])
     recordAreaSyncSuccess("meds")
     return {
       ok: true,
@@ -146,8 +199,16 @@ export async function executeMedSkipDose(params: {
     }
   } catch (err: any) {
     const msg = err?.message || "Could not save skipped dose."
+    enqueuePendingDoseWrite(activeUid, {
+      medId: String(med.id),
+      item_metadata: finalMeta,
+      updated_at: nowIso,
+      action: "skip",
+    })
+    upsertSharedHealthRecord({ ...med, item_metadata: finalMeta, updated_at: nowIso })
+    dispatchMedDoseSynced([{ ...med, item_metadata: finalMeta, updated_at: nowIso }])
     recordAreaSyncError("meds", msg)
-    return { ok: false, error: msg }
+    return { ok: false, queuedOffline: true, updatedMeta: finalMeta, logIndex: built.logIndex, error: msg }
   }
 }
 
@@ -167,23 +228,45 @@ export async function executeMedUndoDose(params: {
     return { ok: false, error: "Dose log entry was not found." }
   }
 
+  const nowIso = new Date().toISOString()
   const finalMeta = {
     ...built.updatedMeta,
     nextDose: calculateMedNextDose({ item_metadata: built.updatedMeta }),
+    doseUpdatedAt: nowIso,
   }
+  const activeUid = med?.user_id || getActiveStorageUserId()
 
   try {
     const res = await updateItem(med.id, { item_metadata: finalMeta })
     if (res === false) {
+      enqueuePendingDoseWrite(activeUid, {
+        medId: String(med.id),
+        item_metadata: finalMeta,
+        updated_at: nowIso,
+        action: "undo",
+      })
+      upsertSharedHealthRecord({ ...med, item_metadata: finalMeta, updated_at: nowIso })
+      dispatchMedDoseSynced([{ ...med, item_metadata: finalMeta, updated_at: nowIso }])
       recordAreaSyncError("meds", "Could not undo dose entry.")
-      return { ok: false, error: "Could not undo dose entry. Please try again." }
+      return { ok: false, queuedOffline: true, updatedMeta: finalMeta, error: "Not synced — tap Retry" }
     }
-    upsertSharedHealthRecord({ ...med, item_metadata: finalMeta })
+    removePendingDoseWrite(activeUid, String(med.id))
+    const savedRec = { ...med, item_metadata: finalMeta, updated_at: nowIso }
+    upsertSharedHealthRecord(savedRec)
+    dispatchMedDoseSynced([savedRec])
     recordAreaSyncSuccess("meds")
     return { ok: true, updatedMeta: finalMeta }
   } catch (err: any) {
     const msg = err?.message || "Could not undo dose entry."
+    enqueuePendingDoseWrite(activeUid, {
+      medId: String(med.id),
+      item_metadata: finalMeta,
+      updated_at: nowIso,
+      action: "undo",
+    })
+    upsertSharedHealthRecord({ ...med, item_metadata: finalMeta, updated_at: nowIso })
+    dispatchMedDoseSynced([{ ...med, item_metadata: finalMeta, updated_at: nowIso }])
     recordAreaSyncError("meds", msg)
-    return { ok: false, error: msg }
+    return { ok: false, queuedOffline: true, updatedMeta: finalMeta, error: msg }
   }
 }

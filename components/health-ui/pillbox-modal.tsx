@@ -82,6 +82,12 @@ import {
   executeMedUndoDose,
 } from "@/lib/med-dose-runner"
 import {
+  flushPendingDoseWrites,
+  loadPendingDoseWrites,
+  shouldRefetchDosesOnVisibility,
+} from "@/lib/med-dose-sync"
+import { fetchTodayChangedMedDoses } from "@/lib/med-dose-sync-api"
+import {
   clearLegacyLocalPillBoxKeys,
   createPillBoxLayoutSnapshot,
   deletePillBoxLayoutSnapshot,
@@ -187,6 +193,9 @@ export function PillBoxModal({
   const [refreshing, setRefreshing] = useState(false)
   const [saveErrorMsg, setSaveErrorMsg] = useState<string | null>(null)
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0)
+  const [pendingDoseCount, setPendingDoseCount] = useState(0)
+  const [doseSavedVisible, setDoseSavedVisible] = useState(false)
+  const doseSavedTimerRef = React.useRef<number | null>(null)
   const [remoteConflictData, setRemoteConflictData] = useState<MyPillBoxData | null>(null)
   const [localMigrationPlan, setLocalMigrationPlan] = useState<LocalMigrationPlan | null>(null)
   const hiddenAtRef = React.useRef<number | null>(null)
@@ -523,27 +532,107 @@ export function PillBoxModal({
     setRefreshing(false)
   }
 
+  const flashDoseSaved = useCallback(() => {
+    setDoseSavedVisible(true)
+    if (typeof window !== "undefined") {
+      if (doseSavedTimerRef.current) window.clearTimeout(doseSavedTimerRef.current)
+      doseSavedTimerRef.current = window.setTimeout(() => {
+        setDoseSavedVisible(false)
+        doseSavedTimerRef.current = null
+      }, 3000)
+    }
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (doseSavedTimerRef.current && typeof window !== "undefined") {
+        window.clearTimeout(doseSavedTimerRef.current)
+      }
+    }
+  }, [])
+
+  // Flush any queued offline/failed dose writes and refetch ONLY today's changed dose records
+  const syncTodayDoses = useCallback(
+    async (options?: { showRemoteNotice?: boolean }) => {
+      if (!userId || isLocked) return
+      const queuedBefore = loadPendingDoseWrites(userId)
+      setPendingDoseCount(queuedBefore.length)
+
+      if (
+        queuedBefore.length > 0 &&
+        updateItem &&
+        (typeof navigator === "undefined" || navigator.onLine !== false)
+      ) {
+        const flushed = await flushPendingDoseWrites(userId, async (entry) => {
+          const res = await updateItem(entry.medId, { item_metadata: entry.item_metadata })
+          return res !== false
+        })
+        setPendingDoseCount(flushed.remaining)
+        if (flushed.flushed > 0) {
+          for (const entry of flushed.flushedEntries) {
+            setOptimisticMetaByMedId((prev) => {
+              if (!(entry.medId in prev)) return prev
+              const next = { ...prev }
+              delete next[entry.medId]
+              return next
+            })
+          }
+          flashDoseSaved()
+        }
+      }
+
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return
+
+      const res = await fetchTodayChangedMedDoses(userId, { localMeds: allMedRecords })
+      if (res.ok) {
+        setLastSyncedAt(res.maxUpdatedAt || new Date().toISOString())
+        if (res.changedCount > 0) {
+          setOptimisticMetaByMedId((prev) => {
+            if (Object.keys(prev).length === 0) return prev
+            const next = { ...prev }
+            for (const rec of res.updatedRecords) {
+              if (rec?.id && String(rec.id) in next) {
+                delete next[String(rec.id)]
+              }
+            }
+            return next
+          })
+          if (options?.showRemoteNotice) {
+            toast.info("Updated from another device")
+          }
+        }
+      }
+    },
+    [userId, isLocked, updateItem, allMedRecords, flashDoseSaved]
+  )
+
   useEffect(() => {
     if (isOpen && !isLocked) {
       void loadMyPillBox(true)
+      void syncTodayDoses({ showRemoteNotice: false })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, userId, isLocked])
 
-  // Refetch ONLY when returning to focus after being hidden > 60 seconds (no polling)
+  // Refetch doses after >=10s hidden (shortened from 60s for dose records only); keep Pill Box layout at 60s
   useEffect(() => {
     if (!isOpen || isLocked || !userId || typeof document === "undefined") return
     const onVisibility = () => {
       if (document.visibilityState === "hidden") {
         hiddenAtRef.current = Date.now()
       } else if (document.visibilityState === "visible") {
-        if (shouldRefetchOnVisibilityChange(hiddenAtRef.current, Date.now())) {
+        const now = Date.now()
+        if (shouldRefetchDosesOnVisibility(hiddenAtRef.current, now)) {
+          void syncTodayDoses({ showRemoteNotice: true })
+        }
+        if (shouldRefetchOnVisibilityChange(hiddenAtRef.current, now)) {
           void loadMyPillBox(true, { incremental: true, isBackgroundRefresh: true })
         }
         hiddenAtRef.current = null
       }
     }
     const onOnline = () => {
+      void syncTodayDoses({ showRemoteNotice: true })
       void loadMyPillBox(true, { incremental: true, isBackgroundRefresh: true })
     }
     document.addEventListener("visibilitychange", onVisibility)
@@ -553,7 +642,7 @@ export function PillBoxModal({
       window.removeEventListener("online", onOnline)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, isLocked, userId, dirty, lastRemoteUpdatedAt])
+  }, [isOpen, isLocked, userId, dirty, lastRemoteUpdatedAt, syncTodayDoses])
 
   const handleToggleSyncViewPrefs = async (nextVal: boolean) => {
     setSyncViewPrefs(nextVal)
@@ -1029,11 +1118,14 @@ export function PillBoxModal({
     })
     setDoseBusy(busyKey, false)
     if (!res.ok) {
-      clearOptimisticMed(medId)
-      toast.error(res.error || "Could not save taken dose")
+      // Keep the pill state visible and queue for Retry / online auto-sync
+      setPendingDoseCount(loadPendingDoseWrites(userId).length || 1)
       return
     }
     clearOptimisticMed(medId)
+    setPendingDoseCount(loadPendingDoseWrites(userId).length)
+    setLastSyncedAt(new Date().toISOString())
+    flashDoseSaved()
   }
 
   const handleSkipMedInSlot = async (medId: string, day: DayOfWeek, slot: PillBoxTimeSlot) => {
@@ -1075,11 +1167,14 @@ export function PillBoxModal({
     })
     setDoseBusy(busyKey, false)
     if (!res.ok) {
-      clearOptimisticMed(medId)
-      toast.error(res.error || "Could not save skipped dose")
+      // Keep the pill state visible and queue for Retry / online auto-sync
+      setPendingDoseCount(loadPendingDoseWrites(userId).length || 1)
       return
     }
     clearOptimisticMed(medId)
+    setPendingDoseCount(loadPendingDoseWrites(userId).length)
+    setLastSyncedAt(new Date().toISOString())
+    flashDoseSaved()
   }
 
   const handleUndoMedInSlot = async (medId: string, day: DayOfWeek, slot: PillBoxTimeSlot) => {
@@ -1107,11 +1202,14 @@ export function PillBoxModal({
     })
     setDoseBusy(busyKey, false)
     if (!res.ok) {
-      clearOptimisticMed(medId)
-      toast.error(res.error || "Could not undo dose")
+      // Keep the pill state visible and queue for Retry / online auto-sync
+      setPendingDoseCount(loadPendingDoseWrites(userId).length || 1)
       return
     }
     clearOptimisticMed(medId)
+    setPendingDoseCount(loadPendingDoseWrites(userId).length)
+    setLastSyncedAt(new Date().toISOString())
+    flashDoseSaved()
   }
 
   const handleTakeAllInSlot = async (day: DayOfWeek, slot: PillBoxTimeSlot) => {
@@ -2859,6 +2957,30 @@ export function PillBoxModal({
               <span>
                 {lastSyncedAt ? `Synced ${formatSyncClockTime(lastSyncedAt)}` : "Not synced yet"}
               </span>
+              {doseSavedVisible && pendingDoseCount === 0 && (
+                <span
+                  data-pillbox-dose-saved="true"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-bold"
+                >
+                  <Check className="h-3 w-3" />
+                  <span>Saved</span>
+                </span>
+              )}
+              {pendingDoseCount > 0 && (
+                <span
+                  data-pillbox-dose-unsynced="true"
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/45 text-amber-200 font-semibold"
+                >
+                  <span>Not synced</span>
+                  <button
+                    type="button"
+                    onClick={() => void syncTodayDoses({ showRemoteNotice: true })}
+                    className="px-1.5 py-0.5 rounded bg-amber-500/30 hover:bg-amber-500/45 text-amber-50 font-bold cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </span>
+              )}
               {pendingOfflineCount > 0 && (
                 <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 font-semibold">
                   Saved on this device; will sync when online
@@ -2884,7 +3006,10 @@ export function PillBoxModal({
             <button
               type="button"
               disabled={refreshing}
-              onClick={() => void loadMyPillBox(true, { incremental: true, isBackgroundRefresh: true })}
+              onClick={() => {
+                void syncTodayDoses({ showRemoteNotice: true })
+                void loadMyPillBox(true, { incremental: true, isBackgroundRefresh: true })
+              }}
               title="Check Supabase for updates from your other devices"
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-45 border border-white/10 text-slate-200 font-semibold cursor-pointer"
             >

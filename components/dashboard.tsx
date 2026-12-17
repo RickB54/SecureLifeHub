@@ -30,6 +30,7 @@ import {
   DASHBOARD_APPOINTMENTS_CHANGED_EVENT,
   fetchDashboardAppointmentsCached,
 } from "@/lib/dashboard-appointments-api"
+import { MED_DOSE_SYNCED_EVENT, mergeRemoteMedDoseRow } from "@/lib/med-dose-sync"
 import { TODO_COUNT_CHANGED_EVENT, getOpenTodoCount } from "@/lib/todo-service"
 import { DATABASE_COUNT_CHANGED_EVENT, getDatabaseRecordCount } from "@/hooks/use-secure-database"
 import { getActiveLocalItem } from "@/lib/user-storage"
@@ -196,6 +197,31 @@ export default function Dashboard({
       window.removeEventListener("vault-refresh", onRefresh)
     }
   }, [user?.id])
+
+  // Keep Dashboard "meds due" count immediately in sync when a dose is logged or synced from another device
+  useEffect(() => {
+    const onDoseSynced = (e: Event) => {
+      const updated = (e as CustomEvent)?.detail?.records
+      if (!Array.isArray(updated) || updated.length === 0) return
+      const byId = new Map<string, any>()
+      for (const r of updated) {
+        if (r?.id) byId.set(String(r.id), r)
+      }
+      if (byId.size === 0) return
+      let changed = false
+      const next = records.map((rec: any) => {
+        const incoming = byId.get(String(rec?.id))
+        if (!incoming) return rec
+        const res = mergeRemoteMedDoseRow(rec, incoming)
+        if (!res.shouldApply) return rec
+        changed = true
+        return res.merged
+      })
+      if (changed) setRecords(next)
+    }
+    window.addEventListener(MED_DOSE_SYNCED_EVENT, onDoseSynced)
+    return () => window.removeEventListener(MED_DOSE_SYNCED_EVENT, onDoseSynced)
+  }, [records, setRecords])
 
   // Database user-record count: count-only HEAD query on database_records (zero row egress, cached per session)
   useEffect(() => {

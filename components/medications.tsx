@@ -86,6 +86,12 @@ import {
 import { removeMedicationsFromPillBox } from '@/lib/pillbox-api'
 import { executeMedSkipDose, executeMedTakeDose, executeMedUndoDose } from '@/lib/med-dose-runner'
 import {
+    flushPendingDoseWrites,
+    loadPendingDoseWrites,
+    shouldRefetchDosesOnVisibility,
+} from '@/lib/med-dose-sync'
+import { fetchTodayChangedMedDoses } from '@/lib/med-dose-sync-api'
+import {
     computeMedsDueToday,
     findLinkedAlternativeConflict,
     getLinkedAlternativesForMed,
@@ -1693,6 +1699,78 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         saveReviewedInteractionPairs(user?.id, next)
     }
 
+    const [medDoseSavedVisible, setMedDoseSavedVisible] = useState(false)
+    const [medPendingDoseCount, setMedPendingDoseCount] = useState(0)
+    const [medDoseRefreshing, setMedDoseRefreshing] = useState(false)
+    const medDoseHiddenAtRef = useRef<number | null>(null)
+    const medDoseSavedTimerRef = useRef<number | null>(null)
+
+    const flashMedDoseSaved = () => {
+        setMedDoseSavedVisible(true)
+        if (typeof window !== "undefined") {
+            if (medDoseSavedTimerRef.current) window.clearTimeout(medDoseSavedTimerRef.current)
+            medDoseSavedTimerRef.current = window.setTimeout(() => {
+                setMedDoseSavedVisible(false)
+                medDoseSavedTimerRef.current = null
+            }, 3000)
+        }
+    }
+
+    const syncMedDosesNow = async (options?: { showRemoteNotice?: boolean }) => {
+        const uid = user?.id
+        if (!uid || isLocked) return
+        const queued = loadPendingDoseWrites(uid)
+        setMedPendingDoseCount(queued.length)
+
+        if (queued.length > 0 && (typeof navigator === "undefined" || navigator.onLine !== false)) {
+            const flushed = await flushPendingDoseWrites(uid, async (entry) => {
+                const res = await updateItem(entry.medId, { item_metadata: entry.item_metadata })
+                return res !== false
+            })
+            setMedPendingDoseCount(flushed.remaining)
+            if (flushed.flushed > 0) {
+                flashMedDoseSaved()
+            }
+        }
+
+        if (typeof navigator !== "undefined" && navigator.onLine === false) return
+
+        setMedDoseRefreshing(true)
+        const res = await fetchTodayChangedMedDoses(uid, { localMeds: allMedRecords })
+        setMedDoseRefreshing(false)
+        if (res.ok && res.changedCount > 0 && options?.showRemoteNotice) {
+            toast.info("Updated from another device")
+        }
+    }
+
+    // Refetch today's changed dose records on Meds page open, after >=10s hidden, or when back online
+    useEffect(() => {
+        if (!user?.id || isLocked) return
+        void syncMedDosesNow({ showRemoteNotice: false })
+        if (typeof document === "undefined") return
+        const onVisibility = () => {
+            if (document.visibilityState === "hidden") {
+                medDoseHiddenAtRef.current = Date.now()
+            } else if (document.visibilityState === "visible") {
+                if (shouldRefetchDosesOnVisibility(medDoseHiddenAtRef.current, Date.now())) {
+                    void syncMedDosesNow({ showRemoteNotice: true })
+                }
+                medDoseHiddenAtRef.current = null
+            }
+        }
+        const onOnline = () => {
+            void syncMedDosesNow({ showRemoteNotice: true })
+        }
+        document.addEventListener("visibilitychange", onVisibility)
+        window.addEventListener("online", onOnline)
+        return () => {
+            document.removeEventListener("visibilitychange", onVisibility)
+            window.removeEventListener("online", onOnline)
+            if (medDoseSavedTimerRef.current) window.clearTimeout(medDoseSavedTimerRef.current)
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [user?.id, isLocked])
+
     const performDirectTake = async (
         med: any,
         overrideTime?: string,
@@ -1707,9 +1785,11 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             doseQty,
         })
         if (!res.ok) {
-            toast.error(res.error || "Could not log taken dose")
+            setMedPendingDoseCount(loadPendingDoseWrites(user?.id).length || 1)
             return
         }
+        setMedPendingDoseCount(loadPendingDoseWrites(user?.id).length)
+        flashMedDoseSaved()
 
         if (!options?.skipPrompt && typeof res.logIndex === "number" && res.logIndex >= 0) {
             setPendingDoseNote({
@@ -1806,9 +1886,11 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             reason: "Skipped",
         })
         if (!res.ok) {
-            toast.error(res.error || "Could not log skipped dose")
+            setMedPendingDoseCount(loadPendingDoseWrites(user?.id).length || 1)
             return
         }
+        setMedPendingDoseCount(loadPendingDoseWrites(user?.id).length)
+        flashMedDoseSaved()
 
         if (typeof res.logIndex === "number" && res.logIndex >= 0) {
             setPendingDoseNote({
@@ -1833,9 +1915,11 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             logIndex: index,
         })
         if (!res.ok) {
-            toast.error(res.error || "Could not remove dose log entry")
+            setMedPendingDoseCount(loadPendingDoseWrites(user?.id).length || 1)
             return
         }
+        setMedPendingDoseCount(loadPendingDoseWrites(user?.id).length)
+        flashMedDoseSaved()
         toast.success("Dose log entry removed")
     }
 
@@ -3596,6 +3680,42 @@ ${selectedMed ? `
                                 <FileDown className="h-4 w-4" />
                             </button>
                         </HealthTooltip>
+                        <HealthTooltip content="Refresh today's doses from Supabase">
+                            <button
+                                type="button"
+                                disabled={medDoseRefreshing}
+                                onClick={() => void syncMedDosesNow({ showRemoteNotice: true })}
+                                className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-45 border border-white/10 text-gray-200 text-xs font-semibold transition-colors cursor-pointer"
+                                aria-label="Refresh today's doses"
+                            >
+                                <RefreshCw className={`h-3.5 w-3.5 ${medDoseRefreshing ? "animate-spin" : ""}`} />
+                                <span className="hidden sm:inline">{medDoseRefreshing ? "Syncing..." : "Refresh"}</span>
+                            </button>
+                        </HealthTooltip>
+                        {medDoseSavedVisible && medPendingDoseCount === 0 && (
+                            <span
+                                data-meds-dose-saved="true"
+                                className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-xs font-bold"
+                            >
+                                <Check className="h-3.5 w-3.5" />
+                                <span>Saved</span>
+                            </span>
+                        )}
+                        {medPendingDoseCount > 0 && (
+                            <span
+                                data-meds-dose-unsynced="true"
+                                className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-lg bg-amber-500/20 border border-amber-400/45 text-amber-200 text-xs font-semibold"
+                            >
+                                <span>Not synced</span>
+                                <button
+                                    type="button"
+                                    onClick={() => void syncMedDosesNow({ showRemoteNotice: true })}
+                                    className="px-1.5 py-0.5 rounded bg-amber-500/30 hover:bg-amber-500/45 text-amber-50 font-bold cursor-pointer"
+                                >
+                                    Retry
+                                </button>
+                            </span>
+                        )}
                         <HealthTooltip content="Open the interactive weekly Pill Box (Sun–Sat compartments, Take/Skip, Fill Guide, and separate Another Person box)">
                             <button
                                 type="button"
