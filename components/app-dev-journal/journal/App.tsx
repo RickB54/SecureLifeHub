@@ -23,10 +23,27 @@ import Help from './components/Help';
 import { journalHelpSections } from './helpSections';
 import { useAuth } from '@/components/auth-provider';
 import { isPrimaryOwnerEmail, userScopedKey } from '@/lib/user-storage';
+import { checkIsSlhAdmin } from '@/lib/slh-app-map-api';
+import SlhAppMapTab from '../SlhAppMapTab';
 
 function App() {
   const { user } = useAuth();
   const isOwner = isPrimaryOwnerEmail(user?.email);
+  const [isSlhMapAdmin, setIsSlhMapAdmin] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (!user?.id) {
+      setIsSlhMapAdmin(false);
+      return;
+    }
+    void checkIsSlhAdmin(user.id).then((ok) => {
+      if (active) setIsSlhMapAdmin(ok);
+    });
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
   // Every user (including admin) reads/writes their own u:<userId>:* scoped keys
   const k = (base: string) => userScopedKey(user?.id, base);
 
@@ -436,13 +453,18 @@ function App() {
                   />
                 </div>
               ))}
-              {shownProjects.length === 0 && (
+              {shownProjects.length === 0 && !(currentView === 'slh' && isSlhMapAdmin) && (
                 <div className="text-center text-gray-400 py-8">
                   {searchTerm || filterLabel
                     ? 'No matching projects found'
                     : currentView === 'slh'
                       ? 'No SLH apps yet. Turn on the SLH toggle on any project card.'
                       : 'No projects yet. Click "Add Record" to create one!'}
+                </div>
+              )}
+              {currentView === 'slh' && isSlhMapAdmin && (
+                <div className="mt-4">
+                  <SlhAppMapTab />
                 </div>
               )}
             </div>
