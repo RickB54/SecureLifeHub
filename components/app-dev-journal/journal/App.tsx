@@ -234,6 +234,71 @@ function App() {
     setProjects(previous => previous.map(p => p.id === updatedProject.id ? withModification(p, sanitizeSpelling(updatedProject)) : p));
   };
 
+  const existingJournalNames = useMemo(
+    () => new Set(projects.map((p) => String(p.appName || '').trim().toLowerCase()).filter(Boolean)),
+    [projects]
+  );
+
+  const openOrCreateSlhJournalRecord = (appName: string) => {
+    const cleanName = String(appName || '').trim();
+    if (!cleanName) return;
+    const lower = cleanName.toLowerCase();
+    const existing = projects.find((p) => String(p.appName || '').trim().toLowerCase() === lower);
+
+    if (existing) {
+      if (!existing.isSlhApp) {
+        updateProject({ ...existing, isSlhApp: true });
+      }
+      setCurrentView('slh');
+      setSearchTerm('');
+      setAppIds([]);
+      setExpandedCards(new Set([existing.id]));
+      setPendingRecord(existing.id);
+      return;
+    }
+
+    const newProject: Project = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      appName: cleanName,
+      isSlhApp: true,
+      platforms: [],
+      aiAgents: [],
+      googleKeepAccounts: [],
+      aiTools: [],
+      cloudServices: [],
+      userNames: [],
+      initialRequestDate: '',
+      currentRequestDate: '',
+      lastGoodRestorePoint: '',
+      currentRestorePoint: '',
+      initialRequestNotes: { content: '', lastUpdated: '', isChecked: false },
+      currentRequestNotes: { content: '', lastUpdated: '', isChecked: false },
+      whatWasDone: { content: '', lastUpdated: '', isChecked: false },
+      whatNeedsFixed: { content: '', lastUpdated: '', isChecked: false },
+      previewUrl: '',
+      publishedUrl: '',
+      customPlatform: '',
+      customAiAgent: '',
+      customAiTools: '',
+      customCloudService: '',
+      customUserName: '',
+      order: 0,
+      isFavorite: false,
+      isDeployed: false,
+      deployedDate: '',
+      deployedFrom: '',
+      publishedFrom: '',
+    };
+
+    const updatedProjects = projects.map((p) => ({ ...p, order: p.order + 1 }));
+    setProjects([newProject, ...updatedProjects]);
+    setCurrentView('slh');
+    setSearchTerm('');
+    setAppIds([]);
+    setExpandedCards(new Set([newProject.id]));
+    setPendingRecord(newProject.id);
+  };
+
   const deleteProject = (id: string) => {
     setProjects(projects.filter(p => p.id !== id));
   };
@@ -464,7 +529,10 @@ function App() {
               )}
               {currentView === 'slh' && isSlhMapAdmin && (
                 <div className="mt-4">
-                  <SlhAppMapTab />
+                  <SlhAppMapTab
+                    existingJournalNames={existingJournalNames}
+                    onOpenJournalRecord={openOrCreateSlhJournalRecord}
+                  />
                 </div>
               )}
             </div>

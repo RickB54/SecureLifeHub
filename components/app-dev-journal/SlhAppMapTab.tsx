@@ -122,7 +122,15 @@ function triggerDownload(filename: string, content: string, mime: string) {
   URL.revokeObjectURL(url)
 }
 
-export default function SlhAppMapTab() {
+export interface SlhAppMapTabProps {
+  existingJournalNames?: Set<string>
+  onOpenJournalRecord?: (appName: string) => void
+}
+
+export default function SlhAppMapTab({
+  existingJournalNames,
+  onOpenJournalRecord,
+}: SlhAppMapTabProps = {}) {
   const { user, isLocked } = useAuth()
   const router = useRouter()
   const userId = user?.id || null
@@ -647,8 +655,24 @@ export default function SlhAppMapTab() {
             >
               <span className="text-sm font-bold text-white break-words">{r.name}</span>
               {hasChildren && (
-                <span className="px-1.5 py-0.5 rounded-full bg-white/10 text-[10px] font-bold text-slate-300">
-                  {node.children.length} sub
+                <span
+                  role="button"
+                  tabIndex={0}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setExpandedIds((prev) => ({ ...prev, [r.id]: !prev[r.id] }))
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setExpandedIds((prev) => ({ ...prev, [r.id]: !prev[r.id] }))
+                    }
+                  }}
+                  title={isExpanded ? "Hide sub-menu items" : "Show sub-menu items"}
+                  className="px-2 py-0.5 rounded-full bg-violet-500/20 hover:bg-violet-500/35 border border-violet-400/40 text-[10px] font-bold text-violet-200 cursor-pointer"
+                >
+                  {node.children.length} sub {isExpanded ? "▾" : "▸"}
                 </span>
               )}
               <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${statusBadgeCls(r.status, r.retired)}`}>
@@ -672,8 +696,37 @@ export default function SlhAppMapTab() {
             </button>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 text-[11px] text-slate-400">
-            {r.updated_at && <span>{formatShortDate(r.updated_at)}</span>}
+          <div className="flex items-center gap-1.5 shrink-0 text-[11px] text-slate-400">
+            {onOpenJournalRecord && (() => {
+              const hasRecord = existingJournalNames?.has(r.name.trim().toLowerCase())
+              return (
+                <HealthTooltip
+                  content={
+                    hasRecord
+                      ? "Show this app's Dev Journal record above"
+                      : "Create & open a Dev Journal record above (prefills Name only)"
+                  }
+                >
+                  <button
+                    type="button"
+                    data-slh-map-record-btn="true"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onOpenJournalRecord(r.name)
+                    }}
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
+                      hasRecord
+                        ? "bg-emerald-500/20 hover:bg-emerald-500/35 border-emerald-400/45 text-emerald-200"
+                        : "bg-indigo-500/20 hover:bg-indigo-500/35 border-indigo-400/45 text-indigo-200"
+                    }`}
+                  >
+                    <FileText className="h-3 w-3 shrink-0" />
+                    <span>{hasRecord ? "Record" : "+ Record"}</span>
+                  </button>
+                </HealthTooltip>
+              )
+            })()}
+            {r.updated_at && <span className="hidden sm:inline">{formatShortDate(r.updated_at)}</span>}
             {r.route && (
               <HealthTooltip content={`Open ${r.route}`}>
                 <button

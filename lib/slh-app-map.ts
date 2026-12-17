@@ -243,13 +243,29 @@ export function buildAppMapTree(
   sortBy: "custom" | "az" | "status" | "updated" = "custom"
 ): SlhAppMapTreeNode[] {
   const byId = new Map<string, SlhAppMapTreeNode>()
+  const idByRegistry = new Map<string, string>()
   for (const r of records || []) {
     byId.set(r.id, { record: r, children: [] })
+    if (r.registry_id) idByRegistry.set(r.registry_id, r.id)
+  }
+
+  // Fallback parent map from catalog so sub-apps always nest under their parent even if parent_id is null
+  const catalogParentByReg = new Map<string, string>()
+  for (const item of buildSlhRegistryCatalog()) {
+    if (item.parent_registry_id) {
+      catalogParentByReg.set(item.registry_id, item.parent_registry_id)
+    }
   }
 
   const roots: SlhAppMapTreeNode[] = []
   for (const node of byId.values()) {
-    const pid = node.record.parent_id
+    let pid = node.record.parent_id
+    if ((!pid || !byId.has(pid)) && node.record.registry_id) {
+      const parentReg = catalogParentByReg.get(node.record.registry_id)
+      if (parentReg && idByRegistry.has(parentReg)) {
+        pid = idByRegistry.get(parentReg)!
+      }
+    }
     if (pid && pid !== node.record.id && byId.has(pid)) {
       byId.get(pid)!.children.push(node)
     } else {
