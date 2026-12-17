@@ -1,3 +1,5 @@
+import { getDoseStatusForMedDateSlot } from "./med-dose-status"
+
 // Pure Pill Box domain model, pill shape/color catalog, row ordering,
 // medication grouping, schedule auto-fill, sync diff, mismatch warnings,
 // 24h interaction-door mapping, and organizer state helpers.
@@ -983,52 +985,19 @@ export function getMedDoseStateForSlot(
   slot: PillBoxTimeSlot,
   medSlotsOnDay?: PillBoxTimeSlot[]
 ): PillBoxMedDoseState {
-  const meta = med?.item_metadata || {}
-  const takenLog: any[] = Array.isArray(meta.takenLog) ? meta.takenLog : []
-  const skippedLog: any[] = Array.isArray(meta.skippedLog) ? meta.skippedLog : []
-
-  let best: {
-    status: "taken" | "skipped"
-    logType: "taken" | "skipped"
-    logIndex: number
-    timestamp: string
-    ms: number
-  } | null = null
-
-  const scan = (arr: any[], kind: "taken" | "skipped") => {
-    for (let i = 0; i < arr.length; i++) {
-      const entry = arr[i]
-      const ts = typeof entry === "string" ? entry : entry?.timestamp
-      if (!ts) continue
-      const d = new Date(ts)
-      if (isNaN(d.getTime())) continue
-      if (getLocalDateStr(d) !== dateStr) continue
-      if (!doesEntryMatchSlot(entry, d, slot, medSlotsOnDay)) continue
-      const ms = d.getTime()
-      if (!best || ms >= best.ms) {
-        best = { status: kind, logType: kind, logIndex: i, timestamp: String(ts), ms }
-      }
+  const evalRes = getDoseStatusForMedDateSlot(med, dateStr, slot, {
+    medSlotsOnDay,
+  })
+  if (evalRes.status === "taken" || evalRes.status === "skipped") {
+    return {
+      status: evalRes.status,
+      logType: evalRes.logType,
+      logIndex: evalRes.logIndex,
+      timestamp: evalRes.loggedAtIso,
+      timeLabel: evalRes.loggedTimeLabel,
     }
   }
-
-  scan(skippedLog, "skipped")
-  scan(takenLog, "taken")
-
-  if (!best) return { status: "pending" }
-  const match = best as {
-    status: "taken" | "skipped"
-    logType: "taken" | "skipped"
-    logIndex: number
-    timestamp: string
-    ms: number
-  }
-  return {
-    status: match.status,
-    logType: match.logType,
-    logIndex: match.logIndex,
-    timestamp: match.timestamp,
-    timeLabel: formatLocalTime12hFromIso(match.timestamp),
-  }
+  return { status: "pending" }
 }
 
 export function computeDoorDoseProgress(

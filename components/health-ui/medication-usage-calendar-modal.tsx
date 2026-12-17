@@ -47,6 +47,7 @@ import {
   isMedAsNeeded,
 } from "@/lib/pill-count"
 import { parseMedLocalDate } from "@/lib/medication-export"
+import { getMedDayDoseSummary } from "@/lib/med-dose-status"
 
 export type UsageViewMode = "week" | "month" | "year"
 export type DayUsageStatus = "taken" | "partial" | "skipped" | "missed" | "not_scheduled"
@@ -277,65 +278,45 @@ export function MedicationUsageCalendarModal({
       const slots: DayDoseSlot[] = []
 
       if (isScheduledDay) {
-        // Pair each scheduled slot with taken, then skipped, then missed/upcoming
-        let takenIdx = 0
-        let skippedIdx = 0
-        for (let i = 0; i < reminderTimes.length; i++) {
-          const rt = reminderTimes[i]
-          const slotTime = new Date(d.getFullYear(), d.getMonth(), d.getDate(), rt.hh, rt.mm, 0, 0)
-          const timeLabel = formatHm(rt.hh, rt.mm)
-
-          if (takenIdx < taken.length) {
-            const entry = taken[takenIdx++]
+        // Use unified dose status source so Usage Calendar, Meds card, and Pill Box always agree
+        const unifiedDay = getMedDayDoseSummary(medication, key, { now })
+        if (unifiedDay.slots.length > 0) {
+          unifiedDay.slots.forEach((ev, idx) => {
             slots.push({
-              label: `Dose ${i + 1}`,
-              timeStr: timeLabel,
+              label: unifiedDay.slots.length > 1 ? ev.label : `Dose ${idx + 1}`,
+              timeStr: ev.scheduledTimeLabel,
+              status: ev.status === "due" ? "upcoming" : ev.status,
+              loggedAt: ev.loggedTimeLabel || undefined,
+              detail:
+                ev.status === "taken"
+                  ? meta.dosage || undefined
+                  : ev.status === "skipped"
+                    ? ev.reason || "Skipped"
+                    : undefined,
+            })
+          })
+          // Surface any extra logged doses beyond scheduled slots
+          if (taken.length > unifiedDay.takenCount) {
+            taken.slice(unifiedDay.takenCount).forEach((entry) => {
+              slots.push({
+                label: "Extra dose",
+                timeStr: null,
+                status: "taken",
+                loggedAt: format(entry.timestamp, "h:mm a"),
+                detail: entry.dosage || meta.dosage || undefined,
+              })
+            })
+          }
+        } else {
+          // Fallback when no slots inferred
+          taken.forEach((entry, idx) => {
+            slots.push({
+              label: `Dose ${idx + 1}`,
+              timeStr: null,
               status: "taken",
               loggedAt: format(entry.timestamp, "h:mm a"),
               detail: entry.dosage || meta.dosage || undefined,
             })
-          } else if (skippedIdx < skipped.length) {
-            const entry = skipped[skippedIdx++]
-            slots.push({
-              label: `Dose ${i + 1}`,
-              timeStr: timeLabel,
-              status: "skipped",
-              loggedAt: format(entry.timestamp, "h:mm a"),
-              detail: entry.reason || "Skipped",
-            })
-          } else if (isFuture || (isToday && isAfter(slotTime, now))) {
-            slots.push({
-              label: `Dose ${i + 1}`,
-              timeStr: timeLabel,
-              status: "upcoming",
-            })
-          } else {
-            slots.push({
-              label: `Dose ${i + 1}`,
-              timeStr: timeLabel,
-              status: "missed",
-            })
-          }
-        }
-        // Any extra logged doses beyond scheduled count
-        while (takenIdx < taken.length) {
-          const entry = taken[takenIdx++]
-          slots.push({
-            label: "Extra dose",
-            timeStr: null,
-            status: "taken",
-            loggedAt: format(entry.timestamp, "h:mm a"),
-            detail: entry.dosage || meta.dosage || undefined,
-          })
-        }
-        while (skippedIdx < skipped.length) {
-          const entry = skipped[skippedIdx++]
-          slots.push({
-            label: "Skipped",
-            timeStr: null,
-            status: "skipped",
-            loggedAt: format(entry.timestamp, "h:mm a"),
-            detail: entry.reason || "Skipped",
           })
         }
       } else {

@@ -58,6 +58,7 @@ import {
 } from "@/lib/medication-qa-export"
 import { HealthTooltip, FieldHelpPopover } from "./health-tooltip"
 import { normalizeMedBaseName } from "@/lib/med-interactions"
+import { getMedDayDoseSummary } from "@/lib/med-dose-status"
 
 export interface AddMedicationPrefillPayload {
   name: string
@@ -178,6 +179,19 @@ export function MedicationAiAssistantPanel({
       }
     }
     return list
+  }, [medRecords])
+
+  const todayDoseStatusByMedName = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const m of medRecords) {
+      const name = String(m?.title || "").trim()
+      if (!name) continue
+      const summary = getMedDayDoseSummary(m)
+      if (summary.summaryText) {
+        map.set(name.toLowerCase(), summary.summaryText)
+      }
+    }
+    return map
   }, [medRecords])
 
   // Lookup-only pills (dashed, stored in localStorage up to 20, NEVER saved to Supabase)
@@ -841,8 +855,12 @@ export function MedicationAiAssistantPanel({
             <div className="flex flex-wrap items-center gap-1.5">
               {savedMedNames.map((name) => {
                 const isSelected = selectedDrugs.some((d) => d.toLowerCase() === name.toLowerCase())
+                const todayDoseStatus = todayDoseStatusByMedName.get(name.toLowerCase())
                 return (
-                  <HealthTooltip key={name} content={isSelected ? `Deselect ${name}` : `Select ${name}`}>
+                  <HealthTooltip
+                    key={name}
+                    content={`${isSelected ? `Deselect ${name}` : `Select ${name}`}${todayDoseStatus ? ` • ${todayDoseStatus}` : ""}`}
+                  >
                     <button
                       type="button"
                       onClick={() => toggleSelectDrug(name)}

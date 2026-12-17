@@ -1,3 +1,5 @@
+import { getMedDayDoseSummary } from "./med-dose-status"
+
 // Pure scheduled-doses-due-today & "Used instead of" linked-med helpers
 // (no React/Supabase imports, unit-testable in Node).
 // Reads takenLog, skippedLog, and adherenceLogs — shared by Meds page, Pill Box, Health Overview, and Dashboard.
@@ -368,8 +370,12 @@ export function computeMedsDueToday(
     if (isAsNeededMedMeta(meta)) continue
     if (!appliesOnTodayWeekday({ ...meta, created_at: r.created_at }, today)) continue
 
-    const scheduled = getScheduledDosesCountToday(meta)
-    const ownCompleted = countTakenOnDay(meta, todayIso) + countSkippedOnDay(meta, todayIso)
+    const daySummary = getMedDayDoseSummary(r, todayIso, { now })
+    const scheduled = Math.max(getScheduledDosesCountToday(meta), daySummary.slots.length)
+    const ownCompleted = Math.max(
+      daySummary.takenCount + daySummary.skippedCount,
+      countTakenOnDay(meta, todayIso) + countSkippedOnDay(meta, todayIso)
+    )
 
     // Also credit Taken doses logged on any linked "Used instead of" alternative today
     const linkedAlts = getLinkedAlternativesForMed(r, medRecords)

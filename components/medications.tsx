@@ -90,7 +90,8 @@ import {
     loadPendingDoseWrites,
     shouldRefetchDosesOnVisibility,
 } from '@/lib/med-dose-sync'
-import { fetchTodayChangedMedDoses } from '@/lib/med-dose-sync-api'
+import { fetchTodayChangedMedDoses, dispatchMedDoseSynced } from '@/lib/med-dose-sync-api'
+import { getMedDayDoseSummary, getNextUnloggedDoseIso } from '@/lib/med-dose-status'
 import {
     computeMedsDueToday,
     findLinkedAlternativeConflict,
@@ -1973,10 +1974,14 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             skippedLog,
             lastTaken: latestTaken,
         }
+        const nowIso = new Date().toISOString()
         updatedMeta.nextDose = calculateNextDose({ item_metadata: updatedMeta })
+        updatedMeta.doseUpdatedAt = nowIso
 
         await updateItem(med.id, { item_metadata: updatedMeta })
-        upsertSharedHealthRecord({ ...med, item_metadata: updatedMeta })
+        const savedRec = { ...med, item_metadata: updatedMeta, updated_at: nowIso }
+        upsertSharedHealthRecord(savedRec)
+        dispatchMedDoseSynced([savedRec])
         toast.success("Dose entry updated")
     }
 
@@ -2038,10 +2043,14 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             updatedMeta.quantity = Math.max(0, Math.round((currentQty - pillsStep) * 100) / 100)
         }
 
+        const nowIso = new Date().toISOString()
         updatedMeta.nextDose = calculateNextDose({ item_metadata: updatedMeta })
+        updatedMeta.doseUpdatedAt = nowIso
 
         await updateItem(med.id, { item_metadata: updatedMeta })
-        upsertSharedHealthRecord({ ...med, item_metadata: updatedMeta })
+        const savedRec = { ...med, item_metadata: updatedMeta, updated_at: nowIso }
+        upsertSharedHealthRecord(savedRec)
+        dispatchMedDoseSynced([savedRec])
         toast.success(logType === "taken" ? "Taken dose logged" : "Skipped dose logged")
         return savedIndex
     }
@@ -4737,7 +4746,11 @@ ${selectedMed ? `
                                 const estimate = calculatePillCountEstimate(med.item_metadata)
                                 const tracked = Boolean(estimate?.tracked)
                                 const lowStock = Boolean(estimate?.isLowStock)
-                                const liveNextDose = getScheduledNextDose(med.item_metadata) || med.item_metadata?.nextDose
+                                const todayDoseSummary = getMedDayDoseSummary(med)
+                                const liveNextDose =
+                                    getNextUnloggedDoseIso(med) ||
+                                    getScheduledNextDose(med.item_metadata) ||
+                                    med.item_metadata?.nextDose
                                 const explicitReminders = parseReminderTimes(med.item_metadata?.reminders)
                                 const hasReminder = explicitReminders.length > 0
                                 const reminderTimesStr = hasReminder
@@ -4957,6 +4970,35 @@ ${selectedMed ? `
                                                 )
                                             })()}
                                         </div>
+
+                                    {/* Today's Dose Status (unified across Meds card, Pill Box, Usage Calendar, Dashboard) */}
+                                    {todayDoseSummary.summaryText && (
+                                        <div
+                                            data-med-card-today-status={
+                                                todayDoseSummary.allComplete
+                                                    ? todayDoseSummary.takenCount > 0
+                                                        ? "taken"
+                                                        : "skipped"
+                                                    : "due"
+                                            }
+                                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold w-fit max-w-full ${
+                                                todayDoseSummary.allComplete && todayDoseSummary.takenCount > 0
+                                                    ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-300"
+                                                    : todayDoseSummary.allComplete && todayDoseSummary.skippedCount > 0
+                                                      ? "bg-slate-500/20 border-slate-400/40 text-slate-200"
+                                                      : todayDoseSummary.takenCount > 0
+                                                        ? "bg-sky-500/15 border-sky-400/35 text-sky-200"
+                                                        : "bg-amber-500/15 border-amber-400/35 text-amber-200"
+                                            }`}
+                                        >
+                                            {todayDoseSummary.allComplete && todayDoseSummary.takenCount > 0 ? (
+                                                <Check className="h-3.5 w-3.5 shrink-0" />
+                                            ) : (
+                                                <Clock className="h-3.5 w-3.5 shrink-0" />
+                                            )}
+                                            <span className="break-words">{todayDoseSummary.summaryText}</span>
+                                        </div>
+                                    )}
 
                                     {/* Line 3: Reminder (if explicitly set) + Next scheduled dose */}
                                     {(hasReminder || liveNextDose) && (
@@ -5445,27 +5487,75 @@ ${selectedMed ? `
                                         </div>
                                     )}
 
-                                    {/* One compact bottom row: Skip/Take/Reschedule left, Info/AI/Edit/Delete/Refill right */}
+                                    {/* One compact bottom row: Skip/Take (or Taken+Undo when complete) + Reschedule left, Info/AI/Edit/Delete/Refill right */}
                                     <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 mt-1 border-t border-white/10">
-                                        <div className="flex items-center gap-1.5">
-                                            <HealthTooltip content="Skip this dose (skipped doses are not subtracted from pill count)">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleSkipMed(med)}
-                                                    className="h-8 px-2.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-400 text-xs font-semibold transition-colors inline-flex items-center gap-1 cursor-pointer"
-                                                >
-                                                    <X className="h-3.5 w-3.5" /> Skip
-                                                </button>
-                                            </HealthTooltip>
-                                            <HealthTooltip content="Mark dose as taken right now">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleTakeMed(med)}
-                                                    className="h-8 px-2.5 rounded-lg bg-green-500/20 hover:bg-green-500/30 text-green-400 text-xs font-semibold transition-colors inline-flex items-center gap-1 cursor-pointer"
-                                                >
-                                                    <Check className="h-3.5 w-3.5" /> Take
-                                                </button>
-                                            </HealthTooltip>
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                            {todayDoseSummary.allComplete && !todayDoseSummary.isAsNeeded ? (
+                                                <div className="inline-flex items-center gap-1.5">
+                                                    <span
+                                                        data-med-card-complete-badge="true"
+                                                        className={`h-8 px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1 ${
+                                                            todayDoseSummary.takenCount > 0
+                                                                ? "bg-emerald-500/20 border-emerald-400/45 text-emerald-300"
+                                                                : "bg-slate-500/20 border-slate-400/40 text-slate-200"
+                                                        }`}
+                                                    >
+                                                        <Check className="h-3.5 w-3.5" />
+                                                        <span>{todayDoseSummary.takenCount > 0 ? "Taken" : "Skipped"}</span>
+                                                    </span>
+                                                    {todayDoseSummary.lastActionSlot &&
+                                                        typeof todayDoseSummary.lastActionSlot.logIndex === "number" &&
+                                                        todayDoseSummary.lastActionSlot.logIndex >= 0 &&
+                                                        todayDoseSummary.lastActionSlot.logType && (
+                                                            <HealthTooltip content="Undo today's logged dose">
+                                                                <button
+                                                                    type="button"
+                                                                    data-med-card-undo-btn="true"
+                                                                    onClick={async () => {
+                                                                        const slot = todayDoseSummary.lastActionSlot!
+                                                                        const res = await executeMedUndoDose({
+                                                                            med,
+                                                                            updateItem,
+                                                                            logType: slot.logType!,
+                                                                            logIndex: slot.logIndex!,
+                                                                        })
+                                                                        if (!res.ok) {
+                                                                            setMedPendingDoseCount(loadPendingDoseWrites(user?.id).length || 1)
+                                                                            return
+                                                                        }
+                                                                        setMedPendingDoseCount(loadPendingDoseWrites(user?.id).length)
+                                                                        flashMedDoseSaved()
+                                                                    }}
+                                                                    className="h-8 px-2 rounded-lg bg-white/5 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                                                >
+                                                                    <RotateCcw className="h-3 w-3" />
+                                                                    <span>Undo</span>
+                                                                </button>
+                                                            </HealthTooltip>
+                                                        )}
+                                                </div>
+                                            ) : (
+                                                <>
+                                                    <HealthTooltip content="Skip this dose (skipped doses are not subtracted from pill count)">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleSkipMed(med)}
+                                                            className="h-8 px-2.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-400 text-xs font-semibold transition-colors inline-flex items-center gap-1 cursor-pointer"
+                                                        >
+                                                            <X className="h-3.5 w-3.5" /> Skip
+                                                        </button>
+                                                    </HealthTooltip>
+                                                    <HealthTooltip content="Mark dose as taken right now">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleTakeMed(med)}
+                                                            className="h-8 px-2.5 rounded-lg bg-green-500/20 hover:bg-green-500/30 text-green-400 text-xs font-semibold transition-colors inline-flex items-center gap-1 cursor-pointer"
+                                                        >
+                                                            <Check className="h-3.5 w-3.5" /> Take
+                                                        </button>
+                                                    </HealthTooltip>
+                                                </>
+                                            )}
                                             <HealthTooltip content="Reschedule next dose date and reminder time">
                                                 <button
                                                     type="button"
