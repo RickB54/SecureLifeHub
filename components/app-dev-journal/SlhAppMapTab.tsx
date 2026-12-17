@@ -1,6 +1,7 @@
 "use client"
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { useRouter } from "next/navigation"
 import {
   AlertTriangle,
@@ -972,10 +973,10 @@ export default function SlhAppMapTab() {
         </div>
       )}
 
-      {/* Sync from Registry Preview Modal */}
-      {syncPreview && (
+      {/* Sync from Registry Preview Modal (portaled to document.body above headers/bottom nav) */}
+      {syncPreview && typeof document !== "undefined" && createPortal(
         <div
-          className="fixed inset-0 z-[150] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-[200] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setSyncPreview(null)}
         >
           <div
@@ -1072,13 +1073,14 @@ export default function SlhAppMapTab() {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
-      {/* Record Edit Drawer */}
-      {drawerOpen && draft && (
+      {/* Record Edit Drawer (portaled to document.body above headers/bottom nav) */}
+      {drawerOpen && draft && typeof document !== "undefined" && createPortal(
         <div
-          className="fixed inset-0 z-[150] bg-black/75 backdrop-blur-sm flex justify-end"
+          className="fixed inset-0 z-[200] bg-black/75 backdrop-blur-sm flex justify-end"
           onClick={() => setDrawerOpen(false)}
         >
           <div
@@ -1086,7 +1088,7 @@ export default function SlhAppMapTab() {
             aria-modal="true"
             aria-label="Edit SLH App Map Record"
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl h-full bg-[#141724] border-l border-white/15 shadow-2xl flex flex-col overflow-hidden"
+            className="w-full max-w-xl h-[100dvh] bg-[#141724] border-l border-white/15 shadow-2xl flex flex-col overflow-hidden"
           >
             <div className="px-5 py-3.5 border-b border-white/10 flex items-center justify-between gap-2">
               <div className="min-w-0">
@@ -1406,7 +1408,8 @@ export default function SlhAppMapTab() {
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   )
