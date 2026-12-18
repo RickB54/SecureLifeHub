@@ -136,6 +136,7 @@ export function SlhMenuDrawer({
   const searchRef = useRef<HTMLInputElement>(null)
   const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null)
   const edgeSwipeRef = useRef<{ x: number; y: number; time: number; horizontal: boolean } | null>(null)
+  const ignoreClickUntilRef = useRef<number>(0)
 
   useEffect(() => {
     setMounted(true)
@@ -168,13 +169,27 @@ export function SlhMenuDrawer({
   useEffect(() => {
     if (!open) {
       setFilter("")
+      if (typeof document !== "undefined" && document.activeElement instanceof HTMLElement) {
+        if (drawerRef.current?.contains(document.activeElement) || document.activeElement === searchRef.current) {
+          document.activeElement.blur()
+        }
+      }
       return
     }
     setRecentIds(getRecentPages())
     if (user?.id) {
       checkIsSlhAdmin(user.id).then(setIsAdmin).catch(() => {})
     }
-    setTimeout(() => searchRef.current?.focus({ preventScroll: true }), 40)
+    const isTouchDevice =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(pointer: coarse)").matches || window.matchMedia?.("(hover: none)").matches)
+    setTimeout(() => {
+      if (isTouchDevice) {
+        drawerRef.current?.focus({ preventScroll: true })
+      } else {
+        searchRef.current?.focus({ preventScroll: true })
+      }
+    }, 40)
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -324,6 +339,8 @@ export function SlhMenuDrawer({
     const velocity = dx / dt // px/ms
     setDragX(null)
     if (start.horizontal && (dx >= 40 || dx >= 320 * 0.35 || velocity > 0.35)) {
+      if (e.cancelable) e.preventDefault()
+      ignoreClickUntilRef.current = Date.now() + 300
       onOpen()
     }
   }
@@ -413,9 +430,16 @@ export function SlhMenuDrawer({
       {/* Slide-out Drawer */}
       <aside
         ref={drawerRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label="SLH Menu"
+        onClickCapture={(e) => {
+          if (Date.now() < ignoreClickUntilRef.current) {
+            e.preventDefault()
+            e.stopPropagation()
+          }
+        }}
         onTouchStart={(e) => {
           if (e.touches.length === 1) {
             touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, time: Date.now() }
@@ -473,6 +497,11 @@ export function SlhMenuDrawer({
               ref={searchRef}
               type="text"
               value={filter}
+              onFocus={(e) => {
+                if (Date.now() < ignoreClickUntilRef.current) {
+                  e.currentTarget.blur()
+                }
+              }}
               onChange={(e) => setFilter(e.target.value)}
               placeholder="Filter pages..."
               aria-label="Filter pages"
