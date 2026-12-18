@@ -43,6 +43,17 @@ export interface HealthIssue {
   body_areas: string[]
   severity: number
   summary: string | null
+  full_writeup?: string | null
+  custom_fields?: Array<{
+    id: string
+    label: string
+    type: string
+    value: string | number | boolean
+    options?: string[]
+    includeInPdf?: boolean
+    saveToTemplate?: boolean
+  }>
+  visible_sections?: string[] | null
   private: boolean
   next_step: string | null
   follow_up_on: string | null
@@ -482,19 +493,42 @@ export async function fetchHealthIssues(userId: string, force = false): Promise<
   const { data, error } = await supabase
     .from("health_issues")
     .select(
-      "id, user_id, title, issue_type, status, started_on, started_approx, started_text, body_areas, severity, summary, private, next_step, follow_up_on, follow_up_google_event_id, color, icon, sort_order, medical_history_item_id, created_at, updated_at"
+      "id, user_id, title, issue_type, status, started_on, started_approx, started_text, body_areas, severity, summary, full_writeup, custom_fields, visible_sections, private, next_step, follow_up_on, follow_up_google_event_id, color, icon, sort_order, medical_history_item_id, created_at, updated_at"
     )
     .eq("user_id", userId)
     .order("sort_order", { ascending: true })
     .order("updated_at", { ascending: false })
 
   if (error) {
-    console.warn("[health-issues] fetchHealthIssues:", error.message)
-    return issuesCache?.data || []
+    // Graceful fallback if new columns haven't been migrated yet
+    const fallback = await supabase
+      .from("health_issues")
+      .select(
+        "id, user_id, title, issue_type, status, started_on, started_approx, started_text, body_areas, severity, summary, private, next_step, follow_up_on, follow_up_google_event_id, color, icon, sort_order, medical_history_item_id, created_at, updated_at"
+      )
+      .eq("user_id", userId)
+      .order("sort_order", { ascending: true })
+      .order("updated_at", { ascending: false })
+    if (fallback.error) {
+      console.warn("[health-issues] fetchHealthIssues:", fallback.error.message)
+      return issuesCache?.data || []
+    }
+    const normalizedFb = (fallback.data || []).map((r: any) => ({
+      ...r,
+      body_areas: Array.isArray(r.body_areas) ? r.body_areas : [],
+      custom_fields: [],
+      full_writeup: null,
+      visible_sections: null,
+    })) as HealthIssue[]
+    issuesCache = { userId, data: normalizedFb }
+    notifyIssuesChanged()
+    return normalizedFb
   }
   const normalized = (data || []).map((r: any) => ({
     ...r,
     body_areas: Array.isArray(r.body_areas) ? r.body_areas : [],
+    custom_fields: Array.isArray(r.custom_fields) ? r.custom_fields : [],
+    visible_sections: Array.isArray(r.visible_sections) ? r.visible_sections : null,
   })) as HealthIssue[]
   issuesCache = { userId, data: normalized }
   notifyIssuesChanged()
@@ -505,13 +539,29 @@ export async function createHealthIssue(
   userId: string,
   payload: Omit<HealthIssue, "id" | "user_id" | "created_at" | "updated_at">
 ): Promise<HealthIssue> {
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from("health_issues")
     .insert({ ...payload, user_id: userId })
     .select()
     .single()
+  if (error && /full_writeup|custom_fields|visible_sections/i.test(error.message || "")) {
+    const { full_writeup: _fw, custom_fields: _cf, visible_sections: _vs, ...legacyPayload } = payload as any
+    const fb = await supabase
+      .from("health_issues")
+      .insert({ ...legacyPayload, user_id: userId })
+      .select()
+      .single()
+    data = fb.data
+    error = fb.error
+  }
   if (error) throw new Error(error.message)
-  const created = { ...data, body_areas: Array.isArray(data.body_areas) ? data.body_areas : [] } as HealthIssue
+  const created = {
+    ...data,
+    body_areas: Array.isArray(data.body_areas) ? data.body_areas : [],
+    custom_fields: Array.isArray(data.custom_fields) ? data.custom_fields : payload.custom_fields || [],
+    full_writeup: data.full_writeup ?? payload.full_writeup ?? null,
+    visible_sections: Array.isArray(data.visible_sections) ? data.visible_sections : payload.visible_sections ?? null,
+  } as HealthIssue
   if (issuesCache && issuesCache.userId === userId) {
     issuesCache = { userId, data: [created, ...issuesCache.data] }
   }
@@ -524,15 +574,33 @@ export async function updateHealthIssue(
   id: string,
   updates: Partial<HealthIssue>
 ): Promise<HealthIssue> {
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from("health_issues")
     .update({ ...updates, updated_at: new Date().toISOString() })
     .eq("id", id)
     .eq("user_id", userId)
     .select()
     .single()
+  if (error && /full_writeup|custom_fields|visible_sections/i.test(error.message || "")) {
+    const { full_writeup: _fw, custom_fields: _cf, visible_sections: _vs, ...legacyUpdates } = updates as any
+    const fb = await supabase
+      .from("health_issues")
+      .update({ ...legacyUpdates, updated_at: new Date().toISOString() })
+      .eq("id", id)
+      .eq("user_id", userId)
+      .select()
+      .single()
+    data = fb.data
+    error = fb.error
+  }
   if (error) throw new Error(error.message)
-  const updated = { ...data, body_areas: Array.isArray(data.body_areas) ? data.body_areas : [] } as HealthIssue
+  const updated = {
+    ...data,
+    body_areas: Array.isArray(data.body_areas) ? data.body_areas : [],
+    custom_fields: Array.isArray(data.custom_fields) ? data.custom_fields : updates.custom_fields || [],
+    full_writeup: data.full_writeup ?? updates.full_writeup ?? null,
+    visible_sections: Array.isArray(data.visible_sections) ? data.visible_sections : updates.visible_sections ?? null,
+  } as HealthIssue
   if (issuesCache && issuesCache.userId === userId) {
     issuesCache = { userId, data: issuesCache.data.map((i) => (i.id === id ? updated : i)) }
   }

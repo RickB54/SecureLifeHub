@@ -7,6 +7,7 @@ import {
   type HealthIssue,
   type HealthIssueEntry,
 } from "@/lib/health-issues-api"
+import { markdownToSafeHtml } from "@/lib/health-markdown"
 
 export interface CaseSummaryPdfOptions {
   includePatientName: boolean
@@ -177,7 +178,25 @@ export function openCaseSummaryPdf(data: CaseSummaryPdfData, opts: CaseSummaryPd
 
   ${
     issue.summary
-      ? `<h2>Doctor-Ready Summary</h2><div class="summary-box">${esc(issue.summary).replace(/\n/g, "<br/>")}</div>`
+      ? `<h2>Doctor-Ready Summary</h2><div class="summary-box">${markdownToSafeHtml(issue.summary)}</div>`
+      : ""
+  }
+
+  ${
+    issue.full_writeup
+      ? `<h2>Full Write-Up</h2><div class="summary-box">${markdownToSafeHtml(issue.full_writeup)}</div>`
+      : ""
+  }
+
+  ${
+    Array.isArray(issue.custom_fields) && issue.custom_fields.filter((cf) => cf.includeInPdf !== false && cf.value !== "" && cf.value !== undefined && cf.value !== null).length > 0
+      ? `<h2>Additional Details</h2>
+         <table><tbody>
+         ${issue.custom_fields
+           .filter((cf) => cf.includeInPdf !== false && cf.value !== "" && cf.value !== undefined && cf.value !== null)
+           .map((cf) => `<tr><th style="width:32%">${esc(cf.label)}</th><td>${esc(cf.type === "checkbox" ? (cf.value ? "Yes" : "No") : String(cf.value))}</td></tr>`)
+           .join("")}
+         </tbody></table>`
       : ""
   }
 

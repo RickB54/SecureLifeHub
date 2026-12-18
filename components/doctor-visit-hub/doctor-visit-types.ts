@@ -215,6 +215,8 @@ export interface HealthNote {
   title: string
   text: string
   note_type?: string | null
+  tags?: string[]
+  issue_id?: string | null
   date?: string | null
   date_type?: string
   doctor_id?: string | null
@@ -228,6 +230,14 @@ export interface HealthNote {
   created_at?: string
   updated_at?: string
 }
+
+export const HEALTH_NOTE_TYPES = [
+  "Letter to a doctor",
+  "Symptom summary",
+  "Visit prep",
+  "After-visit note",
+  "Private note",
+] as const
 
 export type LetterDirection = string
 export type LetterStatus = string

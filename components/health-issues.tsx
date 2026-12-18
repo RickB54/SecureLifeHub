@@ -45,6 +45,26 @@ import { saveQuestion } from "./doctor-visit-hub/doctor-visit-api"
 import { SmartSelect } from "./health-ui/smart-select"
 import { HealthTooltip } from "./health-ui/health-tooltip"
 import { HealthIssueDetail } from "./health-issue-detail"
+import { MarkdownWriteupEditor } from "./health-ui/markdown-view"
+import { stripMarkdown } from "@/lib/health-markdown"
+import {
+  CustomFieldsEditor,
+  ImportWriteupModal,
+  ManageListsModal,
+  TemplateManagerModal,
+} from "./health-issue-templates-ui"
+import {
+  applySummarySkeleton,
+  fetchUserIssueTemplates,
+  getCachedUserTemplates,
+  getVisibleListValues,
+  loadEditableLists,
+  loadHiddenBuiltinTemplateKeys,
+  saveUserIssueTemplate,
+  type IssueCustomField,
+  type IssueEditableLists,
+  type UserIssueTemplate,
+} from "@/lib/health-issue-customization"
 
 const ISSUE_CARDS_OPEN_KEY = "slh_health_issue_cards_open_v1"
 
@@ -172,11 +192,29 @@ export default function HealthIssuesPage({
   const [customBodyArea, setCustomBodyArea] = useState("")
   const [newSeverity, setNewSeverity] = useState(5)
   const [newSummary, setNewSummary] = useState("")
+  const [newFullWriteup, setNewFullWriteup] = useState("")
+  const [newCustomFields, setNewCustomFields] = useState<IssueCustomField[]>([])
   const [newPrivate, setNewPrivate] = useState(false)
   const [newNextStep, setNewNextStep] = useState("")
   const [newFollowUpOn, setNewFollowUpOn] = useState("")
   const [newColor, setNewColor] = useState("rose")
   const [newIcon, setNewIcon] = useState("activity")
+
+  // Customization: user templates, editable lists, modals
+  const [userTemplates, setUserTemplates] = useState<UserIssueTemplate[]>(() => getCachedUserTemplates(userId))
+  const [hiddenBuiltins, setHiddenBuiltins] = useState<string[]>([])
+  const [editableLists, setEditableLists] = useState<IssueEditableLists>(() => loadEditableLists(userId))
+  const [showTemplateMgr, setShowTemplateMgr] = useState(false)
+  const [showManageLists, setShowManageLists] = useState(false)
+  const [showImportWriteup, setShowImportWriteup] = useState(false)
+
+  useEffect(() => {
+    setHiddenBuiltins(loadHiddenBuiltinTemplateKeys(userId))
+    setEditableLists(loadEditableLists(userId))
+    if (userId) {
+      fetchUserIssueTemplates(userId).then(setUserTemplates).catch(() => {})
+    }
+  }, [userId])
 
   const applyTemplate = (tpl: IssueStarterTemplate) => {
     setSelectedTemplateKey(tpl.key)
@@ -185,9 +223,61 @@ export default function HealthIssuesPage({
     setNewBodyAreas([...tpl.body_areas])
     setNewColor(tpl.color)
     setNewIcon(tpl.icon)
-    if (!newTitle.trim() && tpl.key !== "blank") {
-      setNewTitle(tpl.label)
+    // Intentionally leave Title empty so user enters their own title
+  }
+
+  const applyUserTemplate = (tpl: UserIssueTemplate) => {
+    setSelectedTemplateKey(`user:${tpl.id}`)
+    setNewType(tpl.issue_type || "Condition")
+    setNewStatus(tpl.status || "Under investigation")
+    setNewStartedText(tpl.started_text || "")
+    setNewBodyAreas([...(tpl.body_areas || [])])
+    setNewColor(tpl.color || "blue")
+    setNewIcon(tpl.icon || "activity")
+    if (Array.isArray(tpl.custom_fields) && tpl.custom_fields.length > 0) {
+      setNewCustomFields(
+        tpl.custom_fields.map((cf) => ({
+          ...cf,
+          id: `cf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        }))
+      )
     }
+    if (tpl.summary_skeleton && !newSummary.trim()) {
+      setNewSummary(
+        applySummarySkeleton(tpl.summary_skeleton, {
+          since: newStartedText || newStartedOn || "...",
+          areas: tpl.body_areas || [],
+          doctor: "...",
+        })
+      )
+    }
+    // Intentionally leave Title empty
+  }
+
+  const handleSaveFormAsTemplate = async () => {
+    const name = window.prompt("Template name:", newType || "My custom template")
+    if (!name || !name.trim()) return
+    const saved = await saveUserIssueTemplate(
+      {
+        name: name.trim(),
+        issue_type: newType,
+        status: newStatus,
+        started_text: newStartedText,
+        body_areas: newBodyAreas,
+        default_symptoms: [],
+        default_questions: [],
+        default_treatments: [],
+        default_tests: [],
+        custom_fields: newCustomFields,
+        summary_skeleton: newSummary.trim() || null,
+        color: newColor,
+        icon: newIcon,
+        sort_order: userTemplates.length,
+      },
+      userId
+    )
+    setUserTemplates((prev) => [...prev, saved])
+    toast.success(`Saved template "${saved.name}"`)
   }
 
   const resetNewForm = () => {
@@ -202,6 +292,8 @@ export default function HealthIssuesPage({
     setCustomBodyArea("")
     setNewSeverity(5)
     setNewSummary("")
+    setNewFullWriteup("")
+    setNewCustomFields([])
     setNewPrivate(false)
     setNewNextStep("")
     setNewFollowUpOn("")
@@ -227,6 +319,8 @@ export default function HealthIssuesPage({
         body_areas: newBodyAreas,
         severity: newSeverity,
         summary: newSummary.trim() || null,
+        full_writeup: newFullWriteup.trim() || null,
+        custom_fields: newCustomFields,
         private: newPrivate,
         next_step: newNextStep.trim() || null,
         follow_up_on: newFollowUpOn || null,
@@ -523,7 +617,7 @@ export default function HealthIssuesPage({
                         ))}
                       </div>
                     )}
-                    {iss.summary && <p className="text-gray-300 line-clamp-2">{iss.summary}</p>}
+                    {iss.summary && <p className="text-gray-300 line-clamp-2">{stripMarkdown(iss.summary)}</p>}
                     {iss.next_step && (
                       <p className="text-cyan-300 text-[11px]">
                         <strong>Next step:</strong> {iss.next_step}
@@ -553,11 +647,29 @@ export default function HealthIssuesPage({
 
             {/* Starter Templates */}
             <div className="space-y-1.5">
-              <label className="text-[10px] font-black uppercase tracking-wider text-gray-400 block">
-                Starter template (prefills editable lists)
-              </label>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className="text-[10px] font-black uppercase tracking-wider text-gray-400">
+                  Starter template (leaves Title empty)
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowManageLists(true)}
+                    className="px-2 py-0.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-slate-300 cursor-pointer"
+                  >
+                    Manage lists
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowTemplateMgr(true)}
+                    className="px-2 py-0.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-slate-300 cursor-pointer"
+                  >
+                    Manage templates
+                  </button>
+                </div>
+              </div>
               <div className="flex flex-wrap gap-1.5">
-                {ISSUE_STARTER_TEMPLATES.map((tpl) => (
+                {ISSUE_STARTER_TEMPLATES.filter((t) => !hiddenBuiltins.includes(t.key)).map((tpl) => (
                   <button
                     key={tpl.key}
                     type="button"
@@ -569,6 +681,20 @@ export default function HealthIssuesPage({
                     }`}
                   >
                     {tpl.label}
+                  </button>
+                ))}
+                {userTemplates.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => applyUserTemplate(tpl)}
+                    className={`px-2.5 py-1 rounded-xl border text-[11px] font-semibold cursor-pointer ${
+                      selectedTemplateKey === `user:${tpl.id}`
+                        ? "bg-blue-500/25 border-blue-400/50 text-blue-200"
+                        : "bg-blue-500/10 border-blue-400/25 text-blue-200 hover:border-blue-400/50"
+                    }`}
+                  >
+                    {tpl.name}
                   </button>
                 ))}
               </div>
@@ -591,7 +717,7 @@ export default function HealthIssuesPage({
                 label="Type"
                 value={newType}
                 onChange={setNewType}
-                defaults={ISSUE_TYPE_DEFAULTS}
+                defaults={getVisibleListValues(editableLists, "issueTypes")}
                 compact
               />
               <SmartSelect
@@ -599,7 +725,7 @@ export default function HealthIssuesPage({
                 label="Status"
                 value={newStatus}
                 onChange={setNewStatus}
-                defaults={ISSUE_STATUS_OPTIONS}
+                defaults={getVisibleListValues(editableLists, "statuses")}
                 compact
               />
 
@@ -706,7 +832,7 @@ export default function HealthIssuesPage({
             </div>
 
             <div>
-              <label className="text-[11px] font-bold text-gray-400 block mb-1">Doctor-Ready Summary (2–5 sentences)</label>
+              <label className="text-[11px] font-bold text-gray-400 block mb-1">Doctor-Ready Summary (short, 2–5 sentences)</label>
               <textarea
                 rows={3}
                 value={newSummary}
@@ -716,20 +842,77 @@ export default function HealthIssuesPage({
               />
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-white/10">
-              <button type="button" onClick={() => setShowNewModal(false)} className="px-3.5 py-2 rounded-xl bg-white/5 text-gray-300 font-bold cursor-pointer">
-                Cancel
-              </button>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-bold text-gray-400">Full write-up (unlimited markdown)</label>
+                <button
+                  type="button"
+                  onClick={() => setShowImportWriteup(true)}
+                  className="px-2 py-0.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-[10px] font-bold text-sky-200 cursor-pointer"
+                >
+                  Import write-up
+                </button>
+              </div>
+              <MarkdownWriteupEditor value={newFullWriteup} onChange={setNewFullWriteup} />
+            </div>
+
+            <CustomFieldsEditor
+              fields={newCustomFields}
+              onChange={setNewCustomFields}
+              showPdfCheckboxes
+            />
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10 flex-wrap">
               <button
-                type="submit"
-                disabled={savingNew}
-                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer disabled:opacity-50"
+                type="button"
+                onClick={handleSaveFormAsTemplate}
+                className="px-3 py-2 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-400/35 text-blue-200 font-bold cursor-pointer"
               >
-                {savingNew ? "Creating..." : "Create Issue"}
+                Save as template
               </button>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setShowNewModal(false)} className="px-3.5 py-2 rounded-xl bg-white/5 text-gray-300 font-bold cursor-pointer">
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingNew}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {savingNew ? "Creating..." : "Create Issue"}
+                </button>
+              </div>
             </div>
           </form>
         </div>
+      )}
+
+      {showTemplateMgr && (
+        <TemplateManagerModal
+          userId={userId}
+          userTemplates={userTemplates}
+          onTemplatesChange={(next) => {
+            setUserTemplates(next)
+            setHiddenBuiltins(loadHiddenBuiltinTemplateKeys(userId))
+          }}
+          onClose={() => {
+            setHiddenBuiltins(loadHiddenBuiltinTemplateKeys(userId))
+            setShowTemplateMgr(false)
+          }}
+        />
+      )}
+      {showManageLists && (
+        <ManageListsModal
+          userId={userId}
+          onSaved={setEditableLists}
+          onClose={() => setShowManageLists(false)}
+        />
+      )}
+      {showImportWriteup && (
+        <ImportWriteupModal
+          onImport={(md) => setNewFullWriteup((prev) => (prev.trim() ? `${prev.trim()}\n\n${md}` : md))}
+          onClose={() => setShowImportWriteup(false)}
+        />
       )}
     </div>
   )

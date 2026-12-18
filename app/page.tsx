@@ -15,6 +15,8 @@ import { recordPageVisit } from "@/lib/recent-visits"
 
 import Header from "@/components/header"
 import Sidebar from "@/components/sidebar"
+import { SlhMenuDrawer } from "@/components/slh-menu-drawer"
+import { recordRecentPage } from "@/lib/appearance-settings"
 import Dashboard from "@/components/dashboard"
 import CentralCalendarPage from "@/components/central-calendar-page"
 import Passwords from "@/components/passwords"
@@ -97,6 +99,7 @@ function HomeContent() {
     return "dashboard"
   })
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [slhMenuOpen, setSlhMenuOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [helpInitialPage, setHelpInitialPage] = useState<string | undefined>(undefined)
   const [isFullscreen, setIsFullscreen] = useState(false)
@@ -157,11 +160,15 @@ function HomeContent() {
       return
     }
     const visitHubSectionMap: Record<string, string> = {
-      "type-visit-hub-notes": "notes",
       "type-visit-hub-letters": "letters",
       "type-visit-hub-referrals": "referrals",
       "type-visit-hub-questions": "questions",
       "type-visit-hub-summary": "summary",
+    }
+    if (page === "type-visit-hub-notes") {
+      router.push("/?page=type-health-records&tab=notes")
+      recordRecentPage("type-visit-hub-notes")
+      return
     }
     if (visitHubSectionMap[page]) {
       if (typeof window !== "undefined") {
@@ -169,6 +176,7 @@ function HomeContent() {
         return
       }
     }
+    recordRecentPage(page)
     if (page === activePage) return
     if (typeof window !== "undefined") {
       const currentFullUrl = window.location.pathname + window.location.search
@@ -964,6 +972,7 @@ function HomeContent() {
                   toggleTheme={toggleTheme}
                   activePage={activePage}
                   onOpenHelp={() => commonProps.onOpenHelp(activePage)}
+                  onOpenSlhMenu={() => setSlhMenuOpen(true)}
                   isFullscreen={isFullscreen}
                   setIsFullscreen={setIsFullscreen}
                 />
@@ -978,6 +987,27 @@ function HomeContent() {
           )
         })()}
         <HelpModal isOpen={helpOpen} onClose={() => setHelpOpen(false)} theme={theme} initialPageId={helpInitialPage || activePage} />
+        <SlhMenuDrawer
+          open={slhMenuOpen}
+          onClose={() => setSlhMenuOpen(false)}
+          activePage={activePage}
+          lockedModules={new Set(Object.entries(securitySettings || {}).filter(([k, v]) => Boolean(v?.isLocked) && !unlockedModules.includes(k)).map(([k]) => k))}
+          onNavigateHref={(href, itemId) => {
+            recordRecentPage(itemId)
+            if (href.startsWith("/?page=")) {
+              const url = new URL(href, window.location.origin)
+              const pageParam = url.searchParams.get("page") || "dashboard"
+              if (url.searchParams.get("tab") || url.searchParams.get("ssTab") || url.searchParams.get("view")) {
+                router.push(href)
+              } else {
+                handleNavigate(pageParam)
+              }
+            } else {
+              router.push(href)
+            }
+          }}
+          onOpenHelp={() => commonProps.onOpenHelp(activePage)}
+        />
         {isLocked && (
           <div className="fixed inset-0 z-[9999] overflow-y-auto bg-[#0F172A]">
             <Suspense fallback={

@@ -504,27 +504,35 @@ export async function fetchHealthNotes(userId?: string): Promise<HealthNote[]> {
   try {
     const { data, error } = await supabase
       .from("health_notes")
-      .select("id, user_id, title, text, note_type, date, date_type, doctor_id, doctor_name, facility_id, facility_name, visit_id, given_to_doctor, given_method, given_date, created_at, updated_at")
+      .select("id, user_id, title, text, note_type, tags, issue_id, date, date_type, doctor_id, doctor_name, facility_id, facility_name, visit_id, given_to_doctor, given_method, given_date, created_at, updated_at")
       .eq("user_id", userId)
       .order("date", { ascending: false, nullsFirst: false })
 
     if (!error && data) {
-      setCachedItem("notes", data)
-      return data
+      const normalized = data.map((row: any) => ({
+        ...row,
+        tags: Array.isArray(row.tags) ? row.tags : [],
+      }))
+      setCachedItem("notes", normalized)
+      return normalized
     }
-    // Graceful fallback if note_type column hasn't been added via SQL yet
+    // Graceful fallback if note_type/tags/issue_id columns haven't been added via SQL yet
     const legacy = await supabase
       .from("health_notes")
       .select("id, user_id, title, text, date, date_type, doctor_id, doctor_name, facility_id, facility_name, visit_id, given_to_doctor, given_method, given_date, created_at, updated_at")
       .eq("user_id", userId)
       .order("date", { ascending: false, nullsFirst: false })
     if (!legacy.error && legacy.data) {
-      // Preserve locally cached note_type values if column not added yet
-      const localTypes = new Map(cached.map((c) => [c.id, c.note_type]))
-      const merged = legacy.data.map((row: any) => ({
-        ...row,
-        note_type: localTypes.get(row.id) ?? null,
-      }))
+      const localMap = new Map(cached.map((c) => [c.id, c]))
+      const merged = legacy.data.map((row: any) => {
+        const local = localMap.get(row.id)
+        return {
+          ...row,
+          note_type: local?.note_type ?? null,
+          tags: Array.isArray(local?.tags) ? local!.tags : [],
+          issue_id: local?.issue_id ?? null,
+        }
+      })
       setCachedItem("notes", merged)
       return merged
     }
@@ -562,8 +570,8 @@ export async function saveHealthNote(
       .select()
       .maybeSingle()
     if (error) {
-      // Graceful fallback if note_type column hasn't been added via SQL yet
-      const { note_type: _omit, ...legacyNote } = completeNote
+      // Graceful fallback if note_type/tags/issue_id columns haven't been added via SQL yet
+      const { note_type: _omitType, tags: _omitTags, issue_id: _omitIssue, ...legacyNote } = completeNote
       const fallback = await supabase
         .from("health_notes")
         .upsert(legacyNote)
@@ -573,7 +581,12 @@ export async function saveHealthNote(
         throw new Error(fallback.error.message || error.message || "Failed to save note")
       }
       if (fallback.data) {
-        const merged = { ...fallback.data, note_type: completeNote.note_type ?? null }
+        const merged: HealthNote = {
+          ...fallback.data,
+          note_type: completeNote.note_type ?? null,
+          tags: Array.isArray(completeNote.tags) ? completeNote.tags : [],
+          issue_id: completeNote.issue_id ?? null,
+        }
         setCachedItem(
           "notes",
           updated.map((i) => (i.id === merged.id ? merged : i))

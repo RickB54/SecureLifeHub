@@ -49,6 +49,11 @@ import {
 import { toast } from "sonner"
 import { CONDITION_EXPLORER_ENABLED, HEALTH_LABELS } from "@/lib/health-labels"
 import { SYMPTOM_LIBRARY_GROUPS } from "@/lib/symptom-library"
+import { CollapsibleWriteupSections, MarkdownWriteupEditor } from "./health-ui/markdown-view"
+import { CustomFieldsEditor, ImportWriteupModal } from "./health-issue-templates-ui"
+import { saveUserIssueTemplate, type IssueCustomField } from "@/lib/health-issue-customization"
+import { stripMarkdown } from "@/lib/health-markdown"
+import { getTodayDateString } from "./doctor-visit-hub/doctor-visit-types"
 import {
   BODY_AREA_DEFAULTS,
   CONDITION_WATCH_STATUS_OPTIONS,
@@ -113,6 +118,7 @@ import {
   fetchHealthReferrals,
   fetchQuestions,
   fetchVisitSummaries,
+  saveHealthNote,
   saveQuestion,
 } from "./doctor-visit-hub/doctor-visit-api"
 import type {
@@ -370,6 +376,13 @@ export function HealthIssueDetail({
   // ============================================================================
   const [editingSummary, setEditingSummary] = useState(false)
   const [summaryDraft, setSummaryDraft] = useState(issue.summary || "")
+  const [fullWriteupDraft, setFullWriteupDraft] = useState(issue.full_writeup || "")
+  const [customFieldsDraft, setCustomFieldsDraft] = useState<IssueCustomField[]>(
+    Array.isArray(issue.custom_fields) ? (issue.custom_fields as IssueCustomField[]) : []
+  )
+  const [showImportWriteup, setShowImportWriteup] = useState(false)
+  const [showLetterModal, setShowLetterModal] = useState(false)
+  const [letterDoctor, setLetterDoctor] = useState("")
   const [statusDraft, setStatusDraft] = useState(issue.status)
   const [severityDraft, setSeverityDraft] = useState(issue.severity)
   const [nextStepDraft, setNextStepDraft] = useState(issue.next_step || "")
@@ -380,6 +393,8 @@ export function HealthIssueDetail({
 
   useEffect(() => {
     setSummaryDraft(issue.summary || "")
+    setFullWriteupDraft(issue.full_writeup || "")
+    setCustomFieldsDraft(Array.isArray(issue.custom_fields) ? (issue.custom_fields as IssueCustomField[]) : [])
     setStatusDraft(issue.status)
     setSeverityDraft(issue.severity)
     setNextStepDraft(issue.next_step || "")
@@ -391,6 +406,8 @@ export function HealthIssueDetail({
     try {
       const updated = await updateHealthIssue(userId, issue.id, {
         summary: summaryDraft.trim() || null,
+        full_writeup: fullWriteupDraft.trim() || null,
+        custom_fields: customFieldsDraft,
         status: statusDraft,
         severity: severityDraft,
         next_step: nextStepDraft.trim() || null,
@@ -402,6 +419,61 @@ export function HealthIssueDetail({
       toast.success("Case summary updated")
     } catch (err: any) {
       toast.error(err?.message || "Could not update summary")
+    }
+  }
+
+  const handleSaveAsTemplate = async () => {
+    const name = window.prompt("Template name:", issue.title || issue.issue_type || "My template")
+    if (!name || !name.trim()) return
+    await saveUserIssueTemplate(
+      {
+        name: name.trim(),
+        issue_type: issue.issue_type,
+        status: issue.status,
+        started_text: issue.started_text || "",
+        body_areas: issue.body_areas || [],
+        default_symptoms: [],
+        default_questions: [],
+        default_treatments: [],
+        default_tests: [],
+        custom_fields: (issue.custom_fields as IssueCustomField[]) || [],
+        summary_skeleton: issue.summary || null,
+        color: issue.color || "blue",
+        icon: issue.icon || "activity",
+        sort_order: 0,
+      },
+      userId
+    )
+    toast.success(`Saved template "${name.trim()}"`)
+  }
+
+  const handleSaveAsDoctorLetter = async () => {
+    const body = [
+      issue.summary ? stripMarkdown(issue.summary) : "",
+      issue.full_writeup ? issue.full_writeup : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n")
+    try {
+      const saved = await saveHealthNote(
+        {
+          title: `Letter regarding: ${issue.title}`,
+          text: body || `Notes regarding ${issue.title}`,
+          note_type: "Letter to a doctor",
+          issue_id: issue.id,
+          date: getTodayDateString(),
+          date_type: "Date written",
+          doctor_name: letterDoctor.trim(),
+          given_to_doctor: false,
+        },
+        userId
+      )
+      await linkItemToIssue(userId, issue.id, "note", saved.id).catch(() => {})
+      setShowLetterModal(false)
+      setLetterDoctor("")
+      toast.success("Saved as Letter to a doctor in My Notes")
+    } catch (err: any) {
+      toast.error(err?.message || "Could not create letter")
     }
   }
 
@@ -1323,13 +1395,31 @@ export function HealthIssueDetail({
                     )}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setEditingSummary((v) => !v)}
-                  className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-bold text-gray-200 cursor-pointer"
-                >
-                  {editingSummary ? "Cancel" : "Edit summary"}
-                </button>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setShowLetterModal(true)}
+                    className="px-2.5 py-1 rounded-lg bg-blue-500/15 hover:bg-blue-500/25 border border-blue-400/35 text-[11px] font-bold text-blue-200 cursor-pointer"
+                    title="Create a Letter to a doctor note in My Notes linked to this issue"
+                  >
+                    Save as Letter
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveAsTemplate}
+                    className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-bold text-gray-200 cursor-pointer"
+                    title="Save this issue's structure as a reusable starter template"
+                  >
+                    Save as template
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingSummary((v) => !v)}
+                    className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-bold text-gray-200 cursor-pointer"
+                  >
+                    {editingSummary ? "Cancel" : "Edit summary"}
+                  </button>
+                </div>
               </div>
 
               {issue.body_areas.length > 0 && (
@@ -1383,6 +1473,24 @@ export function HealthIssueDetail({
                       className="w-full px-3 py-2 rounded-xl bg-black border border-white/15 text-xs text-white"
                     />
                   </div>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[11px] font-bold text-gray-400">Full write-up (unlimited markdown)</label>
+                      <button
+                        type="button"
+                        onClick={() => setShowImportWriteup(true)}
+                        className="px-2 py-0.5 rounded-lg bg-sky-500/15 border border-sky-400/35 text-[10px] font-bold text-sky-200 cursor-pointer"
+                      >
+                        Import write-up
+                      </button>
+                    </div>
+                    <MarkdownWriteupEditor value={fullWriteupDraft} onChange={setFullWriteupDraft} />
+                  </div>
+                  <CustomFieldsEditor
+                    fields={customFieldsDraft}
+                    onChange={setCustomFieldsDraft}
+                    showPdfCheckboxes
+                  />
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
                     <input
                       value={nextStepDraft}
@@ -1409,8 +1517,62 @@ export function HealthIssueDetail({
                   </button>
                 </div>
               ) : (
-                <div className="p-3 rounded-xl bg-white/[0.02] border border-white/10 text-gray-200 leading-relaxed whitespace-pre-wrap">
-                  {issue.summary || "No doctor-ready summary yet. Click 'Edit summary' to write 2–5 sentences for your specialist."}
+                <div className="space-y-3">
+                  <div className="p-3 rounded-xl bg-white/[0.02] border border-white/10 text-gray-200 leading-relaxed whitespace-pre-wrap">
+                    {stripMarkdown(issue.summary) || "No doctor-ready summary yet. Click 'Edit summary' to write 2–5 sentences for your specialist."}
+                  </div>
+                  {issue.full_writeup && (
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-black uppercase tracking-wider text-sky-300">Full Write-Up</div>
+                      <CollapsibleWriteupSections markdown={issue.full_writeup} />
+                    </div>
+                  )}
+                  {Array.isArray(issue.custom_fields) && issue.custom_fields.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                      {issue.custom_fields.map((cf) => (
+                        <div key={cf.id} className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 text-xs">
+                          <div className="text-[10px] font-bold text-slate-400 uppercase">{cf.label}</div>
+                          <div className="text-slate-200 mt-0.5 break-words">
+                            {cf.type === "checkbox" ? (cf.value ? "Yes" : "No") : cf.type === "link" && cf.value ? (
+                              <a href={String(cf.value)} target="_blank" rel="noopener noreferrer" className="text-sky-300 underline">
+                                {String(cf.value)}
+                              </a>
+                            ) : String(cf.value || "—")}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {showImportWriteup && (
+                    <ImportWriteupModal
+                      onImport={(md) => setFullWriteupDraft((prev) => (prev.trim() ? `${prev.trim()}\n\n${md}` : md))}
+                      onClose={() => setShowImportWriteup(false)}
+                    />
+                  )}
+                  {showLetterModal && (
+                    <div className="fixed inset-0 z-[120] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+                      <div className="w-full max-w-md rounded-2xl bg-[#0d111a] border border-slate-700 p-5 space-y-3 text-xs text-white">
+                        <h3 className="text-sm font-black">Save as Letter to a doctor</h3>
+                        <p className="text-slate-400">Creates a My Notes entry of type &quot;Letter to a doctor&quot; linked to this issue.</p>
+                        <SmartSelect
+                          fieldKey="doctor"
+                          label="Doctor (optional)"
+                          value={letterDoctor}
+                          onChange={setLetterDoctor}
+                          previousValues={doctors.map((d) => d.name).filter(Boolean)}
+                          placeholder="Choose or type doctor name..."
+                        />
+                        <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+                          <button type="button" onClick={() => setShowLetterModal(false)} className="h-8 px-3 rounded-lg bg-slate-800 font-bold cursor-pointer">
+                            Cancel
+                          </button>
+                          <button type="button" onClick={handleSaveAsDoctorLetter} className="h-8 px-4 rounded-lg bg-blue-600 hover:bg-blue-500 font-black cursor-pointer">
+                            Save Letter
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 

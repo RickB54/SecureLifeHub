@@ -39,6 +39,16 @@ export const DEFAULT_OVERVIEW_SECTIONS = [
   { id: "openFollowUps", label: "Open Follow-Ups Card" },
   { id: "records", label: "Medical History" },
   { id: "meds", label: "Meds" },
+  { id: "pillbox", label: "Pill Box" },
+  { id: "issues", label: "Health Issues" },
+  { id: "conditions", label: "Conditions" },
+  { id: "notes", label: "My Notes" },
+  { id: "letters", label: "Letters from Doctors" },
+  { id: "referrals", label: "Referrals" },
+  { id: "questions", label: "Questions" },
+  { id: "visitSummary", label: "Visit Summary" },
+  { id: "correspondence", label: "Correspondence" },
+  { id: "snapshot", label: "Medical Snapshot" },
   { id: "ai", label: "Dr. AI" },
   { id: "vitals", label: "Vitals" },
   { id: "labs", label: "Lab Results" },
@@ -46,6 +56,7 @@ export const DEFAULT_OVERVIEW_SECTIONS = [
   { id: "appointments", label: "Appointments" },
   { id: "calendar", label: "Timeline" },
   { id: "checkin", label: "Check-in" },
+  { id: "archived", label: "Archived Items" },
 ] as const
 
 export const VALID_OVERVIEW_SECTION_IDS = new Set<string>(DEFAULT_OVERVIEW_SECTIONS.map((s) => s.id))

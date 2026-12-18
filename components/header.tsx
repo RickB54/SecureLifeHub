@@ -8,6 +8,7 @@ import { resolveCurrentPageFavoriteId } from "@/lib/favoritable-pages"
 
 import { useAuth } from "./auth-provider"
 import Logo from "./logo"
+import { useLogoTapAction } from "@/lib/appearance-settings"
 
 interface HeaderProps {
   onLogout: () => void
@@ -19,6 +20,7 @@ interface HeaderProps {
   toggleTheme: () => void
   activePage: string
   onOpenHelp: () => void
+  onOpenSlhMenu?: () => void
   isFullscreen: boolean
   setIsFullscreen: (val: boolean) => void
 }
@@ -33,11 +35,13 @@ export default function Header({
   toggleTheme, 
   activePage, 
   onOpenHelp,
+  onOpenSlhMenu,
   isFullscreen,
   setIsFullscreen
 }: HeaderProps) {
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const [imgError, setImgError] = useState(false)
+  const [logoTapAction] = useLogoTapAction()
   const { user, timeLeft } = useAuth()
   const { isFavorite, toggleFavorite } = useUnifiedFavorites(user?.id)
   const currentFavId = resolveCurrentPageFavoriteId(activePage)
@@ -144,12 +148,18 @@ export default function Header({
           )}
 
           <div className="flex items-center gap-1 md:gap-2 shrink-0">
-            <HealthTooltip content="Return to SLH Dashboard">
+            <HealthTooltip content={logoTapAction === "dashboard" ? "Return to SLH Dashboard" : "Open SLH menu"}>
               <button
                 type="button"
-                onClick={() => onNavigate("dashboard")}
+                onClick={() => {
+                  if (logoTapAction === "menu" && onOpenSlhMenu) {
+                    onOpenSlhMenu()
+                  } else {
+                    onNavigate("dashboard")
+                  }
+                }}
                 className="flex items-center cursor-pointer text-left shrink-0"
-                aria-label="Go to Secure Life Hub Dashboard"
+                aria-label={logoTapAction === "dashboard" ? "Go to Secure Life Hub Dashboard" : "Open SLH menu"}
               >
                 <Logo
                   size="sm"

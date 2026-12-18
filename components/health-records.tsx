@@ -103,6 +103,10 @@ import { SmartSelect } from "./health-ui/smart-select"
 import { parseReminderTimes, formatReminderTime12h, getScheduledNextDose } from "@/lib/pill-count"
 import LabResultsPage from "./lab-results"
 import HealthIssuesPage from "./health-issues"
+import HealthNotesPage from "./health-notes-page"
+import { fetchHealthNotes, getCachedItem as getVisitHubCached } from "./doctor-visit-hub/doctor-visit-api"
+import { formatDateOnly, type HealthNote } from "./doctor-visit-hub/doctor-visit-types"
+import { updateHealthHubSettings } from "@/lib/health-hub-settings"
 import ConditionExplorerPage from "./condition-explorer"
 import { HEALTH_LABELS } from "@/lib/health-labels"
 import { HealthIssueMultiSelect, HealthIssueChips, useHealthIssuesCache } from "./health-ui/health-issue-picker"
@@ -282,6 +286,17 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
     const [labTimelineEvents, setLabTimelineEvents] = useState<
         Array<{ id: string; lab_name: string; date_collected: string | null; flagged_count: number }>
     >([])
+    // Shared Health Notes cache for Overview tile & "Find a note" search
+    const [overviewNotes, setOverviewNotes] = useState<HealthNote[]>(() => getVisitHubCached<HealthNote[]>("notes", []))
+    const [overviewNoteSearch, setOverviewNoteSearch] = useState("")
+    const [overviewNewNoteFlag, setOverviewNewNoteFlag] = useState(false)
+    const [overviewOpenNoteId, setOverviewOpenNoteId] = useState<string | null>(null)
+    const [editTilesOpen, setEditTilesOpen] = useState(false)
+
+    useEffect(() => {
+        if (!user?.id) return
+        fetchHealthNotes(user.id).then((list) => setOverviewNotes(list)).catch(() => {})
+    }, [user?.id])
 
     const refreshLabSummary = async (force = false) => {
         if (!user?.id) return
@@ -1346,7 +1361,70 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                             </HealthTooltip>
                         )}
                     </div>
-                    <div className="inline-flex items-center rounded-xl bg-slate-900 border border-white/10 p-0.5 text-[11px] font-bold">
+                    <div className="flex items-center gap-2 flex-wrap">
+                        {/* Overview Find a Note search */}
+                        <div className="relative">
+                            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                                type="text"
+                                value={overviewNoteSearch}
+                                onChange={(e) => setOverviewNoteSearch(e.target.value)}
+                                placeholder="Find a note..."
+                                aria-label="Find a note"
+                                className="h-8 w-44 sm:w-52 pl-8 pr-7 rounded-xl bg-slate-900 border border-white/10 text-[11px] text-white placeholder-slate-400 focus:outline-none focus:border-blue-500"
+                            />
+                            {overviewNoteSearch && (
+                                <button
+                                    type="button"
+                                    onClick={() => setOverviewNoteSearch("")}
+                                    aria-label="Clear note search"
+                                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                                >
+                                    <X className="h-3 w-3" />
+                                </button>
+                            )}
+                            {overviewNoteSearch.trim().length > 0 && (() => {
+                                const q = overviewNoteSearch.trim().toLowerCase()
+                                const matches = overviewNotes
+                                    .filter((n) => `${n.title || ""} ${n.text || ""} ${n.doctor_name || ""}`.toLowerCase().includes(q))
+                                    .slice(0, 6)
+                                return (
+                                    <div className="absolute right-0 mt-1 w-72 rounded-xl bg-slate-950 border border-slate-700 shadow-2xl z-40 overflow-hidden">
+                                        {matches.length === 0 ? (
+                                            <div className="p-3 text-[11px] text-slate-400">No matching notes.</div>
+                                        ) : (
+                                            matches.map((n) => (
+                                                <button
+                                                    key={n.id}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setOverviewNoteSearch("")
+                                                        setOverviewOpenNoteId(n.id)
+                                                        setOverviewNewNoteFlag(false)
+                                                        navigateToTab("notes")
+                                                    }}
+                                                    className="w-full text-left px-3 py-2 hover:bg-white/5 border-b border-slate-800/80 last:border-0 cursor-pointer"
+                                                >
+                                                    <div className="text-xs font-bold text-white truncate">{n.title || "Untitled note"}</div>
+                                                    <div className="text-[10px] text-slate-400 truncate">
+                                                        {formatDateOnly(n.date)}{n.note_type ? ` · ${n.note_type}` : ""}{n.doctor_name ? ` · ${n.doctor_name}` : ""}
+                                                    </div>
+                                                </button>
+                                            ))
+                                        )}
+                                    </div>
+                                )
+                            })()}
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setEditTilesOpen(true)}
+                            className="h-8 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/10 text-[11px] font-bold text-slate-300 hover:text-white cursor-pointer"
+                            title="Show, hide, or reorder Overview tiles"
+                        >
+                            Edit tiles
+                        </button>
+                        <div className="inline-flex items-center rounded-xl bg-slate-900 border border-white/10 p-0.5 text-[11px] font-bold">
                         <button
                             type="button"
                             onClick={() => setOverviewLayout("tiles")}
@@ -1366,7 +1444,109 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                             Detailed
                         </button>
                     </div>
+                    </div>
                 </div>
+
+                {/* Edit Overview Tiles Modal */}
+                {editTilesOpen && (
+                    <div className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+                        <div className="w-full max-w-md max-h-[85vh] overflow-y-auto rounded-2xl bg-[#0d111a] border border-slate-700 shadow-2xl p-4 space-y-3 text-white">
+                            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                                <h3 className="text-sm font-black">Edit Overview Tiles</h3>
+                                <button
+                                    type="button"
+                                    onClick={() => setEditTilesOpen(false)}
+                                    className="h-7 w-7 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white inline-flex items-center justify-center cursor-pointer"
+                                >
+                                    <X className="h-4 w-4" />
+                                </button>
+                            </div>
+                            <p className="text-[11px] text-slate-400">Show/hide or reorder Health Hub Overview tiles. Saved automatically with your Health settings.</p>
+                            <div className="space-y-1.5">
+                                {hubSettings.overview.sections.map((sec, idx) => {
+                                    const label = sec.id === "summary" ? "Summary Stat Cards"
+                                        : sec.id === "openFollowUps" ? "Open Follow-Ups"
+                                        : sec.id === "notes" ? HEALTH_LABELS.MY_NOTES
+                                        : sec.id === "letters" ? HEALTH_LABELS.LETTERS_FROM_DOCTORS
+                                        : sec.id === "visitSummary" ? "Visit Summary"
+                                        : sec.id === "snapshot" ? "Medical Snapshot"
+                                        : sec.id === "issues" ? HEALTH_LABELS.HEALTH_ISSUES
+                                        : sec.id === "conditions" ? "Conditions"
+                                        : sec.id === "correspondence" ? HEALTH_LABELS.CORRESPONDENCE
+                                        : sec.id === "referrals" ? "Referrals"
+                                        : sec.id === "questions" ? "Questions"
+                                        : sec.id === "pillbox" ? HEALTH_LABELS.PILL_BOX
+                                        : sec.id === "archived" ? "Archived Items"
+                                        : sec.id.charAt(0).toUpperCase() + sec.id.slice(1)
+                                    return (
+                                        <div key={sec.id} className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs">
+                                            <label className="flex items-center gap-2 cursor-pointer min-w-0 flex-1">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={sec.visible}
+                                                    onChange={(e) => {
+                                                        updateHealthHubSettings((prev) => ({
+                                                            ...prev,
+                                                            overview: {
+                                                                ...prev.overview,
+                                                                sections: prev.overview.sections.map((s) =>
+                                                                    s.id === sec.id ? { ...s, visible: e.target.checked } : s
+                                                                ),
+                                                            },
+                                                        }), user?.id)
+                                                    }}
+                                                    className="accent-blue-500"
+                                                />
+                                                <span className="truncate font-semibold">{label}</span>
+                                            </label>
+                                            <div className="flex items-center gap-1 shrink-0">
+                                                <button
+                                                    type="button"
+                                                    disabled={idx === 0}
+                                                    onClick={() => {
+                                                        updateHealthHubSettings((prev) => {
+                                                            const arr = [...prev.overview.sections]
+                                                            if (idx > 0) [arr[idx - 1], arr[idx]] = [arr[idx], arr[idx - 1]]
+                                                            return { ...prev, overview: { ...prev.overview, sections: arr } }
+                                                        }, user?.id)
+                                                    }}
+                                                    className="h-6 w-6 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-30 inline-flex items-center justify-center cursor-pointer"
+                                                    aria-label={`Move ${label} up`}
+                                                >
+                                                    ↑
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={idx === hubSettings.overview.sections.length - 1}
+                                                    onClick={() => {
+                                                        updateHealthHubSettings((prev) => {
+                                                            const arr = [...prev.overview.sections]
+                                                            if (idx < arr.length - 1) [arr[idx + 1], arr[idx]] = [arr[idx], arr[idx + 1]]
+                                                            return { ...prev, overview: { ...prev.overview, sections: arr } }
+                                                        }, user?.id)
+                                                    }}
+                                                    className="h-6 w-6 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-30 inline-flex items-center justify-center cursor-pointer"
+                                                    aria-label={`Move ${label} down`}
+                                                >
+                                                    ↓
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )
+                                })}
+                            </div>
+                            <div className="flex justify-end pt-2 border-t border-slate-800">
+                                <button
+                                    type="button"
+                                    onClick={() => setEditTilesOpen(false)}
+                                    className="h-8 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-black text-white cursor-pointer"
+                                >
+                                    Done
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
 
                 {/* MODERN DASHBOARD-FORMAT TILE GRID (Default) */}
                 {overviewLayout === "tiles" && (() => {
@@ -1513,6 +1693,148 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                             lines: [`Current streak: ${currentStreak} day(s)`, "Log mood, energy & symptoms"],
                             empty: "Start today's check-in",
                         },
+                        {
+                            key: "notes",
+                            tab: "notes" as const,
+                            title: HEALTH_LABELS.MY_NOTES,
+                            sectionLabel: "NOTES & LETTERS TO DOCTORS",
+                            badge: `${overviewNotes.length} NOTES`,
+                            subheading: "NEWEST NOTES",
+                            bigNumber: overviewNotes.length,
+                            accent: "text-blue-300",
+                            badgeBg: "bg-blue-500/15 text-blue-200 border-blue-400/30",
+                            icon: <FileText className="h-5 w-5" />,
+                            lines: overviewNotes
+                                .slice(0, 3)
+                                .map((n) => `${n.title || "Untitled"}${n.date ? ` · ${formatDateOnly(n.date)}` : ""}${n.note_type ? ` (${n.note_type})` : ""}`),
+                            empty: "No notes saved yet",
+                        },
+                        {
+                            key: "issues",
+                            tab: "issues" as const,
+                            title: HEALTH_LABELS.HEALTH_ISSUES,
+                            sectionLabel: "ONGOING WORK-UPS",
+                            badge: `${healthIssuesForFilter.length} ISSUES`,
+                            subheading: "ACTIVE ISSUES",
+                            bigNumber: healthIssuesForFilter.length,
+                            accent: "text-violet-400",
+                            badgeBg: "bg-violet-500/15 text-violet-300 border-violet-500/30",
+                            icon: <Activity className="h-5 w-5" />,
+                            lines: healthIssuesForFilter.slice(0, 3).map((i) => i.title),
+                            empty: "No health issues tracked yet",
+                        },
+                        {
+                            key: "conditions",
+                            tab: "conditions" as const,
+                            title: HEALTH_LABELS.CONDITION_EXPLORER_TAB,
+                            sectionLabel: "CONDITION EXPLORER",
+                            badge: "EXPLORE",
+                            subheading: "RESEARCH & WATCH LIST",
+                            bigNumber: 0,
+                            accent: "text-cyan-300",
+                            badgeBg: "bg-cyan-500/15 text-cyan-200 border-cyan-500/30",
+                            icon: <Stethoscope className="h-5 w-5" />,
+                            lines: ["Browse condition summaries", "Track conditions under consideration"],
+                            empty: "Open Conditions",
+                        },
+                        {
+                            key: "correspondence",
+                            tab: "correspondence" as const,
+                            title: HEALTH_LABELS.CORRESPONDENCE,
+                            sectionLabel: "CALLS & FOLLOW-UPS",
+                            badge: `${openCorrespondenceFollowUps.length} OPEN`,
+                            subheading: "CARE TEAM LOG",
+                            bigNumber: openCorrespondenceFollowUps.length,
+                            accent: "text-sky-300",
+                            badgeBg: "bg-sky-500/15 text-sky-200 border-sky-500/30",
+                            icon: <MessageSquare className="h-5 w-5" />,
+                            lines: ["Calls, messages, and follow-ups", "Master log across providers"],
+                            empty: "Open Correspondence",
+                        },
+                        {
+                            key: "referrals",
+                            tab: "referrals" as const,
+                            title: "Referrals",
+                            sectionLabel: "SPECIALISTS",
+                            badge: "TRACKER",
+                            subheading: "SPECIALIST REFERRALS",
+                            bigNumber: 0,
+                            accent: "text-indigo-300",
+                            badgeBg: "bg-indigo-500/15 text-indigo-200 border-indigo-500/30",
+                            icon: <Share2 className="h-5 w-5" />,
+                            lines: ["Pending & completed referrals", "Linked to doctors & visits"],
+                            empty: "Open Referrals",
+                        },
+                        {
+                            key: "letters",
+                            tab: "letters" as const,
+                            title: HEALTH_LABELS.LETTERS_FROM_DOCTORS,
+                            sectionLabel: "RECORDS RECEIVED",
+                            badge: "INBOX",
+                            subheading: "DOCTOR LETTERS",
+                            bigNumber: 0,
+                            accent: "text-emerald-300",
+                            badgeBg: "bg-emerald-500/15 text-emerald-200 border-emerald-500/30",
+                            icon: <FileText className="h-5 w-5" />,
+                            lines: ["Letters, results & mail received", "From doctors and facilities"],
+                            empty: "Open Letters",
+                        },
+                        {
+                            key: "questions",
+                            tab: "questions" as const,
+                            title: "Questions",
+                            sectionLabel: "VISIT PREP",
+                            badge: "ASK",
+                            subheading: "QUESTIONS FOR DOCTORS",
+                            bigNumber: 0,
+                            accent: "text-amber-300",
+                            badgeBg: "bg-amber-500/15 text-amber-200 border-amber-500/30",
+                            icon: <HelpCircle className="h-5 w-5" />,
+                            lines: ["Prepare questions before visits", "Track answers during appointments"],
+                            empty: "Open Questions",
+                        },
+                        {
+                            key: "visitSummary",
+                            tab: "summary" as const,
+                            title: "Visit Summary",
+                            sectionLabel: "AFTER-VISIT NOTES",
+                            badge: "SUMMARY",
+                            subheading: "OUTCOMES & PLANS",
+                            bigNumber: 0,
+                            accent: "text-teal-300",
+                            badgeBg: "bg-teal-500/15 text-teal-200 border-teal-500/30",
+                            icon: <FileText className="h-5 w-5" />,
+                            lines: ["After-visit summaries & plans", "Follow-up tasks from visits"],
+                            empty: "Open Visit Summary",
+                        },
+                        {
+                            key: "snapshot",
+                            tab: "snapshot" as const,
+                            title: "Medical Snapshot",
+                            sectionLabel: "EMERGENCY PROFILE",
+                            badge: "PROFILE",
+                            subheading: "AT A GLANCE",
+                            bigNumber: 0,
+                            accent: "text-rose-300",
+                            badgeBg: "bg-rose-500/15 text-rose-200 border-rose-500/30",
+                            icon: <Heart className="h-5 w-5" />,
+                            lines: ["Allergies, active issues & meds", "Emergency contact & insurance"],
+                            empty: "Open Snapshot",
+                        },
+                        {
+                            key: "archived",
+                            tab: "archived" as const,
+                            title: "Archived Items",
+                            sectionLabel: "HIDDEN ITEMS",
+                            badge: "ARCHIVE",
+                            subheading: "RESTORE ANYTIME",
+                            bigNumber: 0,
+                            accent: "text-slate-300",
+                            badgeBg: "bg-slate-700/60 text-slate-200 border-slate-600",
+                            icon: <FileText className="h-5 w-5" />,
+                            lines: ["View archived Health Hub records", "Restore items back to active lists"],
+                            empty: "Open Archived Items",
+                        },
                     ]
                         .filter((t) => {
                             const pref = hubSettings.overview.sections.find((s) => s.id === t.key)
@@ -1580,6 +1902,22 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                             {tile.bigNumber}
                                         </div>
                                         <div className="flex items-center gap-2">
+                                            {tile.key === "notes" && (
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation()
+                                                        setOverviewOpenNoteId(null)
+                                                        setOverviewNewNoteFlag(true)
+                                                        navigateToTab("notes")
+                                                    }}
+                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/20 hover:bg-blue-500/35 border border-blue-400/40 text-[10px] font-bold text-blue-200 transition-colors cursor-pointer"
+                                                    title="Create a new note"
+                                                >
+                                                    <Plus className="h-3 w-3" />
+                                                    <span>New</span>
+                                                </button>
+                                            )}
                                             {tile.key === "meds" && (
                                                 <button
                                                     type="button"
@@ -3783,7 +4121,17 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                         />
                     </div>
                 )}
-                {(activeTab === 'letters' || activeTab === 'referrals' || activeTab === 'notes' || activeTab === 'questions' || activeTab === 'summary' || activeTab === 'snapshot') && (
+                {activeTab === 'notes' && (
+                    <HealthNotesPage
+                        sharedHealthRecords={effectiveRecords}
+                        initialOpenNew={overviewNewNoteFlag}
+                        initialNoteId={overviewOpenNoteId}
+                        onOpenHelp={(id) => onOpenHelp?.(id || "health:notes-letters-referrals-questions-summary")}
+                        onOpenInVisitHub={() => router.push(`/doctor-visit-hub?section=notes`)}
+                        onNotesChanged={(list) => setOverviewNotes(list)}
+                    />
+                )}
+                {(activeTab === 'letters' || activeTab === 'referrals' || activeTab === 'questions' || activeTab === 'summary' || activeTab === 'snapshot') && (
                     <div className="px-2 md:px-6 pb-8">
                         <DoctorVisitHub
                             standaloneSection={activeTab}

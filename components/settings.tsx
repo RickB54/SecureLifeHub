@@ -4,6 +4,7 @@ import { useState, useEffect } from "react"
 import { useRouter } from "next/navigation"
 import { useAuth } from "@/components/auth-provider"
 import { ensurePinReset1234 } from "@/lib/pin-security"
+import { useLogoTapAction } from "@/lib/appearance-settings"
 import {
   defaultDevicePrefs,
   defaultStickyButtonPrefs,
@@ -1531,6 +1532,8 @@ export default function Settings({
             </div>
 
             <ScrollToTopPreferenceRow />
+
+            <LogoTapActionRow />
             
             <div className={`h-px w-full ${currentTheme === 'light' ? 'bg-gray-100' : 'bg-white/5'}`} />
 
@@ -2395,6 +2398,38 @@ export default function Settings({
         deleteItem={deleteItem}
         bulkAddItems={bulkAddItems}
       />
+    </div>
+  )
+}
+
+function LogoTapActionRow() {
+  const [action, setAction] = useLogoTapAction()
+  return (
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-black/20 border border-white/5">
+      <div>
+        <div className="font-bold">Logo tap action</div>
+        <div className="text-xs opacity-50">Choose what tapping the SLH logo in the header does</div>
+      </div>
+      <div className="inline-flex rounded-xl bg-black/40 border border-white/10 p-1 text-xs font-bold shrink-0">
+        <button
+          type="button"
+          onClick={() => setAction("menu")}
+          className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+            action === "menu" ? "bg-blue-600 text-white" : "text-gray-400 hover:text-white"
+          }`}
+        >
+          Open menu
+        </button>
+        <button
+          type="button"
+          onClick={() => setAction("dashboard")}
+          className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+            action === "dashboard" ? "bg-blue-600 text-white" : "text-gray-400 hover:text-white"
+          }`}
+        >
+          Go to Dashboard
+        </button>
+      </div>
     </div>
   )
 }
