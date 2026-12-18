@@ -29,6 +29,8 @@ import {
   Mail,
   ChevronDown,
   ChevronUp,
+  Archive,
+  Trash2,
 } from "lucide-react"
 import { toast } from "sonner"
 import { getCachedHealthRecords } from "@/lib/health-store"
@@ -101,6 +103,9 @@ interface EventActionSheetProps {
   }) => Promise<{ notFoundInGoogle?: boolean; movedToCalendarId?: string | null }>
   onUseGoogleTime: (ev: UnifiedCalendarEvent) => Promise<void>
   onRecreateInGoogle: (ev: UnifiedCalendarEvent, calendarId: string) => Promise<void>
+  onDeleteSlhAppointment?: (slhItem: SlhCalendarItem) => Promise<void>
+  onArchiveSlhAppointment?: (slhItem: SlhCalendarItem) => Promise<void>
+  onDeleteGoogleEvent?: (ev: UnifiedCalendarEvent) => Promise<{ ok: boolean; needsGoogleCalendar?: boolean; error?: string }>
 }
 
 export function EventActionSheet({
@@ -117,6 +122,9 @@ export function EventActionSheet({
   onUpdateLinkedAppointment,
   onUseGoogleTime,
   onRecreateInGoogle,
+  onDeleteSlhAppointment,
+  onArchiveSlhAppointment,
+  onDeleteGoogleEvent,
 }: EventActionSheetProps) {
   const [linkingMode, setLinkingMode] = useState(false)
   const [selectedApptId, setSelectedApptId] = useState("")
@@ -140,6 +148,7 @@ export function EventActionSheet({
   const [showFullDetails, setShowFullDetails] = useState(false)
   const [gmailHintOpen, setGmailHintOpen] = useState(false)
   const [copyDetailsToAppt, setCopyDetailsToAppt] = useState(true)
+  const [googleDeleteFallback, setGoogleDeleteFallback] = useState<string | null>(null)
 
   useEffect(() => {
     if (!event) return
@@ -152,6 +161,7 @@ export function EventActionSheet({
     setShowFullDetails(false)
     setGmailHintOpen(false)
     setCopyDetailsToAppt(true)
+    setGoogleDeleteFallback(null)
 
     const suggested = suggestDoctorAndFacility(
       {
@@ -865,10 +875,57 @@ export function EventActionSheet({
                 <HealthTooltip content="Edit appointment details inline">
                   <button
                     type="button"
+                    aria-label="Edit appointment"
                     onClick={() => setEditingSlh(true)}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-xs font-bold text-emerald-300 cursor-pointer"
                   >
                     <Edit3 className="h-3.5 w-3.5" /> Edit
+                  </button>
+                </HealthTooltip>
+              )}
+              {onArchiveSlhAppointment && (
+                <HealthTooltip content="Hides it from the list, keeps the record. Restore from Archived.">
+                  <button
+                    type="button"
+                    data-calendar-archive-health-btn="true"
+                    disabled={busy}
+                    aria-label="Archive appointment"
+                    onClick={async () => {
+                      if (!window.confirm("Archive this Health Hub appointment? You can restore it anytime from Archived.")) return
+                      setBusy(true)
+                      try {
+                        await onArchiveSlhAppointment(event.slhItem!)
+                        onClose()
+                      } finally {
+                        setBusy(false)
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-xs font-bold text-amber-200 cursor-pointer disabled:opacity-50"
+                  >
+                    <Archive className="h-3.5 w-3.5" /> Archive
+                  </button>
+                </HealthTooltip>
+              )}
+              {onDeleteSlhAppointment && (
+                <HealthTooltip content="Delete permanently">
+                  <button
+                    type="button"
+                    data-calendar-delete-health-btn="true"
+                    disabled={busy}
+                    aria-label="Delete permanently"
+                    onClick={async () => {
+                      if (!window.confirm(`Delete Health Appointment "${event.slhItem!.title}" permanently? This will not delete any separate Google Calendar event.`)) return
+                      setBusy(true)
+                      try {
+                        await onDeleteSlhAppointment(event.slhItem!)
+                        onClose()
+                      } finally {
+                        setBusy(false)
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-red-600/20 hover:bg-red-600/35 border border-red-500/40 text-xs font-bold text-red-300 cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Delete
                   </button>
                 </HealthTooltip>
               )}
@@ -895,19 +952,71 @@ export function EventActionSheet({
             </>
           )}
 
-          {event.googleEvent?.htmlLink && (
-            <HealthTooltip content="Open this event in Google Calendar">
-              <a
-                href={event.googleEvent.htmlLink}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200"
-              >
-                <ExternalLink className="h-3.5 w-3.5 text-blue-400" /> Open in Google Calendar
-              </a>
-            </HealthTooltip>
+          {event.googleEvent && (
+            <>
+              {event.googleEvent.htmlLink && (
+                <HealthTooltip content="Open this event in Google Calendar">
+                  <a
+                    href={event.googleEvent.htmlLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Open in Google Calendar"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 text-blue-400" /> Open in Google Calendar
+                  </a>
+                </HealthTooltip>
+              )}
+              {onDeleteGoogleEvent && (
+                <HealthTooltip content="Delete permanently">
+                  <button
+                    type="button"
+                    data-calendar-delete-google-btn="true"
+                    disabled={busy}
+                    aria-label="Delete Google Calendar event permanently"
+                    onClick={async () => {
+                      if (!window.confirm(`Delete Google Calendar event "${event.title}"? This only affects the Google Calendar event.`)) return
+                      setBusy(true)
+                      setGoogleDeleteFallback(null)
+                      try {
+                        const res = await onDeleteGoogleEvent(event)
+                        if (res.ok) {
+                          onClose()
+                        } else {
+                          setGoogleDeleteFallback(
+                            res.error || "This is a Google Calendar event. Delete it in Google Calendar"
+                          )
+                        }
+                      } finally {
+                        setBusy(false)
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-red-600/20 hover:bg-red-600/35 border border-red-500/40 text-xs font-bold text-red-300 cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Delete{event.slhItem ? " Google Event" : ""}
+                  </button>
+                </HealthTooltip>
+              )}
+            </>
           )}
         </div>
+
+        {googleDeleteFallback && (
+          <div
+            data-google-delete-fallback="true"
+            className="mx-5 mb-4 p-3 rounded-xl bg-amber-500/15 border border-amber-400/40 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2"
+          >
+            <span>This is a Google Calendar event. Delete it in Google Calendar</span>
+            <a
+              href={event.googleEvent?.htmlLink || "https://calendar.google.com"}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold"
+            >
+              <ExternalLink className="h-3 w-3" /> Open in Google Calendar
+            </a>
+          </div>
+        )}
       </div>
     </div>
   )

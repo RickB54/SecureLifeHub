@@ -2,6 +2,9 @@
 
 import { useState, useEffect } from "react"
 import { isAppointmentUpcoming } from "./health-appointments"
+import { supabase } from "./supabase"
+import { upsertSharedHealthRecord } from "./health-store"
+import { DASHBOARD_APPOINTMENTS_CHANGED_EVENT } from "./dashboard-appointments-api"
 
 export function isRecordArchived(item: any): boolean {
   return Boolean(item?.item_metadata?.archived)
@@ -65,18 +68,110 @@ export function confirmArchiveRecord(
   return true
 }
 
+function notifyDashboardAppointmentsChanged() {
+  if (typeof window !== "undefined") {
+    try {
+      window.dispatchEvent(new CustomEvent(DASHBOARD_APPOINTMENTS_CHANGED_EVENT))
+    } catch {
+      // ignore
+    }
+  }
+}
+
 /**
- * Batch archive/unarchive helper (single pass, no extra fetches).
+ * Single-record archive/restore helper: writes to Supabase via updateItem,
+ * immediately updates shared Health Hub store and Dashboard cache.
+ * On failure, keeps the item unchanged and returns { ok: false, error }.
+ */
+export async function setSingleRecordArchived(
+  item: any,
+  archived: boolean,
+  updateItem: (id: string, updates: any) => Promise<any>
+): Promise<{ ok: boolean; error?: string }> {
+  if (!item?.id) return { ok: false, error: "Invalid record" }
+  const updates = buildArchiveUpdates(item, archived)
+  try {
+    const res = await updateItem(item.id, updates)
+    if (res === false) {
+      return { ok: false, error: archived ? "Could not archive appointment." : "Could not restore appointment." }
+    }
+    const updatedRec = {
+      ...item,
+      item_metadata: updates.item_metadata,
+      updated_at: new Date().toISOString(),
+    }
+    upsertSharedHealthRecord(updatedRec)
+    notifyDashboardAppointmentsChanged()
+    return { ok: true }
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "Archive update failed." }
+  }
+}
+
+/**
+ * Batch archive/unarchive helper: ONE batched Supabase upsert (falling back to updateItem
+ * when rows lack user_id), immediately updating shared Health Hub store and Dashboard cache.
+ * On failure, keeps items unchanged and returns { ok: false, error }.
  */
 export async function batchSetArchived(
   items: any[],
   archived: boolean,
-  updateItem: (id: string, updates: any) => Promise<any>
-) {
-  if (!items.length) return
-  await Promise.all(
-    items.map((item) => updateItem(item.id, buildArchiveUpdates(item, archived)))
-  )
+  updateItem?: (id: string, updates: any) => Promise<any>
+): Promise<{ ok: boolean; count: number; error?: string }> {
+  if (!items || items.length === 0) return { ok: true, count: 0 }
+  const nowIso = new Date().toISOString()
+  const prepared = items.map((item) => {
+    const updates = buildArchiveUpdates(item, archived)
+    return {
+      item,
+      updates,
+      updatedRec: {
+        ...item,
+        item_metadata: updates.item_metadata,
+        updated_at: nowIso,
+      },
+    }
+  })
+
+  try {
+    const allHaveUserId = prepared.every((p) => Boolean(p.item?.id && p.item?.user_id))
+    if (allHaveUserId && typeof supabase?.from === "function") {
+      // ONE batched write to Supabase (no N separate writes)
+      const upsertRows = prepared.map((p) => ({
+        id: p.item.id,
+        user_id: p.item.user_id,
+        type: p.item.type || "health-record",
+        title: p.item.title || "Appointment",
+        category: p.item.category || "Health Records",
+        item_metadata: p.updates.item_metadata,
+        updated_at: nowIso,
+      }))
+      const { error } = await supabase
+        .from("vault_items")
+        .upsert(upsertRows, { onConflict: "id" })
+      if (error) {
+        return { ok: false, count: 0, error: error.message || "Batch archive failed." }
+      }
+    } else if (updateItem) {
+      const results = await Promise.all(
+        prepared.map((p) => updateItem(p.item.id, p.updates))
+      )
+      if (results.some((r) => r === false)) {
+        return { ok: false, count: 0, error: "One or more records failed to update." }
+      }
+    } else {
+      return { ok: false, count: 0, error: "No update handler available." }
+    }
+
+    // Update shared Health Hub store and Dashboard cache immediately
+    for (const p of prepared) {
+      upsertSharedHealthRecord(p.updatedRec)
+    }
+    notifyDashboardAppointmentsChanged()
+    return { ok: true, count: prepared.length }
+  } catch (err: any) {
+    return { ok: false, count: 0, error: err?.message || "Batch archive failed." }
+  }
 }
 
 /**

@@ -23,6 +23,7 @@ import {
   Shield,
   CheckCircle2,
   X,
+  Info,
 } from "lucide-react"
 import {
   listDueTodosForCalendar,
@@ -30,6 +31,9 @@ import {
 import type { TodoItem } from "@/lib/todo-types"
 import { useAuth } from "@/components/auth-provider"
 import { supabase } from "@/lib/supabase"
+import { removeSharedHealthRecord } from "@/lib/health-store"
+import { buildArchiveUpdates } from "@/lib/health-archive"
+import { DASHBOARD_APPOINTMENTS_CHANGED_EVENT } from "@/lib/dashboard-appointments-api"
 import { getActiveLocalItem, setActiveLocalItem } from "@/lib/user-storage"
 import { toast } from "sonner"
 import type { GoogleCalendarEventItem, GoogleCalendarItem } from "@/lib/google-calendar"
@@ -140,6 +144,7 @@ export default function CentralCalendarPage({
   const [viewMode, setViewMode] = useState<CalendarViewMode>("month")
   const [cursorDate, setCursorDate] = useState<Date>(() => new Date())
   const [selectedDayKey, setSelectedDayKey] = useState<string>(() => toLocalDateKey(new Date()))
+  const [showCalTooltipGuide, setShowCalTooltipGuide] = useState(false)
   const [yearListScope, setYearListScope] = useState<"day" | "all">("all")
   const yearDetailRef = useRef<HTMLDivElement | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
@@ -756,6 +761,87 @@ export default function CentralCalendarPage({
     router.push(`/?page=type-health-records&tab=appointments&highlight=${encodeURIComponent(slhApptId)}`)
   }
 
+  const handleDeleteSlhAppointment = async (slhItem: SlhCalendarItem) => {
+    if (!userId || !slhItem?.id) return
+    const { error } = await supabase
+      .from("vault_items")
+      .delete()
+      .eq("id", slhItem.id)
+      .eq("user_id", userId)
+    if (error) {
+      toast.error(error.message || "Could not delete Health Appointment")
+      return
+    }
+    removeSharedHealthRecord(slhItem.id)
+    setExtraSlhRecords((prev) => prev.filter((r) => String(r.id) !== String(slhItem.id)))
+    window.dispatchEvent(new CustomEvent(DASHBOARD_APPOINTMENTS_CHANGED_EVENT))
+    toast.success("Health Appointment deleted")
+  }
+
+  const handleArchiveSlhAppointment = async (slhItem: SlhCalendarItem) => {
+    if (!userId || !slhItem?.id) return
+    const rawRec = slhItem.rawRecord || { id: slhItem.id, item_metadata: {} }
+    const updates = buildArchiveUpdates(rawRec, true)
+    const { error } = await supabase
+      .from("vault_items")
+      .update({ item_metadata: updates.item_metadata, updated_at: new Date().toISOString() })
+      .eq("id", slhItem.id)
+      .eq("user_id", userId)
+    if (error) {
+      toast.error(error.message || "Could not archive Health Appointment")
+      return
+    }
+    upsertSharedHealthRecord({ ...rawRec, item_metadata: updates.item_metadata })
+    setExtraSlhRecords((prev) => prev.filter((r) => String(r.id) !== String(slhItem.id)))
+    window.dispatchEvent(new CustomEvent(DASHBOARD_APPOINTMENTS_CHANGED_EVENT))
+    toast.success("Health Appointment archived")
+  }
+
+  const handleDeleteGoogleEvent = async (
+    ev: UnifiedCalendarEvent
+  ): Promise<{ ok: boolean; needsGoogleCalendar?: boolean; error?: string }> => {
+    const gId = ev.googleEvent?.id
+    const calId = ev.googleEvent?.calendarId || "primary"
+    const token = session?.access_token
+    if (!gId || !token || !isConnected || isExpired) {
+      return {
+        ok: false,
+        needsGoogleCalendar: true,
+        error: "This is a Google Calendar event. Delete it in Google Calendar",
+      }
+    }
+    try {
+      const res = await fetch("/api/google-calendar/delete-event", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ eventId: gId, calendarId: calId }),
+      })
+      if (!res.ok) {
+        return {
+          ok: false,
+          needsGoogleCalendar: true,
+          error: "This is a Google Calendar event. Delete it in Google Calendar",
+        }
+      }
+      setGoogleEvents((prev) => {
+        const next = prev.filter((g) => g.id !== gId)
+        setSharedCalendarCache({ events: next, calendars, cachedAt: Date.now() })
+        return next
+      })
+      toast.success("Google Calendar event deleted")
+      return { ok: true }
+    } catch {
+      return {
+        ok: false,
+        needsGoogleCalendar: true,
+        error: "This is a Google Calendar event. Delete it in Google Calendar",
+      }
+    }
+  }
+
   const handleQuickAddAppointment = async (
     ev: UnifiedCalendarEvent,
     data: QuickAddAppointmentPayload
@@ -1172,13 +1258,16 @@ export default function CentralCalendarPage({
               </span>
             )}
             {activeSection && (
-              <button
-                type="button"
-                onClick={handleShowAllCalendars}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-semibold text-gray-300 cursor-pointer"
-              >
-                <Filter className="h-3 w-3" /> Show all calendars
-              </button>
+              <HealthTooltip content="Clear the category filter and show events from all calendars.">
+                <button
+                  type="button"
+                  aria-label="Show all calendars"
+                  onClick={handleShowAllCalendars}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-semibold text-gray-300 cursor-pointer"
+                >
+                  <Filter className="h-3 w-3" /> Show all calendars
+                </button>
+              </HealthTooltip>
             )}
           </div>
 
@@ -1186,17 +1275,37 @@ export default function CentralCalendarPage({
           <div className="flex items-center gap-1.5 flex-wrap">
             <div className="relative flex-1 sm:flex-none min-w-[160px]">
               <Search className="h-3.5 w-3.5 text-gray-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search titles & locations..."
-                className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-white focus:outline-none focus:border-blue-500"
-              />
+              <HealthTooltip content="Search events by title, doctor, or location.">
+                <input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search titles & locations..."
+                  aria-label="Search calendar titles and locations"
+                  className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-white focus:outline-none focus:border-blue-500"
+                />
+              </HealthTooltip>
             </div>
 
-            <HealthTooltip content="Open ToDo tasks">
+            <HealthTooltip content="Open a quick reference explaining every button, icon, badge, and filter on the Calendar.">
               <button
                 type="button"
+                data-calendar-info-btn="true"
+                onClick={() => setShowCalTooltipGuide((v) => !v)}
+                aria-label="Calendar buttons and icons guide"
+                className={`h-8 w-8 rounded-xl border inline-flex items-center justify-center cursor-pointer transition-colors ${
+                  showCalTooltipGuide
+                    ? "bg-blue-600/30 border-blue-400/50 text-blue-200"
+                    : "bg-white/5 hover:bg-white/10 border-white/10 text-gray-200"
+                }`}
+              >
+                <Info className="h-3.5 w-3.5" />
+              </button>
+            </HealthTooltip>
+
+            <HealthTooltip content="Open your ToDo tasks list.">
+              <button
+                type="button"
+                aria-label="Open ToDo tasks"
                 onClick={() => router.push("/?page=todo")}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-xs font-bold text-emerald-300 cursor-pointer"
               >
@@ -1205,9 +1314,10 @@ export default function CentralCalendarPage({
               </button>
             </HealthTooltip>
 
-            <HealthTooltip content="Add a new Google Calendar event">
+            <HealthTooltip content="Create a new calendar event.">
               <button
                 type="button"
+                aria-label="Add Event"
                 onClick={() => {
                   setAddModalDate(selectedDayKey || todayKey)
                   setAddModalOpen(true)
@@ -1219,9 +1329,10 @@ export default function CentralCalendarPage({
               </button>
             </HealthTooltip>
 
-            <HealthTooltip content="Print or download Letter-size agenda PDF">
+            <HealthTooltip content="Print or download a Letter-size PDF agenda.">
               <button
                 type="button"
+                aria-label="Print or download PDF"
                 onClick={() => setPdfModalOpen(true)}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 cursor-pointer"
               >
@@ -1231,9 +1342,10 @@ export default function CentralCalendarPage({
             </HealthTooltip>
 
             {isConnected && !isExpired ? (
-              <HealthTooltip content="Refresh Google Calendar events">
+              <HealthTooltip content="Reload from Google Calendar (updates only when you tap this).">
                 <button
                   type="button"
+                  aria-label="Reload from Google Calendar (updates only when you tap this)."
                   onClick={() =>
                     loadEvents(selectedCalendarIds, calendars, fetchRange.timeMin, fetchRange.timeMax, true)
                   }
@@ -1245,19 +1357,23 @@ export default function CentralCalendarPage({
                 </button>
               </HealthTooltip>
             ) : canUseGoogleCalendar ? (
-              <button
-                type="button"
-                onClick={handleConnect}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold cursor-pointer"
-              >
-                <Shield className="h-3.5 w-3.5" />
-                <span>{isExpired ? "Reconnect" : "Connect Google"}</span>
-              </button>
+              <HealthTooltip content="Connect your Google Calendar account to view and sync events.">
+                <button
+                  type="button"
+                  aria-label={isExpired ? "Reconnect Google Calendar" : "Connect Google Calendar"}
+                  onClick={handleConnect}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold cursor-pointer"
+                >
+                  <Shield className="h-3.5 w-3.5" />
+                  <span>{isExpired ? "Reconnect" : "Connect Google"}</span>
+                </button>
+              </HealthTooltip>
             ) : null}
 
-            <HealthTooltip content="Open Calendar settings and section mapping">
+            <HealthTooltip content="Open Calendar settings, Google connection, and medication display toggles.">
               <button
                 type="button"
+                aria-label="Calendar Settings"
                 onClick={() => setShowSettingsDrawer(true)}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 cursor-pointer"
               >
@@ -1268,37 +1384,79 @@ export default function CentralCalendarPage({
           </div>
         </div>
 
+        {/* Quick (i) Tooltip & Icon Reference Guide for Calendar */}
+        {showCalTooltipGuide && (
+          <div
+            data-calendar-help-guide="true"
+            className="p-3.5 rounded-2xl bg-[#161a26] border border-blue-400/35 text-xs text-slate-200 space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-blue-200">Calendar Icons, Badges &amp; Buttons Guide</span>
+              <button
+                type="button"
+                onClick={() => setShowCalTooltipGuide(false)}
+                aria-label="Close calendar guide"
+                className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-slate-300">
+              <li><strong className="text-emerald-300">In Health Appointments:</strong> This is a Health Hub appointment. Edit or delete it on the Appointments page or here in the calendar.</li>
+              <li><strong className="text-purple-300">Purple dot:</strong> Google Calendar event. Delete it here only if Google access is allowed, otherwise delete it in Google Calendar.</li>
+              <li><strong className="text-red-300">CONFLICT badge:</strong> Two items overlap in time. This can be a duplicate or a reminder note. Review both.</li>
+              <li><strong className="text-white">Trash / Delete:</strong> Delete permanently (each item in a conflict pair is deleted separately).</li>
+              <li><strong className="text-white">Archive:</strong> Hides it from the list, keeps the record. Restore from Archived.</li>
+              <li><strong className="text-white">Refresh:</strong> Reload from Google Calendar (updates only when you tap this).</li>
+              <li><strong className="text-white">Month / Week / Year / Upcoming / Today:</strong> Switch calendar views or jump to today.</li>
+              <li><strong className="text-white">Filters &amp; Chips:</strong> Show all calendars, toggle hidden correspondence, or pick which Google calendars appear.</li>
+            </ul>
+          </div>
+        )}
+
         {/* Navigation + View Switcher + Jump to Date */}
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           {/* Segmented control: Month | Week | Year | Upcoming */}
           <div className="inline-flex rounded-xl bg-black/50 border border-white/10 p-1">
-            {(["month", "week", "year", "upcoming"] as CalendarViewMode[]).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => handleSetViewMode(m)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold capitalize transition-colors cursor-pointer ${
-                  viewMode === m ? "bg-blue-600 text-white" : "text-gray-400 hover:text-white"
-                }`}
-              >
-                {m}
-              </button>
+            {(
+              [
+                { id: "month", label: "Month", tip: "View the full month grid with day detail below." },
+                { id: "week", label: "Week", tip: "View this week stacked day by day." },
+                { id: "year", label: "Year", tip: "View all 12 months at a glance." },
+                { id: "upcoming", label: "Upcoming", tip: "List upcoming events in chronological order." },
+              ] as const
+            ).map((m) => (
+              <HealthTooltip key={m.id} content={m.tip}>
+                <button
+                  type="button"
+                  aria-label={`${m.label} view — ${m.tip}`}
+                  onClick={() => handleSetViewMode(m.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold capitalize transition-colors cursor-pointer ${
+                    viewMode === m.id ? "bg-blue-600 text-white" : "text-gray-400 hover:text-white"
+                  }`}
+                >
+                  {m.label}
+                </button>
+              </HealthTooltip>
             ))}
           </div>
 
           {/* Today + Prev/Next + Title + Jump to date */}
           <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={() => {
-                const now = new Date()
-                setCursorDate(now)
-                setSelectedDayKey(toLocalDateKey(now))
-              }}
-              className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 cursor-pointer"
-            >
-              Today
-            </button>
+            <HealthTooltip content="Jump back to today's date.">
+              <button
+                type="button"
+                aria-label="Jump to Today"
+                onClick={() => {
+                  const now = new Date()
+                  setCursorDate(now)
+                  setSelectedDayKey(toLocalDateKey(now))
+                }}
+                className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 cursor-pointer"
+              >
+                Today
+              </button>
+            </HealthTooltip>
             <div className="inline-flex items-center rounded-xl bg-white/5 border border-white/10">
               <button
                 type="button"
@@ -1391,22 +1549,29 @@ export default function CentralCalendarPage({
                     </button>
                   </HealthTooltip>
 
-                  {nonDefaultChips.map((chip) => (
-                    <span
-                      key={chip.id}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-400/40 text-[11px] font-semibold text-blue-100"
-                    >
-                      <span>{chip.label}</span>
-                      <button
-                        type="button"
-                        onClick={chip.onRemove}
-                        aria-label={`Remove ${chip.label}`}
-                        className="hover:text-white cursor-pointer"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </span>
-                  ))}
+                  {nonDefaultChips.map((chip) => {
+                    const chipTip =
+                      chip.id === "corr"
+                        ? "Correspondence entries are currently hidden; tap × to show them."
+                        : chip.id === "cals"
+                          ? "Showing only the selected Google calendars; tap × to show all calendars."
+                          : `Filtered to ${chip.label}; tap × to show all calendars.`
+                    return (
+                      <HealthTooltip key={chip.id} content={chipTip}>
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-400/40 text-[11px] font-semibold text-blue-100">
+                          <span>{chip.label}</span>
+                          <button
+                            type="button"
+                            onClick={chip.onRemove}
+                            aria-label={`Remove ${chip.label} filter`}
+                            className="hover:text-white cursor-pointer"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      </HealthTooltip>
+                    )
+                  })}
                 </div>
 
                 {mounted && lastUpdatedAt && (
@@ -1809,17 +1974,26 @@ export default function CentralCalendarPage({
                         ({selectedDayEvents.length} {selectedDayEvents.length === 1 ? "item" : "items"})
                       </span>
                     </h3>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAddModalDate(selectedDayKey)
-                        setAddModalOpen(true)
-                      }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 text-[11px] font-bold cursor-pointer"
-                    >
-                      <Plus className="h-3 w-3" /> Add on this day
-                    </button>
+                    <HealthTooltip content="Create a new calendar event on this day.">
+                      <button
+                        type="button"
+                        aria-label="Add event on this day"
+                        onClick={() => {
+                          setAddModalDate(selectedDayKey)
+                          setAddModalOpen(true)
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 text-[11px] font-bold cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" /> Add on this day
+                      </button>
+                    </HealthTooltip>
                   </div>
+                  <p
+                    data-day-detail-tip="true"
+                    className="text-[11px] text-slate-400 bg-white/[0.03] border border-white/10 rounded-lg px-2.5 py-1"
+                  >
+                    Tip: Health Hub items are deleted here or in Appointments. Google items may need Google Calendar.
+                  </p>
                   {selectedDayEvents.length === 0 ? (
                     <p className="text-xs text-gray-500">No events</p>
                   ) : (
@@ -1831,6 +2005,8 @@ export default function CentralCalendarPage({
                           : range.label.includes(" - ")
                             ? range.label.split(" - ").slice(1).join(" - ")
                             : formatShortTime(ev.startRaw, false)
+                        const isHealthAppt = Boolean(ev.isAppointment || ev.slhItem)
+                        const sourceLabel = isHealthAppt ? "Health Appointment" : "Google Calendar"
                         return (
                           <button
                             key={ev.uid}
@@ -1838,10 +2014,19 @@ export default function CentralCalendarPage({
                             onClick={() => handleSelectCalendarEvent(ev)}
                             className="w-full text-left p-2.5 rounded-xl bg-black/40 hover:bg-white/[0.06] border border-white/10 flex items-center justify-between gap-2 cursor-pointer"
                           >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <HealthTooltip content={ev.calendarName}>
-                                <span className="shrink-0 inline-flex items-center">
-                                  {ev.isAppointment ? (
+                            <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                              <HealthTooltip
+                                content={
+                                  isHealthAppt
+                                    ? "In Health Appointments: this is a Health Hub appointment. Edit or delete it on the Appointments page or here in the calendar."
+                                    : "Purple dot: Google Calendar event. Delete it here only if Google access is allowed, otherwise delete it in Google Calendar."
+                                }
+                              >
+                                <span
+                                  aria-label={sourceLabel}
+                                  className="shrink-0 inline-flex items-center"
+                                >
+                                  {isHealthAppt ? (
                                     <Stethoscope className="h-3.5 w-3.5 text-emerald-400" />
                                   ) : (
                                     <span
@@ -1852,15 +2037,33 @@ export default function CentralCalendarPage({
                                 </span>
                               </HealthTooltip>
                               <span className="text-xs font-bold text-white truncate">{ev.title}</span>
-                              {ev.isAppointment && (
-                                <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[9px] font-bold shrink-0">
-                                  In Health Appointments
+                              <HealthTooltip
+                                content={
+                                  isHealthAppt
+                                    ? "In Health Appointments: this is a Health Hub appointment. Edit or delete it on the Appointments page or here in the calendar."
+                                    : "Purple dot: Google Calendar event. Delete it here only if Google access is allowed, otherwise delete it in Google Calendar."
+                                }
+                              >
+                                <span
+                                  data-event-source-label={sourceLabel}
+                                  className={`px-1.5 py-0.5 rounded border text-[9px] font-bold shrink-0 ${
+                                    isHealthAppt
+                                      ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                                      : "bg-purple-500/15 text-purple-200 border-purple-500/35"
+                                  }`}
+                                >
+                                  {isHealthAppt ? "Health Appointment · In Health Appointments" : "Google Calendar"}
                                 </span>
-                              )}
+                              </HealthTooltip>
                               {ev.hasConflict && (
-                                <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 text-[9px] font-black uppercase">
-                                  Conflict
-                                </span>
+                                <HealthTooltip content="Two items overlap in time. This can be a duplicate or a reminder note. Review both.">
+                                  <span
+                                    aria-label="Conflict: two items overlap in time"
+                                    className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 text-[9px] font-black uppercase"
+                                  >
+                                    Conflict
+                                  </span>
+                                </HealthTooltip>
                               )}
                             </div>
                             <span className="text-[11px] text-gray-400 shrink-0">{timePart}</span>
@@ -2222,6 +2425,9 @@ export default function CentralCalendarPage({
         onUpdateLinkedAppointment={handleUpdateLinkedAppointment}
         onUseGoogleTime={handleUseGoogleTime}
         onRecreateInGoogle={handleRecreateInGoogle}
+        onDeleteSlhAppointment={handleDeleteSlhAppointment}
+        onArchiveSlhAppointment={handleArchiveSlhAppointment}
+        onDeleteGoogleEvent={handleDeleteGoogleEvent}
       />
 
       <AddEventModal

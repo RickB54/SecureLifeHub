@@ -37,6 +37,7 @@ import {
     resolveDoctorInfo,
     resolveFacilityInfo,
 } from "@/lib/health-store"
+import { DASHBOARD_APPOINTMENTS_CHANGED_EVENT } from "@/lib/dashboard-appointments-api"
 import {
     APPOINTMENT_STATUS_OPTIONS,
     buildHealthAppointmentPayload,
@@ -409,6 +410,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
         "appointments",
         hubSettings.archiving.showArchivedEverywhere
     )
+    const [showApptTooltipGuide, setShowApptTooltipGuide] = useState(false)
     const { showArchived: showArchivedHistory, setShowArchived: setShowArchivedHistory } = useShowArchived(
         "records",
         hubSettings.archiving.showArchivedEverywhere
@@ -2884,10 +2886,8 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
         }
 
         const filteredUpcoming = sortAppts(upcomingAppts.filter(matchesSearch))
-        const archivedApptsList = showArchivedAppts
-            ? sortAppts(allAppointments.filter((a) => isRecordArchived(a) && matchesSearch(a)))
-            : []
-        const filteredPast = sortAppts([...pastAppts.filter(matchesSearch), ...archivedApptsList])
+        const archivedApptsList = sortAppts(allAppointments.filter((a) => isRecordArchived(a) && matchesSearch(a)))
+        const filteredPast = sortAppts(pastAppts.filter(matchesSearch))
 
         const renderApptCard = (apt: any) => {
             const docInfo = resolveDoctorInfo(apt.item_metadata?.doctor_id, { name: apt.item_metadata?.doctor }, savedDoctors)
@@ -3077,7 +3077,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                             updateItem={updateItem}
                             compact
                         />
-                        <HealthTooltip content="Delete appointment">
+                        <HealthTooltip content="Delete permanently">
                             <button
                                 type="button"
                                 onClick={async () => {
@@ -3087,14 +3087,15 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                         setAlsoDeleteGoogleEvent(false)
                                         return
                                     }
-                                    if (confirm("Delete this appointment?")) {
+                                    if (confirm("Delete this appointment permanently?")) {
                                         await deleteItem(apt.id)
                                         removeSharedHealthRecord(apt.id)
-                                        toast.success("Appointment removed")
+                                        window.dispatchEvent(new CustomEvent(DASHBOARD_APPOINTMENTS_CHANGED_EVENT))
+                                        toast.success("Appointment deleted")
                                     }
                                 }}
                                 className="h-8 w-8 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-400 inline-flex items-center justify-center transition-colors cursor-pointer"
-                                aria-label="Delete appointment"
+                                aria-label="Delete permanently"
                             >
                                 <Trash2 className="h-4 w-4" />
                             </button>
@@ -3113,24 +3114,56 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                         <p className="text-xs text-gray-400">Schedule visits, track providers, and keep your care plan organized</p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                        <CollapseAllToggle
-                            allExpanded={anyApptSectionOpen}
-                            onToggle={handleToggleAllApptSections}
-                        />
+                        <HealthTooltip content="Open a quick reference explaining every button, icon, badge, and filter on this page.">
+                            <button
+                                type="button"
+                                data-appt-info-btn="true"
+                                onClick={() => setShowApptTooltipGuide((v) => !v)}
+                                aria-label="Appointments help and button guide"
+                                className={`h-8 w-8 rounded-lg border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                                    showApptTooltipGuide
+                                        ? "bg-blue-600/30 border-blue-400/50 text-blue-200"
+                                        : "bg-white/5 hover:bg-white/10 border-white/10 text-gray-300 hover:text-white"
+                                }`}
+                            >
+                                <Info className="h-4 w-4" />
+                            </button>
+                        </HealthTooltip>
+                        <HealthTooltip content="Expand or collapse all sections on the Appointments page.">
+                            <span>
+                                <CollapseAllToggle
+                                    allExpanded={anyApptSectionOpen}
+                                    onToggle={handleToggleAllApptSections}
+                                />
+                            </span>
+                        </HealthTooltip>
                         <ShowArchivedToggle
                             showArchived={showArchivedAppts}
                             archivedCount={countArchivedRecords(allAppointments)}
+                            tooltip="Appointments you archived. Restore them here."
                             onToggle={() => setShowArchivedAppts((v) => !v)}
                         />
                         {pastAppts.length > 0 && (
-                            <HealthTooltip content="Archive all past Done/Cancelled/completed appointments">
+                            <HealthTooltip content="Archives every past appointment at once.">
                                 <button
                                     type="button"
+                                    data-archive-all-past-btn="true"
                                     onClick={async () => {
-                                        if (!window.confirm(`Archive all ${pastAppts.length} past appointment(s)? You can unarchive them anytime in Archived Items.`)) return
-                                        await batchSetArchived(pastAppts, true, updateItem)
-                                        toast.success(`Archived ${pastAppts.length} past appointment(s)`)
+                                        const count = pastAppts.length
+                                        if (!window.confirm(`Archive ${count} past ${count === 1 ? "appointment" : "appointments"}?`)) return
+                                        const runBatch = async () => {
+                                            const res = await batchSetArchived(pastAppts, true, updateItem)
+                                            if (!res.ok) {
+                                                toast.error(res.error || "Failed to archive past appointments", {
+                                                    action: { label: "Retry", onClick: () => void runBatch() },
+                                                })
+                                                return
+                                            }
+                                            toast.success(`Archived ${res.count} past ${res.count === 1 ? "appointment" : "appointments"}`)
+                                        }
+                                        await runBatch()
                                     }}
+                                    aria-label="Archives every past appointment at once."
                                     className="h-8 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-amber-200 inline-flex items-center gap-1 cursor-pointer"
                                 >
                                     <span>Archive all past</span>
@@ -3175,6 +3208,67 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                         </HealthTooltip>
                     </div>
                 </div>
+
+                {/* Quick (i) Tooltip & Icon Reference Guide for Appointments */}
+                {showApptTooltipGuide && (
+                    <div
+                        data-appt-help-guide="true"
+                        className="p-3.5 rounded-xl bg-[#161a26] border border-blue-400/35 text-xs text-slate-200 space-y-2"
+                    >
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-blue-200">Appointments Buttons &amp; Filters Guide</span>
+                            <button
+                                type="button"
+                                onClick={() => setShowApptTooltipGuide(false)}
+                                aria-label="Close appointments guide"
+                                className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                            >
+                                <X className="h-3.5 w-3.5" />
+                            </button>
+                        </div>
+                        <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-slate-300">
+                            <li><strong className="text-white">Trash icon:</strong> Delete permanently.</li>
+                            <li><strong className="text-white">Archive icon:</strong> Archive: hides it from the list, keeps the record. Restore from Archived.</li>
+                            <li><strong className="text-white">Archive all past:</strong> Archives every past appointment at once.</li>
+                            <li><strong className="text-white">Archived (N):</strong> Appointments you archived. Restore them here.</li>
+                            <li><strong className="text-white">Log past visit:</strong> Record a past doctor visit (no reminders).</li>
+                            <li><strong className="text-white">Schedule Appointment:</strong> Add a new upcoming appointment.</li>
+                            <li><strong className="text-white">Collapse all:</strong> Expand or collapse all sections on this page.</li>
+                            <li><strong className="text-white">Search &amp; Filters:</strong> Narrow by title, status, year, doctor, facility, or health issue.</li>
+                        </ul>
+                    </div>
+                )}
+
+                {/* Dedicated Archived Appointments List (opens when Archived (N) is toggled on) */}
+                {showArchivedAppts && (
+                    <div
+                        data-archived-appointments-panel="true"
+                        className="rounded-xl border border-amber-500/35 bg-amber-950/15 p-3.5 space-y-2.5"
+                    >
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold uppercase tracking-wider text-amber-200">
+                                Archived Appointments ({archivedApptsList.length})
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => setShowArchivedAppts(false)}
+                                className="text-xs text-amber-300 hover:text-white underline cursor-pointer"
+                            >
+                                Close archived
+                            </button>
+                        </div>
+                        {archivedApptsList.length === 0 ? (
+                            <p className="text-xs text-slate-400 italic">No archived appointments.</p>
+                        ) : (
+                            <div
+                                className="grid gap-3"
+                                style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}
+                            >
+                                {archivedApptsList.map(renderApptCard)}
+                            </div>
+                        )}
+                    </div>
+                )}
 
                 {/* Post-save banner for past visits: quick "Add visit summary" */}
                 {lastSavedPastVisit && (
@@ -3268,13 +3362,16 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                             <div className="flex flex-wrap items-center gap-2 pt-2">
                                 <div className="relative flex-1 min-w-[180px]">
                                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 h-4 w-4" />
-                                    <input
-                                        type="text"
-                                        placeholder="Search appointments..."
-                                        value={apptSearch}
-                                        onChange={(e) => setApptSearch(e.target.value)}
-                                        className="w-full h-9 pl-9 pr-3 bg-[#1e1e1e] border border-white/10 rounded-lg text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors"
-                                    />
+                                    <HealthTooltip content="Search appointments by title, doctor, facility, status, or notes.">
+                                        <input
+                                            type="text"
+                                            placeholder="Search appointments..."
+                                            aria-label="Search appointments by title, doctor, facility, status, or notes"
+                                            value={apptSearch}
+                                            onChange={(e) => setApptSearch(e.target.value)}
+                                            className="w-full h-9 pl-9 pr-3 bg-[#1e1e1e] border border-white/10 rounded-lg text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors"
+                                        />
+                                    </HealthTooltip>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1.5">
                                     <div className="h-8 p-0.5 bg-[#1e1e1e] border border-white/10 rounded-lg inline-flex items-center">
@@ -3316,57 +3413,72 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
 
                             {/* Secondary Filters Row: Year, Doctor, Facility, Status, Health Issue */}
                             <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                                <select
-                                    value={apptYearFilter}
-                                    onChange={(e) => setApptYearFilter(e.target.value)}
-                                    className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
-                                >
-                                    <option value="all">Year: All</option>
-                                    {distinctApptYears.map((y) => (
-                                        <option key={y} value={y}>{y}</option>
-                                    ))}
-                                </select>
-                                <select
-                                    value={apptDoctorFilter}
-                                    onChange={(e) => setApptDoctorFilter(e.target.value)}
-                                    className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
-                                >
-                                    <option value="all">Doctor: All</option>
-                                    {savedDoctors.map((d) => (
-                                        <option key={d.id} value={d.id}>{d.name}</option>
-                                    ))}
-                                </select>
-                                <select
-                                    value={apptFacilityFilter}
-                                    onChange={(e) => setApptFacilityFilter(e.target.value)}
-                                    className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
-                                >
-                                    <option value="all">Facility: All</option>
-                                    {savedFacilities.map((f) => (
-                                        <option key={f.id} value={f.id}>{f.name}</option>
-                                    ))}
-                                </select>
-                                <select
-                                    value={apptStatusFilter}
-                                    onChange={(e) => setApptStatusFilter(e.target.value)}
-                                    className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
-                                >
-                                    <option value="all">Status: All</option>
-                                    {APPOINTMENT_STATUS_OPTIONS.map((s) => (
-                                        <option key={s} value={s}>{s}</option>
-                                    ))}
-                                </select>
-                                {healthIssuesForFilter.length > 0 && (
+                                <HealthTooltip content="Filter appointments by calendar year.">
                                     <select
-                                        value={apptIssueFilter}
-                                        onChange={(e) => setApptIssueFilter(e.target.value)}
+                                        aria-label="Filter appointments by year"
+                                        value={apptYearFilter}
+                                        onChange={(e) => setApptYearFilter(e.target.value)}
                                         className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
                                     >
-                                        <option value="all">Issue: All</option>
-                                        {healthIssuesForFilter.map((iss) => (
-                                            <option key={iss.id} value={iss.id}>{iss.title}</option>
+                                        <option value="all">Year: All</option>
+                                        {distinctApptYears.map((y) => (
+                                            <option key={y} value={y}>{y}</option>
                                         ))}
                                     </select>
+                                </HealthTooltip>
+                                <HealthTooltip content="Filter appointments by doctor or provider.">
+                                    <select
+                                        aria-label="Filter appointments by doctor"
+                                        value={apptDoctorFilter}
+                                        onChange={(e) => setApptDoctorFilter(e.target.value)}
+                                        className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
+                                    >
+                                        <option value="all">Doctor: All</option>
+                                        {savedDoctors.map((d) => (
+                                            <option key={d.id} value={d.id}>{d.name}</option>
+                                        ))}
+                                    </select>
+                                </HealthTooltip>
+                                <HealthTooltip content="Filter appointments by clinic or medical facility.">
+                                    <select
+                                        aria-label="Filter appointments by facility"
+                                        value={apptFacilityFilter}
+                                        onChange={(e) => setApptFacilityFilter(e.target.value)}
+                                        className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
+                                    >
+                                        <option value="all">Facility: All</option>
+                                        {savedFacilities.map((f) => (
+                                            <option key={f.id} value={f.id}>{f.name}</option>
+                                        ))}
+                                    </select>
+                                </HealthTooltip>
+                                <HealthTooltip content="Filter appointments by status (Scheduled, Completed, Cancelled, etc.).">
+                                    <select
+                                        aria-label="Filter appointments by status"
+                                        value={apptStatusFilter}
+                                        onChange={(e) => setApptStatusFilter(e.target.value)}
+                                        className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
+                                    >
+                                        <option value="all">Status: All</option>
+                                        {APPOINTMENT_STATUS_OPTIONS.map((s) => (
+                                            <option key={s} value={s}>{s}</option>
+                                        ))}
+                                    </select>
+                                </HealthTooltip>
+                                {healthIssuesForFilter.length > 0 && (
+                                    <HealthTooltip content="Filter appointments linked to a specific health issue.">
+                                        <select
+                                            aria-label="Filter appointments by health issue"
+                                            value={apptIssueFilter}
+                                            onChange={(e) => setApptIssueFilter(e.target.value)}
+                                            className="h-7 px-2 bg-[#1e1e1e] border border-white/10 rounded-lg text-[11px] text-gray-200"
+                                        >
+                                            <option value="all">Issue: All</option>
+                                            {healthIssuesForFilter.map((iss) => (
+                                                <option key={iss.id} value={iss.id}>{iss.title}</option>
+                                            ))}
+                                        </select>
+                                    </HealthTooltip>
                                 )}
                             </div>
 

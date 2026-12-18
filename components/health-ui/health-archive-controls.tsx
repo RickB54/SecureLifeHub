@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo } from "react"
 import { Archive, ArchiveRestore, CheckSquare, ChevronDown, ChevronRight, Search } from "lucide-react"
+import { toast } from "sonner"
 import { HealthTooltip } from "./health-tooltip"
 import { CollapseAllToggle } from "./collapse-all-toggle"
 import {
@@ -10,6 +11,7 @@ import {
   classifyHealthRecordGroup,
   confirmArchiveRecord,
   isRecordArchived,
+  setSingleRecordArchived,
   type ArchiveSafetyKind,
 } from "@/lib/health-archive"
 
@@ -25,17 +27,20 @@ export function ShowArchivedToggle({
   showArchived,
   archivedCount,
   onToggle,
+  tooltip,
 }: {
   showArchived: boolean
   archivedCount: number
   onToggle: () => void
+  tooltip?: string
 }) {
+  const tipText = tooltip || "Appointments you archived. Restore them here."
   return (
-    <HealthTooltip content={showArchived ? "Hide archived items" : `Show ${archivedCount} archived item(s)`}>
+    <HealthTooltip content={tipText}>
       <button
         type="button"
         onClick={onToggle}
-        aria-label={showArchived ? "Hide archived items" : `Show archived items (${archivedCount})`}
+        aria-label={`Archived (${archivedCount}) — ${tipText}`}
         className={`min-h-[36px] px-2.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
           showArchived
             ? "bg-amber-500/20 border-amber-500/40 text-amber-200"
@@ -64,21 +69,37 @@ export function ArchiveActionButton({
   compact?: boolean
 }) {
   const archived = isRecordArchived(item)
+  const runToggle = async () => {
+    const res = await setSingleRecordArchived(item, !archived, updateItem)
+    if (!res.ok) {
+      toast.error(res.error || "Could not update archive status", {
+        action: {
+          label: "Retry",
+          onClick: () => void runToggle(),
+        },
+      })
+      return
+    }
+    toast.success(archived ? "Restored from Archived" : "Archived (restore anytime from Archived)")
+  }
   const handleClick = async (e: React.MouseEvent) => {
     e.stopPropagation()
     if (!archived && !confirmArchiveRecord(item, kind, allRecords)) return
-    await updateItem(item.id, buildArchiveUpdates(item, !archived))
+    await runToggle()
   }
+  const tipText = archived
+    ? "Restore from Archived to your active list."
+    : "Archive: hides it from the list, keeps the record. Restore from Archived."
   return (
-    <HealthTooltip content={archived ? "Unarchive and restore to active list" : "Archive item (hide without deleting)"}>
+    <HealthTooltip content={tipText}>
       <button
         type="button"
         onClick={handleClick}
-        aria-label={archived ? "Unarchive" : "Archive"}
+        aria-label={archived ? "Restore from Archived" : "Archive: hides it from the list, keeps the record. Restore from Archived."}
         className={`${compact ? "p-1.5" : "px-2.5 py-1.5"} rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer`}
       >
         {archived ? <ArchiveRestore className="h-3.5 w-3.5 text-emerald-400" /> : <Archive className="h-3.5 w-3.5 text-amber-400" />}
-        {!compact && <span>{archived ? "Unarchive" : "Archive"}</span>}
+        {!compact && <span>{archived ? "Restore" : "Archive"}</span>}
       </button>
     </HealthTooltip>
   )
