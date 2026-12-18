@@ -28,6 +28,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "./auth-provider"
+import { HomeInfoTab } from "./home-info-tab"
 import {
   COMMON_MAINTENANCE_PRESETS,
   buildDeviceLaunchTarget,
@@ -77,7 +78,7 @@ export default function HomeAutomationPage({ onOpenHelp, onNavigate }: HomeAutom
   const { user } = useAuth()
   const userId = user?.id
 
-  const [tab, setTab] = useState<"devices" | "scenes" | "maintenance">("devices")
+  const [tab, setTab] = useState<"devices" | "scenes" | "maintenance" | "info">("devices")
   const [items, setItems] = useState<HomeAutomationItem[]>(() => readCachedHomeAutomationItems())
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -361,6 +362,7 @@ export default function HomeAutomationPage({ onOpenHelp, onNavigate }: HomeAutom
             </p>
           </div>
         </div>
+        {tab !== "info" && (
         <button
           type="button"
           onClick={() => (tab === "devices" ? openNewDevice() : tab === "scenes" ? openNewScene() : openNewMaint())}
@@ -371,15 +373,17 @@ export default function HomeAutomationPage({ onOpenHelp, onNavigate }: HomeAutom
           <Plus className="h-4 w-4" />
           <span>Add {tab === "devices" ? "device" : tab === "scenes" ? "scene" : "reminder"}</span>
         </button>
+        )}
       </div>
 
       {/* Tabs */}
-      <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-900 border border-white/10">
+      <div className="grid grid-cols-4 gap-1.5 p-1 rounded-xl bg-slate-900 border border-white/10">
         {(
           [
             { id: "devices", label: `Devices (${devices.length})` },
             { id: "scenes", label: `Scenes (${scenes.length})` },
-            { id: "maintenance", label: `Maintenance (${reminders.length})` },
+            { id: "maintenance", label: `Care (${reminders.length})` },
+            { id: "info", label: "Home Info" },
           ] as const
         ).map((t) => (
           <button
@@ -402,6 +406,8 @@ export default function HomeAutomationPage({ onOpenHelp, onNavigate }: HomeAutom
 
       {loading && items.length === 0 ? (
         <div className="p-8 text-center text-xs text-slate-400">Loading Home Automation...</div>
+      ) : tab === "info" ? (
+        <HomeInfoTab userId={userId} items={items} onItemsChange={setItems} />
       ) : tab === "devices" ? (
         devices.length === 0 ? (
           <div className="p-10 rounded-2xl bg-slate-900/60 border border-dashed border-slate-700 text-center space-y-2">
