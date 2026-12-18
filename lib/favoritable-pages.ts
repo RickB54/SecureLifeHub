@@ -152,6 +152,7 @@ export const FAVORITABLE_PAGES: FavoritablePage[] = [
   app("type-media", "Media", "/?page=type-media", ["photos", "videos"]),
   app("contacts", "Contacts", "/?page=contacts", ["address book", "phone"]),
   app("todo", "ToDo", "/?page=todo", ["tasks", "checklist"]),
+  app("home-automation", "Home Automation", "/?page=home-automation", ["smart devices", "scenes", "maintenance", "lights", "fan"]),
 ]
 
 const PAGE_BY_ID = new Map<string, FavoritablePage>(FAVORITABLE_PAGES.map((p) => [p.id, p]))

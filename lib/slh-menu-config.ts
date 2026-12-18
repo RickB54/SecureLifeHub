@@ -176,6 +176,12 @@ export function buildSlhMenuGroups(opts?: { isAdmin?: boolean }): SlhMenuGroup[]
       accent: "amber",
       items: take(["type-sticky-notes", "type-secure-notes"]),
     },
+    {
+      id: "home-automation",
+      label: "Home Automation",
+      accent: "amber",
+      items: take(["home-automation"]),
+    },
   ]
 
   // Safety net: ensure ANY future page added to FAVORITABLE_PAGES is never silently dropped

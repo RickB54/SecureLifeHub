@@ -68,6 +68,7 @@ import { isHealthAppPage, rememberSlhReturnPage } from "@/lib/health-route-map"
 import DoctorVisitHub from "@/components/doctor-visit-hub/DoctorVisitHub"
 import ContactsApp from "@/components/contacts/ContactsApp"
 import TodoApp from "@/components/todo/TodoApp"
+import HomeAutomationPage from "@/components/home-automation"
 import { Minimize } from "lucide-react"
 
 function HomeContent() {
@@ -869,6 +870,21 @@ function HomeContent() {
             onBack={handleBack}
             onOpenHelp={commonProps.onOpenHelp}
             setActivePage={handleNavigate}
+          />
+        )
+
+      // Home Automation (Quick Tool)
+      case "home-automation":
+        return (
+          <HomeAutomationPage
+            onOpenHelp={commonProps.onOpenHelp}
+            onNavigate={(href) => {
+              if (href.startsWith("/?page=")) {
+                router.push(href)
+              } else {
+                handleNavigate(href)
+              }
+            }}
           />
         )
       // type-passports is already handled below, keep it simple for now or override it.

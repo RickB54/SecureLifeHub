@@ -25,6 +25,7 @@ export const NATIVE_TILE_IDS = [
   "security-audit",
   "contacts",
   "todo",
+  "home-automation",
 ] as const
 
 export const EXTERNAL_TILE_IDS = [
@@ -75,6 +76,7 @@ export const QUICK_TOOL_TILE_IDS = [
   "type-vehicles",
   "contacts",
   "todo",
+  "home-automation",
 ] as const
 
 export type CoreTileId = (typeof CORE_TILE_IDS)[number]
@@ -152,6 +154,7 @@ export const DASHBOARD_TILE_LABELS: Record<DashboardTileId, string> = {
   "type-gdft": "Gym Day Fit Tracker",
   contacts: "Contacts",
   todo: "ToDo",
+  "home-automation": "Home Automation",
 }
 
 export interface DashboardAppConfigItem {

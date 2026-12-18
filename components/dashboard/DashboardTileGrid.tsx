@@ -18,6 +18,7 @@ import {
   Calendar as CalendarIcon,
   Car,
   CheckCircle2,
+  Home,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -72,6 +73,7 @@ import {
   type VisibleDashboardTileId,
 } from "@/lib/dashboard-settings"
 import { getControlledAppIdForPage } from "@/lib/app-access-control"
+import { getHomeMaintenanceDueItems, readCachedHomeAutomationItems } from "@/lib/home-automation"
 import { computeDashboardTodayStrip, computeTileQuickView } from "@/lib/dashboard-quick-views"
 import { subscribeHealthStore } from "@/lib/health-store"
 import { DashboardSettingsPanel } from "./DashboardSettingsPanel"
@@ -108,6 +110,7 @@ const TILE_VISUALS: Record<
   "security-audit": { icon: <Shield className="h-5 w-5" />, accent: "text-rose-400", badgeBg: "bg-rose-500/15 text-rose-300 border-rose-500/30", helpId: "passwords" },
   contacts: { icon: <Users className="h-5 w-5" />, accent: "text-cyan-400", badgeBg: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30", helpId: "contacts" },
   todo: { icon: <CheckCircle2 className="h-5 w-5" />, accent: "text-emerald-400", badgeBg: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30", helpId: "todo" },
+  "home-automation": { icon: <Home className="h-5 w-5" />, accent: "text-amber-400", badgeBg: "bg-amber-500/15 text-amber-300 border-amber-500/30", helpId: "home-automation" },
 }
 
 interface TileSubmenuItem {
@@ -1071,7 +1074,34 @@ export function DashboardTileGrid({
           }
         }
 
-        const comingUpItems = todayStrip.upcomingAppointments.filter((a) => !a.isToday)
+        const homeDue = hideAllDetails ? [] : getHomeMaintenanceDueItems(readCachedHomeAutomationItems(), 14)
+        for (const h of homeDue) {
+          if (h.daysUntil <= 0) {
+            todayRows.push({
+              key: `home-${h.id}`,
+              text: `Home: ${h.title}${h.daysUntil < 0 ? ` (overdue ${Math.abs(h.daysUntil)}d)` : " (due today)"}`,
+              dotClass: h.daysUntil < 0 ? "bg-rose-400" : "bg-amber-400",
+              textClass: h.daysUntil < 0 ? "text-rose-200" : "text-amber-200",
+              onClick: () => onOpenTile("home-automation"),
+            })
+          }
+        }
+
+        const comingUpItems = [
+          ...todayStrip.upcomingAppointments.filter((a) => !a.isToday),
+          ...homeDue
+            .filter((h) => h.daysUntil > 0 && h.daysUntil <= 14)
+            .map((h) => ({
+              id: `home-${h.id}`,
+              title: `Home: ${h.title}`,
+              dateStr: h.dueDate,
+              displayTime: h.dueDate,
+              compactLine: `Home: ${h.title} · ${h.dueDate}`,
+              isToday: false,
+              source: "home" as any,
+              daysUntil: h.daysUntil,
+            })),
+        ]
         const visibleTodayRows = todayExpanded ? todayRows : todayRows.slice(0, 3)
         const visibleComingUp = comingUpExpanded ? comingUpItems : comingUpItems.slice(0, 3)
 

@@ -1,6 +1,7 @@
 "use client"
 
 import { readDashboardAppSummary } from "./external-app-settings"
+import { getHomeMaintenanceDueItems, readCachedHomeAutomationItems } from "./home-automation"
 import type { DashboardSettings, DashboardTileId } from "./dashboard-settings"
 import { computeAppealDeadline, daysUntilDate, formatUsDate } from "./social-security-types"
 import { isAppointmentUpcoming } from "./health-appointments"
@@ -679,6 +680,27 @@ export function computeTileQuickView(
       bigNumber: pw.length,
       lines: [`${pw.length} login(s) monitored`, "Open to run password health audit"],
       emptyText: "Open to audit",
+    }
+  }
+
+  if (tileId === "home-automation") {
+    const homeItems = readCachedHomeAutomationItems()
+    const devCount = homeItems.filter((i) => i.kind === "device").length
+    const sceneCount = homeItems.filter((i) => i.kind === "scene").length
+    const due = getHomeMaintenanceDueItems(homeItems, 14)
+    const lines = hideAllDetails
+      ? ["Details hidden"]
+      : [
+          `${devCount} device${devCount === 1 ? "" : "s"} · ${sceneCount} scene${sceneCount === 1 ? "" : "s"}`,
+          due.length > 0 ? `${due.length} maintenance/warranty due soon` : "No maintenance due within 14d",
+        ]
+    return {
+      badge: `${devCount} ${devCount === 1 ? "DEVICE" : "DEVICES"}`,
+      sectionLabel: "SMART DEVICES",
+      subheading: "DEVICES, SCENES & CARE",
+      bigNumber: devCount,
+      lines,
+      emptyText: "Open Home Automation",
     }
   }
 
