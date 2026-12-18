@@ -16,6 +16,9 @@ import {
   Printer,
   Sparkles,
   ArrowUpDown,
+  ExternalLink,
+  Ban,
+  Link2,
 } from "lucide-react"
 import { toast } from "sonner"
 import { CalendarShortcut } from "./calendar-shortcut"
@@ -69,8 +72,37 @@ function getDaysUntil(dateStr?: string, cancelBeforeDays?: number): number | nul
   return computeSubscriptionCancelDays(dateStr, cancelBeforeDays)
 }
 
+function getTodayLocalISO(): string {
+  const now = new Date()
+  const yyyy = now.getFullYear()
+  const mm = String(now.getMonth() + 1).padStart(2, "0")
+  const dd = String(now.getDate()).padStart(2, "0")
+  return `${yyyy}-${mm}-${dd}`
+}
+
+function normalizeExternalUrl(raw?: string): string | null {
+  const trimmed = String(raw || "").trim()
+  if (!trimmed) return null
+  if (/^(javascript|data|vbscript):/i.test(trimmed)) return null
+  if (/^https?:\/\//i.test(trimmed)) return trimmed
+  return `https://${trimmed}`
+}
+
+function formatUrlHost(url: string): string {
+  try {
+    const u = new URL(url)
+    return u.hostname.replace(/^www\./i, "")
+  } catch {
+    return "Open link"
+  }
+}
+
 function formatMMDDYYYY(dateStr?: string): string {
   if (!dateStr) return ""
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim())
+  if (isoMatch) {
+    return `${isoMatch[2]}-${isoMatch[3]}-${isoMatch[1]}`
+  }
   const d = new Date(dateStr)
   if (Number.isNaN(d.getTime())) return dateStr
   const mm = String(d.getMonth() + 1).padStart(2, "0")
@@ -164,6 +196,9 @@ export default function Subscriptions({
 
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [editingItem, setEditingItem] = useState<any>(null)
+  const [cancelingItem, setCancelingItem] = useState<any>(null)
+  const [quickCancelNote, setQuickCancelNote] = useState("")
+  const [quickCancelDate, setQuickCancelDate] = useState("")
   const [formData, setFormData] = useState({
     name: "",
     plan: "",
@@ -176,8 +211,29 @@ export default function Subscriptions({
     paymentMethod: "",
     paymentMethodId: "",
     autoRenew: true,
+    serviceUrl: "",
+    canceledAt: "",
+    cancelNote: "",
     notes: "",
   })
+
+  const syncDashboardSubsCache = (rowsMap: Record<string, any>) => {
+    try {
+      const slimCache = Object.values(rowsMap).map((row: any) => {
+        const m = row?.item_metadata || {}
+        return {
+          id: row.id,
+          title: row.title || "",
+          renewal_date: m.renewal_date || m.renewalDate || m.nextBillingDate || m.dueDate || "",
+          cancel_before_days: m.cancel_before_days ?? m.cancelBeforeDays ?? 0,
+          status: m.status || "Active",
+          cost: m.cost || "0",
+          billing_cycle: m.billing_cycle || "Monthly",
+        }
+      })
+      setActiveLocalItem("slh_subs_dashboard_cache_v1", JSON.stringify(slimCache))
+    } catch {}
+  }
 
   // Per-user, cross-device demo mode state
   const { check: checkDemoMode, dismiss: dismissDemoMode } = useDemoMode(user?.id)
@@ -385,6 +441,9 @@ export default function Subscriptions({
         paymentMethod: prePay,
         paymentMethodId: "",
         autoRenew: true,
+        serviceUrl: searchParams?.get("url") || "",
+        canceledAt: "",
+        cancelNote: "",
         notes: preNotes,
       })
       setEditingItem(null)
@@ -488,6 +547,8 @@ export default function Subscriptions({
             cat,
             meta.account || "",
             meta.payment_method || "",
+            meta.service_url || "",
+            meta.cancel_note || "",
             meta.notes || "",
           ]
             .join(" ")
@@ -527,6 +588,9 @@ export default function Subscriptions({
       paymentMethod: "",
       paymentMethodId: "",
       autoRenew: true,
+      serviceUrl: "",
+      canceledAt: "",
+      cancelNote: "",
       notes: "",
     })
     setEditingItem(null)
@@ -547,10 +611,50 @@ export default function Subscriptions({
       paymentMethod: meta.payment_method || "",
       paymentMethodId: meta.paymentMethodId || "",
       autoRenew: meta.auto_renew !== false,
+      serviceUrl: meta.service_url || "",
+      canceledAt: meta.canceled_at || "",
+      cancelNote: meta.cancel_note || "",
       notes: meta.notes || "",
     })
     setEditingItem(sub)
     setIsModalOpen(true)
+  }
+
+  const openQuickCancel = (sub: any) => {
+    const meta = sub.item_metadata || {}
+    setCancelingItem(sub)
+    setQuickCancelDate(meta.canceled_at || getTodayLocalISO())
+    setQuickCancelNote(meta.cancel_note || "")
+  }
+
+  const handleConfirmQuickCancel = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!cancelingItem || !updateItem) return
+    const meta = cancelingItem.item_metadata || {}
+    const payload = {
+      title: cancelingItem.title || cancelingItem.name || "Untitled",
+      type: "subscription",
+      category: "Subscriptions",
+      item_metadata: {
+        ...meta,
+        status: "Cancelled",
+        auto_renew: false,
+        canceled_at: quickCancelDate || getTodayLocalISO(),
+        cancel_note: quickCancelNote.trim(),
+      },
+    }
+    await updateItem(cancelingItem.id, payload)
+    setHydratedSubsById((prev) => {
+      const next = {
+        ...prev,
+        [cancelingItem.id]: { ...cancelingItem, ...payload },
+      }
+      syncDashboardSubsCache(next)
+      return next
+    })
+    setCancelingItem(null)
+    setQuickCancelNote("")
+    toast.success("Subscription marked as canceled")
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -559,6 +663,7 @@ export default function Subscriptions({
       toast.error("Please enter a service name")
       return
     }
+    const isCancelled = formData.status === "Cancelled"
     const payload = {
       title: formData.name.trim(),
       type: "subscription",
@@ -574,25 +679,36 @@ export default function Subscriptions({
         account: formData.account.trim(),
         payment_method: formData.paymentMethod.trim(),
         paymentMethodId: formData.paymentMethodId,
-        auto_renew: formData.autoRenew,
+        auto_renew: isCancelled ? false : formData.autoRenew,
+        service_url: formData.serviceUrl.trim(),
+        canceled_at: isCancelled ? formData.canceledAt || getTodayLocalISO() : "",
+        cancel_note: isCancelled ? formData.cancelNote.trim() : formData.cancelNote.trim(),
         notes: formData.notes.trim(),
       },
     }
 
     if (editingItem && updateItem) {
       await updateItem(editingItem.id, payload)
-      setHydratedSubsById((prev) => ({
-        ...prev,
-        [editingItem.id]: { ...editingItem, ...payload },
-      }))
+      setHydratedSubsById((prev) => {
+        const next = {
+          ...prev,
+          [editingItem.id]: { ...editingItem, ...payload },
+        }
+        syncDashboardSubsCache(next)
+        return next
+      })
       toast.success("Subscription updated")
     } else {
       const created = await addItem(payload)
       if (created?.id) {
-        setHydratedSubsById((prev) => ({
-          ...prev,
-          [created.id]: { ...created, ...payload, _justCreated: true },
-        }))
+        setHydratedSubsById((prev) => {
+          const next = {
+            ...prev,
+            [created.id]: { ...created, ...payload, _justCreated: true },
+          }
+          syncDashboardSubsCache(next)
+          return next
+        })
       }
       toast.success("Subscription added")
     }
@@ -626,6 +742,7 @@ export default function Subscriptions({
     setHydratedSubsById((prev) => {
       const next = { ...prev }
       delete next[sub.id]
+      syncDashboardSubsCache(next)
       return next
     })
     // Also remove from user-scoped journal-paid-services if it was synced from there so it won't re-import
@@ -642,7 +759,7 @@ export default function Subscriptions({
 
   // Export CSV
   const handleExportCSV = () => {
-    const headers = ["Name", "Plan", "Category", "Status", "Cost", "Cycle", "Monthly", "Yearly", "Renewal Date", "Auto Renew", "Account", "Payment Method", "Notes"]
+    const headers = ["Name", "Plan", "Category", "Status", "Cost", "Cycle", "Monthly", "Yearly", "Renewal Date", "Auto Renew", "Account", "Payment Method", "Service URL", "Canceled Date", "Cancellation Note", "Notes"]
     const rows = filteredSubscriptions.map((s) => {
       const m = s.item_metadata || {}
       const { monthly, yearly } = getMonthlyAndYearly(m.cost, m.billing_cycle)
@@ -659,6 +776,9 @@ export default function Subscriptions({
         m.auto_renew !== false ? "Auto" : "Manual",
         m.account || "",
         m.payment_method || "",
+        m.service_url || "",
+        m.canceled_at || "",
+        m.cancel_note || "",
         m.notes || "",
       ]
         .map((v) => `"${String(v).replace(/"/g, '""')}"`)
@@ -1026,7 +1146,9 @@ export default function Subscriptions({
               const highlightId = searchParams?.get("highlight")
               const isHighlighted = Boolean(highlightId && (sub.id === highlightId || sub.title === highlightId))
               const status = String(meta.status || "Active")
+              const isCancelled = status === "Cancelled"
               const autoRenew = meta.auto_renew !== false
+              const safeServiceUrl = normalizeExternalUrl(meta.service_url)
               const linkedCard = paymentCards.find((c) => c.id === meta.paymentMethodId)
               const payDisplay = meta.payment_method || linkedCard?.title || ""
 
@@ -1034,13 +1156,17 @@ export default function Subscriptions({
                 <div
                   key={sub.id}
                   className={`p-4 rounded-xl bg-[#131926] hover:bg-[#171f2e] border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
-                    isHighlighted ? "border-amber-400/80 ring-2 ring-amber-400/40" : "border-slate-800/90"
+                    isHighlighted
+                      ? "border-amber-400/80 ring-2 ring-amber-400/40"
+                      : isCancelled
+                        ? "border-rose-500/35"
+                        : "border-slate-800/90"
                   }`}
                 >
                   <div className="min-w-0 flex-1 space-y-1">
-                    {/* Row 1: Title + Plan + Category badge + Status badge */}
+                    {/* Row 1: Title + Plan + Category badge + Status badge + Direct Service Link */}
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm sm:text-base font-black text-white">
+                      <span className={`text-sm sm:text-base font-black ${isCancelled ? "text-slate-300 line-through decoration-rose-400/70" : "text-white"}`}>
                         {sub.title || sub.name || "Untitled"}
                       </span>
                       {meta.plan && (
@@ -1052,8 +1178,8 @@ export default function Subscriptions({
                       {status !== "Active" && (
                         <span
                           className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
-                            status === "Cancelled"
-                              ? "bg-rose-500/15 text-rose-300 border border-rose-500/30"
+                            isCancelled
+                              ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
                               : status === "Paused"
                                 ? "bg-amber-500/15 text-amber-300 border border-amber-500/30"
                                 : "bg-cyan-500/15 text-cyan-300 border border-cyan-500/30"
@@ -1062,11 +1188,23 @@ export default function Subscriptions({
                           {status}
                         </span>
                       )}
+                      {safeServiceUrl && (
+                        <a
+                          href={safeServiceUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={`Open service page: ${safeServiceUrl}`}
+                          className="px-2.5 py-0.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-[11px] font-semibold text-sky-300 hover:text-sky-200 inline-flex items-center gap-1 transition-colors"
+                        >
+                          <ExternalLink className="h-3 w-3 shrink-0" />
+                          <span className="truncate max-w-[180px]">{formatUrlHost(safeServiceUrl)}</span>
+                        </a>
+                      )}
                     </div>
 
                     {/* Row 2: Price + Normalized + Renewal Date + Warning */}
                     <div className="flex items-center gap-2.5 flex-wrap text-xs">
-                      <span className="font-bold text-emerald-400">
+                      <span className={`font-bold ${isCancelled ? "text-slate-400" : "text-emerald-400"}`}>
                         ${costNum.toFixed(2)} / {cycle}
                       </span>
                       {cycle.toLowerCase() !== "one-time" && (
@@ -1078,9 +1216,9 @@ export default function Subscriptions({
                         <span className="inline-flex items-center gap-1 text-slate-300">
                           <Calendar className="h-3.5 w-3.5 text-slate-400" />
                           <span>
-                            Renews {formatMMDDYYYY(meta.renewal_date)}
-                            {days !== null ? ` (${days >= 0 ? `${days}d` : `${Math.abs(days)}d ago`})` : ""}
-                            {autoRenew ? " · Auto" : " · Manual"}
+                            {isCancelled ? "Ended / Last period" : "Renews"} {formatMMDDYYYY(meta.renewal_date)}
+                            {!isCancelled && days !== null ? ` (${days >= 0 ? `${days}d` : `${Math.abs(days)}d ago`})` : ""}
+                            {!isCancelled ? (autoRenew ? " · Auto" : " · Manual") : ""}
                           </span>
                         </span>
                       )}
@@ -1090,6 +1228,21 @@ export default function Subscriptions({
                         </span>
                       )}
                     </div>
+
+                    {/* Canceled Notice Banner */}
+                    {isCancelled && (
+                      <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200 flex items-start gap-2">
+                        <Ban className="h-3.5 w-3.5 text-rose-400 shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <span className="font-bold text-rose-300">
+                            Subscription canceled{meta.canceled_at ? ` on ${formatMMDDYYYY(meta.canceled_at)}` : ""}
+                          </span>
+                          {meta.cancel_note ? (
+                            <span className="text-rose-100/90"> — {meta.cancel_note}</span>
+                          ) : null}
+                        </div>
+                      </div>
+                    )}
 
                     {/* Row 3: Accounts / Payment / Notes */}
                     {(meta.account || payDisplay || meta.notes) && (
@@ -1113,8 +1266,20 @@ export default function Subscriptions({
                     )}
                   </div>
 
-                  {/* Right Action Buttons (Edit, Duplicate, Delete) */}
+                  {/* Right Action Buttons (Mark Canceled, Edit, Duplicate, Delete) */}
                   <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+                    {!isCancelled && updateItem && (
+                      <button
+                        type="button"
+                        onClick={() => openQuickCancel(sub)}
+                        title="Mark subscription as canceled"
+                        aria-label="Mark subscription as canceled"
+                        className="h-9 px-2.5 rounded-xl bg-amber-500/10 hover:bg-rose-500/20 border border-amber-500/30 hover:border-rose-500/40 text-amber-300 hover:text-rose-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <Ban className="h-3.5 w-3.5" />
+                        <span className="hidden md:inline">Mark Canceled</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => openEdit(sub)}
@@ -1225,7 +1390,18 @@ export default function Subscriptions({
                   <label className="block text-[11px] font-bold text-slate-400 mb-1">Status</label>
                   <select
                     value={formData.status}
-                    onChange={(e) => setFormData((p) => ({ ...p, status: e.target.value }))}
+                    onChange={(e) => {
+                      const nextStatus = e.target.value
+                      setFormData((p) => ({
+                        ...p,
+                        status: nextStatus,
+                        autoRenew: nextStatus === "Cancelled" ? false : p.autoRenew,
+                        canceledAt:
+                          nextStatus === "Cancelled"
+                            ? p.canceledAt || getTodayLocalISO()
+                            : p.canceledAt,
+                      }))
+                    }}
                     className="w-full h-9 px-2.5 rounded-xl bg-[#131926] border border-slate-700 text-white"
                   >
                     {STATUS_OPTIONS.map((st) => (
@@ -1282,6 +1458,66 @@ export default function Subscriptions({
                 </div>
               </div>
 
+              <div>
+                <label className="block text-[11px] font-bold text-slate-400 mb-1">
+                  Service / Manage URL
+                </label>
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Link2 className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={formData.serviceUrl}
+                      onChange={(e) => setFormData((p) => ({ ...p, serviceUrl: e.target.value }))}
+                      placeholder="https://one.google.com/settings (direct manage or cancel page)"
+                      className="w-full h-9 pl-8 pr-3 rounded-xl bg-[#131926] border border-slate-700 text-white focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  {normalizeExternalUrl(formData.serviceUrl) && (
+                    <a
+                      href={normalizeExternalUrl(formData.serviceUrl)!}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Open URL in a new tab"
+                      className="h-9 px-3 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-300 font-bold inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>Open</span>
+                    </a>
+                  )}
+                </div>
+              </div>
+
+              {formData.status === "Cancelled" && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 space-y-2.5">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold text-rose-300">
+                    <Ban className="h-3.5 w-3.5" />
+                    <span>Cancellation Details</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-300 mb-1">Canceled Date</label>
+                      <input
+                        type="date"
+                        value={formData.canceledAt}
+                        onChange={(e) => setFormData((p) => ({ ...p, canceledAt: e.target.value }))}
+                        className="w-full h-9 px-3 rounded-xl bg-[#131926] border border-rose-500/35 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-300 mb-1">Cancellation Note</label>
+                      <input
+                        type="text"
+                        value={formData.cancelNote}
+                        onChange={(e) => setFormData((p) => ({ ...p, cancelNote: e.target.value }))}
+                        placeholder="e.g. Canceled via Google One before renewal"
+                        className="w-full h-9 px-3 rounded-xl bg-[#131926] border border-rose-500/35 text-white focus:outline-none focus:border-rose-400"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <label className="flex items-center gap-2 text-slate-300 cursor-pointer pt-1">
                 <input
                   type="checkbox"
@@ -1319,6 +1555,77 @@ export default function Subscriptions({
                   className="h-9 px-5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black cursor-pointer"
                 >
                   {editingItem ? "Save Changes" : returnToPage ? "Add Service & Return" : "Add Service"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Mark Canceled Modal */}
+      {cancelingItem && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-[#0d111a] border border-rose-500/40 shadow-2xl overflow-hidden text-white">
+            <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+              <h3 className="text-base font-black flex items-center gap-2">
+                <Ban className="h-4 w-4 text-rose-400" />
+                <span>Mark Canceled</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCancelingItem(null)}
+                className="h-8 w-8 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white inline-flex items-center justify-center cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmQuickCancel} className="p-5 space-y-3.5 text-xs">
+              <p className="text-slate-300">
+                Mark <strong className="text-white">{cancelingItem.title || cancelingItem.name}</strong> as canceled and turn off auto-renew.
+              </p>
+              {normalizeExternalUrl(cancelingItem.item_metadata?.service_url) && (
+                <a
+                  href={normalizeExternalUrl(cancelingItem.item_metadata?.service_url)!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full h-9 px-3 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-300 font-bold inline-flex items-center justify-center gap-2 transition-colors"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>Open {formatUrlHost(normalizeExternalUrl(cancelingItem.item_metadata?.service_url)!)} to cancel first</span>
+                </a>
+              )}
+              <div>
+                <label className="block text-[11px] font-bold text-slate-400 mb-1">Canceled Date</label>
+                <input
+                  type="date"
+                  value={quickCancelDate}
+                  onChange={(e) => setQuickCancelDate(e.target.value)}
+                  className="w-full h-9 px-3 rounded-xl bg-[#131926] border border-slate-700 text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-400 mb-1">Cancellation Note (optional)</label>
+                <input
+                  type="text"
+                  value={quickCancelNote}
+                  onChange={(e) => setQuickCancelNote(e.target.value)}
+                  placeholder="e.g. Canceled on Google One, confirmation email saved"
+                  className="w-full h-9 px-3 rounded-xl bg-[#131926] border border-slate-700 text-white focus:outline-none focus:border-rose-400"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setCancelingItem(null)}
+                  className="h-9 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold cursor-pointer"
+                >
+                  Keep Active
+                </button>
+                <button
+                  type="submit"
+                  className="h-9 px-4 rounded-xl bg-rose-500 hover:bg-rose-400 text-slate-950 font-black cursor-pointer"
+                >
+                  Confirm Canceled
                 </button>
               </div>
             </form>
