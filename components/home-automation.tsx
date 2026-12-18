@@ -29,6 +29,7 @@ import {
 import { toast } from "sonner"
 import { useAuth } from "./auth-provider"
 import { HomeInfoTab } from "./home-info-tab"
+import { HealthTooltip } from "./health-ui/health-tooltip"
 import {
   COMMON_MAINTENANCE_PRESETS,
   buildDeviceLaunchTarget,
@@ -346,15 +347,16 @@ export default function HomeAutomationPage({ onOpenHelp, onNavigate }: HomeAutom
             <div className="flex items-center gap-2">
               <h1 className="text-xl sm:text-2xl font-black tracking-tight">Home Automation</h1>
               {onOpenHelp && (
-                <button
-                  type="button"
-                  onClick={() => onOpenHelp(`home-automation:home-${tab}`)}
-                  aria-label="Help for current Home Automation tab"
-                  title="Help for current tab"
-                  className="p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
-                >
-                  <HelpCircle className="h-4 w-4" />
-                </button>
+                <HealthTooltip content="Open help guide for the active Home Automation tab.">
+                  <button
+                    type="button"
+                    onClick={() => onOpenHelp(`home-automation:home-${tab}`)}
+                    aria-label="Help for current Home Automation tab"
+                    className="p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                  >
+                    <HelpCircle className="h-4 w-4" />
+                  </button>
+                </HealthTooltip>
               )}
             </div>
             <p className="text-xs text-slate-400">
@@ -363,16 +365,17 @@ export default function HomeAutomationPage({ onOpenHelp, onNavigate }: HomeAutom
           </div>
         </div>
         {tab !== "info" && (
-        <button
-          type="button"
-          onClick={() => (tab === "devices" ? openNewDevice() : tab === "scenes" ? openNewScene() : openNewMaint())}
-          aria-label={tab === "devices" ? "Add device" : tab === "scenes" ? "Add scene" : "Add reminder"}
-          title={tab === "devices" ? "Add device" : tab === "scenes" ? "Add scene" : "Add reminder"}
-          className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-black text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-        >
-          <Plus className="h-4 w-4" />
-          <span>Add {tab === "devices" ? "device" : tab === "scenes" ? "scene" : "reminder"}</span>
-        </button>
+        <HealthTooltip content={tab === "devices" ? "Add a new smart device tile." : tab === "scenes" ? "Create a new tap-through checklist scene." : "Add a new repeating home maintenance reminder."}>
+          <button
+            type="button"
+            onClick={() => (tab === "devices" ? openNewDevice() : tab === "scenes" ? openNewScene() : openNewMaint())}
+            aria-label={tab === "devices" ? "Add device" : tab === "scenes" ? "Add scene" : "Add reminder"}
+            className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-black text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Add {tab === "devices" ? "device" : tab === "scenes" ? "scene" : "reminder"}</span>
+          </button>
+        </HealthTooltip>
         )}
       </div>
 
@@ -380,24 +383,24 @@ export default function HomeAutomationPage({ onOpenHelp, onNavigate }: HomeAutom
       <div className="grid grid-cols-4 gap-1.5 p-1 rounded-xl bg-slate-900 border border-white/10">
         {(
           [
-            { id: "devices", label: `Devices (${devices.length})`, tip: "Smart device launcher tiles (Android app & warranty)" },
-            { id: "scenes", label: `Scenes (${scenes.length})`, tip: "Tap-through checklists that reset each run" },
-            { id: "maintenance", label: `Care (${reminders.length})`, tip: "Repeating home maintenance reminders" },
-            { id: "info", label: "Home Info", tip: "Text-only house records, Wi-Fi, breakers, paint, contacts & manuals" },
+            { id: "devices", label: `Devices (${devices.length})`, tip: "Launch your smart device apps and keep notes on each device." },
+            { id: "scenes", label: `Scenes (${scenes.length})`, tip: "Tap-through checklists such as Bedtime or Leaving home." },
+            { id: "maintenance", label: `Care (${reminders.length})`, tip: "Home maintenance reminders and warranty dates." },
+            { id: "info", label: "Home Info", tip: "Appliances, Wi-Fi, breaker panel, paint, contacts and manuals." },
           ] as const
         ).map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            title={t.tip}
-            aria-label={t.label}
-            className={`min-h-[40px] px-2 rounded-lg text-xs font-black transition-colors cursor-pointer ${
-              tab === t.id ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
-            }`}
-          >
-            {t.label}
-          </button>
+          <HealthTooltip key={t.id} content={t.tip}>
+            <button
+              type="button"
+              onClick={() => setTab(t.id)}
+              aria-label={t.label}
+              className={`min-h-[40px] px-2 rounded-lg text-xs font-black transition-colors cursor-pointer w-full ${
+                tab === t.id ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              {t.label}
+            </button>
+          </HealthTooltip>
         ))}
       </div>
 
@@ -437,12 +440,16 @@ export default function HomeAutomationPage({ onOpenHelp, onNavigate }: HomeAutom
                         </div>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
-                        <button type="button" onClick={() => handleReorder(devices, idx, -1)} disabled={idx === 0} aria-label="Move device up" className="h-7 w-7 rounded bg-slate-800 disabled:opacity-30 inline-flex items-center justify-center cursor-pointer">
-                          <ArrowUp className="h-3.5 w-3.5" />
-                        </button>
-                        <button type="button" onClick={() => handleReorder(devices, idx, 1)} disabled={idx === devices.length - 1} aria-label="Move device down" className="h-7 w-7 rounded bg-slate-800 disabled:opacity-30 inline-flex items-center justify-center cursor-pointer">
-                          <ArrowDown className="h-3.5 w-3.5" />
-                        </button>
+                        <HealthTooltip content="Move this device earlier in the list.">
+                          <button type="button" onClick={() => handleReorder(devices, idx, -1)} disabled={idx === 0} aria-label="Move device up" className="h-7 w-7 rounded bg-slate-800 disabled:opacity-30 inline-flex items-center justify-center cursor-pointer">
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          </button>
+                        </HealthTooltip>
+                        <HealthTooltip content="Move this device later in the list.">
+                          <button type="button" onClick={() => handleReorder(devices, idx, 1)} disabled={idx === devices.length - 1} aria-label="Move device down" className="h-7 w-7 rounded bg-slate-800 disabled:opacity-30 inline-flex items-center justify-center cursor-pointer">
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </button>
+                        </HealthTooltip>
                       </div>
                     </div>
 
@@ -451,68 +458,78 @@ export default function HomeAutomationPage({ onOpenHelp, onNavigate }: HomeAutom
                     )}
 
                     {warrantyDays !== null && warrantyDays <= 30 && (
-                      <div
-                        className={`px-2 py-1 rounded-lg text-[10px] font-bold border ${
-                          warrantyDays < 0
-                            ? "bg-rose-500/15 border-rose-500/35 text-rose-200"
-                            : "bg-amber-500/15 border-amber-400/35 text-amber-200"
-                        }`}
-                      >
-                        Warranty {warrantyDays < 0 ? `ended ${Math.abs(warrantyDays)}d ago` : `ends in ${warrantyDays}d`} ({dev.data.warrantyEndDate})
-                      </div>
+                      <HealthTooltip content="Warranty expires within 30 days or has already ended.">
+                        <div
+                          className={`px-2 py-1 rounded-lg text-[10px] font-bold border ${
+                            warrantyDays < 0
+                              ? "bg-rose-500/15 border-rose-500/35 text-rose-200"
+                              : "bg-amber-500/15 border-amber-400/35 text-amber-200"
+                          }`}
+                        >
+                          Warranty {warrantyDays < 0 ? `ended ${Math.abs(warrantyDays)}d ago` : `ends in ${warrantyDays}d`} ({dev.data.warrantyEndDate})
+                        </div>
+                      </HealthTooltip>
                     )}
 
                     {launch.mode === "non_android" && (
-                      <div className="flex items-start gap-1.5 p-2 rounded-lg bg-slate-950/70 border border-slate-800 text-[10px] text-slate-400">
-                        <Smartphone className="h-3.5 w-3.5 shrink-0 mt-0.5 text-slate-500" />
-                        <span>{launch.message}</span>
-                      </div>
+                      <HealthTooltip content="Bluetooth device apps launch on Android phones; use your phone or the optional web link.">
+                        <div className="flex items-start gap-1.5 p-2 rounded-lg bg-slate-950/70 border border-slate-800 text-[10px] text-slate-400">
+                          <Smartphone className="h-3.5 w-3.5 shrink-0 mt-0.5 text-slate-500" />
+                          <span>{launch.message}</span>
+                        </div>
+                      </HealthTooltip>
                     )}
                   </div>
 
                   <div className="flex items-center gap-1.5 pt-2 border-t border-white/5">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenDevice(dev.data)}
-                      aria-label={`Open app for ${dev.data.name}`}
-                      title={launch.mode === "play_search" ? "Search Play Store for app" : "Open device app"}
-                      className="flex-1 min-h-[40px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                      <span>Open app</span>
-                    </button>
-                    {dev.data.webUrl && (
-                      <a
-                        href={dev.data.webUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={`Open web link for ${dev.data.name}`}
-                        title="Open web control link"
-                        className="h-10 w-10 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 inline-flex items-center justify-center shrink-0"
+                    <HealthTooltip content={launch.mode === "play_search" ? "Opens Play Store search for this app on Android." : "Opens this device's companion app on Android."}>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenDevice(dev.data)}
+                        aria-label={`Open app for ${dev.data.name}`}
+                        className="flex-1 min-h-[40px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
                       >
-                        <ExternalLink className="h-4 w-4" />
-                      </a>
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        <span>Open app</span>
+                      </button>
+                    </HealthTooltip>
+                    {dev.data.webUrl && (
+                      <HealthTooltip content="Opens this device's optional web link in a new tab.">
+                        <a
+                          href={dev.data.webUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`Open web link for ${dev.data.name}`}
+                          className="h-10 w-10 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 inline-flex items-center justify-center shrink-0"
+                        >
+                          <ExternalLink className="h-4 w-4" />
+                        </a>
+                      </HealthTooltip>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingDeviceId(dev.id)
-                        setDevForm({ ...dev.data })
-                        setDeviceModal(true)
-                      }}
-                      aria-label={`Edit ${dev.data.name}`}
-                      className="h-10 w-10 rounded-xl bg-slate-800 hover:bg-slate-700 text-blue-300 inline-flex items-center justify-center cursor-pointer shrink-0"
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteItem(dev.id, dev.data.name)}
-                      aria-label={`Delete ${dev.data.name}`}
-                      className="h-10 w-10 rounded-xl bg-rose-950/50 hover:bg-rose-500/25 text-rose-300 inline-flex items-center justify-center cursor-pointer shrink-0"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                    <HealthTooltip content="Edit this device's name, room, app package, web link, warranty, or notes.">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingDeviceId(dev.id)
+                          setDevForm({ ...dev.data })
+                          setDeviceModal(true)
+                        }}
+                        aria-label={`Edit ${dev.data.name}`}
+                        className="h-10 w-10 rounded-xl bg-slate-800 hover:bg-slate-700 text-blue-300 inline-flex items-center justify-center cursor-pointer shrink-0"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                    </HealthTooltip>
+                    <HealthTooltip content="Delete this device tile.">
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteItem(dev.id, dev.data.name)}
+                        aria-label={`Delete ${dev.data.name}`}
+                        className="h-10 w-10 rounded-xl bg-rose-950/50 hover:bg-rose-500/25 text-rose-300 inline-flex items-center justify-center cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </HealthTooltip>
                   </div>
                 </div>
               )
@@ -536,26 +553,36 @@ export default function HomeAutomationPage({ onOpenHelp, onNavigate }: HomeAutom
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => startRunScene(scene)}
-                    aria-label={`Run scene ${scene.data.name}`}
-                    className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-black text-white inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Play className="h-3.5 w-3.5" /> Run scene
-                  </button>
-                  <button type="button" onClick={() => handleReorder(scenes, idx, -1)} disabled={idx === 0} aria-label="Move scene up" className="h-10 w-9 rounded-xl bg-slate-800 disabled:opacity-30 inline-flex items-center justify-center cursor-pointer">
-                    <ArrowUp className="h-3.5 w-3.5" />
-                  </button>
-                  <button type="button" onClick={() => handleReorder(scenes, idx, 1)} disabled={idx === scenes.length - 1} aria-label="Move scene down" className="h-10 w-9 rounded-xl bg-slate-800 disabled:opacity-30 inline-flex items-center justify-center cursor-pointer">
-                    <ArrowDown className="h-3.5 w-3.5" />
-                  </button>
-                  <button type="button" onClick={() => openEditScene(scene)} aria-label={`Edit ${scene.data.name}`} className="h-10 w-10 rounded-xl bg-slate-800 text-blue-300 inline-flex items-center justify-center cursor-pointer">
-                    <Pencil className="h-4 w-4" />
-                  </button>
-                  <button type="button" onClick={() => handleDeleteItem(scene.id, scene.data.name)} aria-label={`Delete ${scene.data.name}`} className="h-10 w-10 rounded-xl bg-rose-950/50 text-rose-300 inline-flex items-center justify-center cursor-pointer">
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                  <HealthTooltip content="Opens this scene as a full-screen tap-through checklist (checkmarks reset every run).">
+                    <button
+                      type="button"
+                      onClick={() => startRunScene(scene)}
+                      aria-label={`Run scene ${scene.data.name}`}
+                      className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-black text-white inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Play className="h-3.5 w-3.5" /> Run scene
+                    </button>
+                  </HealthTooltip>
+                  <HealthTooltip content="Move this scene earlier in the list.">
+                    <button type="button" onClick={() => handleReorder(scenes, idx, -1)} disabled={idx === 0} aria-label="Move scene up" className="h-10 w-9 rounded-xl bg-slate-800 disabled:opacity-30 inline-flex items-center justify-center cursor-pointer">
+                      <ArrowUp className="h-3.5 w-3.5" />
+                    </button>
+                  </HealthTooltip>
+                  <HealthTooltip content="Move this scene later in the list.">
+                    <button type="button" onClick={() => handleReorder(scenes, idx, 1)} disabled={idx === scenes.length - 1} aria-label="Move scene down" className="h-10 w-9 rounded-xl bg-slate-800 disabled:opacity-30 inline-flex items-center justify-center cursor-pointer">
+                      <ArrowDown className="h-3.5 w-3.5" />
+                    </button>
+                  </HealthTooltip>
+                  <HealthTooltip content="Edit this scene's name or steps.">
+                    <button type="button" onClick={() => openEditScene(scene)} aria-label={`Edit ${scene.data.name}`} className="h-10 w-10 rounded-xl bg-slate-800 text-blue-300 inline-flex items-center justify-center cursor-pointer">
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                  </HealthTooltip>
+                  <HealthTooltip content="Delete this scene.">
+                    <button type="button" onClick={() => handleDeleteItem(scene.id, scene.data.name)} aria-label={`Delete ${scene.data.name}`} className="h-10 w-10 rounded-xl bg-rose-950/50 text-rose-300 inline-flex items-center justify-center cursor-pointer">
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </HealthTooltip>
                 </div>
               </div>
             ))}
@@ -567,14 +594,16 @@ export default function HomeAutomationPage({ onOpenHelp, onNavigate }: HomeAutom
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
             <span className="text-[10px] font-black uppercase text-slate-400 shrink-0 mr-1">Quick add:</span>
             {COMMON_MAINTENANCE_PRESETS.map((p) => (
-              <button
-                key={p.name}
-                type="button"
-                onClick={() => openNewMaint(p)}
-                className="px-2.5 py-1.5 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-200 shrink-0 cursor-pointer"
-              >
-                + {p.name}
-              </button>
+              <HealthTooltip key={p.name} content={`Prefills a new ${p.name} reminder with its suggested repeat schedule.`}>
+                <button
+                  type="button"
+                  onClick={() => openNewMaint(p)}
+                  aria-label={`Quick add ${p.name}`}
+                  className="px-2.5 py-1.5 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-200 shrink-0 cursor-pointer"
+                >
+                  + {p.name}
+                </button>
+              </HealthTooltip>
             ))}
           </div>
 
@@ -599,23 +628,25 @@ export default function HomeAutomationPage({ onOpenHelp, onNavigate }: HomeAutom
                     <div className="min-w-0 space-y-0.5">
                       <div className="flex items-center gap-2 flex-wrap">
                         <h3 className="text-sm font-black text-white">{rem.data.name}</h3>
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                            isOverdue
-                              ? "bg-rose-500/20 border-rose-500/40 text-rose-200"
-                              : isSoon
-                                ? "bg-amber-500/20 border-amber-400/40 text-amber-200"
-                                : "bg-slate-800 border-slate-700 text-slate-300"
-                          }`}
-                        >
-                          {days === null
-                            ? "No date"
-                            : isOverdue
-                              ? `Overdue ${Math.abs(days)}d`
-                              : days === 0
-                                ? "Due today"
-                                : `Due in ${days}d`}
-                        </span>
+                        <HealthTooltip content={isOverdue ? "Past its due date — tap Mark done once completed." : isSoon ? "Due within 14 days." : "Upcoming maintenance reminder."}>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                              isOverdue
+                                ? "bg-rose-500/20 border-rose-500/40 text-rose-200"
+                                : isSoon
+                                  ? "bg-amber-500/20 border-amber-400/40 text-amber-200"
+                                  : "bg-slate-800 border-slate-700 text-slate-300"
+                            }`}
+                          >
+                            {days === null
+                              ? "No date"
+                              : isOverdue
+                                ? `Overdue ${Math.abs(days)}d`
+                                : days === 0
+                                  ? "Due today"
+                                  : `Due in ${days}d`}
+                          </span>
+                        </HealthTooltip>
                       </div>
                       <div className="text-[11px] text-slate-400">
                         Next due: <strong className="text-slate-200">{rem.data.nextDueDate || "—"}</strong> · Last done: {rem.data.lastDoneDate || "—"} · Repeats: {rem.data.intervalType === "custom_days" ? `Every ${rem.data.customDays || 30}d` : rem.data.intervalType}
@@ -623,34 +654,40 @@ export default function HomeAutomationPage({ onOpenHelp, onNavigate }: HomeAutom
                       {rem.data.notes && <p className="text-[11px] text-slate-400">{rem.data.notes}</p>}
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleMarkDone(rem)}
-                        aria-label={`Mark ${rem.data.name} done`}
-                        className="h-10 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-black text-white inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <CheckCircle2 className="h-4 w-4" /> Mark done
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingMaintId(rem.id)
-                          setMaintForm({ ...rem.data })
-                          setMaintModal(true)
-                        }}
-                        aria-label={`Edit ${rem.data.name}`}
-                        className="h-10 w-10 rounded-xl bg-slate-800 text-blue-300 inline-flex items-center justify-center cursor-pointer"
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteItem(rem.id, rem.data.name)}
-                        aria-label={`Delete ${rem.data.name}`}
-                        className="h-10 w-10 rounded-xl bg-rose-950/50 text-rose-300 inline-flex items-center justify-center cursor-pointer"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      <HealthTooltip content="Sets last done to today and moves the next due date forward.">
+                        <button
+                          type="button"
+                          onClick={() => handleMarkDone(rem)}
+                          aria-label={`Mark ${rem.data.name} done`}
+                          className="h-10 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-black text-white inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <CheckCircle2 className="h-4 w-4" /> Mark done
+                        </button>
+                      </HealthTooltip>
+                      <HealthTooltip content="Edit this reminder's name, repeat interval, or due dates.">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingMaintId(rem.id)
+                            setMaintForm({ ...rem.data })
+                            setMaintModal(true)
+                          }}
+                          aria-label={`Edit ${rem.data.name}`}
+                          className="h-10 w-10 rounded-xl bg-slate-800 text-blue-300 inline-flex items-center justify-center cursor-pointer"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                      </HealthTooltip>
+                      <HealthTooltip content="Delete this maintenance reminder.">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteItem(rem.id, rem.data.name)}
+                          aria-label={`Delete ${rem.data.name}`}
+                          className="h-10 w-10 rounded-xl bg-rose-950/50 text-rose-300 inline-flex items-center justify-center cursor-pointer"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </HealthTooltip>
                     </div>
                   </div>
                 )
