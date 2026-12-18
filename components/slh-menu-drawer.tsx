@@ -50,6 +50,7 @@ import {
   getRecentPages,
 } from "@/lib/appearance-settings"
 import { buildSlhMenuGroups, findMissingSlhMenuPages, type SlhMenuItem } from "@/lib/slh-menu-config"
+import { getModuleDescription } from "@/lib/module-descriptions"
 
 function MenuIcon({ iconId, className = "h-4 w-4" }: { iconId: string; className?: string }) {
   switch (iconId) {
@@ -575,6 +576,7 @@ export function SlhMenuDrawer({
                           >
                             <button
                               type="button"
+                              title={getModuleDescription(targetFavId || item.id, item.label)}
                               onClick={() => {
                                 onClose()
                                 if (item.isHelp) {

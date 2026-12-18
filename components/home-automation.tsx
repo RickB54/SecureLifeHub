@@ -348,9 +348,9 @@ export default function HomeAutomationPage({ onOpenHelp, onNavigate }: HomeAutom
               {onOpenHelp && (
                 <button
                   type="button"
-                  onClick={() => onOpenHelp("home-automation")}
-                  aria-label="Help for Home Automation"
-                  title="Home Automation Help"
+                  onClick={() => onOpenHelp(`home-automation:home-${tab}`)}
+                  aria-label="Help for current Home Automation tab"
+                  title="Help for current tab"
                   className="p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
                 >
                   <HelpCircle className="h-4 w-4" />
@@ -380,16 +380,17 @@ export default function HomeAutomationPage({ onOpenHelp, onNavigate }: HomeAutom
       <div className="grid grid-cols-4 gap-1.5 p-1 rounded-xl bg-slate-900 border border-white/10">
         {(
           [
-            { id: "devices", label: `Devices (${devices.length})` },
-            { id: "scenes", label: `Scenes (${scenes.length})` },
-            { id: "maintenance", label: `Care (${reminders.length})` },
-            { id: "info", label: "Home Info" },
+            { id: "devices", label: `Devices (${devices.length})`, tip: "Smart device launcher tiles (Android app & warranty)" },
+            { id: "scenes", label: `Scenes (${scenes.length})`, tip: "Tap-through checklists that reset each run" },
+            { id: "maintenance", label: `Care (${reminders.length})`, tip: "Repeating home maintenance reminders" },
+            { id: "info", label: "Home Info", tip: "Text-only house records, Wi-Fi, breakers, paint, contacts & manuals" },
           ] as const
         ).map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setTab(t.id)}
+            title={t.tip}
             aria-label={t.label}
             className={`min-h-[40px] px-2 rounded-lg text-xs font-black transition-colors cursor-pointer ${
               tab === t.id ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"

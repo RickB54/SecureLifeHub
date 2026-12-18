@@ -74,6 +74,7 @@ import {
 } from "@/lib/dashboard-settings"
 import { getControlledAppIdForPage } from "@/lib/app-access-control"
 import { getHomeMaintenanceDueItems, readCachedHomeAutomationItems } from "@/lib/home-automation"
+import { getModuleDescription } from "@/lib/module-descriptions"
 import { computeDashboardTodayStrip, computeTileQuickView } from "@/lib/dashboard-quick-views"
 import { subscribeHealthStore } from "@/lib/health-store"
 import { DashboardSettingsPanel } from "./DashboardSettingsPanel"
@@ -631,20 +632,22 @@ export function DashboardTileGrid({
 
         {/* Line 1: icon + title + subtitle + badge + star + help + expand/collapse chevron */}
         <div className="flex items-center justify-between gap-1.5 relative z-10 min-w-0">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            <div className={`h-8 w-8 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center shrink-0 ${vis.accent}`}>
-              {vis.icon}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1 min-w-0">
-                <h3 className="text-xs sm:text-sm font-black text-white truncate">{label}</h3>
-                {isLocked && <Lock className="h-3 w-3 text-amber-400 shrink-0" />}
+          <HealthTooltip content={getModuleDescription(id, qv.sectionLabel)}>
+            <div className="flex items-center gap-2 min-w-0 flex-1" title={getModuleDescription(id, qv.sectionLabel)}>
+              <div className={`h-8 w-8 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center shrink-0 ${vis.accent}`}>
+                {vis.icon}
               </div>
-              <div className="text-[9px] font-black uppercase tracking-widest text-slate-400 truncate">
-                {qv.sectionLabel}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1 min-w-0">
+                  <h3 className="text-xs sm:text-sm font-black text-white truncate">{label}</h3>
+                  {isLocked && <Lock className="h-3 w-3 text-amber-400 shrink-0" />}
+                </div>
+                <div className="text-[9px] font-black uppercase tracking-widest text-slate-400 truncate">
+                  {qv.sectionLabel}
+                </div>
               </div>
             </div>
-          </div>
+          </HealthTooltip>
 
           <div className="flex items-center gap-0.5 shrink-0">
             <span className={`px-1.5 py-0.5 rounded-full border text-[9px] font-black uppercase tracking-wider whitespace-nowrap ${vis.badgeBg}`}>

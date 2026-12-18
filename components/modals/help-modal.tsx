@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useMemo } from "react"
-import { X, ChevronLeft, ChevronRight, BookOpen, Shield, Heart, Activity, Briefcase, Car, Plane, Target, Settings, HelpCircle, LayoutDashboard, Database, Key, CreditCard, User, Globe, FileText, Smartphone, AlertCircle, Image, Pill, Clock, Sun, RotateCcw, Trash, Lock, DollarSign, Sparkles, Maximize2, Printer, Archive, LayoutGrid, ListTodo, TrendingUp, CheckCircle2, Zap, StickyNote, Pin, Tag, Folder, ChevronDown, ChevronUp, ChevronsDownUp, ChevronsUpDown, Search, RefreshCw, Palette, Calendar, Wrench } from "lucide-react"
+import { X, ChevronLeft, ChevronRight, BookOpen, Shield, Heart, Activity, Briefcase, Car, Plane, Target, Settings, HelpCircle, LayoutDashboard, Database, Key, CreditCard, User, Globe, FileText, Smartphone, AlertCircle, Image, Pill, Clock, Sun, RotateCcw, Trash, Lock, DollarSign, Sparkles, Maximize2, Printer, Archive, LayoutGrid, ListTodo, TrendingUp, CheckCircle2, Zap, StickyNote, Pin, Tag, Folder, ChevronDown, ChevronUp, ChevronsDownUp, ChevronsUpDown, Search, RefreshCw, Palette, Calendar, Wrench, Home } from "lucide-react"
 import Logo from "../logo"
 import { HEALTH_HUB_GUIDE_INTRO, HEALTH_HUB_HELP_SECTIONS } from "@/lib/helpContent"
 import { resolveHelpTarget, MODULE_HELP_SECTIONS, EXTRA_HELP_ALIASES } from "@/lib/module-registry"
@@ -190,6 +190,43 @@ export const HELP_MAP: Record<string, string> = {
 }
 
 const HELP_PAGES: HelpPage[] = [
+    {
+        id: "home-automation",
+        title: "Home Automation",
+        icon: Home,
+        content: (
+            <div className="space-y-5">
+                <p className="text-base text-gray-300 leading-relaxed">
+                    Smart devices, scenes, home reminders and house info. SLH opens each device&apos;s own Android app (it does not control devices directly) and keeps Home Info text-only for minimal Supabase egress.
+                </p>
+
+                <div id="help-home-devices" className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 space-y-1.5">
+                    <h4 className="font-bold text-amber-300 text-xs uppercase tracking-wider">Devices</h4>
+                    <p className="text-xs text-gray-300">Save smart device names, rooms, icons, optional Android package names (Play Store URL after <code>id=</code>), web links, and warranty end dates. On Android, <strong>Open app</strong> uses an intent link with Play Store fallback; on PC/iPhone it reminds you to use your Android phone.</p>
+                </div>
+
+                <div id="help-home-scenes" className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 space-y-1.5">
+                    <h4 className="font-bold text-emerald-300 text-xs uppercase tracking-wider">Scenes</h4>
+                    <p className="text-xs text-gray-300">Tap-through checklists (e.g. Bedtime, Leaving home) that can link to SLH pages like Pill Box or Meds. Checkmarks reset every run and never store or count medication data.</p>
+                </div>
+
+                <div id="help-home-maintenance" className="p-4 rounded-xl bg-cyan-500/10 border border-cyan-500/20 space-y-1.5">
+                    <h4 className="font-bold text-cyan-300 text-xs uppercase tracking-wider">Maintenance (Care)</h4>
+                    <p className="text-xs text-gray-300">Track repeating home tasks (furnace filter, smoke detectors, water heater, gutters, HVAC). <strong>Mark done</strong> sets last-done to today and advances the next due date. Overdue items show in red, due within 14 days in amber, and due items feed the Dashboard <strong>Today</strong> and <strong>Coming up</strong> lists (never Google Calendar).</p>
+                </div>
+
+                <div id="help-home-info" className="p-4 rounded-xl bg-blue-500/10 border border-blue-500/20 space-y-1.5">
+                    <h4 className="font-bold text-blue-300 text-xs uppercase tracking-wider">Home Info (Text-Only + Smart Paste)</h4>
+                    <ul className="list-disc pl-5 text-xs text-gray-300 space-y-1">
+                        <li><strong>Text only keeps Supabase egress very low:</strong> no photo or PDF uploads. Save manufacturer manual links instead of pasting whole manuals. Notes are capped at 10,000 characters.</li>
+                        <li><strong>Smart Paste &amp; Import:</strong> Paste text or import local <code>.txt</code>/<code>.md</code>/<code>.csv</code>/<code>.json</code> files (max 20 KB, parsed on-device). Review and edit every detected field before clicking <strong>Confirm &amp; Save</strong>.</li>
+                        <li><strong>Secrets:</strong> Wi-Fi passwords are extracted out of raw paste text, masked by default, revealed for 60 seconds, and excluded from <strong>Print binder</strong>.</li>
+                        <li><strong>Sections:</strong> Appliances, Wi-Fi (with on-device QR payload), Breaker Panel, Paint &amp; Finishes (color picker), Who to Call, and Manuals &amp; Links — each with its own <strong>?</strong> guide.</li>
+                    </ul>
+                </div>
+            </div>
+        ),
+    },
     {
         id: "todo",
         title: "ToDo",
