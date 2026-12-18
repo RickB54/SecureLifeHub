@@ -36,6 +36,7 @@ const PAGE_LABELS: Record<string, string> = {
   "type-tasks": "ToDo",
   todo: "ToDo",
   contacts: "Contacts",
+  "home-automation": "Home Automation",
   "type-goals": "Goals",
   "type-habits": "Habit Stack",
   "type-vehicles": "Auto",

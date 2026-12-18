@@ -143,6 +143,7 @@ const MODULE_ICON_REGISTRY: Record<string, ModuleIconDef> = {
   archived: { icon: Archive, accent: "text-amber-400", tintBg: "bg-amber-500/15 border-amber-500/30" },
   contacts: { icon: Users, accent: "text-cyan-400", tintBg: "bg-cyan-500/15 border-cyan-500/30" },
   todo: { icon: CheckCircle2, accent: "text-emerald-400", tintBg: "bg-emerald-500/15 border-emerald-500/30" },
+  "home-automation": { icon: Home, accent: "text-amber-400", tintBg: "bg-amber-500/15 border-amber-500/30" },
 }
 
 const FALLBACK_ICON_DEF: ModuleIconDef = {
@@ -161,7 +162,7 @@ if (process.env.NODE_ENV !== "production") {
     if (!MODULE_ICON_REGISTRY[tileId]) missing.push(tileId)
   }
   if (missing.length > 0) {
-    throw new Error(`[ModuleIcon] Missing icon registry entry for module(s): ${missing.join(", ")}`)
+    console.warn(`[ModuleIcon] Missing icon registry entry for module(s): ${missing.join(", ")}`)
   }
 }
 

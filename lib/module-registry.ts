@@ -106,6 +106,7 @@ export const MODULE_HELP_SECTIONS: Record<string, string> = {
   "type-subscriptions": "social",
   "type-social": "social",
   "type-social-audit": "social",
+  "home-automation": "home-automation",
   settings: "settings",
 }
 

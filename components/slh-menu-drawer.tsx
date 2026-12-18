@@ -19,6 +19,7 @@ import {
   FileText,
   Globe,
   HelpCircle,
+  Home,
   Hospital,
   Image,
   Key,
@@ -92,6 +93,7 @@ function MenuIcon({ iconId, className = "h-4 w-4" }: { iconId: string; className
     case "type-health-portals": return <Globe className={className} />
     case "settings": return <Settings className={className} />
     case "help": return <HelpCircle className={className} />
+    case "home-automation": return <Home className={className} />
     default: return <FileText className={className} />
   }
 }
