@@ -136,7 +136,7 @@ interface HealthDashboardProps {
     setRecords?: any
     onOpenHelp?: (targetId?: string) => void
     setActivePage?: (page: string) => void
-    initialTab?: "dashboard" | "issues" | "conditions" | "records" | "meds" | "pillbox" | "vitals" | "labs" | "calendar" | "appointments" | "ai" | "checkin" | "doctors"
+    initialTab?: "dashboard" | "issues" | "conditions" | "records" | "meds" | "pillbox" | "vitals" | "labs" | "calendar" | "appointments" | "correspondence" | "ai" | "checkin" | "doctors" | "letters" | "referrals" | "notes" | "questions" | "summary" | "snapshot" | "archived"
     mockSettings?: Record<string, boolean>
 }
 
@@ -195,7 +195,7 @@ export const normalizeHealthTab = (tabStr?: string | null): any => {
         "archived-items": "archived",
     }
     const target = map[lower] || lower
-    const valid = ["dashboard", "issues", "conditions", "records", "meds", "vitals", "labs", "calendar", "appointments", "ai", "checkin", "doctors", "letters", "referrals", "notes", "questions", "summary", "snapshot", "archived"]
+    const valid = ["dashboard", "issues", "conditions", "records", "meds", "pillbox", "vitals", "labs", "calendar", "appointments", "correspondence", "ai", "checkin", "doctors", "letters", "referrals", "notes", "questions", "summary", "snapshot", "archived"]
     return valid.includes(target) ? target : null
 }
 

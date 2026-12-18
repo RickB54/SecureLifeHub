@@ -306,12 +306,10 @@ export default function HealthNotesPage({
         } catch {}
       }
 
-      setNotes((prev) => {
-        const exists = prev.some((n) => n.id === saved.id)
-        const next = exists ? prev.map((n) => (n.id === saved.id ? saved : n)) : [saved, ...prev]
-        onNotesChanged?.(next)
-        return next
-      })
+      const exists = notes.some((n) => n.id === saved.id)
+      const next = exists ? notes.map((n) => (n.id === saved.id ? saved : n)) : [saved, ...notes]
+      setNotes(next)
+      onNotesChanged?.(next)
       setModalOpen(false)
       setHighlightedId(saved.id)
       persistExpanded({ ...expanded, [saved.id]: true })
@@ -337,11 +335,9 @@ export default function HealthNotesPage({
   const handleDelete = async (note: HealthNote) => {
     if (!window.confirm(`Delete "${note.title || "this note"}"?`)) return
     await deleteHealthNote(note.id, userId)
-    setNotes((prev) => {
-      const next = prev.filter((n) => n.id !== note.id)
-      onNotesChanged?.(next)
-      return next
-    })
+    const next = notes.filter((n) => n.id !== note.id)
+    setNotes(next)
+    onNotesChanged?.(next)
     toast.success("Note deleted")
   }
 

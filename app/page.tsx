@@ -17,6 +17,7 @@ import Header from "@/components/header"
 import Sidebar from "@/components/sidebar"
 import { SlhMenuDrawer } from "@/components/slh-menu-drawer"
 import { recordRecentPage } from "@/lib/appearance-settings"
+import { resolveNavigationTarget } from "@/lib/navigation-resolver"
 import Dashboard from "@/components/dashboard"
 import CentralCalendarPage from "@/components/central-calendar-page"
 import Passwords from "@/components/passwords"
@@ -741,14 +742,12 @@ function HomeContent() {
       case "type-medical-snapshot":
       case "doctor-visit-hub":
       case "type-doctor-visit-hub":
-      case "type-visit-hub-notes":
       case "type-visit-hub-letters":
       case "type-visit-hub-referrals":
       case "type-visit-hub-questions":
       case "type-visit-hub-summary": {
         const sectionMap: Record<string, any> = {
           "type-medical-snapshot": "snapshot",
-          "type-visit-hub-notes": "notes",
           "type-visit-hub-letters": "letters",
           "type-visit-hub-referrals": "referrals",
           "type-visit-hub-questions": "questions",
@@ -767,6 +766,8 @@ function HomeContent() {
           </HealthVoiceScope>
         )
       }
+      case "type-visit-hub-notes":
+        return <HealthVoiceScope><HealthRecords key="type-visit-hub-notes" {...commonProps} initialTab="notes" /></HealthVoiceScope>
       case "type-medical":
         return (
           <HealthInsurance
@@ -780,7 +781,6 @@ function HomeContent() {
         )
       case "type-logins":
         return <Passwords {...commonProps} initialCategoryFilter="Logins" />
-      case "financial-cards":
       case "type-payment-cards":
         return <FinancialCards {...commonProps} />
       case "type-contacts":
@@ -795,7 +795,6 @@ function HomeContent() {
         return <Passwords {...commonProps} initialCategoryFilter="Passports" />
       case "type-identity-cards":
         return <Passwords {...commonProps} initialCategoryFilter="Identity Cards" />
-      case "type-medical":
       case "type-health-insurance":
         return (
           <HealthVoiceScope>
@@ -993,17 +992,19 @@ function HomeContent() {
           activePage={activePage}
           lockedModules={new Set(Object.entries(securitySettings || {}).filter(([k, v]) => Boolean(v?.isLocked) && !unlockedModules.includes(k)).map(([k]) => k))}
           onNavigateHref={(href, itemId) => {
+            const resolved = resolveNavigationTarget(itemId, { securitySettings, unlockedModules })
+            const targetHref = resolved.status === "ok" && resolved.href ? resolved.href : href
             recordRecentPage(itemId)
-            if (href.startsWith("/?page=")) {
-              const url = new URL(href, window.location.origin)
+            if (targetHref.startsWith("/?page=")) {
+              const url = new URL(targetHref, window.location.origin)
               const pageParam = url.searchParams.get("page") || "dashboard"
               if (url.searchParams.get("tab") || url.searchParams.get("ssTab") || url.searchParams.get("view")) {
-                router.push(href)
+                router.push(targetHref)
               } else {
                 handleNavigate(pageParam)
               }
             } else {
-              router.push(href)
+              router.push(targetHref)
             }
           }}
           onOpenHelp={() => commonProps.onOpenHelp(activePage)}
