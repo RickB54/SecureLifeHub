@@ -129,13 +129,23 @@ export function SlhMenuDrawer({
     health: false,
   })
   const [mounted, setMounted] = useState(false)
+  const [dragX, setDragX] = useState<number | null>(null)
+  const [reducedMotion, setReducedMotion] = useState(false)
 
   const drawerRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null)
+  const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null)
+  const edgeSwipeRef = useRef<{ x: number; y: number; time: number; horizontal: boolean } | null>(null)
 
   useEffect(() => {
     setMounted(true)
+    if (typeof window !== "undefined" && window.matchMedia) {
+      const mq = window.matchMedia("(prefers-reduced-motion: reduce)")
+      setReducedMotion(mq.matches)
+      const listener = (e: MediaQueryListEvent) => setReducedMotion(e.matches)
+      mq.addEventListener?.("change", listener)
+      return () => mq.removeEventListener?.("change", listener)
+    }
     if (process.env.NODE_ENV !== "production") {
       const missing = findMissingSlhMenuPages()
       if (missing.length > 0) {
@@ -262,21 +272,128 @@ export function SlhMenuDrawer({
     saveGroupState(next)
   }
 
+  // Helper: ignore edge swipes while a modal, lock screen, or fullscreen view is active
+  const isSwipeBlocked = (target: EventTarget | null) => {
+    if (typeof document === "undefined") return true
+    if (document.querySelector('[role="dialog"][aria-modal="true"], [data-slh-fullscreen="true"]')) return true
+    if (target instanceof HTMLElement) {
+      if (target.closest('[role="dialog"], [aria-modal="true"], [data-no-edge-swipe="true"]')) return true
+    }
+    return false
+  }
+
+  const handleEdgeTouchStart = (e: React.TouchEvent) => {
+    if (open || !onOpen || e.touches.length !== 1) return
+    if (isSwipeBlocked(e.target)) return
+    const t = e.touches[0]
+    edgeSwipeRef.current = { x: t.clientX, y: t.clientY, time: Date.now(), horizontal: false }
+  }
+
+  const handleEdgeTouchMove = (e: React.TouchEvent) => {
+    const start = edgeSwipeRef.current
+    if (!start || e.touches.length !== 1) return
+    const t = e.touches[0]
+    const dx = t.clientX - start.x
+    const dy = Math.abs(t.clientY - start.y)
+    if (!start.horizontal) {
+      if (dy > 14 && dy > Math.abs(dx)) {
+        edgeSwipeRef.current = null
+        setDragX(null)
+        return
+      }
+      if (dx > 10 && dx > dy * 1.4) {
+        start.horizontal = true
+      }
+    }
+    if (start.horizontal) {
+      if (e.cancelable) e.preventDefault()
+      setDragX(Math.max(0, Math.min(340, dx)))
+    }
+  }
+
+  const handleEdgeTouchEnd = (e: React.TouchEvent) => {
+    const start = edgeSwipeRef.current
+    edgeSwipeRef.current = null
+    if (!start || !onOpen) {
+      setDragX(null)
+      return
+    }
+    const endX = e.changedTouches[0]?.clientX ?? start.x
+    const dx = endX - start.x
+    const dt = Math.max(1, Date.now() - start.time)
+    const velocity = dx / dt // px/ms
+    setDragX(null)
+    if (start.horizontal && (dx >= 40 || dx >= 320 * 0.35 || velocity > 0.35)) {
+      onOpen()
+    }
+  }
+
   if (!mounted) return null
 
   if (!open) {
     if (!showEdgeHandle || !onOpen) return null
+    const drawerWidth = 320
+    const isDragging = dragX !== null && dragX > 0
     return createPortal(
-      <button
-        type="button"
-        onClick={onOpen}
-        aria-label="Open side panel"
-        title="Open side panel"
-        style={{ left: "env(safe-area-inset-left, 0px)" }}
-        className="fixed top-1/2 -translate-y-1/2 z-[9500] h-16 min-h-[44px] w-4 rounded-r-lg bg-blue-600 hover:bg-blue-500 active:bg-blue-700 border border-l-0 border-blue-300/70 text-white flex items-center justify-center shadow-[0_2px_12px_rgba(37,99,235,0.55)] transition-colors cursor-pointer touch-manipulation"
-      >
-        <ChevronRight className="h-3.5 w-3.5 stroke-[2.5]" />
-      </button>,
+      <>
+        {/* Invisible left-edge swipe-to-open zone (starts 4px in to avoid fighting Android Back gesture) */}
+        <div
+          aria-hidden="true"
+          data-slh-edge-swipe-zone="true"
+          onTouchStart={handleEdgeTouchStart}
+          onTouchMove={handleEdgeTouchMove}
+          onTouchEnd={handleEdgeTouchEnd}
+          onTouchCancel={() => {
+            edgeSwipeRef.current = null
+            setDragX(null)
+          }}
+          style={{
+            left: "calc(env(safe-area-inset-left, 0px) + 4px)",
+            top: "56px",
+            bottom: "env(safe-area-inset-bottom, 0px)",
+            touchAction: "pan-y",
+          }}
+          className="fixed w-[28px] z-[9490] bg-transparent"
+        />
+
+        {/* Visual drag preview when pulling open from the left edge */}
+        {isDragging && (
+          <div
+            aria-hidden="true"
+            style={{
+              transform: `translateX(${dragX - drawerWidth}px)`,
+              width: `${drawerWidth}px`,
+            }}
+            className={`fixed top-0 left-0 h-[100dvh] z-[9510] bg-slate-950/95 border-r border-white/15 shadow-2xl pointer-events-none ${
+              reducedMotion ? "" : "transition-none"
+            }`}
+          />
+        )}
+
+        {/* Solid blue 16x64px left-edge handle with 44px-wide touch target */}
+        <button
+          type="button"
+          onClick={onOpen}
+          onTouchStart={handleEdgeTouchStart}
+          onTouchMove={handleEdgeTouchMove}
+          onTouchEnd={handleEdgeTouchEnd}
+          onTouchCancel={() => {
+            edgeSwipeRef.current = null
+            setDragX(null)
+          }}
+          aria-label="Open side panel"
+          title="Open side panel"
+          style={{
+            left: "env(safe-area-inset-left, 0px)",
+            touchAction: "pan-y",
+          }}
+          className="fixed top-1/2 -translate-y-1/2 z-[9500] h-[64px] min-h-[44px] w-[44px] flex items-center justify-start bg-transparent cursor-pointer touch-manipulation focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+        >
+          <span className="h-[64px] w-[16px] rounded-r-lg bg-blue-600 hover:bg-blue-500 active:bg-blue-700 border border-l-0 border-blue-300/70 text-white flex items-center justify-center shadow-[0_2px_12px_rgba(37,99,235,0.55)] transition-colors">
+            <ChevronRight className="h-3.5 w-3.5 stroke-[2.5]" />
+          </span>
+        </button>
+      </>,
       document.body
     )
   }
@@ -301,7 +418,7 @@ export function SlhMenuDrawer({
         aria-label="SLH Menu"
         onTouchStart={(e) => {
           if (e.touches.length === 1) {
-            touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }
+            touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, time: Date.now() }
           }
         }}
         onTouchEnd={(e) => {
@@ -311,7 +428,9 @@ export function SlhMenuDrawer({
           touchStartRef.current = null
           if (dy < 60 && dx <= -50) onClose()
         }}
-        className="relative z-10 w-[86vw] max-w-[340px] h-[100dvh] bg-slate-950 border-r border-white/10 shadow-2xl flex flex-col text-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+        className={`relative z-10 w-[86vw] max-w-[340px] h-[100dvh] bg-slate-950 border-r border-white/10 shadow-2xl flex flex-col text-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] ${
+          reducedMotion ? "" : "animate-in slide-in-from-left duration-200"
+        }`}
       >
         {/* Header */}
         <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">

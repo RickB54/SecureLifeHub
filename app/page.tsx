@@ -989,7 +989,7 @@ function HomeContent() {
         <SlhMenuDrawer
           open={slhMenuOpen}
           onOpen={() => setSlhMenuOpen(true)}
-          showEdgeHandle={!isHealthHubPage(activePage) && activePage !== "type-gdft" && activePage !== "type-app-dev-journal" && activePage !== "type-ag-tracker" && activePage !== "type-social-security" && activePage !== "secure-database"}
+          showEdgeHandle={!isLocked && Boolean(user)}
           onClose={() => setSlhMenuOpen(false)}
           activePage={activePage}
           lockedModules={new Set(Object.entries(securitySettings || {}).filter(([k, v]) => Boolean(v?.isLocked) && !unlockedModules.includes(k)).map(([k]) => k))}
