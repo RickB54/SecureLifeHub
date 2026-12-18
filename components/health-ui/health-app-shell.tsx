@@ -415,19 +415,24 @@ export function HealthAppShell({
       {/* MAIN CONTENT */}
       <div data-scroll-container="true" className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden relative">{children}</div>
 
-      {/* ALWAYS-VISIBLE SLIM LEFT-EDGE HANDLE TO OPEN HEALTH MENU */}
-      {!menuOpen && (
-        <HealthTooltip content="Tap or swipe right to open the Health menu" side="right">
-          <button
-            type="button"
-            onClick={() => setMenuOpen(true)}
-            aria-label="Open Health slide-out menu"
-            className="fixed left-0 top-1/2 -translate-y-1/2 z-[9500] h-16 w-4 rounded-r-lg bg-blue-600/70 hover:bg-blue-500/90 border border-l-0 border-blue-400/50 text-white flex items-center justify-center shadow-lg transition-all cursor-pointer"
-          >
-            <ChevronRight className="h-3.5 w-3.5" />
-          </button>
-        </HealthTooltip>
-      )}
+      {/* ALWAYS-VISIBLE SOLID BLUE LEFT-EDGE HANDLE TO OPEN HEALTH MENU (portaled above overflow/z-index) */}
+      {!menuOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <HealthTooltip content="Open side panel" side="right">
+            <button
+              type="button"
+              onClick={() => setMenuOpen(true)}
+              aria-label="Open side panel"
+              title="Open side panel"
+              style={{ left: "env(safe-area-inset-left, 0px)" }}
+              className="fixed top-1/2 -translate-y-1/2 z-[9500] h-16 min-h-[44px] w-4 rounded-r-lg bg-blue-600 hover:bg-blue-500 active:bg-blue-700 border border-l-0 border-blue-300/70 text-white flex items-center justify-center shadow-[0_2px_12px_rgba(37,99,235,0.55)] transition-colors cursor-pointer touch-manipulation"
+            >
+              <ChevronRight className="h-3.5 w-3.5 stroke-[2.5]" />
+            </button>
+          </HealthTooltip>,
+          document.body
+        )}
 
       {/* HEALTH SLIDE-OUT MENU (82% width, max 320px, dimmed backdrop, accordion sections) */}
       {menuOpen &&

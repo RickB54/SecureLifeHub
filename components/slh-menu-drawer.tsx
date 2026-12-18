@@ -98,6 +98,8 @@ function MenuIcon({ iconId, className = "h-4 w-4" }: { iconId: string; className
 
 export interface SlhMenuDrawerProps {
   open: boolean
+  onOpen?: () => void
+  showEdgeHandle?: boolean
   onClose: () => void
   activePage: string
   lockedModules?: Set<string>
@@ -107,6 +109,8 @@ export interface SlhMenuDrawerProps {
 
 export function SlhMenuDrawer({
   open,
+  onOpen,
+  showEdgeHandle = false,
   onClose,
   activePage,
   lockedModules,
@@ -258,7 +262,24 @@ export function SlhMenuDrawer({
     saveGroupState(next)
   }
 
-  if (!mounted || !open) return null
+  if (!mounted) return null
+
+  if (!open) {
+    if (!showEdgeHandle || !onOpen) return null
+    return createPortal(
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label="Open side panel"
+        title="Open side panel"
+        style={{ left: "env(safe-area-inset-left, 0px)" }}
+        className="fixed top-1/2 -translate-y-1/2 z-[9500] h-16 min-h-[44px] w-4 rounded-r-lg bg-blue-600 hover:bg-blue-500 active:bg-blue-700 border border-l-0 border-blue-300/70 text-white flex items-center justify-center shadow-[0_2px_12px_rgba(37,99,235,0.55)] transition-colors cursor-pointer touch-manipulation"
+      >
+        <ChevronRight className="h-3.5 w-3.5 stroke-[2.5]" />
+      </button>,
+      document.body
+    )
+  }
 
   const displayName = user?.user_metadata?.full_name || user?.email?.split("@")[0] || "User"
   const email = user?.email || ""
