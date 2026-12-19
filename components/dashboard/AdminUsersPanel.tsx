@@ -32,25 +32,34 @@ import { toast } from "sonner"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import { AdminHelpPanel } from "@/components/dashboard/AdminHelpPanel"
 import {
+  EGRESS_WARNING_NOTE,
   PANEL_OPEN_LS_KEY,
   QUICK_NOTE_TEMPLATES,
   SUMMARY_THROTTLE_MS,
+  cleanupAdminTestData,
+  computeEgressWarning,
   computeUserStatus,
   computeUserWarnings,
+  dedupeAppsByOpens,
   fetchAdminPanelSettings,
   fetchAdminRecentActivity,
+  fetchAdminTestDataCounts,
   fetchAdminUserDetail,
   formatKb,
   getDefaultAdminDisplayPrefs,
   getUserEffectiveLimits,
   isAdminPanelEmail,
+  isTestUserRow,
   loadAdminDisplayPrefs,
   loadCachedAdminSummary,
   loadPanelEgressStats,
   pruneOldActivity,
   runAdminUserSummaryCheck,
   saveAdminDisplayPrefs,
+  saveCachedAdminSummary,
   sendAdminUserNote,
+  setAdminUserFlag,
+  summarizeTestAccountsByApp,
   updateAdminPanelSettings,
   type AdminDisplayPrefs,
   type AdminPanelSettingsRow,
@@ -104,6 +113,7 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
   const [noteMessage, setNoteMessage] = useState("")
   const [noteSeverity, setNoteSeverity] = useState<"info" | "warning" | "important">("info")
   const [sendingNote, setSendingNote] = useState(false)
+  const [expandedTestApp, setExpandedTestApp] = useState<string | null>(null)
 
   // Load ONLY local cache on mount — ZERO Supabase queries on dashboard open!
   useEffect(() => {
@@ -117,23 +127,39 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
   }, [isAdmin])
 
   const rows = cached?.rows || []
+  const realUsers = useMemo(() => rows.filter((u) => !isTestUserRow(u)), [rows])
+  const testUsers = useMemo(() => rows.filter((u) => isTestUserRow(u)), [rows])
+  const countedUsers = prefs.includeTestInTotals ? rows : realUsers
+  const testAppSummary = useMemo(() => summarizeTestAccountsByApp(testUsers), [testUsers])
+
   const monitoringOff = settingsRow?.monitoring_enabled === false
   const dailyCap = settingsRow?.daily_check_cap ?? 2
   const checksToday = settingsRow?.checks_today ?? 0
   const capReached = checksToday >= dailyCap
 
+  const egressWarningUsers = useMemo(() => {
+    return countedUsers
+      .map((u) => ({ user: u, warn: computeEgressWarning(u, prefs) }))
+      .filter((x) => x.warn.level !== "none")
+  }, [countedUsers, prefs])
+
   const attentionCount = useMemo(() => {
-    return rows.filter((u) => computeUserWarnings(u, prefs, detailsByUser[u.user_id]).length > 0 || u.unread_replies > 0).length
-  }, [rows, prefs, detailsByUser])
+    return countedUsers.filter(
+      (u) => computeUserWarnings(u, prefs, detailsByUser[u.user_id]).length > 0 || u.unread_replies > 0
+    ).length
+  }, [countedUsers, prefs, detailsByUser])
 
   const newestSignIn = useMemo(() => {
-    const valid = rows.map((r) => r.last_sign_in_at).filter(Boolean) as string[]
+    const valid = countedUsers.map((r) => r.last_sign_in_at).filter(Boolean) as string[]
     if (valid.length === 0) return "—"
     valid.sort((a, b) => Date.parse(b) - Date.parse(a))
     return formatShortDate(valid[0])
-  }, [rows])
+  }, [countedUsers])
 
-  const combinedEgress30dKb = useMemo(() => rows.reduce((sum, r) => sum + (r.est_egress_30d_kb || 0), 0), [rows])
+  const combinedEgress30dKb = useMemo(
+    () => countedUsers.reduce((sum, r) => sum + (r.est_egress_30d_kb || 0), 0),
+    [countedUsers]
+  )
   const planEgressKb = (settingsRow?.plan_egress_gb ?? 5) * 1024 * 1024
 
   // Non-admins see NOTHING: no panel, no empty box, no queries
@@ -252,6 +278,65 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
     saveAdminDisplayPrefs(next)
   }
 
+  const handleToggleTestFlag = async (u: AdminUserSummaryRow) => {
+    const nextIsTest = !isTestUserRow(u)
+    const ok = await setAdminUserFlag(u.user_id, nextIsTest, u.label ?? null)
+    if (!ok) {
+      toast.error("Could not update test flag")
+      return
+    }
+    const nextRows = rows.map((r) => (r.user_id === u.user_id ? { ...r, is_test: nextIsTest } : r))
+    const nextCached = { asOf: cached?.asOf || new Date().toISOString(), rows: nextRows }
+    setCached(nextCached)
+    saveCachedAdminSummary(nextCached)
+    toast.success(nextIsTest ? `Marked ${u.email} as test` : `Marked ${u.email} as real`)
+  }
+
+  const handleEditLabel = async (u: AdminUserSummaryRow) => {
+    const next = window.prompt(`Label for ${u.email}:`, u.label || "")
+    if (next === null) return
+    const ok = await setAdminUserFlag(u.user_id, isTestUserRow(u), next.trim() || null)
+    if (!ok) {
+      toast.error("Could not save label")
+      return
+    }
+    const nextRows = rows.map((r) => (r.user_id === u.user_id ? { ...r, label: next.trim() || null } : r))
+    const nextCached = { asOf: cached?.asOf || new Date().toISOString(), rows: nextRows }
+    setCached(nextCached)
+    saveCachedAdminSummary(nextCached)
+    toast.success("Label saved")
+  }
+
+  const handleOpenEgressNote = (u: AdminUserSummaryRow, level: "warn" | "amber" | "red") => {
+    setNoteTarget(u)
+    setNoteMessage(EGRESS_WARNING_NOTE)
+    setNoteSeverity(level === "red" ? "important" : "warning")
+  }
+
+  const handleCleanupTestData = async () => {
+    const counts = await fetchAdminTestDataCounts()
+    refreshStats()
+    if (!counts) {
+      toast.error("Could not load test data counts")
+      return
+    }
+    const msg =
+      `Delete usage data for ${counts.test_users} test account(s)?\n` +
+      `- Daily activity rows: ${counts.daily_rows}\n` +
+      `- Session rows: ${counts.session_rows}\n` +
+      `- Note rows: ${counts.note_rows}\n` +
+      `- Size cache rows: ${counts.size_cache_rows}\n\n` +
+      `Auth users and app content will NOT be deleted.`
+    if (!window.confirm(msg)) return
+    const res = await cleanupAdminTestData()
+    refreshStats()
+    if (res) {
+      toast.success(`Cleaned ${res.deleted_daily} daily, ${res.deleted_sessions} sessions, ${res.deleted_notes} notes`)
+    } else {
+      toast.error("Cleanup failed")
+    }
+  }
+
   const handlePrune = async () => {
     if (!window.confirm("Delete activity and session rows older than 90 days?")) return
     const res = await pruneOldActivity()
@@ -296,7 +381,12 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
           >
             {open ? <ChevronDown className="h-4 w-4 shrink-0" /> : <ChevronRight className="h-4 w-4 shrink-0" />}
             <Users className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Users ({rows.length})</span>
+            <span className="truncate">Users ({countedUsers.length})</span>
+            {egressWarningUsers.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-bold shrink-0">
+                {egressWarningUsers.length} egress warning{egressWarningUsers.length === 1 ? "" : "s"}
+              </span>
+            )}
             {attentionCount > 0 && (
               <span
                 aria-label={`${attentionCount} user(s) need attention`}
@@ -380,6 +470,30 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
           {error && (
             <div className="rounded-lg bg-rose-950/60 border border-rose-500/40 px-3 py-2 text-[11px] text-rose-200">
               {error}
+            </div>
+          )}
+
+          {/* Top Egress Warnings Banner */}
+          {egressWarningUsers.length > 0 && (
+            <div className="rounded-xl bg-amber-950/45 border border-amber-500/35 p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-black text-amber-200">
+                <span>{egressWarningUsers.length} Egress warning{egressWarningUsers.length === 1 ? "" : "s"}</span>
+                <span className="text-[10px] font-normal text-amber-300/80">as of {cached?.asOf ? formatShortDate(cached.asOf) : "never"}</span>
+              </div>
+              {egressWarningUsers.map(({ user: u, warn }) => (
+                <div key={u.user_id} className="flex items-center justify-between gap-2 flex-wrap text-[11px]">
+                  <span className={warn.level === "red" ? "text-rose-200 font-bold" : "text-amber-100"}>
+                    {u.email}: {warn.messages.join(" · ")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenEgressNote(u, warn.level === "red" ? "red" : "amber")}
+                    className="h-6 px-2 rounded bg-amber-600/80 hover:bg-amber-500 text-[10px] font-bold text-white cursor-pointer"
+                  >
+                    Send note
+                  </button>
+                </div>
+              ))}
             </div>
           )}
 
@@ -530,6 +644,77 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                       />
                     </label>
                   </HealthTooltip>
+
+                  <HealthTooltip content="Egress soft-limit warning threshold (default 50%).">
+                    <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
+                      <span>Egress warn (%)</span>
+                      <input
+                        type="number"
+                        min={10}
+                        max={95}
+                        aria-label="Egress warning threshold"
+                        value={prefs.egressWarnPct}
+                        onChange={(e) => handleDisplayPrefChange({ ...prefs, egressWarnPct: Math.min(95, Math.max(10, Number(e.target.value || 50))) })}
+                        className="w-16 h-7 px-2 rounded bg-slate-950 border border-slate-700 text-white"
+                      />
+                    </label>
+                  </HealthTooltip>
+
+                  <HealthTooltip content="Egress amber escalation threshold (default 75%).">
+                    <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
+                      <span>Egress amber (%)</span>
+                      <input
+                        type="number"
+                        min={20}
+                        max={99}
+                        aria-label="Egress amber threshold"
+                        value={prefs.egressAmberPct}
+                        onChange={(e) => handleDisplayPrefChange({ ...prefs, egressAmberPct: Math.min(99, Math.max(20, Number(e.target.value || 75))) })}
+                        className="w-16 h-7 px-2 rounded bg-slate-950 border border-slate-700 text-white"
+                      />
+                    </label>
+                  </HealthTooltip>
+
+                  <HealthTooltip content="Egress red critical threshold (default 90%).">
+                    <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
+                      <span>Egress red (%)</span>
+                      <input
+                        type="number"
+                        min={30}
+                        max={100}
+                        aria-label="Egress red threshold"
+                        value={prefs.egressRedPct}
+                        onChange={(e) => handleDisplayPrefChange({ ...prefs, egressRedPct: Math.min(100, Math.max(30, Number(e.target.value || 90))) })}
+                        className="w-16 h-7 px-2 rounded bg-slate-950 border border-slate-700 text-white"
+                      />
+                    </label>
+                  </HealthTooltip>
+
+                  <HealthTooltip content="Hide test accounts completely from the Users list.">
+                    <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
+                      <span>Hide test accounts</span>
+                      <input
+                        type="checkbox"
+                        aria-label="Hide test accounts"
+                        checked={prefs.hideTestAccounts}
+                        onChange={(e) => handleDisplayPrefChange({ ...prefs, hideTestAccounts: e.target.checked })}
+                        className="accent-emerald-500"
+                      />
+                    </label>
+                  </HealthTooltip>
+
+                  <HealthTooltip content="Include test accounts in header counts, totals, and warnings (default OFF).">
+                    <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
+                      <span>Include test in totals</span>
+                      <input
+                        type="checkbox"
+                        aria-label="Include test accounts in totals"
+                        checked={prefs.includeTestInTotals}
+                        onChange={(e) => handleDisplayPrefChange({ ...prefs, includeTestInTotals: e.target.checked })}
+                        className="accent-emerald-500"
+                      />
+                    </label>
+                  </HealthTooltip>
                 </div>
               ) : (
                 <div className="text-[11px] text-slate-400">Loading settings...</div>
@@ -539,41 +724,64 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                 <span className="text-[10px] text-slate-400">
                   Est. panel egress: {formatKb(egressStats.dayBytes / 1024)} today / {formatKb(egressStats.monthBytes / 1024)} month
                 </span>
-                <HealthTooltip content="Delete activity and session rows older than 90 days.">
-                  <button
-                    type="button"
-                    onClick={() => void handlePrune()}
-                    aria-label="Prune activity data older than 90 days"
-                    className="h-7 px-2.5 rounded-lg bg-rose-950/60 border border-rose-500/30 text-rose-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Trash2 className="h-3 w-3" /> Prune old data now
-                  </button>
-                </HealthTooltip>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <HealthTooltip content="Delete usage rows (daily, sessions, notes, cache) belonging only to users flagged as test.">
+                    <button
+                      type="button"
+                      onClick={() => void handleCleanupTestData()}
+                      aria-label="Clean up test account data"
+                      className="h-7 px-2.5 rounded-lg bg-amber-950/60 border border-amber-500/30 text-amber-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" /> Clean up test data
+                    </button>
+                  </HealthTooltip>
+                  <HealthTooltip content="Delete activity and session rows older than 90 days.">
+                    <button
+                      type="button"
+                      onClick={() => void handlePrune()}
+                      aria-label="Prune activity data older than 90 days"
+                      className="h-7 px-2.5 rounded-lg bg-rose-950/60 border border-rose-500/30 text-rose-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" /> Prune old data now
+                    </button>
+                  </HealthTooltip>
+                </div>
               </div>
             </div>
           )}
 
-          {/* User Rows */}
+          {/* User Rows (real users first, then collapsible Test accounts group) */}
           {rows.length === 0 ? (
             <div className="p-4 rounded-xl bg-slate-950/60 border border-white/5 text-center text-slate-400">
               No cached summary yet. Tap <strong>Check now</strong> to load user usage metrics.
             </div>
           ) : (
             <div className="space-y-2">
-              {rows.map((u) => {
+              {realUsers.map((u) => {
                 const status = computeUserStatus(u, prefs)
                 const detail = detailsByUser[u.user_id]
                 const warnings = computeUserWarnings(u, prefs, detail)
+                const ew = computeEgressWarning(u, prefs)
                 const limits = getUserEffectiveLimits(u.user_id, prefs)
                 const dataPct = Math.min(100, (u.total_size_kb / 1024 / limits.dataMb) * 100)
                 const egressPct = Math.min(100, (u.est_egress_30d_kb / 1024 / limits.egressMb) * 100)
                 const isExpanded = expandedUserId === u.user_id
+                const dedupedApps = detail ? dedupeAppsByOpens(detail.opens_by_app) : []
+                const uniqueTopApps = Array.from(new Set(u.top_apps || [])).slice(0, 3)
                 const statusTone =
                   status === "Active"
                     ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
                     : status === "Near limit"
                       ? "bg-rose-500/15 text-rose-300 border-rose-500/30"
                       : "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                const egressBarColor =
+                  ew.level === "red"
+                    ? "bg-rose-500"
+                    : ew.level === "amber"
+                      ? "bg-amber-500"
+                      : ew.level === "warn"
+                        ? "bg-yellow-400"
+                        : "bg-emerald-500"
 
                 return (
                   <div key={u.user_id} className="rounded-xl bg-slate-950/80 border border-white/10 overflow-hidden">
@@ -584,13 +792,25 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                           onClick={() => void handleToggleUser(u)}
                           aria-expanded={isExpanded}
                           aria-label={`Toggle details for ${u.email}`}
-                          className="flex items-center gap-1.5 text-left min-w-0 cursor-pointer"
+                          className="flex items-center gap-1.5 text-left min-w-0 cursor-pointer flex-wrap"
                         >
                           {isExpanded ? <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" /> : <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />}
                           <span className="font-bold text-slate-100 truncate">{u.email}</span>
+                          {u.label && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] text-slate-300">{u.label}</span>
+                          )}
                           <span className={`px-1.5 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${statusTone}`}>
                             {status}
                           </span>
+                          {ew.level !== "none" && (
+                            <span className={`px-1.5 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${
+                              ew.level === "red"
+                                ? "bg-rose-500/20 border-rose-400/40 text-rose-200"
+                                : "bg-amber-500/20 border-amber-400/40 text-amber-200"
+                            }`}>
+                              {Math.round(ew.pct)}% egress
+                            </span>
+                          )}
                           {u.unread_replies > 0 && (
                             <span className="px-1.5 py-0.5 rounded-full bg-blue-500/20 border border-blue-400/40 text-blue-200 text-[10px] font-bold shrink-0 inline-flex items-center gap-1">
                               <Mail className="h-2.5 w-2.5" /> {u.unread_replies}
@@ -598,7 +818,25 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                           )}
                         </button>
 
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex items-center gap-1 shrink-0 flex-wrap">
+                          <HealthTooltip content="Edit label for this user.">
+                            <button
+                              type="button"
+                              onClick={() => void handleEditLabel(u)}
+                              className="h-7 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold cursor-pointer"
+                            >
+                              Label
+                            </button>
+                          </HealthTooltip>
+                          <HealthTooltip content="Move this account into the Test accounts group.">
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleTestFlag(u)}
+                              className="h-7 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold cursor-pointer"
+                            >
+                              Mark as test
+                            </button>
+                          </HealthTooltip>
                           <HealthTooltip content="Copy user email address.">
                             <button
                               type="button"
@@ -615,7 +853,7 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                           <HealthTooltip content="Send a short note to this user.">
                             <button
                               type="button"
-                              onClick={() => setNoteTarget(u)}
+                              onClick={() => (ew.level !== "none" ? handleOpenEgressNote(u, ew.level) : setNoteTarget(u))}
                               aria-label={`Send note to ${u.email}`}
                               className="h-7 px-2 rounded-lg bg-blue-600/80 hover:bg-blue-500 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
                             >
@@ -648,14 +886,14 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                             <span>{formatKb(u.est_egress_30d_kb)} / {limits.egressMb} MB</span>
                           </div>
                           <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
-                            <div className={`h-full ${egressPct >= prefs.warnPct ? "bg-amber-500" : "bg-emerald-500"}`} style={{ width: `${egressPct}%` }} />
+                            <div className={`h-full ${egressBarColor}`} style={{ width: `${egressPct}%` }} />
                           </div>
                         </div>
                       </div>
 
-                      {u.top_apps?.length > 0 && (
+                      {uniqueTopApps.length > 0 && (
                         <div className="flex items-center gap-1 flex-wrap">
-                          {u.top_apps.slice(0, 3).map((app) => (
+                          {uniqueTopApps.map((app) => (
                             <span key={app} className="px-2 py-0.5 rounded-full bg-slate-800 text-[10px] text-slate-300">
                               {app}
                             </span>
@@ -668,12 +906,13 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                     {isExpanded && (
                       <div className="p-3 border-t border-white/10 bg-slate-900/50 space-y-3">
                         {warnings.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5">
+                          <div className="flex flex-wrap gap-1.5 items-center">
                             {warnings.map((w, i) => (
                               <span key={i} className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-[10px] text-amber-200 font-bold">
                                 {w}
                               </span>
                             ))}
+                            <span className="text-[10px] text-slate-500">as of {cached?.asOf ? formatShortDate(cached.asOf) : "never"}</span>
                           </div>
                         )}
 
@@ -681,7 +920,6 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                           <div className="text-[11px] text-slate-400">Loading analytics...</div>
                         ) : detail ? (
                           <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-                            {/* 30d Egress Line */}
                             <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
                               <div className="text-[10px] font-bold text-slate-300 mb-1">Est. Egress by Day (30d)</div>
                               <div className="h-32">
@@ -696,12 +934,11 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                               </div>
                             </div>
 
-                            {/* Opens by App Bar */}
                             <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
                               <div className="text-[10px] font-bold text-slate-300 mb-1">Apps by Opens (30d)</div>
                               <div className="h-32">
                                 <ResponsiveContainer width="100%" height="100%">
-                                  <BarChart data={detail.opens_by_app.slice(0, 8)}>
+                                  <BarChart data={dedupedApps.slice(0, 8)}>
                                     <XAxis dataKey="app_id" tick={{ fontSize: 9, fill: "#94a3b8" }} />
                                     <YAxis hide />
                                     <RechartsTooltip />
@@ -711,7 +948,6 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                               </div>
                             </div>
 
-                            {/* Size by App Donut */}
                             <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
                               <div className="text-[10px] font-bold text-slate-300 mb-1">Data Size by App (KB)</div>
                               <div className="h-32">
@@ -734,7 +970,6 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                               </div>
                             </div>
 
-                            {/* Last 20 Sessions */}
                             <div className="lg:col-span-2 p-2.5 rounded-xl bg-slate-950 border border-slate-800 max-h-40 overflow-y-auto">
                               <div className="text-[10px] font-bold text-slate-300 mb-1">Last 20 Sign-ins</div>
                               <div className="space-y-1 text-[10px]">
@@ -748,13 +983,12 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                               </div>
                             </div>
 
-                            {/* Last Activity per App */}
                             <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 max-h-40 overflow-y-auto">
                               <div className="text-[10px] font-bold text-slate-300 mb-1">Last Activity per App</div>
                               <div className="space-y-1 text-[10px]">
-                                {detail.opens_by_app.map((a) => (
+                                {dedupedApps.map((a) => (
                                   <div key={a.app_id} className="flex justify-between text-slate-400">
-                                    <span className="truncate">{a.app_id}</span>
+                                    <span className="truncate">{a.app_id} ({a.opens})</span>
                                     <span className="shrink-0 text-slate-200">{a.last_day}</span>
                                   </div>
                                 ))}
@@ -769,6 +1003,81 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                   </div>
                 )
               })}
+
+              {/* Collapsible Test Accounts Group (collapsed by default, remembered) */}
+              {!prefs.hideTestAccounts && testUsers.length > 0 && (
+                <div className="rounded-xl bg-slate-950/60 border border-slate-800 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => handleDisplayPrefChange({ ...prefs, testGroupOpen: !prefs.testGroupOpen })}
+                    aria-expanded={prefs.testGroupOpen}
+                    className="w-full px-3 py-2 flex items-center justify-between text-xs font-bold text-slate-300 hover:bg-slate-900 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      {prefs.testGroupOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                      Test accounts ({testUsers.length})
+                    </span>
+                    <span className="text-[10px] text-slate-500">
+                      {prefs.includeTestInTotals ? "Included in totals" : "Excluded from totals & warnings"}
+                    </span>
+                  </button>
+
+                  {prefs.testGroupOpen && (
+                    <div className="p-3 pt-2 border-t border-slate-800 space-y-2">
+                      {testAppSummary.length > 0 && (
+                        <div className="space-y-1">
+                          {testAppSummary.map((s) => (
+                            <div key={s.app_id} className="rounded-lg bg-slate-900/80 border border-slate-800 px-2.5 py-1.5 text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() => setExpandedTestApp(expandedTestApp === s.app_id ? null : s.app_id)}
+                                className="w-full flex items-center justify-between text-left cursor-pointer"
+                              >
+                                <span className="font-semibold text-slate-200">{s.app_id}: {s.count} test account{s.count === 1 ? "" : "s"}</span>
+                                <span className="text-[10px] text-slate-400">{expandedTestApp === s.app_id ? "Hide" : "Show"}</span>
+                              </button>
+                              {expandedTestApp === s.app_id && (
+                                <div className="mt-1 pt-1 border-t border-slate-800 text-[10px] text-slate-400 space-y-0.5">
+                                  {s.emails.map((em) => (
+                                    <div key={em}>{em}</div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="space-y-1.5">
+                        {testUsers.map((u) => (
+                          <div key={u.user_id} className="flex items-center justify-between gap-2 flex-wrap px-2.5 py-1.5 rounded-lg bg-slate-900/60 border border-slate-800 text-[11px]">
+                            <div className="min-w-0">
+                              <span className="font-semibold text-slate-300 truncate">{u.email}</span>
+                              {u.label && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-slate-800 text-[10px] text-slate-400">{u.label}</span>}
+                            </div>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => void handleEditLabel(u)}
+                                className="h-6 px-2 rounded bg-slate-800 hover:bg-slate-700 text-[10px] cursor-pointer"
+                              >
+                                Label
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleTestFlag(u)}
+                                className="h-6 px-2 rounded bg-emerald-800/70 hover:bg-emerald-700 text-[10px] font-bold cursor-pointer"
+                              >
+                                Mark as real
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Combined Total Row */}
               <div className="rounded-xl bg-slate-950 border border-emerald-500/20 p-2.5 text-[11px] space-y-1">
@@ -825,12 +1134,15 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                 <div className="text-[11px] text-slate-400">Loading...</div>
               ) : (
                 <div className="max-h-48 overflow-y-auto space-y-1 text-[10px]">
-                  {feedRows.map((r, i) => (
-                    <div key={i} className="flex items-center justify-between gap-2 py-1 border-b border-white/5">
-                      <span className="text-slate-300 truncate">{r.day} · {r.app_id}</span>
-                      <span className="text-slate-400 shrink-0">{r.opens} opens · {formatKb(r.est_egress_kb)}</span>
-                    </div>
-                  ))}
+                  {feedRows.map((r, i) => {
+                    const who = rows.find((u) => u.user_id === r.user_id)?.email || r.user_id.slice(0, 8)
+                    return (
+                      <div key={i} className="flex items-center justify-between gap-2 py-1 border-b border-white/5">
+                        <span className="text-slate-300 truncate">{who} opened {r.app_id} x{r.opens}</span>
+                        <span className="text-slate-400 shrink-0">{r.day} · {formatKb(r.est_egress_kb)}</span>
+                      </div>
+                    )
+                  })}
                   {feedRows.length === 0 && <div className="text-slate-500">No rows match filters.</div>}
                 </div>
               )}

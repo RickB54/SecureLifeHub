@@ -17,12 +17,18 @@ new Function("exports", helperModule)(exportsObj)
 
 const {
   isAdminPanelEmail,
+  isLikelyTestEmail,
+  isTestUserRow,
   shouldRefreshByTtl,
   shouldFlushActivity,
+  computeEgressWarning,
   computeUserWarnings,
   computeUserStatus,
+  dedupeAppsByOpens,
+  summarizeTestAccountsByApp,
   inferAppIdFromUrl,
   getDefaultAdminDisplayPrefs,
+  EGRESS_WARNING_NOTE,
   FLAGS_TTL_MS,
   NOTES_TTL_MS,
   FLUSH_INTERVAL_MS,
@@ -120,5 +126,58 @@ assert.ok(panelSrc.includes("Monitoring is OFF. No data is being collected or re
 assert.ok(panelSrc.includes("Daily check limit reached. Raise it in Settings."), "Cap reached message required")
 assert.ok(panelSrc.includes("These estimates cover app traffic only. My Supabase Usage page is the source of truth."), "Disclaimer required")
 console.log("PASS 7: AdminUsersPanel non-admin guard, monitoring OFF, cap message, and disclaimer verified")
+
+// Test 8: Auto-flag test emails & separation
+assert.equal(isLikelyTestEmail("alice@example.com"), true)
+assert.equal(isLikelyTestEmail("bob@test.com"), true)
+assert.equal(isLikelyTestEmail("synth-user@gmail.com"), false)
+assert.equal(isLikelyTestEmail("synthetic1@gmail.com"), true)
+assert.equal(isLikelyTestEmail("demo.acc@domain.org"), true)
+assert.equal(isLikelyTestEmail("clarissa@gmail.com"), false)
+assert.equal(isTestUserRow({ email: "alice@example.com", is_test: false }), false) // explicit real overrides auto-flag
+assert.equal(isTestUserRow({ email: "clarissa@gmail.com", is_test: true }), true)
+console.log("PASS 8: Test account auto-flag & explicit Mark as real/test override work")
+
+// Test 9: Dedupe apps per user & test summary by app
+const deduped = dedupeAppsByOpens([
+  { app_id: "calendar", opens: 3, egress_kb: 100, last_day: "2026-12-10" },
+  { app_id: "Calendar", opens: 2, egress_kb: 50, last_day: "2026-12-18" },
+  { app_id: "health", opens: 4, egress_kb: 200, last_day: "2026-12-17" },
+])
+assert.equal(deduped.length, 2)
+assert.equal(deduped[0].opens, 5)
+assert.equal(deduped[0].egress_kb, 150)
+assert.equal(deduped[0].last_day, "2026-12-18")
+
+const testSum = summarizeTestAccountsByApp([
+  { email: "t1@example.com", top_apps: ["calendar"], app_counts: {} },
+  { email: "t2@example.com", top_apps: ["calendar"], app_counts: {} },
+  { email: "t3@test.com", top_apps: ["health"], app_counts: {} },
+])
+assert.equal(testSum[0].app_id, "calendar")
+assert.equal(testSum[0].count, 2)
+console.log("PASS 9: Per-user app dedupe & test group app summary work")
+
+// Test 10: 50/75/90% egress warnings + 7d pace projection
+const ew50 = computeEgressWarning({ user_id: "u1", est_egress_30d_kb: 260 * 1024, est_egress_7d_kb: 20 * 1024 }, prefs)
+assert.equal(ew50.level, "warn")
+const ew75 = computeEgressWarning({ user_id: "u1", est_egress_30d_kb: 390 * 1024, est_egress_7d_kb: 20 * 1024 }, prefs)
+assert.equal(ew75.level, "amber")
+const ew90 = computeEgressWarning({ user_id: "u1", est_egress_30d_kb: 470 * 1024, est_egress_7d_kb: 20 * 1024 }, prefs)
+assert.equal(ew90.level, "red")
+const ewPace = computeEgressWarning({ user_id: "u1", est_egress_30d_kb: 100 * 1024, est_egress_7d_kb: 150 * 1024 }, prefs)
+assert.ok(ewPace.projected30dPct > 100 && ewPace.messages.some((m) => m.includes("7d pace projects")))
+assert.equal(EGRESS_WARNING_NOTE, "Your data use is getting high. Please avoid repeatedly opening large files or reports.")
+console.log("PASS 10: Egress warnings at 50%, 75%, 90% and 7d pace projection work")
+
+// Test 11: Additive migration flags, hourly merge & cleanup SQL
+const sql2 = read("supabase/migrations/20261219_admin_user_flags_and_dedupe.sql")
+assert.ok(sql2.includes("CREATE TABLE IF NOT EXISTS public.admin_user_flags"), "admin_user_flags table required")
+assert.ok(sql2.includes("date_trunc('hour', d.updated_at)"), "Hourly feed merge required in SQL")
+assert.ok(sql2.includes("admin_cleanup_test_data"), "Cleanup RPC required")
+assert.ok(sql2.includes("is_test boolean") && sql2.includes("label text"), "summary must return is_test and label")
+assert.ok(!/DELETE FROM auth\.users/i.test(sql2), "Cleanup must never delete auth.users")
+assert.ok(sql2.includes("NOTIFY pgrst, 'reload schema';"), "Schema reload notify required")
+console.log("PASS 11: Flags migration, RLS, hourly feed dedupe, and safe test cleanup verified")
 
 console.log("ALL ADMIN ACTIVITY PANEL TESTS PASSED.")

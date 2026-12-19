@@ -23,6 +23,9 @@ export const QUICK_NOTE_TEMPLATES = [
   "Welcome to the app! Tell me if anything is confusing.",
 ] as const
 
+export const EGRESS_WARNING_NOTE =
+  "Your data use is getting high. Please avoid repeatedly opening large files or reports."
+
 export interface AdminPanelFlags {
   monitoring_enabled: boolean
   collect_usage: boolean
@@ -49,6 +52,12 @@ export interface AdminDisplayPrefs {
   softLimitEgressMb: number
   inactiveDays: number
   warnPct: number
+  egressWarnPct: number
+  egressAmberPct: number
+  egressRedPct: number
+  includeTestInTotals: boolean
+  hideTestAccounts: boolean
+  testGroupOpen: boolean
   perUserLimits: Record<string, { dataMb?: number; egressMb?: number }>
 }
 
@@ -65,6 +74,23 @@ export interface AdminUserSummaryRow {
   device_types: string[]
   top_apps: string[]
   unread_replies: number
+  is_test?: boolean
+  label?: string | null
+}
+
+export interface EgressWarningResult {
+  level: "none" | "warn" | "amber" | "red"
+  pct: number
+  projected30dPct: number
+  messages: string[]
+}
+
+export interface TestDataCounts {
+  test_users: number
+  daily_rows: number
+  session_rows: number
+  note_rows: number
+  size_cache_rows: number
 }
 
 export interface AdminUserDetailData {
@@ -115,12 +141,29 @@ export function isAdminPanelEmail(email?: string | null): boolean {
   return String(email || "").trim().toLowerCase() === ADMIN_PANEL_OWNER_EMAIL
 }
 
+export function isLikelyTestEmail(email?: string | null): boolean {
+  const e = String(email || "").trim().toLowerCase()
+  if (!e) return false
+  if (/@(example\.com|test\.com|invalid)$/.test(e)) return true
+  return e.includes("test") || e.includes("synthetic") || e.includes("demo")
+}
+
+export function isTestUserRow(u: AdminUserSummaryRow): boolean {
+  return typeof u.is_test === "boolean" ? u.is_test : isLikelyTestEmail(u.email)
+}
+
 export function getDefaultAdminDisplayPrefs(): AdminDisplayPrefs {
   return {
     softLimitDataMb: 50,
     softLimitEgressMb: 500,
     inactiveDays: 30,
     warnPct: 80,
+    egressWarnPct: 50,
+    egressAmberPct: 75,
+    egressRedPct: 90,
+    includeTestInTotals: false,
+    hideTestAccounts: false,
+    testGroupOpen: false,
     perUserLimits: {},
   }
 }
@@ -189,6 +232,74 @@ export function getUserEffectiveLimits(userId: string, prefs: AdminDisplayPrefs)
   }
 }
 
+export function computeEgressWarning(
+  user: AdminUserSummaryRow,
+  prefs: AdminDisplayPrefs
+): EgressWarningResult {
+  const limits = getUserEffectiveLimits(user.user_id, prefs)
+  const limitMb = Math.max(1, limits.egressMb)
+  const pct = (user.est_egress_30d_kb / 1024 / limitMb) * 100
+  const projected30dKb = (user.est_egress_7d_kb / 7) * 30
+  const projected30dPct = (projected30dKb / 1024 / limitMb) * 100
+  const messages: string[] = []
+  let level: "none" | "warn" | "amber" | "red" = "none"
+
+  if (pct >= prefs.egressRedPct) {
+    level = "red"
+    messages.push(`Egress 30d at ${Math.round(pct)}% of limit (critical)`)
+  } else if (pct >= prefs.egressAmberPct) {
+    level = "amber"
+    messages.push(`Egress 30d at ${Math.round(pct)}% of limit (high)`)
+  } else if (pct >= prefs.egressWarnPct) {
+    level = "warn"
+    messages.push(`Egress 30d at ${Math.round(pct)}% of limit`)
+  }
+
+  if (projected30dPct > 100) {
+    if (level === "none") level = "amber"
+    messages.push(`7d pace projects ${Math.round(projected30dPct)}% of 30d limit`)
+  }
+
+  return { level, pct, projected30dPct, messages }
+}
+
+export function dedupeAppsByOpens(
+  list: { app_id: string; opens: number; egress_kb: number; last_day: string }[]
+): { app_id: string; opens: number; egress_kb: number; last_day: string }[] {
+  const map = new Map<string, { app_id: string; opens: number; egress_kb: number; last_day: string }>()
+  for (const row of list || []) {
+    const key = String(row.app_id || "").trim().toLowerCase()
+    if (!key) continue
+    const prev = map.get(key)
+    if (!prev) {
+      map.set(key, { ...row })
+    } else {
+      prev.opens += row.opens || 0
+      prev.egress_kb += row.egress_kb || 0
+      if (row.last_day > prev.last_day) prev.last_day = row.last_day
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => b.opens - a.opens)
+}
+
+export function summarizeTestAccountsByApp(
+  testUsers: AdminUserSummaryRow[]
+): { app_id: string; count: number; emails: string[] }[] {
+  const map = new Map<string, Set<string>>()
+  for (const u of testUsers) {
+    const apps = new Set([...(u.top_apps || []), ...Object.keys(u.app_counts || {})])
+    for (const rawApp of apps) {
+      const app = String(rawApp || "").trim()
+      if (!app) continue
+      if (!map.has(app)) map.set(app, new Set())
+      map.get(app)!.add(u.email)
+    }
+  }
+  return Array.from(map.entries())
+    .map(([app_id, set]) => ({ app_id, count: set.size, emails: Array.from(set) }))
+    .sort((a, b) => b.count - a.count)
+}
+
 export function computeUserWarnings(
   user: AdminUserSummaryRow,
   prefs: AdminDisplayPrefs,
@@ -198,14 +309,12 @@ export function computeUserWarnings(
   const warnings: string[] = []
   const limits = getUserEffectiveLimits(user.user_id, prefs)
   const dataPct = limits.dataMb > 0 ? (user.total_size_kb / 1024 / limits.dataMb) * 100 : 0
-  const egressPct = limits.egressMb > 0 ? (user.est_egress_30d_kb / 1024 / limits.egressMb) * 100 : 0
 
   if (dataPct >= prefs.warnPct) {
     warnings.push(`Data size ${Math.round(dataPct)}% of limit`)
   }
-  if (egressPct >= prefs.warnPct) {
-    warnings.push(`Egress 30d ${Math.round(egressPct)}% of limit`)
-  }
+  const ew = computeEgressWarning(user, prefs)
+  warnings.push(...ew.messages)
   if (detail && detail.prev_7d_egress_kb > 0 && detail.last_7d_egress_kb >= detail.prev_7d_egress_kb * 3) {
     const ratio = (detail.last_7d_egress_kb / detail.prev_7d_egress_kb).toFixed(1)
     warnings.push(`Egress rose ${ratio}x vs last week`)
@@ -692,4 +801,42 @@ export async function pruneOldActivity(): Promise<{ deletedDaily: number; delete
     deletedDaily: Number((data as any).deleted_daily || 0),
     deletedSessions: Number((data as any).deleted_sessions || 0),
   }
+}
+
+export async function setAdminUserFlag(
+  userId: string,
+  isTest: boolean,
+  label?: string | null
+): Promise<boolean> {
+  const { error } = await supabase
+    .from("admin_user_flags")
+    .upsert(
+      {
+        user_id: userId,
+        is_test: isTest,
+        label: label ?? null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "user_id" }
+    )
+  return !error
+}
+
+export async function fetchAdminTestDataCounts(): Promise<TestDataCounts | null> {
+  const { data, error } = await supabase.rpc("admin_test_data_counts")
+  if (error || !data) return null
+  recordPanelEgressBytes(estimatePayloadBytes(data))
+  return data as TestDataCounts
+}
+
+export async function cleanupAdminTestData(): Promise<{
+  deleted_daily: number
+  deleted_sessions: number
+  deleted_notes: number
+  deleted_cache: number
+} | null> {
+  const { data, error } = await supabase.rpc("admin_cleanup_test_data")
+  if (error || !data) return null
+  recordPanelEgressBytes(estimatePayloadBytes(data))
+  return data as any
 }
