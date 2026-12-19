@@ -25,6 +25,7 @@ import {
   YAxis,
 } from "recharts"
 import { toast } from "sonner"
+import { formatAsOfRelative, readInsightSnapshot } from "@/lib/insights-registry"
 import {
   INSIGHTS_CATALOG,
   INSIGHTS_OPEN_LS_KEY,
@@ -151,9 +152,9 @@ export function InsightsSection({
           {onOpenHelp && (
             <button
               type="button"
-              onClick={() => onOpenHelp("dashboard-insights")}
+              onClick={() => onOpenHelp("dashboard-insights:insights-overview")}
               aria-label="Help for Insights widgets"
-              title="Customizing Insights"
+              title="Insights overview"
               className="p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
             >
               <HelpCircle className="h-3.5 w-3.5" />
@@ -287,6 +288,14 @@ export function InsightsSection({
                         <div className="text-[10px] text-slate-400">{data.subtitle || "No data yet"}</div>
                       </div>
                     )}
+                    {(() => {
+                      const snap = readInsightSnapshot(w.source)
+                      return (
+                        <div className="text-[9px] text-slate-500 pt-1 border-t border-white/5 truncate">
+                          Data status: {snap ? `as of ${formatAsOfRelative(snap.asOf)}` : "not loaded yet — open app"}
+                        </div>
+                      )
+                    })()}
                   </div>
                 )
               })}
@@ -304,7 +313,20 @@ export function InsightsSection({
             className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl bg-[#0d111a] border border-slate-700 p-5 space-y-3 text-xs text-white"
           >
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-              <h3 className="text-sm font-black">Add Insight Widget</h3>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-black">Add Insight Widget</h3>
+                {onOpenHelp && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenHelp("dashboard-insights:insights-add-widget")}
+                    aria-label="Help for adding a widget"
+                    title="How to add a widget"
+                    className="p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                  >
+                    <HelpCircle className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
               <button type="button" onClick={() => setPickerOpen(false)} aria-label="Close widget picker" className="h-8 w-8 rounded-lg hover:bg-white/10 inline-flex items-center justify-center cursor-pointer">
                 <X className="h-4 w-4" />
               </button>

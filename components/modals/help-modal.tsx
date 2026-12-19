@@ -191,6 +191,63 @@ export const HELP_MAP: Record<string, string> = {
 
 const HELP_PAGES: HelpPage[] = [
     {
+        id: "dashboard-insights",
+        title: "Dashboard Insights & Settings",
+        icon: LayoutDashboard,
+        content: (
+            <div className="space-y-4">
+                <div id="help-insights-overview" className="p-4 rounded-xl bg-indigo-500/10 border border-indigo-500/20 space-y-1.5">
+                    <h4 className="font-bold text-indigo-300 text-xs uppercase tracking-wider">Insights Overview</h4>
+                    <p className="text-xs text-gray-300">Insights widgets summarize your apps using tiny local snapshots saved whenever you open an app (zero extra Supabase queries on Dashboard open). If a widget says <em>not loaded yet</em>, open that app once so its summary snapshot is written.</p>
+                </div>
+                <div id="help-insights-add-widget" className="p-4 rounded-xl bg-blue-500/10 border border-blue-500/20 space-y-1.5">
+                    <h4 className="font-bold text-blue-300 text-xs uppercase tracking-wider">Add a Widget Step by Step</h4>
+                    <p className="text-xs text-gray-300">Tap <strong>Add widget</strong>, pick (1) Source app, (2) Metric, (3) Chart/Display style, (4) Time range, and optional title. Example: <em>Subscriptions → Spend by category → Donut → 30 days</em>.</p>
+                </div>
+                <div id="help-insights-edit" className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 space-y-1.5">
+                    <h4 className="font-bold text-amber-300 text-xs uppercase tracking-wider">Edit, Reorder, Resize &amp; Remove</h4>
+                    <p className="text-xs text-gray-300">Tap <strong>Edit insights</strong> to show arrows (reorder), size pill (<em>small → wide → tall</em>), and delete buttons on each widget. Tap <strong>Done</strong> when finished.</p>
+                </div>
+                <div id="help-insights-styles" className="p-4 rounded-xl bg-cyan-500/10 border border-cyan-500/20 space-y-1.5">
+                    <h4 className="font-bold text-cyan-300 text-xs uppercase tracking-wider">Chart Styles &amp; When to Use Each</h4>
+                    <p className="text-xs text-gray-300"><strong>Number</strong> for totals, <strong>Progress</strong> for % or goals, <strong>List/Table</strong> for due items, <strong>Bar</strong> for comparing categories, <strong>Donut</strong> for shares of a whole, and <strong>Badges</strong> for status counts.</p>
+                </div>
+                <div id="help-insights-privacy" className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 space-y-1.5">
+                    <h4 className="font-bold text-rose-300 text-xs uppercase tracking-wider">Privacy Levels</h4>
+                    <p className="text-xs text-gray-300">Each app can be set to <strong>Show values</strong>, <strong>Counts only</strong>, or <strong>Hidden</strong>. Global <strong>Hide Details</strong> always hides sensitive health and finance values. Secret values (passwords, card numbers, Wi-Fi codes) are never available in Insights.</p>
+                </div>
+                <div id="help-insights-snapshots" className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 space-y-1.5">
+                    <h4 className="font-bold text-emerald-300 text-xs uppercase tracking-wider">Snapshots &amp; Data Status</h4>
+                    <p className="text-xs text-gray-300">Each widget shows its data status (<em>as of 5m ago</em> or <em>not loaded yet</em>). Snapshots stay under 5 KB locally and keep Supabase egress near zero.</p>
+                </div>
+                <div id="help-insights-per-app" className="p-4 rounded-xl bg-white/5 border border-white/10 space-y-1.5">
+                    <h4 className="font-bold text-white text-xs uppercase tracking-wider">Per-App Options</h4>
+                    <p className="text-xs text-gray-300">In <strong>Dashboard Settings → Insights</strong>, expand any app row to toggle individual metrics on/off, set privacy, or check its last snapshot timestamp. Use search and category filters to find apps quickly.</p>
+                </div>
+                <div id="help-insights-layouts" className="p-4 rounded-xl bg-purple-500/10 border border-purple-500/20 space-y-1.5">
+                    <h4 className="font-bold text-purple-300 text-xs uppercase tracking-wider">Layouts &amp; Presets</h4>
+                    <p className="text-xs text-gray-300">Export or import your widget layout as a tiny JSON file (layout only — zero personal data). Presets include <em>Morning check-in</em>, <em>Money</em>, and <em>Health overview</em>.</p>
+                </div>
+                <div id="help-coming-up" className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 space-y-1.5">
+                    <h4 className="font-bold text-emerald-300 text-xs uppercase tracking-wider">Coming up Settings</h4>
+                    <p className="text-xs text-gray-300">Customize your rolling window (default 14 days, up to 12 months), presets (<em>This week</em>, <em>This month</em>), sources, max rows, 48h amber highlight, and auto-expand ladder.</p>
+                </div>
+                <div id="help-dashboard-favorites" className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 space-y-1.5">
+                    <h4 className="font-bold text-amber-300 text-xs uppercase tracking-wider">Dashboard Favorites</h4>
+                    <p className="text-xs text-gray-300">Pin your favorite apps and sub-pages to the sticky icon bar at the top of the Dashboard.</p>
+                </div>
+                <div id="help-dashboard-display" className="p-4 rounded-xl bg-slate-800/70 border border-white/10 space-y-1.5">
+                    <h4 className="font-bold text-slate-200 text-xs uppercase tracking-wider">Display &amp; Behavior</h4>
+                    <p className="text-xs text-gray-300">Adjust card collapse behavior, layout density, and dashboard appearance.</p>
+                </div>
+                <div id="help-dashboard-privacy" className="p-4 rounded-xl bg-slate-800/70 border border-white/10 space-y-1.5">
+                    <h4 className="font-bold text-slate-200 text-xs uppercase tracking-wider">Dashboard Privacy</h4>
+                    <p className="text-xs text-gray-300">Control global <strong>Hide Details</strong> so sensitive health, medication, and financial counts stay private when viewing the Dashboard in public.</p>
+                </div>
+            </div>
+        ),
+    },
+    {
         id: "home-automation",
         title: "Home Automation",
         icon: Home,

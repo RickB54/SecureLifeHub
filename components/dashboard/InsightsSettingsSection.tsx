@@ -1,15 +1,17 @@
 "use client"
 
-import React, { useEffect, useState } from "react"
-import { Download, RotateCcw, Upload } from "lucide-react"
+import React, { useEffect, useMemo, useState } from "react"
+import { ChevronDown, ChevronRight, Download, RotateCcw, Search, Upload } from "lucide-react"
 import { toast } from "sonner"
 import {
   INSIGHTS_PREFS_EVENT,
   INSIGHTS_REGISTRY,
   exportInsightsLayoutJson,
+  formatAsOfRelative,
   getDefaultInsightsPrefs,
   importInsightsLayoutJson,
   loadInsightsPrefs,
+  readInsightSnapshot,
   saveInsightsPrefs,
   type InsightAppPrivacyPref,
   type InsightPalette,
@@ -17,11 +19,31 @@ import {
 } from "@/lib/insights-registry"
 import { loadInsightWidgets, saveInsightWidgets } from "@/lib/insights-widgets"
 
+type AppFilter = "all" | "enabled" | "disabled" | "health" | "money" | "home" | "work"
+
+function matchesCategory(appId: string, filter: AppFilter): boolean {
+  if (filter === "all") return true
+  if (filter === "health") return appId.startsWith("health_") || appId === "gdft"
+  if (filter === "money") return ["budget", "subscriptions", "financial_cards", "social_security"].includes(appId)
+  if (filter === "home") return ["home_automation", "vehicles", "travel"].includes(appId)
+  if (filter === "work") return ["dev_journal", "ag_tracker", "secure_database", "todo", "goals", "calendar"].includes(appId)
+  return true
+}
+
 export function InsightsSettingsSection() {
   const [prefs, setPrefs] = useState<InsightsGlobalPrefs>(() => getDefaultInsightsPrefs())
+  const [search, setSearch] = useState("")
+  const [filter, setFilter] = useState<AppFilter>("all")
+  const [sortBy, setSortBy] = useState<"az" | "metrics">("az")
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  const [disabledMetrics, setDisabledMetrics] = useState<Record<string, boolean>>({})
 
   useEffect(() => {
     setPrefs(loadInsightsPrefs())
+    try {
+      const dm = localStorage.getItem("slh_insights_disabled_metrics_v1")
+      if (dm) setDisabledMetrics(JSON.parse(dm))
+    } catch {}
     const onChanged = (e: Event) => {
       const d = (e as CustomEvent<InsightsGlobalPrefs>).detail
       if (d) setPrefs(d)
@@ -34,6 +56,34 @@ export function InsightsSettingsSection() {
     setPrefs(next)
     saveInsightsPrefs(next)
   }
+
+  const toggleMetric = (appId: string, metricId: string) => {
+    const key = `${appId}:${metricId}`
+    const next = { ...disabledMetrics, [key]: !disabledMetrics[key] }
+    setDisabledMetrics(next)
+    try {
+      localStorage.setItem("slh_insights_disabled_metrics_v1", JSON.stringify(next))
+    } catch {}
+  }
+
+  const filteredApps = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return INSIGHTS_REGISTRY.filter((app) => !app.adminOnly)
+      .filter((app) => {
+        const isEnabled = prefs.enabledByApp[app.id] !== false
+        if (filter === "enabled" && !isEnabled) return false
+        if (filter === "disabled" && isEnabled) return false
+        if (!matchesCategory(app.id, filter)) return false
+        if (q) {
+          const hay = `${app.name} ${app.metrics.map((m) => m.label).join(" ")}`.toLowerCase()
+          if (!hay.includes(q)) return false
+        }
+        return true
+      })
+      .sort((a, b) =>
+        sortBy === "metrics" ? b.metrics.length - a.metrics.length : a.name.localeCompare(b.name)
+      )
+  }, [prefs.enabledByApp, search, filter, sortBy])
 
   const handleExport = () => {
     const raw = exportInsightsLayoutJson(loadInsightWidgets() as any)
@@ -68,6 +118,14 @@ export function InsightsSettingsSection() {
       }))
     )
     toast.success(`Imported ${imported.length} widget(s)`)
+  }
+
+  const setAllEnabled = (val: boolean) => {
+    const nextMap = { ...prefs.enabledByApp }
+    for (const app of INSIGHTS_REGISTRY) {
+      if (!app.adminOnly) nextMap[app.id] = val
+    }
+    update({ ...prefs, enabledByApp: nextMap })
   }
 
   return (
@@ -145,44 +203,145 @@ export function InsightsSettingsSection() {
         </button>
       </div>
 
-      {/* Per-App Catalog & Privacy */}
-      <div className="space-y-1.5 max-h-[360px] overflow-y-auto pr-1">
-        <div className="font-bold text-slate-400 uppercase text-[10px]">
-          All Apps in Insights Registry ({INSIGHTS_REGISTRY.length})
+      {/* Search, Filters, Bulk Controls */}
+      <div className="space-y-2 pt-2 border-t border-slate-800">
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="relative flex-1 min-w-[180px]">
+            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search apps or metrics..."
+              aria-label="Search Insights apps"
+              className="w-full h-8 pl-8 pr-2.5 rounded-lg bg-slate-900 border border-slate-700 text-white"
+            />
+          </div>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as "az" | "metrics")}
+            aria-label="Sort Insights apps"
+            className="h-8 px-2 rounded-lg bg-slate-900 border border-slate-700 text-white"
+          >
+            <option value="az">Sort: A–Z</option>
+            <option value="metrics">Sort: Most metrics</option>
+          </select>
+          <button type="button" onClick={() => setAllEnabled(true)} className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold cursor-pointer">
+            Enable all
+          </button>
+          <button type="button" onClick={() => setAllEnabled(false)} className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold cursor-pointer">
+            Disable all
+          </button>
+          <button type="button" onClick={() => setExpanded({})} className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold cursor-pointer">
+            Collapse all
+          </button>
         </div>
-        {INSIGHTS_REGISTRY.map((app) => {
+
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          {(["all", "enabled", "disabled", "health", "money", "home", "work"] as AppFilter[]).map((f) => (
+            <button
+              key={f}
+              type="button"
+              onClick={() => setFilter(f)}
+              className={`px-2.5 py-1 rounded-full border text-[11px] font-bold capitalize shrink-0 cursor-pointer ${
+                filter === f ? "bg-blue-600 border-blue-500 text-white" : "bg-slate-900 border-slate-700 text-slate-300"
+              }`}
+            >
+              {f}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Expandable Per-App List */}
+      <div className="space-y-1.5 max-h-[420px] overflow-y-auto pr-1">
+        {filteredApps.map((app) => {
           const enabled = prefs.enabledByApp[app.id] !== false
           const privacy = prefs.privacyByApp[app.id] || "values"
+          const isOpen = Boolean(expanded[app.id])
+          const snap = readInsightSnapshot(app.id)
+
           return (
-            <div key={app.id} className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-900 border border-slate-800">
-              <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={enabled}
-                  aria-label={`Offer ${app.name} in Insights picker`}
-                  onChange={(e) =>
-                    update({ ...prefs, enabledByApp: { ...prefs.enabledByApp, [app.id]: e.target.checked } })
-                  }
-                  className="accent-blue-500"
-                />
-                <span className="font-bold truncate">{app.name}</span>
-                <span className="text-[10px] text-slate-500 shrink-0">{app.metrics.length} metrics</span>
-              </label>
-              <select
-                value={privacy}
-                aria-label={`${app.name} privacy level`}
-                onChange={(e) =>
-                  update({
-                    ...prefs,
-                    privacyByApp: { ...prefs.privacyByApp, [app.id]: e.target.value as InsightAppPrivacyPref },
-                  })
-                }
-                className="h-7 px-2 rounded-lg bg-slate-950 border border-slate-700 text-[11px] text-white shrink-0"
-              >
-                <option value="values">Show values</option>
-                <option value="counts">Counts only</option>
-                <option value="hidden">Hidden</option>
-              </select>
+            <div key={app.id} className="rounded-xl bg-slate-900 border border-slate-800 overflow-hidden">
+              <div className="flex items-center justify-between gap-2 px-3 py-2 flex-wrap sm:flex-nowrap">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <button
+                    type="button"
+                    onClick={() => setExpanded((prev) => ({ ...prev, [app.id]: !isOpen }))}
+                    aria-label={isOpen ? `Collapse ${app.name}` : `Expand ${app.name}`}
+                    className="p-0.5 rounded hover:bg-white/10 text-slate-400 cursor-pointer shrink-0"
+                  >
+                    {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                  </button>
+                  <input
+                    type="checkbox"
+                    checked={enabled}
+                    aria-label={`Offer ${app.name} in Insights picker`}
+                    onChange={(e) =>
+                      update({ ...prefs, enabledByApp: { ...prefs.enabledByApp, [app.id]: e.target.checked } })
+                    }
+                    className="accent-blue-500 shrink-0"
+                  />
+                  <span className="font-bold truncate">{app.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => setExpanded((prev) => ({ ...prev, [app.id]: !isOpen }))}
+                    className="px-2 py-0.5 rounded-full bg-white/5 hover:bg-white/10 text-[10px] text-slate-300 shrink-0 cursor-pointer"
+                  >
+                    {app.metrics.length} metrics
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-[10px] font-bold text-slate-400">Privacy</span>
+                  <select
+                    value={privacy}
+                    aria-label={`${app.name} privacy level`}
+                    onChange={(e) =>
+                      update({
+                        ...prefs,
+                        privacyByApp: { ...prefs.privacyByApp, [app.id]: e.target.value as InsightAppPrivacyPref },
+                      })
+                    }
+                    className="h-7 px-2 rounded-lg bg-slate-950 border border-slate-700 text-[11px] text-white"
+                  >
+                    <option value="values">Show values</option>
+                    <option value="counts">Counts only</option>
+                    <option value="hidden">Hidden</option>
+                  </select>
+                </div>
+              </div>
+
+              {isOpen && (
+                <div className="px-3 pb-3 pt-2 border-t border-slate-800/80 bg-slate-950/50 space-y-2">
+                  <div className="flex items-center justify-between text-[10px] text-slate-400">
+                    <span>Data status: {snap ? `as of ${formatAsOfRelative(snap.asOf)}` : "not loaded yet — open app to save snapshot"}</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {app.metrics.map((m) => {
+                      const isOff = Boolean(disabledMetrics[`${app.id}:${m.id}`])
+                      return (
+                        <label
+                          key={m.id}
+                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={!isOff}
+                              onChange={() => toggleMetric(app.id, m.id)}
+                              className="accent-blue-500"
+                            />
+                            <span className={`truncate ${isOff ? "line-through text-slate-500" : "text-slate-200"}`}>
+                              {m.label}
+                            </span>
+                          </span>
+                          <span className="text-[9px] uppercase text-slate-500 shrink-0">{m.type}</span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )
         })}
