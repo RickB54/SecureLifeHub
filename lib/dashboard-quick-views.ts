@@ -143,7 +143,7 @@ export function computeDashboardTodayStrip(
   const { todayAppointments, upcomingAppointments } = mergeDashboardUpcomingAppointments(
     mergedHealth,
     calendarEvents || [],
-    14
+    365
   )
 
   let billsDueToday = 0

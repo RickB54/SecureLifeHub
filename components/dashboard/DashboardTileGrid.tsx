@@ -75,6 +75,15 @@ import {
 import { getControlledAppIdForPage } from "@/lib/app-access-control"
 import { getHomeMaintenanceDueItems, readCachedHomeAutomationItems } from "@/lib/home-automation"
 import { getModuleDescription } from "@/lib/module-descriptions"
+import {
+  COMING_UP_SETTINGS_EVENT,
+  filterComingUpWithAutoExpand,
+  getDefaultComingUpSettings,
+  loadComingUpSettings,
+  saveComingUpSettings,
+  type ComingUpSettings,
+} from "@/lib/coming-up-settings"
+import { ComingUpSettingsModal } from "./ComingUpSettingsModal"
 import { computeDashboardTodayStrip, computeTileQuickView } from "@/lib/dashboard-quick-views"
 import { subscribeHealthStore } from "@/lib/health-store"
 import { DashboardSettingsPanel } from "./DashboardSettingsPanel"
@@ -263,6 +272,18 @@ export function DashboardTileGrid({
   const [healthStoreTick, setHealthStoreTick] = useState(0)
   const [todayExpanded, setTodayExpanded] = useState(false)
   const [comingUpExpanded, setComingUpExpanded] = useState(false)
+  const [comingUpSettings, setComingUpSettings] = useState<ComingUpSettings>(() => getDefaultComingUpSettings())
+  const [comingUpSettingsOpen, setComingUpSettingsOpen] = useState(false)
+
+  useEffect(() => {
+    setComingUpSettings(loadComingUpSettings())
+    const onChanged = (e: Event) => {
+      const detail = (e as CustomEvent<ComingUpSettings>).detail
+      if (detail) setComingUpSettings(detail)
+    }
+    window.addEventListener(COMING_UP_SETTINGS_EVENT, onChanged)
+    return () => window.removeEventListener(COMING_UP_SETTINGS_EVENT, onChanged)
+  }, [])
 
   // Subscribe to already-loaded Health store so taking/skipping doses in Meds or Pill Box updates Dashboard immediately (0 queries)
   useEffect(() => {
@@ -1077,7 +1098,7 @@ export function DashboardTileGrid({
           }
         }
 
-        const homeDue = hideAllDetails ? [] : getHomeMaintenanceDueItems(readCachedHomeAutomationItems(), 14)
+        const homeDue = hideAllDetails ? [] : getHomeMaintenanceDueItems(readCachedHomeAutomationItems(), 365)
         for (const h of homeDue) {
           if (h.daysUntil <= 0) {
             todayRows.push({
@@ -1090,23 +1111,51 @@ export function DashboardTileGrid({
           }
         }
 
-        const comingUpItems = [
-          ...todayStrip.upcomingAppointments.filter((a) => !a.isToday),
+        const allComingUpCandidates = [
+          ...todayStrip.upcomingAppointments.map((a) => ({
+            id: a.id,
+            title: a.title,
+            dateKey: a.dateKey,
+            compactLine: a.compactLine,
+            isToday: a.isToday,
+            isAllDay: a.timeLabel === "All day",
+            source: a.source as string,
+            sourceType: (a.source === "health" ? "appointments" : "googleCalendar") as any,
+            daysUntil: a.daysAway,
+          })),
           ...homeDue
-            .filter((h) => h.daysUntil > 0 && h.daysUntil <= 14)
+            .filter((h) => h.daysUntil > 0)
             .map((h) => ({
               id: `home-${h.id}`,
               title: `Home: ${h.title}`,
-              dateStr: h.dueDate,
-              displayTime: h.dueDate,
+              dateKey: h.dueDate,
               compactLine: `Home: ${h.title} · ${h.dueDate}`,
               isToday: false,
-              source: "home" as any,
+              isAllDay: true,
+              source: "home",
+              sourceType: "home" as any,
               daysUntil: h.daysUntil,
             })),
         ]
+
+        const cuFiltered = filterComingUpWithAutoExpand(allComingUpCandidates, comingUpSettings)
+        let comingUpItems = [...cuFiltered.inWindow]
+        comingUpItems.sort((a, b) => {
+          if (comingUpSettings.pinAppointments) {
+            const apA = a.source === "health" ? 0 : 1
+            const apB = b.source === "health" ? 0 : 1
+            if (apA !== apB) return apA - apB
+          }
+          if (comingUpSettings.sortBy === "type_then_date") {
+            const cmp = a.source.localeCompare(b.source)
+            if (cmp !== 0) return cmp
+          }
+          return a.dateKey.localeCompare(b.dateKey)
+        })
+
+        const maxCount = comingUpSettings.maxItems === "all" ? comingUpItems.length : comingUpSettings.maxItems
         const visibleTodayRows = todayExpanded ? todayRows : todayRows.slice(0, 3)
-        const visibleComingUp = comingUpExpanded ? comingUpItems : comingUpItems.slice(0, 3)
+        const visibleComingUp = comingUpExpanded ? comingUpItems : comingUpItems.slice(0, maxCount)
 
         return (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2 w-full max-w-full">
@@ -1234,38 +1283,81 @@ export function DashboardTileGrid({
                     {comingUpItems.length === 1 ? "upcoming item" : "upcoming items"} (details hidden)
                   </span>
                 </button>
+              ) : comingUpItems.length === 0 ? (
+                <div className="space-y-1 py-0.5 text-xs text-slate-400">
+                  <div>Nothing in the {cuFiltered.window.label}</div>
+                  {cuFiltered.nextBeyondWindow && !hideAllDetails && (
+                    <div className="text-[11px] text-slate-300">
+                      Next: {cuFiltered.nextBeyondWindow.dateKey} {cuFiltered.nextBeyondWindow.title}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setComingUpSettingsOpen(true)}
+                    className="text-[11px] font-bold text-blue-300 hover:text-blue-200 underline cursor-pointer"
+                  >
+                    Widen range
+                  </button>
+                </div>
               ) : (
                 <div className="flex flex-col gap-0.5">
-                  {visibleComingUp.map((ap) => (
+                  <div className="flex items-center justify-between gap-2 pb-0.5">
                     <button
-                      key={`${ap.source}-${ap.id}`}
                       type="button"
-                      onClick={() =>
-                        ap.source === "health"
-                          ? router.push(
-                              `/?page=type-health-records&tab=appointments&highlight=${encodeURIComponent(ap.id)}`,
-                              { scroll: false }
-                            )
-                          : router.push("/calendar", { scroll: false })
-                      }
-                      className="w-full min-h-[30px] px-1.5 py-1 rounded-lg hover:bg-white/5 text-left text-xs font-semibold flex items-center gap-2 min-w-0 transition-colors cursor-pointer"
+                      onClick={() => setComingUpSettingsOpen(true)}
+                      className="text-[10px] font-bold text-cyan-300 hover:text-cyan-200 underline cursor-pointer truncate"
+                      title="Customize Coming up window, sources and display"
                     >
-                      <span
-                        className={`h-2 w-2 rounded-full shrink-0 ${
-                          ap.source === "health" ? "bg-emerald-400" : "bg-cyan-400"
-                        }`}
-                        aria-hidden="true"
-                      />
-                      <span className="truncate text-slate-100">{ap.compactLine}</span>
+                      {cuFiltered.autoExpandedLabel ? `${cuFiltered.autoExpandedLabel} · ` : ""}
+                      {cuFiltered.window.label}
                     </button>
-                  ))}
-                  {comingUpItems.length > 3 && (
+                  </div>
+                  {visibleComingUp.map((ap) => {
+                    const isSoon48h = comingUpSettings.highlight48h && ap.daysUntil >= 0 && ap.daysUntil <= 2
+                    return (
+                      <button
+                        key={`${ap.source}-${ap.id}`}
+                        type="button"
+                        onClick={() =>
+                          ap.source === "health"
+                            ? router.push(
+                                `/?page=type-health-records&tab=appointments&highlight=${encodeURIComponent(ap.id)}`,
+                                { scroll: false }
+                              )
+                            : ap.source === "home"
+                              ? onOpenTile("home-automation")
+                              : router.push("/calendar", { scroll: false })
+                        }
+                        className={`w-full min-h-[30px] px-1.5 py-1 rounded-lg hover:bg-white/5 text-left text-xs font-semibold flex items-center gap-2 min-w-0 transition-colors cursor-pointer ${
+                          isSoon48h ? "bg-amber-500/10 border border-amber-400/25" : ""
+                        }`}
+                      >
+                        <span
+                          className={`h-2 w-2 rounded-full shrink-0 ${
+                            ap.source === "health"
+                              ? "bg-emerald-400"
+                              : ap.source === "home"
+                                ? "bg-amber-400"
+                                : "bg-cyan-400"
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate text-slate-100 flex-1">{ap.compactLine}</span>
+                        {comingUpSettings.showRelativeDays && ap.daysUntil >= 0 && (
+                          <span className="text-[10px] text-slate-400 shrink-0 tabular-nums">
+                            {ap.daysUntil === 0 ? "today" : `in ${ap.daysUntil}d`}
+                          </span>
+                        )}
+                      </button>
+                    )
+                  })}
+                  {comingUpItems.length > maxCount && (
                     <button
                       type="button"
                       onClick={() => setComingUpExpanded((v) => !v)}
                       className="self-start px-1.5 py-0.5 text-[11px] font-bold text-blue-300 hover:text-blue-200 hover:underline cursor-pointer"
                     >
-                      {comingUpExpanded ? "Show less" : `+${comingUpItems.length - 3} more`}
+                      {comingUpExpanded ? "Show less" : `+${comingUpItems.length - maxCount} more`}
                     </button>
                   )}
                   {calendarLoading && (
@@ -1289,6 +1381,17 @@ export function DashboardTileGrid({
           </div>
         )
       })()}
+
+      {comingUpSettingsOpen && (
+        <ComingUpSettingsModal
+          settings={comingUpSettings}
+          onChange={(next) => {
+            setComingUpSettings(next)
+            saveComingUpSettings(next)
+          }}
+          onClose={() => setComingUpSettingsOpen(false)}
+        />
+      )}
 
       {/* SECTION 1: CORE APPS (on top) */}
       {visibleCore.length > 0 && (
