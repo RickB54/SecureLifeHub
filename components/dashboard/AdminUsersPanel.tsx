@@ -79,6 +79,12 @@ import {
   type CachedSummary,
   type PanelEgressStats,
 } from "@/lib/admin-activity-tracker"
+import {
+  APP_ACCESS_CATALOG,
+  APP_ACCESS_GROUPS,
+  getEnabledAppCount,
+  saveUserAppAccessBatch,
+} from "@/lib/user-app-access"
 
 const CHART_COLORS = ["#3b82f6", "#10b981", "#f59e0b", "#a855f7", "#ec4899", "#06b6d4"]
 
@@ -135,6 +141,11 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
   const [sentNotesLoading, setSentNotesLoading] = useState(false)
   const [sentNotes, setSentNotes] = useState<AdminSentNoteRow[]>([])
   const [expandedTestApp, setExpandedTestApp] = useState<string | null>(null)
+
+  // Per-user app access draft edits
+  const [accessDrafts, setAccessDrafts] = useState<Record<string, string[]>>({})
+  const [savingAccessUserId, setSavingAccessUserId] = useState<string | null>(null)
+  const [copySourceUserId, setCopySourceUserId] = useState<string>("")
 
   // Load ONLY local cache on mount — ZERO Supabase queries on dashboard open!
   useEffect(() => {
@@ -305,6 +316,32 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
   const handleDisplayPrefChange = (next: AdminDisplayPrefs) => {
     setPrefs(next)
     saveAdminDisplayPrefs(next)
+  }
+
+  const getUserDraftDisabled = (u: AdminUserSummaryRow): string[] => {
+    return accessDrafts[u.user_id] ?? u.disabled_app_ids ?? []
+  }
+
+  const setUserDraftDisabled = (userId: string, nextDisabled: string[]) => {
+    setAccessDrafts((prev) => ({ ...prev, [userId]: nextDisabled }))
+  }
+
+  const handleSaveUserAppAccess = async (u: AdminUserSummaryRow) => {
+    const nextDisabled = getUserDraftDisabled(u)
+    const enabledCount = getEnabledAppCount(nextDisabled)
+    if (!window.confirm(`Save app access for ${u.email} (${enabledCount} of ${APP_ACCESS_CATALOG.length} apps enabled)?`)) return
+    setSavingAccessUserId(u.user_id)
+    const ok = await saveUserAppAccessBatch(u.user_id, nextDisabled)
+    setSavingAccessUserId(null)
+    if (!ok) {
+      toast.error("Failed to save app access")
+      return
+    }
+    const nextRows = rows.map((r) => (r.user_id === u.user_id ? { ...r, disabled_app_ids: nextDisabled } : r))
+    const nextCached = { asOf: cached?.asOf || new Date().toISOString(), rows: nextRows }
+    setCached(nextCached)
+    saveCachedAdminSummary(nextCached)
+    toast.success(`Saved app access for ${u.email}`)
   }
 
   const handleToggleTestFlag = async (u: AdminUserSummaryRow) => {
@@ -743,6 +780,9 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                           <span className={`px-1.5 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${statusTone}`}>
                             {status}
                           </span>
+                          <span className="px-1.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/30 text-cyan-200 text-[10px] font-bold shrink-0">
+                            {getEnabledAppCount(u.disabled_app_ids || [])} of {APP_ACCESS_CATALOG.length} apps
+                          </span>
                           {ew.level !== "none" && (
                             <span className={`px-1.5 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${
                               ew.level === "red"
@@ -959,6 +999,101 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                         ) : (
                           <div className="text-[11px] text-slate-400">No detailed analytics loaded.</div>
                         )}
+
+                        {/* Per-User App Access Checklist */}
+                        <div className="rounded-xl bg-slate-950 border border-cyan-500/25 p-3 space-y-2">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <h5 className="text-[11px] font-black text-cyan-300">
+                              App access ({getEnabledAppCount(getUserDraftDisabled(u))} of {APP_ACCESS_CATALOG.length})
+                            </h5>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => setUserDraftDisabled(u.user_id, [])}
+                                aria-label={`Enable all apps for ${u.email}`}
+                                className="h-6 px-2 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-bold cursor-pointer"
+                              >
+                                Enable all
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setUserDraftDisabled(u.user_id, APP_ACCESS_CATALOG.map((a) => a.id))}
+                                aria-label={`Disable all apps for ${u.email}`}
+                                className="h-6 px-2 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-bold cursor-pointer"
+                              >
+                                Disable all
+                              </button>
+                              <select
+                                aria-label={`Copy app access from another user for ${u.email}`}
+                                value={copySourceUserId}
+                                onChange={(e) => {
+                                  const srcId = e.target.value
+                                  setCopySourceUserId("")
+                                  const src = rows.find((r) => r.user_id === srcId)
+                                  if (src) {
+                                    setUserDraftDisabled(u.user_id, [...(src.disabled_app_ids || [])])
+                                    toast.info(`Copied access from ${src.email} (click Save to apply)`)
+                                  }
+                                }}
+                                className="h-6 px-1.5 rounded bg-slate-900 border border-slate-700 text-[10px]"
+                              >
+                                <option value="">Copy from…</option>
+                                {rows.filter((r) => r.user_id !== u.user_id).map((r) => (
+                                  <option key={r.user_id} value={r.user_id}>{r.email}</option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                            {APP_ACCESS_GROUPS.map((grp) => (
+                              <div key={grp} className="space-y-1">
+                                <div className="text-[10px] font-bold text-slate-400">{grp}</div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1">
+                                  {APP_ACCESS_CATALOG.filter((a) => a.group === grp).map((app) => {
+                                    const draftDisabled = getUserDraftDisabled(u)
+                                    const isEnabled = !draftDisabled.includes(app.id)
+                                    return (
+                                      <label key={app.id} className="flex items-center gap-1.5 px-2 py-1 rounded bg-slate-900 border border-slate-800 cursor-pointer text-[10px]">
+                                        <input
+                                          type="checkbox"
+                                          checked={isEnabled}
+                                          aria-label={`Allow ${app.label} for ${u.email}`}
+                                          onChange={(e) => {
+                                            const next = e.target.checked
+                                              ? draftDisabled.filter((id) => id !== app.id)
+                                              : Array.from(new Set([...draftDisabled, app.id]))
+                                            setUserDraftDisabled(u.user_id, next)
+                                          }}
+                                          className="accent-cyan-500"
+                                        />
+                                        <span className="truncate">{app.label}</span>
+                                        {app.sensitive && (
+                                          <span className="px-1 rounded bg-amber-500/20 text-amber-300 text-[9px] shrink-0">Sensitive</span>
+                                        )}
+                                      </label>
+                                    )
+                                  })}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-800">
+                            <span className="text-[10px] text-slate-400">
+                              Each user&apos;s Vault, Health, and Financial Cards data stays strictly private to them.
+                            </span>
+                            <button
+                              type="button"
+                              disabled={savingAccessUserId === u.user_id}
+                              onClick={() => void handleSaveUserAppAccess(u)}
+                              aria-label={`Save app access for ${u.email}`}
+                              className="h-7 px-3 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-[10px] font-black text-white cursor-pointer"
+                            >
+                              {savingAccessUserId === u.user_id ? "Saving..." : "Save app access"}
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     )}
                   </div>

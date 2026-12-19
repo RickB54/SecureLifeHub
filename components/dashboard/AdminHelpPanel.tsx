@@ -40,6 +40,11 @@ const ADMIN_HELP_SECTIONS = [
     title: "Consolidated settings & recommended limits",
     body: "Both the Users panel gear and Dashboard Settings > USERS & EGRESS (ADMIN) share one settings object (25 MB stored data, 300 MB monthly egress, 50/75/90% warnings, 10 planned users). Changes sync immediately between both places with zero network requests.",
   },
+  {
+    id: "app-access",
+    title: "Per-user app access",
+    body: "Expand any user row to open their App access checklist (grouped Health, Money, Home, Work, Personal). Use Enable all, Disable all, or Copy from another user, then save with one batched write. Disabled apps are hidden for that user and show a friendly message if opened directly. Sensitive apps (Vault, Health Hub, Financial Cards) are labeled and each user's data always stays private to them. The admin account always ignores restrictions.",
+  },
 ]
 
 export function AdminHelpPanel({ open, onClose }: { open: boolean; onClose: () => void }) {

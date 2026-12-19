@@ -14,6 +14,7 @@ import {
   type AdminPanelSettingsRow,
   type PanelEgressStats,
 } from "@/lib/admin-activity-tracker"
+import { APP_ACCESS_CATALOG, APP_ACCESS_GROUPS } from "@/lib/user-app-access"
 
 export function AdminUsersSettingsFields({
   prefs,
@@ -426,6 +427,59 @@ export function AdminUsersSettingsFields({
             <span>Start panel collapsed</span>
           </label>
         </div>
+      </div>
+
+      {/* Group F: App access default for new users */}
+      <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-2.5 space-y-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h5 className="font-black uppercase tracking-wider text-cyan-300 text-[10px]">App access (new users default)</h5>
+          <select
+            aria-label="Default apps for new users"
+            value={prefs.newUserDefaultMode}
+            onChange={(e) => onChangePrefs({ ...prefs, newUserDefaultMode: e.target.value as "all" | "selected" })}
+            className="h-7 px-2 rounded bg-slate-900 border border-slate-700 text-white text-[10px]"
+          >
+            <option value="all">New users get: All apps</option>
+            <option value="selected">New users get: Only the apps checked</option>
+          </select>
+        </div>
+        {prefs.newUserDefaultMode === "selected" && (
+          <div className="space-y-2">
+            {APP_ACCESS_GROUPS.map((grp) => (
+              <div key={grp} className="space-y-1">
+                <div className="text-[10px] font-bold text-slate-400">{grp}</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1">
+                  {APP_ACCESS_CATALOG.filter((a) => a.group === grp).map((app) => {
+                    const checked = prefs.newUserAllowedAppIds.includes(app.id)
+                    return (
+                      <label key={app.id} className="flex items-center gap-1.5 px-2 py-1 rounded bg-slate-900 border border-slate-800 cursor-pointer text-[10px]">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          aria-label={`Default allow ${app.label}`}
+                          onChange={(e) => {
+                            const nextIds = e.target.checked
+                              ? Array.from(new Set([...prefs.newUserAllowedAppIds, app.id]))
+                              : prefs.newUserAllowedAppIds.filter((id) => id !== app.id)
+                            onChangePrefs({ ...prefs, newUserAllowedAppIds: nextIds })
+                          }}
+                          className="accent-cyan-500"
+                        />
+                        <span className="truncate">{app.label}</span>
+                        {app.sensitive && (
+                          <span className="px-1 rounded bg-amber-500/20 text-amber-300 text-[9px] shrink-0">Sensitive</span>
+                        )}
+                      </label>
+                    )
+                  })}
+                </div>
+              </div>
+            ))}
+            <p className="text-[10px] text-slate-400">
+              Sensitive apps (Vault, Health Hub, Financial Cards) always keep each user&apos;s data private to them.
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Footer shortcuts */}

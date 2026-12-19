@@ -264,4 +264,41 @@ assert.ok(dsSrc.includes("Users & Egress (Admin)") && dsSrc.includes("AdminUsers
 assert.ok(panelSrc.includes("AdminUsersSettingsFields") && panelSrc.includes("Last checked:"))
 console.log("PASS 15: Defaults/migration, helper math, mailto encoding, timestamps, and shared settings verified")
 
+// Test 16: Per-user app access (RLS, admin bypass, defaults, batched write, friendly screen)
+const accessSrc = read("lib/user-app-access.ts")
+const accessMod = ts.transpileModule(
+  accessSrc.replace(/import \{ supabase \} from "\.\/supabase"/, "const supabase = {};"),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }
+).outputText
+const accessExports = {}
+new Function("exports", accessMod)(accessExports)
+const {
+  APP_ACCESS_CATALOG,
+  isAppEnabledForUser,
+  computeDefaultDisabledApps,
+  getEnabledAppCount,
+} = accessExports
+
+assert.equal(isAppEnabledForUser("passwords", ["passwords"], true), true, "Admin must bypass disabled apps")
+assert.equal(isAppEnabledForUser("passwords", ["passwords"], false), false, "Non-admin must be blocked for disabled app")
+assert.equal(isAppEnabledForUser("passwords", [], false), true, "Re-enabling restores app")
+assert.deepEqual(computeDefaultDisabledApps("all", [], ["a", "b"]), [])
+assert.deepEqual(computeDefaultDisabledApps("selected", ["a"], ["a", "b", "c"]), ["b", "c"])
+assert.equal(getEnabledAppCount(["calendar", "todo"], 28), 26)
+assert.ok(APP_ACCESS_CATALOG.find((a) => a.id === "passwords")?.sensitive === true)
+assert.ok(APP_ACCESS_CATALOG.find((a) => a.id === "type-health-records")?.sensitive === true)
+assert.ok(APP_ACCESS_CATALOG.find((a) => a.id === "financial-cards")?.sensitive === true)
+assert.ok(!/\.upsert\([\s\S]{0,120}\)\.select/.test(accessSrc), "saveUserAppAccessBatch must use return=minimal")
+
+const sql4 = read("supabase/migrations/20261219_user_app_access.sql")
+assert.ok(sql4.includes("CREATE TABLE IF NOT EXISTS public.user_app_access"))
+assert.ok(sql4.includes("ENABLE ROW LEVEL SECURITY"))
+assert.ok(sql4.includes("disabled_app_ids text[]"))
+assert.ok(sql4.includes("NOTIFY pgrst, 'reload schema';"))
+
+const disabledScreenSrc = read("components/dashboard/AppDisabledScreen.tsx")
+assert.ok(disabledScreenSrc.includes("isn&apos;t enabled for your account. Ask Rick."))
+assert.ok(panelSrc.includes("Save app access") && panelSrc.includes("Copy from…") && panelSrc.includes("Enable all") && panelSrc.includes("Disable all"))
+console.log("PASS 16: Per-user app access migration, RLS, admin bypass, defaults, and UI verified")
+
 console.log("ALL ADMIN ACTIVITY PANEL TESTS PASSED.")

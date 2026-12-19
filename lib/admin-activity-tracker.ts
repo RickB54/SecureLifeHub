@@ -221,6 +221,8 @@ export interface AdminDisplayPrefs {
   mailtoSubject: string
   showRelativeHints: boolean
   defaultCollapsed: boolean
+  newUserDefaultMode: "all" | "selected"
+  newUserAllowedAppIds: string[]
   lastPruneAt?: string | null
   lastCleanupAt?: string | null
   perUserLimits: Record<string, { dataMb?: number; egressMb?: number }>
@@ -243,6 +245,7 @@ export interface AdminUserSummaryRow {
   label?: string | null
   last_warning_at?: string | null
   last_warning_read_at?: string | null
+  disabled_app_ids?: string[]
 }
 
 export interface EgressWarningResult {
@@ -338,6 +341,8 @@ export function getDefaultAdminDisplayPrefs(): AdminDisplayPrefs {
     mailtoSubject: "Message from SecureLifeHub",
     showRelativeHints: true,
     defaultCollapsed: true,
+    newUserDefaultMode: "all",
+    newUserAllowedAppIds: [],
     lastPruneAt: null,
     lastCleanupAt: null,
     perUserLimits: {},
