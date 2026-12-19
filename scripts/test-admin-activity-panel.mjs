@@ -29,6 +29,10 @@ const {
   inferAppIdFromUrl,
   getDefaultAdminDisplayPrefs,
   EGRESS_WARNING_NOTE,
+  getFriendlyNameFromEmail,
+  buildFriendlyWarningTemplates,
+  formatReceiptText,
+  findRecentWarningOfKind,
   FLAGS_TTL_MS,
   NOTES_TTL_MS,
   FLUSH_INTERVAL_MS,
@@ -179,5 +183,56 @@ assert.ok(sql2.includes("is_test boolean") && sql2.includes("label text"), "summ
 assert.ok(!/DELETE FROM auth\.users/i.test(sql2), "Cleanup must never delete auth.users")
 assert.ok(sql2.includes("NOTIFY pgrst, 'reload schema';"), "Schema reload notify required")
 console.log("PASS 11: Flags migration, RLS, hourly feed dedupe, and safe test cleanup verified")
+
+// Test 12: Friendly warning templates fill in name & stay <= 500 chars
+assert.equal(getFriendlyNameFromEmail("clarissa.smith@example.com"), "Clarissa")
+const tpls = buildFriendlyWarningTemplates("clarissa.smith@example.com")
+assert.equal(tpls.length, 3)
+assert.ok(tpls[0].text.startsWith("Hi Clarissa!"))
+assert.ok(tpls[0].text.length <= 500, `Template 0 length ${tpls[0].text.length} exceeds 500`)
+assert.ok(tpls[1].text.includes("Hi Clarissa!"))
+assert.ok(tpls[2].text.includes("Hi Clarissa!"))
+console.log("PASS 12: Friendly warning templates fill in [Name] and fit 500-char limit")
+
+// Test 13: 7-day repeat guard & receipt text formatter
+const recentNotes = [
+  {
+    id: "n1",
+    to_user_id: "u1",
+    to_email: "clarissa@example.com",
+    message: "Test",
+    severity: "warning",
+    kind: "warning",
+    trigger_reason: "egress 55%",
+    created_at: new Date(now - 2 * 86400000).toISOString(),
+    delivered_at: null,
+    read_at: null,
+    dismissed_at: null,
+    notify_admin_on_read: false,
+  },
+]
+assert.ok(findRecentWarningOfKind(recentNotes, "u1", "warning", now), "Repeat guard must catch warning 2d ago")
+assert.equal(findRecentWarningOfKind(recentNotes, "u1", "welcome", now), null, "Different kind should not trigger")
+assert.equal(findRecentWarningOfKind(recentNotes, "u1", "warning", now + 10 * 86400000), null, "Older than 7d should not trigger")
+const rcpt = formatReceiptText({ email: "clarissa@example.com", sentAt: recentNotes[0].created_at, kind: "warning", message: "Hi Clarissa!" })
+assert.ok(rcpt.includes("clarissa@example.com") && rcpt.includes("warning") && rcpt.includes("Hi Clarissa!"))
+console.log("PASS 13: 7-day repeat guard and Copy receipt formatter work")
+
+// Test 14: Receipts migration, Sent notes UI, friendly banner (no red)
+const sql3 = read("supabase/migrations/20261219_admin_notes_receipts.sql")
+assert.ok(sql3.includes("ADD COLUMN IF NOT EXISTS kind text"))
+assert.ok(sql3.includes("ADD COLUMN IF NOT EXISTS trigger_reason text"))
+assert.ok(sql3.includes("ADD COLUMN IF NOT EXISTS delivered_at timestamptz"))
+assert.ok(sql3.includes("last_warning_at timestamptz"))
+assert.ok(sql3.includes("admin_sent_notes") && sql3.includes("LEAST(GREATEST(coalesce(p_limit, 25), 1), 25)"))
+assert.ok(sql3.includes("NOTIFY pgrst, 'reload schema';"))
+
+const bannerSrc = read("components/dashboard/UserNotesBanner.tsx")
+assert.ok(!bannerSrc.includes("bg-rose-"), "User warning banner must use friendly amber/blue, not alarming red")
+assert.ok(panelSrc.includes("Send warning") && panelSrc.includes("Copy receipt") && panelSrc.includes("Sent notes"))
+assert.ok(panelSrc.includes("Send this to ") && panelSrc.includes("Send again?"))
+assert.ok(panelSrc.includes("Also keep a copy in my Notifications"))
+assert.ok(read("components/dashboard/AdminHelpPanel.tsx").includes("Sending warnings and receipts"))
+console.log("PASS 14: Receipts migration, Sent notes UI, friendly banner, and Help section verified")
 
 console.log("ALL ADMIN ACTIVITY PANEL TESTS PASSED.")

@@ -26,6 +26,99 @@ export const QUICK_NOTE_TEMPLATES = [
 export const EGRESS_WARNING_NOTE =
   "Your data use is getting high. Please avoid repeatedly opening large files or reports."
 
+export type AdminNoteKind = "warning" | "info" | "welcome"
+
+export function getFriendlyNameFromEmail(email?: string | null): string {
+  const local = String(email || "").split("@")[0] || ""
+  const first = local.split(/[._+-]/)[0] || ""
+  const cleaned = first.replace(/[^a-zA-Z0-9]/g, "")
+  if (!cleaned) return "there"
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1).toLowerCase()
+}
+
+export function buildFriendlyWarningTemplates(email?: string | null): {
+  id: string
+  label: string
+  kind: AdminNoteKind
+  severity: "warning" | "info"
+  text: string
+}[] {
+  const name = getFriendlyNameFromEmail(email)
+  return [
+    {
+      id: "egress",
+      label: "Data use (egress)",
+      kind: "warning",
+      severity: "warning",
+      text: `Hi ${name}! Quick friendly heads-up from Rick. The app is using a bit more data on your account than usual, so you're getting close to the free usage limit we share. Nothing is wrong and you can keep using everything. To help keep things running smoothly for everyone, please avoid reopening large reports or files over and over, and delete notes or items you no longer need. Thank you, and let me know if you have any questions!`,
+    },
+    {
+      id: "storage",
+      label: "Storage size",
+      kind: "warning",
+      severity: "warning",
+      text: `Hi ${name}! Your saved data is getting large. When you have a minute, please clear out anything you no longer need. Thanks for helping keep the app running well for everyone!`,
+    },
+    {
+      id: "welcome",
+      label: "Gentle welcome check-in",
+      kind: "welcome",
+      severity: "info",
+      text: `Hi ${name}! Thanks for using the app. If anything is confusing or not working for you, tell me and I'll help.`,
+    },
+  ]
+}
+
+export function formatReceiptText(opts: {
+  email: string
+  sentAt: string
+  kind: string
+  message: string
+}): string {
+  const when = (() => {
+    try {
+      return new Date(opts.sentAt).toLocaleString()
+    } catch {
+      return opts.sentAt
+    }
+  })()
+  return `Receipt — To: ${opts.email} | Time: ${when} | Kind: ${opts.kind} | Message: ${opts.message}`
+}
+
+export interface AdminSentNoteRow {
+  id: string
+  to_user_id: string
+  to_email: string
+  message: string
+  severity: string
+  kind: string
+  trigger_reason: string | null
+  created_at: string
+  delivered_at: string | null
+  read_at: string | null
+  dismissed_at: string | null
+  notify_admin_on_read: boolean
+}
+
+export function findRecentWarningOfKind(
+  notes: AdminSentNoteRow[],
+  userId: string,
+  kind: AdminNoteKind,
+  nowMs: number = Date.now(),
+  days: number = 7
+): AdminSentNoteRow | null {
+  const cutoff = nowMs - days * 86400000
+  for (const n of notes || []) {
+    if (n.to_user_id !== userId) continue
+    if ((n.kind || n.severity) !== kind) continue
+    const t = Date.parse(n.created_at)
+    if (Number.isFinite(t) && t >= cutoff) return n
+  }
+  return null
+}
+
+export const SENT_NOTES_CACHE_KEY = "slh_admin_sent_notes_v1"
+
 export interface AdminPanelFlags {
   monitoring_enabled: boolean
   collect_usage: boolean
@@ -76,6 +169,8 @@ export interface AdminUserSummaryRow {
   unread_replies: number
   is_test?: boolean
   label?: string | null
+  last_warning_at?: string | null
+  last_warning_read_at?: string | null
 }
 
 export interface EgressWarningResult {
@@ -780,7 +875,12 @@ export async function fetchAdminRecentActivity(opts: {
 export async function sendAdminUserNote(
   toUserId: string,
   message: string,
-  severity: "info" | "warning" | "important"
+  severity: "info" | "warning" | "important",
+  opts?: {
+    kind?: AdminNoteKind
+    triggerReason?: string | null
+    notifyAdminOnRead?: boolean
+  }
 ): Promise<boolean> {
   const clean = message.trim().slice(0, 500)
   if (!clean) return false
@@ -788,9 +888,32 @@ export async function sendAdminUserNote(
     to_user_id: toUserId,
     message: clean,
     severity,
+    kind: opts?.kind || (severity === "warning" ? "warning" : "info"),
+    trigger_reason: opts?.triggerReason ?? null,
+    delivered_at: new Date().toISOString(),
+    notify_admin_on_read: Boolean(opts?.notifyAdminOnRead),
     created_by: "admin",
   })
   return !error
+}
+
+export async function fetchAdminSentNotesOnce(force = false): Promise<AdminSentNoteRow[]> {
+  if (!force && typeof window !== "undefined") {
+    try {
+      const cached = JSON.parse(sessionStorage.getItem(SENT_NOTES_CACHE_KEY) || "null")
+      if (cached && Array.isArray(cached.rows)) return cached.rows as AdminSentNoteRow[]
+    } catch {}
+  }
+  const { data, error } = await supabase.rpc("admin_sent_notes", { p_limit: 25 })
+  if (error || !data) return []
+  const rows = data as AdminSentNoteRow[]
+  recordPanelEgressBytes(estimatePayloadBytes(rows))
+  if (typeof window !== "undefined") {
+    try {
+      sessionStorage.setItem(SENT_NOTES_CACHE_KEY, JSON.stringify({ rows, fetchedAt: Date.now() }))
+    } catch {}
+  }
+  return rows
 }
 
 export async function pruneOldActivity(): Promise<{ deletedDaily: number; deletedSessions: number } | null> {

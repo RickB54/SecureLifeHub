@@ -57,12 +57,10 @@ export function UserNotesBanner({ userId }: { userId?: string | null }) {
     <div className="space-y-2" data-testid="user-notes-banner">
       {notes.map((n) => {
         const tone =
-          n.severity === "important"
-            ? "bg-rose-950/70 border-rose-500/40 text-rose-100"
-            : n.severity === "warning"
-              ? "bg-amber-950/70 border-amber-500/40 text-amber-100"
-              : "bg-blue-950/70 border-blue-500/40 text-blue-100"
-        const Icon = n.severity === "info" ? Info : AlertTriangle
+          n.severity === "warning"
+            ? "bg-amber-950/60 border-amber-400/35 text-amber-100"
+            : "bg-blue-950/60 border-blue-400/35 text-blue-100"
+        const Icon = n.severity === "warning" ? AlertTriangle : Info
         return (
           <div
             key={n.id}

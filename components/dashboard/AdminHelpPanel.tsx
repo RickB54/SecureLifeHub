@@ -30,6 +30,11 @@ const ADMIN_HELP_SECTIONS = [
     title: "Soft Limits & Warnings",
     body: "Warnings flag users near data or egress soft limits, email unconfirmed, inactive 30+ days, or egress jumping 3x vs the previous week. Estimates cover app traffic only; your Supabase Usage page is the source of truth.",
   },
+  {
+    id: "warnings-receipts",
+    title: "Sending warnings and receipts",
+    body: "Use Send warning on any real user row or warning chip to open the editable composer with friendly templates pre-filled with the user's name. Nothing is sent automatically. After sending, you get an immediate receipt toast, a Copy receipt button, and a Sent notes list (loaded on tap, LIMIT 25) showing Sent, Seen at, or Dismissed at status. A 7-day repeat guard warns before resending the same kind of warning.",
+  },
 ]
 
 export function AdminHelpPanel({ open, onClose }: { open: boolean; onClose: () => void }) {

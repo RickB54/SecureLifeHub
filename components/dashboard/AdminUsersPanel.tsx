@@ -34,8 +34,8 @@ import { AdminHelpPanel } from "@/components/dashboard/AdminHelpPanel"
 import {
   EGRESS_WARNING_NOTE,
   PANEL_OPEN_LS_KEY,
-  QUICK_NOTE_TEMPLATES,
   SUMMARY_THROTTLE_MS,
+  buildFriendlyWarningTemplates,
   cleanupAdminTestData,
   computeEgressWarning,
   computeUserStatus,
@@ -43,9 +43,12 @@ import {
   dedupeAppsByOpens,
   fetchAdminPanelSettings,
   fetchAdminRecentActivity,
+  fetchAdminSentNotesOnce,
   fetchAdminTestDataCounts,
   fetchAdminUserDetail,
+  findRecentWarningOfKind,
   formatKb,
+  formatReceiptText,
   getDefaultAdminDisplayPrefs,
   getUserEffectiveLimits,
   isAdminPanelEmail,
@@ -62,8 +65,10 @@ import {
   summarizeTestAccountsByApp,
   updateAdminPanelSettings,
   type AdminDisplayPrefs,
+  type AdminNoteKind,
   type AdminPanelSettingsRow,
   type AdminRecentActivityRow,
+  type AdminSentNoteRow,
   type AdminUserDetailData,
   type AdminUserSummaryRow,
   type CachedSummary,
@@ -108,11 +113,20 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
   const [feedUserFilter, setFeedUserFilter] = useState("")
   const [feedDayFilter, setFeedDayFilter] = useState("")
 
-  // Send note modal
+  // Send note / warning modal
   const [noteTarget, setNoteTarget] = useState<AdminUserSummaryRow | null>(null)
   const [noteMessage, setNoteMessage] = useState("")
-  const [noteSeverity, setNoteSeverity] = useState<"info" | "warning" | "important">("info")
+  const [noteSeverity, setNoteSeverity] = useState<"info" | "warning" | "important">("warning")
+  const [noteKind, setNoteKind] = useState<AdminNoteKind>("warning")
+  const [noteTriggerReason, setNoteTriggerReason] = useState<string>("")
+  const [noteNotifyAdmin, setNoteNotifyAdmin] = useState(false)
   const [sendingNote, setSendingNote] = useState(false)
+  const [lastReceipt, setLastReceipt] = useState<{ email: string; sentAt: string; kind: string; message: string } | null>(null)
+
+  // Sent notes list (collapsed, loaded on tap, LIMIT 25)
+  const [sentNotesOpen, setSentNotesOpen] = useState(false)
+  const [sentNotesLoading, setSentNotesLoading] = useState(false)
+  const [sentNotes, setSentNotes] = useState<AdminSentNoteRow[]>([])
   const [expandedTestApp, setExpandedTestApp] = useState<string | null>(null)
 
   // Load ONLY local cache on mount — ZERO Supabase queries on dashboard open!
@@ -307,10 +321,38 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
     toast.success("Label saved")
   }
 
-  const handleOpenEgressNote = (u: AdminUserSummaryRow, level: "warn" | "amber" | "red") => {
+  const handleOpenEgressNote = (u: AdminUserSummaryRow, level: "warn" | "amber" | "red", reason?: string) => {
+    const templates = buildFriendlyWarningTemplates(u.email)
+    const egressTpl = templates[0]
     setNoteTarget(u)
-    setNoteMessage(EGRESS_WARNING_NOTE)
-    setNoteSeverity(level === "red" ? "important" : "warning")
+    setNoteMessage(egressTpl.text || EGRESS_WARNING_NOTE)
+    setNoteSeverity("warning")
+    setNoteKind("warning")
+    setNoteTriggerReason(reason || `egress ${level}`)
+    setNoteNotifyAdmin(false)
+  }
+
+  const handleOpenWarningComposer = (u: AdminUserSummaryRow, templateId: "egress" | "storage" | "welcome" = "egress", reason?: string) => {
+    const templates = buildFriendlyWarningTemplates(u.email)
+    const tpl = templates.find((t) => t.id === templateId) || templates[0]
+    setNoteTarget(u)
+    setNoteMessage(tpl.text)
+    setNoteSeverity(tpl.severity)
+    setNoteKind(tpl.kind)
+    setNoteTriggerReason(reason || tpl.label)
+    setNoteNotifyAdmin(false)
+  }
+
+  const handleToggleSentNotes = async () => {
+    const next = !sentNotesOpen
+    setSentNotesOpen(next)
+    if (next && sentNotes.length === 0) {
+      setSentNotesLoading(true)
+      const list = await fetchAdminSentNotesOnce()
+      setSentNotes(list)
+      setSentNotesLoading(false)
+      refreshStats()
+    }
   }
 
   const handleCleanupTestData = async () => {
@@ -351,14 +393,67 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
   const handleSendNote = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!noteTarget || !noteMessage.trim()) return
+
+    // 7-day repeat guard for warnings of the same kind
+    if (noteKind === "warning" && sentNotes.length > 0) {
+      const recent = findRecentWarningOfKind(sentNotes, noteTarget.user_id, noteKind)
+      if (recent) {
+        const sentDate = formatShortDate(recent.created_at)
+        if (!window.confirm(`You sent a warning on ${sentDate}. Send again?`)) return
+      }
+    } else if (noteKind === "warning" && noteTarget.last_warning_at) {
+      const ageDays = (Date.now() - Date.parse(noteTarget.last_warning_at)) / 86400000
+      if (Number.isFinite(ageDays) && ageDays <= 7) {
+        if (!window.confirm(`You sent a warning on ${formatShortDate(noteTarget.last_warning_at)}. Send again?`)) return
+      }
+    }
+
+    if (!window.confirm(`Send this to ${noteTarget.email}?`)) return
+
     setSendingNote(true)
-    const ok = await sendAdminUserNote(noteTarget.user_id, noteMessage.trim(), noteSeverity)
+    const cleanMsg = noteMessage.trim().slice(0, 500)
+    const ok = await sendAdminUserNote(noteTarget.user_id, cleanMsg, noteSeverity, {
+      kind: noteKind,
+      triggerReason: noteTriggerReason || null,
+      notifyAdminOnRead: noteNotifyAdmin,
+    })
     setSendingNote(false)
     if (ok) {
-      toast.success(`Note sent to ${noteTarget.email}`)
+      const nowIso = new Date().toISOString()
+      const timeStr = new Date(nowIso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+      setLastReceipt({ email: noteTarget.email, sentAt: nowIso, kind: noteKind, message: cleanMsg })
+      const nextRows = rows.map((r) =>
+        r.user_id === noteTarget.user_id && noteKind === "warning"
+          ? { ...r, last_warning_at: nowIso, last_warning_read_at: null }
+          : r
+      )
+      const nextCached = { asOf: cached?.asOf || nowIso, rows: nextRows }
+      setCached(nextCached)
+      saveCachedAdminSummary(nextCached)
+      setSentNotes((prev) => [
+        {
+          id: `local-${Date.now()}`,
+          to_user_id: noteTarget.user_id,
+          to_email: noteTarget.email,
+          message: cleanMsg,
+          severity: noteSeverity,
+          kind: noteKind,
+          trigger_reason: noteTriggerReason || null,
+          created_at: nowIso,
+          delivered_at: nowIso,
+          read_at: null,
+          dismissed_at: null,
+          notify_admin_on_read: noteNotifyAdmin,
+        },
+        ...prev,
+      ])
+      toast.success(`Warning sent to ${noteTarget.email} at ${timeStr}.`)
       setNoteTarget(null)
       setNoteMessage("")
-      setNoteSeverity("info")
+      setNoteSeverity("warning")
+      setNoteKind("warning")
+      setNoteTriggerReason("")
+      setNoteNotifyAdmin(false)
     } else {
       toast.error("Failed to send note")
     }
@@ -453,6 +548,17 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
               </div>
 
               <div className="flex items-center gap-2 flex-wrap">
+                <HealthTooltip content="View sent warnings and notes (LIMIT 25, loaded on tap).">
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleSentNotes()}
+                    aria-expanded={sentNotesOpen}
+                    aria-label="Toggle sent notes list"
+                    className="h-7 px-2.5 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 text-[11px] font-bold text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Mail className="h-3 w-3" /> Sent notes
+                  </button>
+                </HealthTooltip>
                 <HealthTooltip content="Load last 25 daily activity rows on demand.">
                   <button
                     type="button"
@@ -487,13 +593,36 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                   </span>
                   <button
                     type="button"
-                    onClick={() => handleOpenEgressNote(u, warn.level === "red" ? "red" : "amber")}
+                    onClick={() => handleOpenEgressNote(u, warn.level === "red" ? "red" : "amber", `egress ${Math.round(warn.pct)}% of limit`)}
+                    aria-label={`Send warning to ${u.email}`}
                     className="h-6 px-2 rounded bg-amber-600/80 hover:bg-amber-500 text-[10px] font-bold text-white cursor-pointer"
                   >
-                    Send note
+                    Send warning
                   </button>
                 </div>
               ))}
+            </div>
+          )}
+
+          {/* Last receipt quick copy */}
+          {lastReceipt && (
+            <div className="rounded-lg bg-emerald-950/50 border border-emerald-500/30 px-2.5 py-1.5 flex items-center justify-between gap-2 flex-wrap text-[10px] text-emerald-200">
+              <span>
+                Sent to <strong>{lastReceipt.email}</strong> at {new Date(lastReceipt.sentAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+              </span>
+              <HealthTooltip content="Copy a short text receipt to paste elsewhere.">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(formatReceiptText(lastReceipt))
+                    toast.success("Receipt copied")
+                  }}
+                  aria-label="Copy last sent receipt"
+                  className="h-6 px-2 rounded bg-emerald-700/70 hover:bg-emerald-600 font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Copy className="h-3 w-3" /> Copy receipt
+                </button>
+              </HealthTooltip>
             </div>
           )}
 
@@ -850,18 +979,35 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                               <Copy className="h-3 w-3" /> Copy
                             </button>
                           </HealthTooltip>
-                          <HealthTooltip content="Send a short note to this user.">
+                          <HealthTooltip content="Send a friendly editable warning message to this user.">
                             <button
                               type="button"
-                              onClick={() => (ew.level !== "none" ? handleOpenEgressNote(u, ew.level) : setNoteTarget(u))}
-                              aria-label={`Send note to ${u.email}`}
-                              className="h-7 px-2 rounded-lg bg-blue-600/80 hover:bg-blue-500 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                              onClick={() =>
+                                handleOpenWarningComposer(
+                                  u,
+                                  ew.level !== "none" ? "egress" : dataPct >= prefs.warnPct ? "storage" : "egress",
+                                  ew.level !== "none"
+                                    ? `egress ${Math.round(ew.pct)}% of limit`
+                                    : dataPct >= prefs.warnPct
+                                      ? `data size ${Math.round(dataPct)}% of limit`
+                                      : "manual warning"
+                                )
+                              }
+                              aria-label={`Send warning to ${u.email}`}
+                              className="h-7 px-2 rounded-lg bg-amber-600/80 hover:bg-amber-500 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
                             >
-                              <Send className="h-3 w-3" /> Send note
+                              <Send className="h-3 w-3" /> Send warning
                             </button>
                           </HealthTooltip>
                         </div>
                       </div>
+
+                      {u.last_warning_at && (
+                        <div className="text-[10px] text-amber-200/90">
+                          Last warning sent: <strong>{formatShortDate(u.last_warning_at)}</strong>,{" "}
+                          {u.last_warning_read_at ? `Seen ${formatShortDate(u.last_warning_read_at)}` : "Not seen yet"}
+                        </div>
+                      )}
 
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px] text-slate-400">
                         <div>Last sign-in: <strong className="text-slate-200">{formatShortDate(u.last_sign_in_at)}</strong></div>
@@ -1094,6 +1240,69 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
             </div>
           )}
 
+          {/* Sent Notes List (collapsed, loaded on tap, LIMIT 25) */}
+          {sentNotesOpen && (
+            <div className="rounded-xl bg-slate-950 border border-slate-700 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-black text-slate-200">Sent notes (max 25)</h4>
+                <button type="button" onClick={() => setSentNotesOpen(false)} aria-label="Close sent notes list" className="p-1 text-slate-400 hover:text-white cursor-pointer">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {sentNotesLoading ? (
+                <div className="text-[11px] text-slate-400">Loading sent notes...</div>
+              ) : sentNotes.length === 0 ? (
+                <div className="text-[11px] text-slate-500">No sent notes recorded yet.</div>
+              ) : (
+                <div className="max-h-56 overflow-y-auto space-y-1.5 text-[10px]">
+                  {sentNotes.map((n) => {
+                    const statusLabel = n.dismissed_at
+                      ? `Dismissed at ${new Date(n.dismissed_at).toLocaleString()}`
+                      : n.read_at
+                        ? `Seen at ${new Date(n.read_at).toLocaleString()}`
+                        : "Sent"
+                    const statusCls = n.read_at
+                      ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                      : n.dismissed_at
+                        ? "bg-slate-700/60 text-slate-300 border-slate-600"
+                        : "bg-amber-500/15 text-amber-200 border-amber-500/30"
+                    return (
+                      <div key={n.id} className="rounded-lg bg-slate-900 border border-slate-800 p-2 space-y-1">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="font-bold text-slate-200">{n.to_email}</span>
+                          <span className={`px-1.5 py-0.5 rounded-full border text-[9px] font-bold ${statusCls}`}>{statusLabel}</span>
+                        </div>
+                        <div className="text-slate-400">
+                          {new Date(n.created_at).toLocaleString()} · {n.kind}
+                          {n.trigger_reason ? ` · ${n.trigger_reason}` : ""}
+                        </div>
+                        <p className="text-slate-300 line-clamp-2">{n.message}</p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(
+                              formatReceiptText({
+                                email: n.to_email,
+                                sentAt: n.created_at,
+                                kind: n.kind,
+                                message: n.message,
+                              })
+                            )
+                            toast.success("Receipt copied")
+                          }}
+                          aria-label={`Copy receipt for ${n.to_email}`}
+                          className="h-6 px-2 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Copy className="h-3 w-3" /> Copy receipt
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Recent Activity Feed (on tap, LIMIT 25) */}
           {feedOpen && (
             <div className="rounded-xl bg-slate-950 border border-slate-700 p-3 space-y-2">
@@ -1151,57 +1360,85 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
         </div>
       )}
 
-      {/* Send Note Modal */}
+      {/* Send Warning / Note Modal */}
       {noteTarget && (
         <div className="fixed inset-0 z-[220] bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setNoteTarget(null)}>
           <form
             onSubmit={handleSendNote}
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl bg-[#0d111a] border border-slate-700 p-4 space-y-3 text-xs text-white"
+            className="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[#0d111a] border border-slate-700 p-4 space-y-3 text-xs text-white"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-black truncate">Send note to {noteTarget.email}</h3>
+              <h3 className="text-sm font-black truncate">Send warning to {noteTarget.email}</h3>
               <button type="button" onClick={() => setNoteTarget(null)} aria-label="Close note composer" className="p-1 text-slate-400 hover:text-white cursor-pointer">
                 <X className="h-4 w-4" />
               </button>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {QUICK_NOTE_TEMPLATES.map((tpl, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  onClick={() => setNoteMessage(tpl)}
-                  className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-200 text-left cursor-pointer"
-                >
-                  {tpl.slice(0, 38)}…
-                </button>
+              {buildFriendlyWarningTemplates(noteTarget.email).map((tpl) => (
+                <HealthTooltip key={tpl.id} content={`Fill composer with the "${tpl.label}" template.`}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNoteMessage(tpl.text)
+                      setNoteSeverity(tpl.severity)
+                      setNoteKind(tpl.kind)
+                      setNoteTriggerReason(tpl.label)
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] font-bold text-slate-200 cursor-pointer"
+                  >
+                    {tpl.label}
+                  </button>
+                </HealthTooltip>
               ))}
             </div>
-            <select
-              aria-label="Note severity"
-              value={noteSeverity}
-              onChange={(e) => setNoteSeverity(e.target.value as "info" | "warning" | "important")}
-              className="w-full h-9 px-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white"
-            >
-              <option value="info">Info</option>
-              <option value="warning">Warning</option>
-              <option value="important">Important</option>
-            </select>
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                aria-label="Note severity"
+                value={noteSeverity}
+                onChange={(e) => setNoteSeverity(e.target.value as "info" | "warning" | "important")}
+                className="w-full h-9 px-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white"
+              >
+                <option value="warning">Warning (friendly amber)</option>
+                <option value="info">Info (soft blue)</option>
+              </select>
+              <input
+                value={noteTriggerReason}
+                onChange={(e) => setNoteTriggerReason(e.target.value)}
+                placeholder="Reason (optional)"
+                aria-label="Trigger reason"
+                className="w-full h-9 px-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white"
+              />
+            </div>
             <textarea
               value={noteMessage}
               onChange={(e) => setNoteMessage(e.target.value.slice(0, 500))}
-              rows={4}
-              placeholder="Write a short message (max 500 chars)..."
+              rows={5}
+              placeholder="Write a friendly message (max 500 chars)..."
               aria-label="Note message"
               className="w-full p-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white"
             />
+            <div className={`rounded-xl border p-2.5 text-[11px] space-y-1 ${noteSeverity === "warning" ? "bg-amber-950/60 border-amber-400/35 text-amber-100" : "bg-blue-950/60 border-blue-400/35 text-blue-100"}`}>
+              <div className="text-[10px] font-bold opacity-80">Preview (what the user sees)</div>
+              <p className="break-words">{noteMessage || "Your message preview appears here."}</p>
+            </div>
+            <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={noteNotifyAdmin}
+                onChange={(e) => setNoteNotifyAdmin(e.target.checked)}
+                aria-label="Also keep a copy in my Notifications"
+                className="accent-blue-500"
+              />
+              <span>Also keep a copy in my Notifications</span>
+            </label>
             <div className="flex items-center justify-between">
               <span className="text-[10px] text-slate-500">{noteMessage.length}/500</span>
               <div className="flex gap-2">
                 <button type="button" onClick={() => setNoteTarget(null)} className="h-8 px-3 rounded-lg bg-slate-800 font-bold cursor-pointer">
                   Cancel
                 </button>
-                <button type="submit" disabled={sendingNote || !noteMessage.trim()} className="h-8 px-4 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 font-black cursor-pointer">
+                <button type="submit" disabled={sendingNote || !noteMessage.trim()} className="h-8 px-4 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 font-black cursor-pointer">
                   {sendingNote ? "Sending..." : "Send"}
                 </button>
               </div>
