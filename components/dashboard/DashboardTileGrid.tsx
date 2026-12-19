@@ -84,6 +84,7 @@ import {
   type ComingUpSettings,
 } from "@/lib/coming-up-settings"
 import { ComingUpSettingsModal } from "./ComingUpSettingsModal"
+import { InsightsSection } from "./InsightsSection"
 import { computeDashboardTodayStrip, computeTileQuickView } from "@/lib/dashboard-quick-views"
 import { subscribeHealthStore } from "@/lib/health-store"
 import { DashboardSettingsPanel } from "./DashboardSettingsPanel"
@@ -1247,12 +1248,27 @@ export function DashboardTileGrid({
               className="px-3 py-2 rounded-2xl bg-slate-900/85 border border-white/10 space-y-1 min-w-0"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-black uppercase tracking-widest text-emerald-400 inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setComingUpSettingsOpen(true)}
+                  title="Open Coming up settings"
+                  aria-label="Open Coming up settings"
+                  className="text-[10px] font-black uppercase tracking-widest text-emerald-400 hover:text-emerald-300 inline-flex items-center gap-1.5 cursor-pointer"
+                >
                   <span>Coming up</span>
                   <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/15 text-emerald-300 text-[10px] font-bold tabular-nums">
                     {comingUpItems.length}
                   </span>
-                </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setComingUpSettingsOpen(true)}
+                  title="Coming up settings"
+                  aria-label="Coming up settings"
+                  className="p-1 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <Settings className="h-3.5 w-3.5" />
+                </button>
               </div>
               {comingUpItems.length === 0 ? (
                 calendarLoading ? (
@@ -1269,7 +1285,21 @@ export function DashboardTileGrid({
                     {calendarError}
                   </button>
                 ) : (
-                  <div className="text-xs text-slate-400 py-0.5">No upcoming appointments</div>
+                  <div className="space-y-1 py-0.5 text-xs text-slate-400">
+                    <div>Nothing in the {cuFiltered.window.label}</div>
+                    {cuFiltered.nextBeyondWindow && !hideAllDetails && (
+                      <div className="text-[11px] text-slate-300">
+                        Next: {cuFiltered.nextBeyondWindow.dateKey} {cuFiltered.nextBeyondWindow.title}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setComingUpSettingsOpen(true)}
+                      className="text-[11px] font-bold text-blue-300 hover:text-blue-200 underline cursor-pointer"
+                    >
+                      Widen range
+                    </button>
+                  </div>
                 )
               ) : hideAllDetails ? (
                 <button
@@ -1283,22 +1313,6 @@ export function DashboardTileGrid({
                     {comingUpItems.length === 1 ? "upcoming item" : "upcoming items"} (details hidden)
                   </span>
                 </button>
-              ) : comingUpItems.length === 0 ? (
-                <div className="space-y-1 py-0.5 text-xs text-slate-400">
-                  <div>Nothing in the {cuFiltered.window.label}</div>
-                  {cuFiltered.nextBeyondWindow && !hideAllDetails && (
-                    <div className="text-[11px] text-slate-300">
-                      Next: {cuFiltered.nextBeyondWindow.dateKey} {cuFiltered.nextBeyondWindow.title}
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setComingUpSettingsOpen(true)}
-                    className="text-[11px] font-bold text-blue-300 hover:text-blue-200 underline cursor-pointer"
-                  >
-                    Widen range
-                  </button>
-                </div>
               ) : (
                 <div className="flex flex-col gap-0.5">
                   <div className="flex items-center justify-between gap-2 pb-0.5">
@@ -1308,8 +1322,9 @@ export function DashboardTileGrid({
                       className="text-[10px] font-bold text-cyan-300 hover:text-cyan-200 underline cursor-pointer truncate"
                       title="Customize Coming up window, sources and display"
                     >
-                      {cuFiltered.autoExpandedLabel ? `${cuFiltered.autoExpandedLabel} · ` : ""}
-                      {cuFiltered.window.label}
+                      {cuFiltered.autoExpandedLabel
+                        ? `${cuFiltered.window.label.charAt(0).toUpperCase()}${cuFiltered.window.label.slice(1)} (auto-expanded from ${comingUpSettings.amount}${comingUpSettings.unit.charAt(0)})`
+                        : `${cuFiltered.window.label.charAt(0).toUpperCase()}${cuFiltered.window.label.slice(1)}`}
                     </button>
                   </div>
                   {visibleComingUp.map((ap) => {
@@ -1392,6 +1407,14 @@ export function DashboardTileGrid({
           onClose={() => setComingUpSettingsOpen(false)}
         />
       )}
+
+      {/* CUSTOM INSIGHTS WIDGETS (default collapsed, zero queries on open) */}
+      <InsightsSection
+        records={records}
+        hideAllDetails={hideAllDetails}
+        isAdmin={user?.email?.toLowerCase() === "rberube54@gmail.com"}
+        onOpenHelp={onOpenHelp}
+      />
 
       {/* SECTION 1: CORE APPS (on top) */}
       {visibleCore.length > 0 && (

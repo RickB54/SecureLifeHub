@@ -251,10 +251,20 @@ interface DashboardSettingsPanelProps {
   onOpenHelp?: (targetId?: string) => void
 }
 
-type SettingsSectionId = "favorites" | "display" | "privacy" | "apps"
+import { ComingUpSettingsFields } from "./ComingUpSettingsModal"
+import {
+  COMING_UP_SETTINGS_EVENT,
+  getDefaultComingUpSettings,
+  loadComingUpSettings,
+  saveComingUpSettings,
+  type ComingUpSettings,
+} from "@/lib/coming-up-settings"
+
+type SettingsSectionId = "favorites" | "display" | "privacy" | "comingUp" | "apps"
 
 const SECTION_HELP_IDS: Record<SettingsSectionId, string> = {
   favorites: "settings-dashboard-favorites",
+  comingUp: "settings-dashboard-coming-up",
   display: "settings-dashboard-display",
   privacy: "settings-dashboard-privacy",
   apps: "settings-dashboard-apps",
@@ -275,6 +285,7 @@ export function DashboardSettingsPanel({
     favorites: true,
     display: false,
     privacy: false,
+    comingUp: false,
     apps: false,
   })
   const [addPickerOpen, setAddPickerOpen] = useState(false)
@@ -291,6 +302,7 @@ export function DashboardSettingsPanel({
             favorites: parsed.favorites !== false,
             display: Boolean(parsed.display),
             privacy: Boolean(parsed.privacy),
+            comingUp: Boolean(parsed.comingUp),
             apps: Boolean(parsed.apps),
           })
         }
@@ -318,6 +330,7 @@ export function DashboardSettingsPanel({
       favorites: expand,
       display: expand,
       privacy: expand,
+      comingUp: expand,
       apps: expand,
     }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -330,9 +343,21 @@ export function DashboardSettingsPanel({
       favorites: nextVal,
       display: nextVal,
       privacy: nextVal,
+      comingUp: nextVal,
       apps: nextVal,
     }))
   }
+
+  const [comingUpSettings, setComingUpSettings] = useState<ComingUpSettings>(() => getDefaultComingUpSettings())
+  useEffect(() => {
+    setComingUpSettings(loadComingUpSettings())
+    const onCuChanged = (e: Event) => {
+      const detail = (e as CustomEvent<ComingUpSettings>).detail
+      if (detail) setComingUpSettings(detail)
+    }
+    window.addEventListener(COMING_UP_SETTINGS_EVENT, onCuChanged)
+    return () => window.removeEventListener(COMING_UP_SETTINGS_EVENT, onCuChanged)
+  }, [])
 
   const favoriteTiles = useMemo(
     () => (settings.favorites || []).filter((id): id is string => typeof id === "string" && id.trim().length > 0),
@@ -870,6 +895,22 @@ export function DashboardSettingsPanel({
                 )
               })}
             </div>
+          </div>
+        )}
+      </div>
+
+      {/* SECTION 3B: COMING UP SETTINGS */}
+      <div className="rounded-2xl border border-white/10 bg-slate-900/60 overflow-hidden">
+        {renderSectionHeader("comingUp", "Coming up")}
+        {openSections.comingUp && (
+          <div className="p-4 border-t border-white/10">
+            <ComingUpSettingsFields
+              settings={comingUpSettings}
+              onChange={(next) => {
+                setComingUpSettings(next)
+                saveComingUpSettings(next)
+              }}
+            />
           </div>
         )}
       </div>
