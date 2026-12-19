@@ -252,6 +252,7 @@ interface DashboardSettingsPanelProps {
 }
 
 import { ComingUpSettingsFields } from "./ComingUpSettingsModal"
+import { InsightsSettingsSection } from "./InsightsSettingsSection"
 import {
   COMING_UP_SETTINGS_EVENT,
   getDefaultComingUpSettings,
@@ -260,11 +261,12 @@ import {
   type ComingUpSettings,
 } from "@/lib/coming-up-settings"
 
-type SettingsSectionId = "favorites" | "display" | "privacy" | "comingUp" | "apps"
+type SettingsSectionId = "favorites" | "display" | "privacy" | "comingUp" | "insights" | "apps"
 
 const SECTION_HELP_IDS: Record<SettingsSectionId, string> = {
   favorites: "settings-dashboard-favorites",
   comingUp: "settings-dashboard-coming-up",
+  insights: "settings-dashboard-insights",
   display: "settings-dashboard-display",
   privacy: "settings-dashboard-privacy",
   apps: "settings-dashboard-apps",
@@ -286,6 +288,7 @@ export function DashboardSettingsPanel({
     display: false,
     privacy: false,
     comingUp: false,
+    insights: false,
     apps: false,
   })
   const [addPickerOpen, setAddPickerOpen] = useState(false)
@@ -303,6 +306,7 @@ export function DashboardSettingsPanel({
             display: Boolean(parsed.display),
             privacy: Boolean(parsed.privacy),
             comingUp: Boolean(parsed.comingUp),
+            insights: Boolean(parsed.insights),
             apps: Boolean(parsed.apps),
           })
         }
@@ -331,6 +335,7 @@ export function DashboardSettingsPanel({
       display: expand,
       privacy: expand,
       comingUp: expand,
+      insights: expand,
       apps: expand,
     }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -344,6 +349,7 @@ export function DashboardSettingsPanel({
       display: nextVal,
       privacy: nextVal,
       comingUp: nextVal,
+      insights: nextVal,
       apps: nextVal,
     }))
   }
@@ -911,6 +917,16 @@ export function DashboardSettingsPanel({
                 saveComingUpSettings(next)
               }}
             />
+          </div>
+        )}
+      </div>
+
+      {/* SECTION 3C: INSIGHTS SETTINGS */}
+      <div className="rounded-2xl border border-white/10 bg-slate-900/60 overflow-hidden">
+        {renderSectionHeader("insights", "Insights (All Apps)")}
+        {openSections.insights && (
+          <div className="p-4 border-t border-white/10">
+            <InsightsSettingsSection />
           </div>
         )}
       </div>
