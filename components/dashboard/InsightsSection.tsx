@@ -45,6 +45,7 @@ import {
 } from "recharts"
 import { toast } from "sonner"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
+import { InsightsHelpPanel, type InsightsHelpSectionId } from "@/components/dashboard/InsightsHelpPanel"
 import {
   INSIGHTS_OPEN_LS_KEY,
   MAX_INSIGHTS_WIDGETS,
@@ -237,6 +238,13 @@ export function InsightsSection({
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerSearch, setPickerSearch] = useState("")
   const [paletteColors, setPaletteColors] = useState<string[]>(PALETTE_COLORS.default)
+  const [helpOpen, setHelpOpen] = useState(false)
+  const [helpSection, setHelpSection] = useState<InsightsHelpSectionId>("overview")
+
+  const openInsightsHelp = (section: InsightsHelpSectionId) => {
+    setHelpSection(section)
+    setHelpOpen(true)
+  }
 
   // Guided picker state (reads ALL 25 apps from INSIGHTS_REGISTRY, NO Supabase Egress)
   const [pickAppId, setPickAppId] = useState<string>("home_automation")
@@ -332,18 +340,17 @@ export function InsightsSection({
         </HealthTooltip>
 
         <div className="flex items-center gap-1.5 flex-wrap">
-          {onOpenHelp && (
-            <HealthTooltip content="Open the Insights help guide.">
-              <button
-                type="button"
-                onClick={() => onOpenHelp("dashboard-insights:insights-overview")}
-                aria-label="Help for Insights widgets"
-                className="p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
-              >
-                <HelpCircle className="h-3.5 w-3.5" />
-              </button>
-            </HealthTooltip>
-          )}
+          <HealthTooltip content="Open the Insights help panel (Overview).">
+            <button
+              type="button"
+              data-testid="insights-help-overview-btn"
+              onClick={() => openInsightsHelp("overview")}
+              aria-label="Help for Insights widgets"
+              className="p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+            </button>
+          </HealthTooltip>
           {editMode && (
             <HealthTooltip content="Reset Insights back to the 4 starter widgets.">
               <button
@@ -359,23 +366,36 @@ export function InsightsSection({
               </button>
             </HealthTooltip>
           )}
-          <HealthTooltip content={editMode ? "Finish editing widget order and sizes." : "Drag widgets by their grip handle, resize, or remove them."}>
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(true)
-                setEditMode((v) => !v)
-              }}
-              aria-label={editMode ? "Done editing insights" : "Edit insights layout"}
-              className={`h-7 px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
-                editMode
-                  ? "bg-amber-500/20 border-amber-400/40 text-amber-200"
-                  : "bg-slate-800 border-slate-700 text-slate-300 hover:text-white"
-              }`}
-            >
-              <Pencil className="h-3 w-3" /> {editMode ? "Done" : "Edit insights"}
-            </button>
-          </HealthTooltip>
+          <div className="inline-flex items-center gap-0.5">
+            <HealthTooltip content={editMode ? "Finish editing widget order and sizes." : "Drag widgets by their grip handle, resize, or remove them."}>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(true)
+                  setEditMode((v) => !v)
+                }}
+                aria-label={editMode ? "Done editing insights" : "Edit insights layout"}
+                className={`h-7 px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                  editMode
+                    ? "bg-amber-500/20 border-amber-400/40 text-amber-200"
+                    : "bg-slate-800 border-slate-700 text-slate-300 hover:text-white"
+                }`}
+              >
+                <Pencil className="h-3 w-3" /> {editMode ? "Done" : "Edit insights"}
+              </button>
+            </HealthTooltip>
+            <HealthTooltip content="Help for Edit mode (drag by the grip handle).">
+              <button
+                type="button"
+                data-testid="insights-help-edit-btn"
+                onClick={() => openInsightsHelp("edit-mode")}
+                aria-label="Help for Edit insights mode"
+                className="p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <HelpCircle className="h-3.5 w-3.5" />
+              </button>
+            </HealthTooltip>
+          </div>
           <HealthTooltip content="Pick any app and metric to add a new widget.">
             <button
               type="button"
@@ -436,18 +456,17 @@ export function InsightsSection({
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
               <div className="flex items-center gap-2">
                 <h3 className="text-sm font-black">Add Insight Widget ({INSIGHTS_REGISTRY.length} apps)</h3>
-                {onOpenHelp && (
-                  <HealthTooltip content="How to add a widget step by step.">
-                    <button
-                      type="button"
-                      onClick={() => onOpenHelp("dashboard-insights:insights-add-widget")}
-                      aria-label="Help for adding a widget"
-                      className="p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
-                    >
-                      <HelpCircle className="h-3.5 w-3.5" />
-                    </button>
-                  </HealthTooltip>
-                )}
+                <HealthTooltip content="How to add a widget step by step.">
+                  <button
+                    type="button"
+                    data-testid="insights-help-add-widget-btn"
+                    onClick={() => openInsightsHelp("add-widget")}
+                    aria-label="Help for adding a widget"
+                    className="p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                  >
+                    <HelpCircle className="h-3.5 w-3.5" />
+                  </button>
+                </HealthTooltip>
               </div>
               <button type="button" onClick={() => setPickerOpen(false)} aria-label="Close widget picker" className="h-8 w-8 rounded-lg hover:bg-white/10 inline-flex items-center justify-center cursor-pointer">
                 <X className="h-4 w-4" />
@@ -557,6 +576,13 @@ export function InsightsSection({
           </form>
         </div>
       )}
+
+      <InsightsHelpPanel
+        open={helpOpen}
+        sectionId={helpSection}
+        onClose={() => setHelpOpen(false)}
+        onOpenFullHelp={onOpenHelp}
+      />
     </section>
   )
 }

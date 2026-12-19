@@ -1,8 +1,10 @@
 "use client"
 
 import React, { useEffect, useMemo, useState } from "react"
-import { ChevronDown, ChevronRight, Download, RotateCcw, Search, Upload } from "lucide-react"
+import { ChevronDown, ChevronRight, Download, HelpCircle, RotateCcw, Search, Upload } from "lucide-react"
 import { toast } from "sonner"
+import { HealthTooltip } from "@/components/health-ui/health-tooltip"
+import { InsightsHelpPanel, type InsightsHelpSectionId } from "@/components/dashboard/InsightsHelpPanel"
 import {
   INSIGHTS_PREFS_EVENT,
   INSIGHTS_REGISTRY,
@@ -30,13 +32,24 @@ function matchesCategory(appId: string, filter: AppFilter): boolean {
   return true
 }
 
-export function InsightsSettingsSection() {
+export function InsightsSettingsSection({
+  onOpenFullHelp,
+}: {
+  onOpenFullHelp?: (topic?: string) => void
+} = {}) {
   const [prefs, setPrefs] = useState<InsightsGlobalPrefs>(() => getDefaultInsightsPrefs())
   const [search, setSearch] = useState("")
   const [filter, setFilter] = useState<AppFilter>("all")
   const [sortBy, setSortBy] = useState<"az" | "metrics">("az")
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [disabledMetrics, setDisabledMetrics] = useState<Record<string, boolean>>({})
+  const [helpOpen, setHelpOpen] = useState(false)
+  const [helpSection, setHelpSection] = useState<InsightsHelpSectionId>("per-app-options")
+
+  const openInsightsHelp = (section: InsightsHelpSectionId) => {
+    setHelpSection(section)
+    setHelpOpen(true)
+  }
 
   useEffect(() => {
     setPrefs(loadInsightsPrefs())
@@ -130,6 +143,35 @@ export function InsightsSettingsSection() {
 
   return (
     <div className="space-y-4 text-xs text-white">
+      {/* Quick Help bar */}
+      <div className="flex items-center justify-between gap-2 flex-wrap pb-2 border-b border-slate-800/80">
+        <span className="text-[11px] font-bold text-slate-300">Insights Settings</span>
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <HealthTooltip content="Help for per-app Insights options.">
+            <button
+              type="button"
+              data-testid="insights-help-per-app-btn"
+              onClick={() => openInsightsHelp("per-app-options")}
+              aria-label="Help for per-app Insights options"
+              className="h-7 px-2 rounded-lg bg-slate-900 border border-slate-700 hover:bg-slate-800 text-[11px] font-bold text-slate-300 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <HelpCircle className="h-3.5 w-3.5 text-blue-400" /> Per-app help
+            </button>
+          </HealthTooltip>
+          <HealthTooltip content="Help for Coming up settings.">
+            <button
+              type="button"
+              data-testid="insights-help-coming-up-btn"
+              onClick={() => openInsightsHelp("coming-up-settings")}
+              aria-label="Help for Coming up settings"
+              className="h-7 px-2 rounded-lg bg-slate-900 border border-slate-700 hover:bg-slate-800 text-[11px] font-bold text-slate-300 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <HelpCircle className="h-3.5 w-3.5 text-blue-400" /> Coming up help
+            </button>
+          </HealthTooltip>
+        </div>
+      </div>
+
       {/* Global Options */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
         <div>
@@ -346,6 +388,17 @@ export function InsightsSettingsSection() {
           )
         })}
       </div>
+
+      <div className="pt-2 border-t border-slate-800/80 text-[10px] text-slate-500 text-right">
+        Insights build: d50d167
+      </div>
+
+      <InsightsHelpPanel
+        open={helpOpen}
+        sectionId={helpSection}
+        onClose={() => setHelpOpen(false)}
+        onOpenFullHelp={onOpenFullHelp}
+      />
     </div>
   )
 }
