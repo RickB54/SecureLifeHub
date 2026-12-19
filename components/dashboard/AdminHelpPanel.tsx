@@ -33,7 +33,12 @@ const ADMIN_HELP_SECTIONS = [
   {
     id: "warnings-receipts",
     title: "Sending warnings and receipts",
-    body: "Use Send warning on any real user row or warning chip to open the editable composer with friendly templates pre-filled with the user's name. Nothing is sent automatically. After sending, you get an immediate receipt toast, a Copy receipt button, and a Sent notes list (loaded on tap, LIMIT 25) showing Sent, Seen at, or Dismissed at status. A 7-day repeat guard warns before resending the same kind of warning.",
+    body: "Use Send message on any real or test user row to open the editable composer with templates (Data use warning, Storage size warning, Welcome check-in, or Freeform/blank) pre-filled with the user's name. Send in-app note delivers a banner after confirmation; Email this opens a mailto: draft in your own email app (never claims delivered); Copy message copies the text. The 7-day repeat guard applies to warning kinds only, never freeform.",
+  },
+  {
+    id: "consolidated-settings",
+    title: "Consolidated settings & recommended limits",
+    body: "Both the Users panel gear and Dashboard Settings > USERS & EGRESS (ADMIN) share one settings object (25 MB stored data, 300 MB monthly egress, 50/75/90% warnings, 10 planned users). Changes sync immediately between both places with zero network requests.",
   },
 ]
 

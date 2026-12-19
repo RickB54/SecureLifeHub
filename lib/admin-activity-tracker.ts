@@ -26,7 +26,12 @@ export const QUICK_NOTE_TEMPLATES = [
 export const EGRESS_WARNING_NOTE =
   "Your data use is getting high. Please avoid repeatedly opening large files or reports."
 
-export type AdminNoteKind = "warning" | "info" | "welcome"
+export const ADMIN_DISPLAY_PREFS_EVENT = "slh-admin-display-prefs-changed"
+
+export const WHY_THESE_NUMBERS_TEXT =
+  "Your free plan has two limits to protect: 500 MB of stored data and 5 GB of data sent out per month. Divided among 10 people with room to spare: 25 MB stored and 300 MB of monthly data use per user. You get an early warning at 50% (12.5 MB stored, 150 MB egress), then again at 75% and 90%. Text like notes, contacts and medications stays small for a long time. What can push someone over the limit is photos or file uploads, very large pasted notes or long histories, and repeatedly reopening large reports or files, which is the main cause of high data use. Each limit can be changed per user. The old defaults (50 MB and 500 MB) are too high for 10 users, since 10 users at 50 MB would fill the whole database."
+
+export type AdminNoteKind = "warning" | "info" | "welcome" | "freeform"
 
 export function getFriendlyNameFromEmail(email?: string | null): string {
   const local = String(email || "").split("@")[0] || ""
@@ -66,7 +71,63 @@ export function buildFriendlyWarningTemplates(email?: string | null): {
       severity: "info",
       text: `Hi ${name}! Thanks for using the app. If anything is confusing or not working for you, tell me and I'll help.`,
     },
+    {
+      id: "freeform",
+      label: "Freeform / blank",
+      kind: "freeform",
+      severity: "info",
+      text: "",
+    },
   ]
+}
+
+export function buildMailtoHref(email: string, subject: string, body: string): string {
+  const qs = `subject=${encodeURIComponent(subject || "")}&body=${encodeURIComponent(body || "")}`
+  return `mailto:${encodeURIComponent((email || "").trim())}?${qs}`
+}
+
+export function formatDateTimeLocal(iso?: string | null): string {
+  if (!iso) return "never"
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return String(iso)
+  return d.toLocaleString()
+}
+
+export function formatRelativeHint(iso?: string | null, nowMs: number = Date.now()): string {
+  if (!iso) return ""
+  const t = Date.parse(iso)
+  if (!Number.isFinite(t)) return ""
+  const diffSec = Math.max(0, Math.floor((nowMs - t) / 1000))
+  if (diffSec < 60) return "just now"
+  const diffMin = Math.floor(diffSec / 60)
+  if (diffMin < 60) return `${diffMin}m ago`
+  const diffHr = Math.floor(diffMin / 60)
+  if (diffHr < 48) return `${diffHr}h ago`
+  const diffDay = Math.floor(diffHr / 24)
+  return `${diffDay}d ago`
+}
+
+export function computePlannedUsersMath(plannedUsers: number, dataMb: number, egressMb: number): {
+  totalDbMb: number
+  dbPct: number
+  totalEgressGb: number
+  egressPct: number
+  dbLine: string
+  egressLine: string
+} {
+  const users = Math.max(1, Math.round(plannedUsers || 10))
+  const totalDbMb = users * dataMb
+  const dbPct = Math.round((totalDbMb / 500) * 100)
+  const totalEgressGb = (users * egressMb) / 1000
+  const egressPct = Math.round((totalEgressGb / 5) * 100)
+  return {
+    totalDbMb,
+    dbPct,
+    totalEgressGb,
+    egressPct,
+    dbLine: `${users} users x ${dataMb} MB = ${totalDbMb} MB of your 500 MB database (${dbPct}%)`,
+    egressLine: `${users} users x ${egressMb} MB = ${Number(totalEgressGb.toFixed(2))} GB of your 5 GB egress (${egressPct}%)`,
+  }
 }
 
 export function formatReceiptText(opts: {
@@ -107,10 +168,12 @@ export function findRecentWarningOfKind(
   nowMs: number = Date.now(),
   days: number = 7
 ): AdminSentNoteRow | null {
+  // 7-day repeat guard applies to warning kinds only, never freeform/welcome/info
+  if (kind !== "warning") return null
   const cutoff = nowMs - days * 86400000
   for (const n of notes || []) {
     if (n.to_user_id !== userId) continue
-    if ((n.kind || n.severity) !== kind) continue
+    if ((n.kind || n.severity) !== "warning") continue
     const t = Date.parse(n.created_at)
     if (Number.isFinite(t) && t >= cutoff) return n
   }
@@ -143,6 +206,8 @@ export interface AdminPanelSettingsRow extends AdminPanelFlags {
 export interface AdminDisplayPrefs {
   softLimitDataMb: number
   softLimitEgressMb: number
+  plannedUsers: number
+  limitsMigratedV2: boolean
   inactiveDays: number
   warnPct: number
   egressWarnPct: number
@@ -151,6 +216,13 @@ export interface AdminDisplayPrefs {
   includeTestInTotals: boolean
   hideTestAccounts: boolean
   testGroupOpen: boolean
+  repeatGuardEnabled: boolean
+  defaultNotifyAdmin: boolean
+  mailtoSubject: string
+  showRelativeHints: boolean
+  defaultCollapsed: boolean
+  lastPruneAt?: string | null
+  lastCleanupAt?: string | null
   perUserLimits: Record<string, { dataMb?: number; egressMb?: number }>
 }
 
@@ -249,8 +321,10 @@ export function isTestUserRow(u: AdminUserSummaryRow): boolean {
 
 export function getDefaultAdminDisplayPrefs(): AdminDisplayPrefs {
   return {
-    softLimitDataMb: 50,
-    softLimitEgressMb: 500,
+    softLimitDataMb: 25,
+    softLimitEgressMb: 300,
+    plannedUsers: 10,
+    limitsMigratedV2: true,
     inactiveDays: 30,
     warnPct: 80,
     egressWarnPct: 50,
@@ -259,8 +333,31 @@ export function getDefaultAdminDisplayPrefs(): AdminDisplayPrefs {
     includeTestInTotals: false,
     hideTestAccounts: false,
     testGroupOpen: false,
+    repeatGuardEnabled: true,
+    defaultNotifyAdmin: false,
+    mailtoSubject: "Message from SecureLifeHub",
+    showRelativeHints: true,
+    defaultCollapsed: true,
+    lastPruneAt: null,
+    lastCleanupAt: null,
     perUserLimits: {},
   }
+}
+
+export function migrateAdminDisplayPrefs(raw: any): AdminDisplayPrefs {
+  const defaults = getDefaultAdminDisplayPrefs()
+  if (!raw || typeof raw !== "object") return defaults
+  const merged: AdminDisplayPrefs = {
+    ...defaults,
+    ...raw,
+    perUserLimits: raw.perUserLimits && typeof raw.perUserLimits === "object" ? raw.perUserLimits : {},
+  }
+  if (!raw.limitsMigratedV2) {
+    if (merged.softLimitDataMb === 50) merged.softLimitDataMb = 25
+    if (merged.softLimitEgressMb === 500) merged.softLimitEgressMb = 300
+    merged.limitsMigratedV2 = true
+  }
+  return merged
 }
 
 export function getDefaultFlags(): AdminPanelFlags {
@@ -501,12 +598,11 @@ export function loadAdminDisplayPrefs(): AdminDisplayPrefs {
   if (typeof window === "undefined") return getDefaultAdminDisplayPrefs()
   try {
     const raw = JSON.parse(localStorage.getItem(DISPLAY_PREFS_LS_KEY) || "null")
-    if (!raw || typeof raw !== "object") return getDefaultAdminDisplayPrefs()
-    return {
-      ...getDefaultAdminDisplayPrefs(),
-      ...raw,
-      perUserLimits: raw.perUserLimits && typeof raw.perUserLimits === "object" ? raw.perUserLimits : {},
+    const migrated = migrateAdminDisplayPrefs(raw)
+    if (raw && !raw.limitsMigratedV2) {
+      localStorage.setItem(DISPLAY_PREFS_LS_KEY, JSON.stringify(migrated))
     }
+    return migrated
   } catch {
     return getDefaultAdminDisplayPrefs()
   }
@@ -516,6 +612,7 @@ export function saveAdminDisplayPrefs(prefs: AdminDisplayPrefs): void {
   if (typeof window === "undefined") return
   try {
     localStorage.setItem(DISPLAY_PREFS_LS_KEY, JSON.stringify(prefs))
+    window.dispatchEvent(new CustomEvent(ADMIN_DISPLAY_PREFS_EVENT, { detail: prefs }))
   } catch {}
 }
 

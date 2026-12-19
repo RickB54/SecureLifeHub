@@ -31,8 +31,14 @@ const {
   EGRESS_WARNING_NOTE,
   getFriendlyNameFromEmail,
   buildFriendlyWarningTemplates,
+  buildMailtoHref,
+  formatDateTimeLocal,
+  formatRelativeHint,
+  computePlannedUsersMath,
+  migrateAdminDisplayPrefs,
   formatReceiptText,
   findRecentWarningOfKind,
+  WHY_THESE_NUMBERS_TEXT,
   FLAGS_TTL_MS,
   NOTES_TTL_MS,
   FLUSH_INTERVAL_MS,
@@ -63,7 +69,7 @@ const syntheticNearLimit = {
   created_at: "2026-01-01T00:00:00Z",
   last_sign_in_at: new Date(now - 45 * 86400000).toISOString(),
   confirmed: false,
-  total_size_kb: 42 * 1024, // 84% of 50 MB
+  total_size_kb: 21 * 1024, // 84% of 25 MB recommended limit
   app_counts: { health: 12 },
   est_egress_7d_kb: 900,
   est_egress_30d_kb: 1200,
@@ -162,14 +168,14 @@ assert.equal(testSum[0].app_id, "calendar")
 assert.equal(testSum[0].count, 2)
 console.log("PASS 9: Per-user app dedupe & test group app summary work")
 
-// Test 10: 50/75/90% egress warnings + 7d pace projection
-const ew50 = computeEgressWarning({ user_id: "u1", est_egress_30d_kb: 260 * 1024, est_egress_7d_kb: 20 * 1024 }, prefs)
+// Test 10: 50/75/90% egress warnings + 7d pace projection (300 MB default)
+const ew50 = computeEgressWarning({ user_id: "u1", est_egress_30d_kb: 155 * 1024, est_egress_7d_kb: 20 * 1024 }, prefs)
 assert.equal(ew50.level, "warn")
-const ew75 = computeEgressWarning({ user_id: "u1", est_egress_30d_kb: 390 * 1024, est_egress_7d_kb: 20 * 1024 }, prefs)
+const ew75 = computeEgressWarning({ user_id: "u1", est_egress_30d_kb: 230 * 1024, est_egress_7d_kb: 20 * 1024 }, prefs)
 assert.equal(ew75.level, "amber")
-const ew90 = computeEgressWarning({ user_id: "u1", est_egress_30d_kb: 470 * 1024, est_egress_7d_kb: 20 * 1024 }, prefs)
+const ew90 = computeEgressWarning({ user_id: "u1", est_egress_30d_kb: 280 * 1024, est_egress_7d_kb: 20 * 1024 }, prefs)
 assert.equal(ew90.level, "red")
-const ewPace = computeEgressWarning({ user_id: "u1", est_egress_30d_kb: 100 * 1024, est_egress_7d_kb: 150 * 1024 }, prefs)
+const ewPace = computeEgressWarning({ user_id: "u1", est_egress_30d_kb: 100 * 1024, est_egress_7d_kb: 90 * 1024 }, prefs)
 assert.ok(ewPace.projected30dPct > 100 && ewPace.messages.some((m) => m.includes("7d pace projects")))
 assert.equal(EGRESS_WARNING_NOTE, "Your data use is getting high. Please avoid repeatedly opening large files or reports.")
 console.log("PASS 10: Egress warnings at 50%, 75%, 90% and 7d pace projection work")
@@ -184,17 +190,19 @@ assert.ok(!/DELETE FROM auth\.users/i.test(sql2), "Cleanup must never delete aut
 assert.ok(sql2.includes("NOTIFY pgrst, 'reload schema';"), "Schema reload notify required")
 console.log("PASS 11: Flags migration, RLS, hourly feed dedupe, and safe test cleanup verified")
 
-// Test 12: Friendly warning templates fill in name & stay <= 500 chars
+// Test 12: Friendly warning templates fill in name, include freeform & stay <= 500 chars
 assert.equal(getFriendlyNameFromEmail("clarissa.smith@example.com"), "Clarissa")
 const tpls = buildFriendlyWarningTemplates("clarissa.smith@example.com")
-assert.equal(tpls.length, 3)
+assert.equal(tpls.length, 4)
 assert.ok(tpls[0].text.startsWith("Hi Clarissa!"))
 assert.ok(tpls[0].text.length <= 500, `Template 0 length ${tpls[0].text.length} exceeds 500`)
 assert.ok(tpls[1].text.includes("Hi Clarissa!"))
 assert.ok(tpls[2].text.includes("Hi Clarissa!"))
-console.log("PASS 12: Friendly warning templates fill in [Name] and fit 500-char limit")
+assert.equal(tpls[3].kind, "freeform")
+assert.equal(tpls[3].text, "")
+console.log("PASS 12: 4 templates (3 friendly + freeform/blank) fill in [Name] and fit 500-char limit")
 
-// Test 13: 7-day repeat guard & receipt text formatter
+// Test 13: 7-day repeat guard (warning only, NOT freeform) & receipt formatter
 const recentNotes = [
   {
     id: "n1",
@@ -212,11 +220,12 @@ const recentNotes = [
   },
 ]
 assert.ok(findRecentWarningOfKind(recentNotes, "u1", "warning", now), "Repeat guard must catch warning 2d ago")
+assert.equal(findRecentWarningOfKind(recentNotes, "u1", "freeform", now), null, "Repeat guard must NOT block freeform")
 assert.equal(findRecentWarningOfKind(recentNotes, "u1", "welcome", now), null, "Different kind should not trigger")
 assert.equal(findRecentWarningOfKind(recentNotes, "u1", "warning", now + 10 * 86400000), null, "Older than 7d should not trigger")
 const rcpt = formatReceiptText({ email: "clarissa@example.com", sentAt: recentNotes[0].created_at, kind: "warning", message: "Hi Clarissa!" })
 assert.ok(rcpt.includes("clarissa@example.com") && rcpt.includes("warning") && rcpt.includes("Hi Clarissa!"))
-console.log("PASS 13: 7-day repeat guard and Copy receipt formatter work")
+console.log("PASS 13: 7-day repeat guard (warnings only) and Copy receipt formatter work")
 
 // Test 14: Receipts migration, Sent notes UI, friendly banner (no red)
 const sql3 = read("supabase/migrations/20261219_admin_notes_receipts.sql")
@@ -229,10 +238,30 @@ assert.ok(sql3.includes("NOTIFY pgrst, 'reload schema';"))
 
 const bannerSrc = read("components/dashboard/UserNotesBanner.tsx")
 assert.ok(!bannerSrc.includes("bg-rose-"), "User warning banner must use friendly amber/blue, not alarming red")
-assert.ok(panelSrc.includes("Send warning") && panelSrc.includes("Copy receipt") && panelSrc.includes("Sent notes"))
+assert.ok(panelSrc.includes("Send message") && panelSrc.includes("Copy receipt") && panelSrc.includes("Sent notes"))
 assert.ok(panelSrc.includes("Send this to ") && panelSrc.includes("Send again?"))
 assert.ok(panelSrc.includes("Also keep a copy in my Notifications"))
 assert.ok(read("components/dashboard/AdminHelpPanel.tsx").includes("Sending warnings and receipts"))
 console.log("PASS 14: Receipts migration, Sent notes UI, friendly banner, and Help section verified")
+
+// Test 15: Recommended defaults, migration (50/500 -> 25/300), planned users math, mailto & timestamps
+const oldDef = migrateAdminDisplayPrefs({ softLimitDataMb: 50, softLimitEgressMb: 500 })
+assert.equal(oldDef.softLimitDataMb, 25)
+assert.equal(oldDef.softLimitEgressMb, 300)
+const customKeep = migrateAdminDisplayPrefs({ softLimitDataMb: 40, softLimitEgressMb: 450 })
+assert.equal(customKeep.softLimitDataMb, 40)
+assert.equal(customKeep.softLimitEgressMb, 450)
+const math = computePlannedUsersMath(10, 25, 300)
+assert.equal(math.dbLine, "10 users x 25 MB = 250 MB of your 500 MB database (50%)")
+assert.equal(math.egressLine, "10 users x 300 MB = 3 GB of your 5 GB egress (60%)")
+assert.ok(WHY_THESE_NUMBERS_TEXT.includes("25 MB stored and 300 MB"))
+const mailto = buildMailtoHref("clarissa@example.com", "Quick note", "Hi Clarissa & welcome!")
+assert.ok(mailto.startsWith("mailto:clarissa%40example.com?subject=Quick%20note&body=Hi%20Clarissa%20%26%20welcome!"))
+assert.equal(formatRelativeHint(new Date(now - 2 * 3600000).toISOString(), now), "2h ago")
+assert.ok(formatDateTimeLocal(new Date(now).toISOString()).includes(":"))
+const dsSrc = read("components/dashboard/DashboardSettingsPanel.tsx")
+assert.ok(dsSrc.includes("Users & Egress (Admin)") && dsSrc.includes("AdminUsersSettingsFields") && dsSrc.includes("{isAdmin && ("))
+assert.ok(panelSrc.includes("AdminUsersSettingsFields") && panelSrc.includes("Last checked:"))
+console.log("PASS 15: Defaults/migration, helper math, mailto encoding, timestamps, and shared settings verified")
 
 console.log("ALL ADMIN ACTIVITY PANEL TESTS PASSED.")

@@ -31,11 +31,14 @@ import {
 import { toast } from "sonner"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import { AdminHelpPanel } from "@/components/dashboard/AdminHelpPanel"
+import { AdminUsersSettingsFields } from "@/components/dashboard/AdminUsersSettingsFields"
 import {
+  ADMIN_DISPLAY_PREFS_EVENT,
   EGRESS_WARNING_NOTE,
   PANEL_OPEN_LS_KEY,
   SUMMARY_THROTTLE_MS,
   buildFriendlyWarningTemplates,
+  buildMailtoHref,
   cleanupAdminTestData,
   computeEgressWarning,
   computeUserStatus,
@@ -47,8 +50,10 @@ import {
   fetchAdminTestDataCounts,
   fetchAdminUserDetail,
   findRecentWarningOfKind,
+  formatDateTimeLocal,
   formatKb,
   formatReceiptText,
+  formatRelativeHint,
   getDefaultAdminDisplayPrefs,
   getUserEffectiveLimits,
   isAdminPanelEmail,
@@ -113,15 +118,17 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
   const [feedUserFilter, setFeedUserFilter] = useState("")
   const [feedDayFilter, setFeedDayFilter] = useState("")
 
-  // Send note / warning modal
+  // Send note / message / email modal
   const [noteTarget, setNoteTarget] = useState<AdminUserSummaryRow | null>(null)
+  const [noteSubject, setNoteSubject] = useState("")
+  const [noteTemplateId, setNoteTemplateId] = useState("egress")
   const [noteMessage, setNoteMessage] = useState("")
   const [noteSeverity, setNoteSeverity] = useState<"info" | "warning" | "important">("warning")
   const [noteKind, setNoteKind] = useState<AdminNoteKind>("warning")
   const [noteTriggerReason, setNoteTriggerReason] = useState<string>("")
   const [noteNotifyAdmin, setNoteNotifyAdmin] = useState(false)
   const [sendingNote, setSendingNote] = useState(false)
-  const [lastReceipt, setLastReceipt] = useState<{ email: string; sentAt: string; kind: string; message: string } | null>(null)
+  const [lastReceipt, setLastReceipt] = useState<{ label?: string; email: string; sentAt: string; kind: string; message: string } | null>(null)
 
   // Sent notes list (collapsed, loaded on tap, LIMIT 25)
   const [sentNotesOpen, setSentNotesOpen] = useState(false)
@@ -133,11 +140,19 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
   useEffect(() => {
     if (!isAdmin) return
     setCached(loadCachedAdminSummary())
-    setPrefs(loadAdminDisplayPrefs())
+    const loadedPrefs = loadAdminDisplayPrefs()
+    setPrefs(loadedPrefs)
     setEgressStats(loadPanelEgressStats())
     try {
-      setOpen(localStorage.getItem(PANEL_OPEN_LS_KEY) === "1")
+      const stored = localStorage.getItem(PANEL_OPEN_LS_KEY)
+      setOpen(stored !== null ? stored === "1" : !loadedPrefs.defaultCollapsed)
     } catch {}
+    const onPrefsChanged = (e: Event) => {
+      const d = (e as CustomEvent<AdminDisplayPrefs>).detail
+      if (d) setPrefs(d)
+    }
+    window.addEventListener(ADMIN_DISPLAY_PREFS_EVENT, onPrefsChanged)
+    return () => window.removeEventListener(ADMIN_DISPLAY_PREFS_EVENT, onPrefsChanged)
   }, [isAdmin])
 
   const rows = cached?.rows || []
@@ -325,22 +340,26 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
     const templates = buildFriendlyWarningTemplates(u.email)
     const egressTpl = templates[0]
     setNoteTarget(u)
+    setNoteTemplateId("egress")
+    setNoteSubject(prefs.mailtoSubject || "Message from SecureLifeHub")
     setNoteMessage(egressTpl.text || EGRESS_WARNING_NOTE)
     setNoteSeverity("warning")
     setNoteKind("warning")
     setNoteTriggerReason(reason || `egress ${level}`)
-    setNoteNotifyAdmin(false)
+    setNoteNotifyAdmin(Boolean(prefs.defaultNotifyAdmin))
   }
 
-  const handleOpenWarningComposer = (u: AdminUserSummaryRow, templateId: "egress" | "storage" | "welcome" = "egress", reason?: string) => {
+  const handleOpenWarningComposer = (u: AdminUserSummaryRow, templateId: "egress" | "storage" | "welcome" | "freeform" = "egress", reason?: string) => {
     const templates = buildFriendlyWarningTemplates(u.email)
     const tpl = templates.find((t) => t.id === templateId) || templates[0]
     setNoteTarget(u)
+    setNoteTemplateId(tpl.id)
+    setNoteSubject(prefs.mailtoSubject || "Message from SecureLifeHub")
     setNoteMessage(tpl.text)
     setNoteSeverity(tpl.severity)
     setNoteKind(tpl.kind)
     setNoteTriggerReason(reason || tpl.label)
-    setNoteNotifyAdmin(false)
+    setNoteNotifyAdmin(Boolean(prefs.defaultNotifyAdmin))
   }
 
   const handleToggleSentNotes = async () => {
@@ -373,6 +392,7 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
     const res = await cleanupAdminTestData()
     refreshStats()
     if (res) {
+      handleDisplayPrefChange({ ...prefs, lastCleanupAt: new Date().toISOString() })
       toast.success(`Cleaned ${res.deleted_daily} daily, ${res.deleted_sessions} sessions, ${res.deleted_notes} notes`)
     } else {
       toast.error("Cleanup failed")
@@ -384,6 +404,7 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
     const res = await pruneOldActivity()
     refreshStats()
     if (res) {
+      handleDisplayPrefChange({ ...prefs, lastPruneAt: new Date().toISOString() })
       toast.success(`Pruned ${res.deletedDaily} daily rows and ${res.deletedSessions} sessions`)
     } else {
       toast.error("Prune failed")
@@ -394,17 +415,19 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
     e.preventDefault()
     if (!noteTarget || !noteMessage.trim()) return
 
-    // 7-day repeat guard for warnings of the same kind
-    if (noteKind === "warning" && sentNotes.length > 0) {
-      const recent = findRecentWarningOfKind(sentNotes, noteTarget.user_id, noteKind)
-      if (recent) {
-        const sentDate = formatShortDate(recent.created_at)
-        if (!window.confirm(`You sent a warning on ${sentDate}. Send again?`)) return
-      }
-    } else if (noteKind === "warning" && noteTarget.last_warning_at) {
-      const ageDays = (Date.now() - Date.parse(noteTarget.last_warning_at)) / 86400000
-      if (Number.isFinite(ageDays) && ageDays <= 7) {
-        if (!window.confirm(`You sent a warning on ${formatShortDate(noteTarget.last_warning_at)}. Send again?`)) return
+    // 7-day repeat guard for warning kinds ONLY (never freeform/welcome/info)
+    if (prefs.repeatGuardEnabled && noteKind === "warning") {
+      if (sentNotes.length > 0) {
+        const recent = findRecentWarningOfKind(sentNotes, noteTarget.user_id, noteKind)
+        if (recent) {
+          const sentDate = formatDateTimeLocal(recent.created_at)
+          if (!window.confirm(`You sent a warning on ${sentDate}. Send again?`)) return
+        }
+      } else if (noteTarget.last_warning_at) {
+        const ageDays = (Date.now() - Date.parse(noteTarget.last_warning_at)) / 86400000
+        if (Number.isFinite(ageDays) && ageDays <= 7) {
+          if (!window.confirm(`You sent a warning on ${formatDateTimeLocal(noteTarget.last_warning_at)}. Send again?`)) return
+        }
       }
     }
 
@@ -412,16 +435,17 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
 
     setSendingNote(true)
     const cleanMsg = noteMessage.trim().slice(0, 500)
+    const dbKind = noteKind === "freeform" ? "info" : noteKind
     const ok = await sendAdminUserNote(noteTarget.user_id, cleanMsg, noteSeverity, {
-      kind: noteKind,
-      triggerReason: noteTriggerReason || null,
+      kind: dbKind,
+      triggerReason: noteTriggerReason || noteKind,
       notifyAdminOnRead: noteNotifyAdmin,
     })
     setSendingNote(false)
     if (ok) {
       const nowIso = new Date().toISOString()
       const timeStr = new Date(nowIso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-      setLastReceipt({ email: noteTarget.email, sentAt: nowIso, kind: noteKind, message: cleanMsg })
+      setLastReceipt({ label: "In-app note sent", email: noteTarget.email, sentAt: nowIso, kind: noteKind, message: cleanMsg })
       const nextRows = rows.map((r) =>
         r.user_id === noteTarget.user_id && noteKind === "warning"
           ? { ...r, last_warning_at: nowIso, last_warning_read_at: null }
@@ -493,7 +517,12 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
 
         <div className="flex items-center gap-2 text-[10px] text-slate-400 flex-wrap">
           <span className="hidden sm:inline">Newest: {newestSignIn}</span>
-          <span>as of {cached?.asOf ? formatShortDate(cached.asOf) : "never"}</span>
+          <span>
+            Last checked: <strong className="text-slate-200">{formatDateTimeLocal(cached?.asOf)}</strong>
+            {cached?.asOf && prefs.showRelativeHints && (
+              <span className="ml-1 text-slate-500">({formatRelativeHint(cached.asOf)})</span>
+            )}
+          </span>
           <HealthTooltip content="Open Admin Panel help.">
             <button
               type="button"
@@ -584,7 +613,7 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
             <div className="rounded-xl bg-amber-950/45 border border-amber-500/35 p-2.5 space-y-1.5">
               <div className="flex items-center justify-between gap-2 text-[11px] font-black text-amber-200">
                 <span>{egressWarningUsers.length} Egress warning{egressWarningUsers.length === 1 ? "" : "s"}</span>
-                <span className="text-[10px] font-normal text-amber-300/80">as of {cached?.asOf ? formatShortDate(cached.asOf) : "never"}</span>
+                <span className="text-[10px] font-normal text-amber-300/80">Last checked: {formatDateTimeLocal(cached?.asOf)}</span>
               </div>
               {egressWarningUsers.map(({ user: u, warn }) => (
                 <div key={u.user_id} className="flex items-center justify-between gap-2 flex-wrap text-[11px]">
@@ -608,7 +637,7 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
           {lastReceipt && (
             <div className="rounded-lg bg-emerald-950/50 border border-emerald-500/30 px-2.5 py-1.5 flex items-center justify-between gap-2 flex-wrap text-[10px] text-emerald-200">
               <span>
-                Sent to <strong>{lastReceipt.email}</strong> at {new Date(lastReceipt.sentAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+                {lastReceipt.label || "Sent"} to <strong>{lastReceipt.email}</strong> at {formatDateTimeLocal(lastReceipt.sentAt)}
               </span>
               <HealthTooltip content="Copy a short text receipt to paste elsewhere.">
                 <button
@@ -633,249 +662,32 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
             <strong className="text-slate-200">{formatKb(egressStats.monthBytes / 1024)}</strong> this month
           </div>
 
-          {/* Collapsible Settings Drawer inside panel */}
+          {/* Collapsible Settings Drawer inside panel (shared component with Dashboard Settings) */}
           {settingsOpen && (
-            <div className="rounded-xl bg-slate-950 border border-slate-700 p-3 space-y-3">
+            <div className="rounded-xl bg-slate-950 border border-slate-700 p-3 space-y-2">
               <div className="flex items-center justify-between">
-                <h4 className="text-xs font-black text-emerald-300">Admin Panel Settings</h4>
+                <h4 className="text-xs font-black text-emerald-300">Users & Egress Settings</h4>
                 <button type="button" onClick={() => setSettingsOpen(false)} aria-label="Close panel settings" className="p-1 text-slate-400 hover:text-white cursor-pointer">
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
-
-              {settingsRow ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-[11px]">
-                  <HealthTooltip content="Turn OFF to stop all tracking writes, note checks, and panel reads.">
-                    <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
-                      <span>Monitoring enabled</span>
-                      <input
-                        type="checkbox"
-                        aria-label="Monitoring master switch"
-                        checked={settingsRow.monitoring_enabled}
-                        onChange={(e) => void handleSettingChange({ monitoring_enabled: e.target.checked })}
-                        className="accent-emerald-500"
-                      />
-                    </label>
-                  </HealthTooltip>
-
-                  <HealthTooltip content="ON-DEMAND makes zero automatic reads. LIVE reads once on first expand per session.">
-                    <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
-                      <span>Mode</span>
-                      <select
-                        aria-label="Monitoring mode"
-                        value={settingsRow.mode}
-                        onChange={(e) => void handleSettingChange({ mode: e.target.value as "on_demand" | "live" })}
-                        className="h-7 px-1.5 rounded bg-slate-950 border border-slate-700 text-white"
-                      >
-                        <option value="on_demand">ON-DEMAND</option>
-                        <option value="live">LIVE</option>
-                      </select>
-                    </label>
-                  </HealthTooltip>
-
-                  <HealthTooltip content="Maximum Check now calls allowed per day (1-10).">
-                    <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
-                      <span>Daily check cap</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={10}
-                        aria-label="Daily check cap"
-                        value={settingsRow.daily_check_cap}
-                        onChange={(e) => void handleSettingChange({ daily_check_cap: Math.min(10, Math.max(1, Number(e.target.value || 2))) })}
-                        className="w-16 h-7 px-2 rounded bg-slate-950 border border-slate-700 text-white"
-                      />
-                    </label>
-                  </HealthTooltip>
-
-                  <HealthTooltip content="Stop or resume collecting app opens and response sizes from users.">
-                    <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
-                      <span>Collect usage</span>
-                      <input
-                        type="checkbox"
-                        aria-label="Collect usage from users"
-                        checked={settingsRow.collect_usage}
-                        onChange={(e) => void handleSettingChange({ collect_usage: e.target.checked })}
-                        className="accent-emerald-500"
-                      />
-                    </label>
-                  </HealthTooltip>
-
-                  <HealthTooltip content="Enable or pause user note checks.">
-                    <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
-                      <span>Notes enabled</span>
-                      <input
-                        type="checkbox"
-                        aria-label="Enable user notes"
-                        checked={settingsRow.notes_enabled}
-                        onChange={(e) => void handleSettingChange({ notes_enabled: e.target.checked })}
-                        className="accent-emerald-500"
-                      />
-                    </label>
-                  </HealthTooltip>
-
-                  <HealthTooltip content="Soft warning limit for stored user data (MB).">
-                    <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
-                      <span>Data limit (MB)</span>
-                      <input
-                        type="number"
-                        min={5}
-                        max={500}
-                        aria-label="Global data soft limit MB"
-                        value={prefs.softLimitDataMb}
-                        onChange={(e) => handleDisplayPrefChange({ ...prefs, softLimitDataMb: Math.max(5, Number(e.target.value || 50)) })}
-                        className="w-16 h-7 px-2 rounded bg-slate-950 border border-slate-700 text-white"
-                      />
-                    </label>
-                  </HealthTooltip>
-
-                  <HealthTooltip content="Soft warning limit for 30-day estimated egress (MB).">
-                    <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
-                      <span>Egress 30d (MB)</span>
-                      <input
-                        type="number"
-                        min={10}
-                        max={50000}
-                        aria-label="Global egress soft limit MB"
-                        value={prefs.softLimitEgressMb}
-                        onChange={(e) => handleDisplayPrefChange({ ...prefs, softLimitEgressMb: Math.max(10, Number(e.target.value || 500)) })}
-                        className="w-20 h-7 px-2 rounded bg-slate-950 border border-slate-700 text-white"
-                      />
-                    </label>
-                  </HealthTooltip>
-
-                  <HealthTooltip content="Days without sign-in before flagging user as Inactive.">
-                    <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
-                      <span>Inactive (days)</span>
-                      <input
-                        type="number"
-                        min={7}
-                        max={365}
-                        aria-label="Inactive days threshold"
-                        value={prefs.inactiveDays}
-                        onChange={(e) => handleDisplayPrefChange({ ...prefs, inactiveDays: Math.max(7, Number(e.target.value || 30)) })}
-                        className="w-16 h-7 px-2 rounded bg-slate-950 border border-slate-700 text-white"
-                      />
-                    </label>
-                  </HealthTooltip>
-
-                  <HealthTooltip content="Percentage of soft limit that triggers a warning.">
-                    <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
-                      <span>Warn at (%)</span>
-                      <input
-                        type="number"
-                        min={50}
-                        max={100}
-                        aria-label="Warning percentage threshold"
-                        value={prefs.warnPct}
-                        onChange={(e) => handleDisplayPrefChange({ ...prefs, warnPct: Math.min(100, Math.max(50, Number(e.target.value || 80))) })}
-                        className="w-16 h-7 px-2 rounded bg-slate-950 border border-slate-700 text-white"
-                      />
-                    </label>
-                  </HealthTooltip>
-
-                  <HealthTooltip content="Egress soft-limit warning threshold (default 50%).">
-                    <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
-                      <span>Egress warn (%)</span>
-                      <input
-                        type="number"
-                        min={10}
-                        max={95}
-                        aria-label="Egress warning threshold"
-                        value={prefs.egressWarnPct}
-                        onChange={(e) => handleDisplayPrefChange({ ...prefs, egressWarnPct: Math.min(95, Math.max(10, Number(e.target.value || 50))) })}
-                        className="w-16 h-7 px-2 rounded bg-slate-950 border border-slate-700 text-white"
-                      />
-                    </label>
-                  </HealthTooltip>
-
-                  <HealthTooltip content="Egress amber escalation threshold (default 75%).">
-                    <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
-                      <span>Egress amber (%)</span>
-                      <input
-                        type="number"
-                        min={20}
-                        max={99}
-                        aria-label="Egress amber threshold"
-                        value={prefs.egressAmberPct}
-                        onChange={(e) => handleDisplayPrefChange({ ...prefs, egressAmberPct: Math.min(99, Math.max(20, Number(e.target.value || 75))) })}
-                        className="w-16 h-7 px-2 rounded bg-slate-950 border border-slate-700 text-white"
-                      />
-                    </label>
-                  </HealthTooltip>
-
-                  <HealthTooltip content="Egress red critical threshold (default 90%).">
-                    <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
-                      <span>Egress red (%)</span>
-                      <input
-                        type="number"
-                        min={30}
-                        max={100}
-                        aria-label="Egress red threshold"
-                        value={prefs.egressRedPct}
-                        onChange={(e) => handleDisplayPrefChange({ ...prefs, egressRedPct: Math.min(100, Math.max(30, Number(e.target.value || 90))) })}
-                        className="w-16 h-7 px-2 rounded bg-slate-950 border border-slate-700 text-white"
-                      />
-                    </label>
-                  </HealthTooltip>
-
-                  <HealthTooltip content="Hide test accounts completely from the Users list.">
-                    <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
-                      <span>Hide test accounts</span>
-                      <input
-                        type="checkbox"
-                        aria-label="Hide test accounts"
-                        checked={prefs.hideTestAccounts}
-                        onChange={(e) => handleDisplayPrefChange({ ...prefs, hideTestAccounts: e.target.checked })}
-                        className="accent-emerald-500"
-                      />
-                    </label>
-                  </HealthTooltip>
-
-                  <HealthTooltip content="Include test accounts in header counts, totals, and warnings (default OFF).">
-                    <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
-                      <span>Include test in totals</span>
-                      <input
-                        type="checkbox"
-                        aria-label="Include test accounts in totals"
-                        checked={prefs.includeTestInTotals}
-                        onChange={(e) => handleDisplayPrefChange({ ...prefs, includeTestInTotals: e.target.checked })}
-                        className="accent-emerald-500"
-                      />
-                    </label>
-                  </HealthTooltip>
-                </div>
-              ) : (
-                <div className="text-[11px] text-slate-400">Loading settings...</div>
-              )}
-
-              <div className="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-slate-800">
-                <span className="text-[10px] text-slate-400">
-                  Est. panel egress: {formatKb(egressStats.dayBytes / 1024)} today / {formatKb(egressStats.monthBytes / 1024)} month
-                </span>
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <HealthTooltip content="Delete usage rows (daily, sessions, notes, cache) belonging only to users flagged as test.">
-                    <button
-                      type="button"
-                      onClick={() => void handleCleanupTestData()}
-                      aria-label="Clean up test account data"
-                      className="h-7 px-2.5 rounded-lg bg-amber-950/60 border border-amber-500/30 text-amber-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Trash2 className="h-3 w-3" /> Clean up test data
-                    </button>
-                  </HealthTooltip>
-                  <HealthTooltip content="Delete activity and session rows older than 90 days.">
-                    <button
-                      type="button"
-                      onClick={() => void handlePrune()}
-                      aria-label="Prune activity data older than 90 days"
-                      className="h-7 px-2.5 rounded-lg bg-rose-950/60 border border-rose-500/30 text-rose-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Trash2 className="h-3 w-3" /> Prune old data now
-                    </button>
-                  </HealthTooltip>
-                </div>
-              </div>
+              <AdminUsersSettingsFields
+                prefs={prefs}
+                onChangePrefs={handleDisplayPrefChange}
+                settingsRow={settingsRow}
+                onChangeSettingsRow={(patch) => void handleSettingChange(patch)}
+                egressStats={egressStats}
+                lastCheckedAt={cached?.asOf}
+                onPrune={() => void handlePrune()}
+                onCleanupTestData={() => void handleCleanupTestData()}
+                onViewSentNotes={() => void handleToggleSentNotes()}
+                onOpenInDashboardSettings={() => {
+                  const el = document.getElementById("settings-users-egress-admin")
+                  if (el) el.scrollIntoView({ behavior: "smooth", block: "start" })
+                  else toast.info("Open Dashboard Settings → Users & Egress (Admin)")
+                }}
+                compact
+              />
             </div>
           )}
 
@@ -993,10 +805,10 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                                       : "manual warning"
                                 )
                               }
-                              aria-label={`Send warning to ${u.email}`}
+                              aria-label={`Send message to ${u.email}`}
                               className="h-7 px-2 rounded-lg bg-amber-600/80 hover:bg-amber-500 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
                             >
-                              <Send className="h-3 w-3" /> Send warning
+                              <Send className="h-3 w-3" /> Send message
                             </button>
                           </HealthTooltip>
                         </div>
@@ -1004,14 +816,17 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
 
                       {u.last_warning_at && (
                         <div className="text-[10px] text-amber-200/90">
-                          Last warning sent: <strong>{formatShortDate(u.last_warning_at)}</strong>,{" "}
-                          {u.last_warning_read_at ? `Seen ${formatShortDate(u.last_warning_read_at)}` : "Not seen yet"}
+                          Last warning sent: <strong>{formatDateTimeLocal(u.last_warning_at)}</strong>,{" "}
+                          {u.last_warning_read_at ? `Seen ${formatDateTimeLocal(u.last_warning_read_at)}` : "Not seen yet"}
                         </div>
                       )}
 
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px] text-slate-400">
-                        <div>Last sign-in: <strong className="text-slate-200">{formatShortDate(u.last_sign_in_at)}</strong></div>
-                        <div>Signed up: <strong className="text-slate-200">{formatShortDate(u.created_at)}</strong></div>
+                        <div>
+                          Last sign-in: <strong className="text-slate-200">{formatDateTimeLocal(u.last_sign_in_at)}</strong>
+                          {u.last_sign_in_at && prefs.showRelativeHints && <span className="ml-1 text-slate-500">({formatRelativeHint(u.last_sign_in_at)})</span>}
+                        </div>
+                        <div>Signed up: <strong className="text-slate-200">{formatDateTimeLocal(u.created_at)}</strong></div>
                         <div>Devices: <strong className="text-slate-200">{u.device_types?.join(", ") || "—"}</strong></div>
                         <div>7d egress: <strong className="text-slate-200">{formatKb(u.est_egress_7d_kb)}</strong></div>
                       </div>
@@ -1204,6 +1019,13 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                             <div className="flex items-center gap-1">
                               <button
                                 type="button"
+                                onClick={() => handleOpenWarningComposer(u, "freeform", "test account message")}
+                                className="h-6 px-2 rounded bg-blue-700/80 hover:bg-blue-600 text-[10px] font-bold cursor-pointer"
+                              >
+                                Send message
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => void handleEditLabel(u)}
                                 className="h-6 px-2 rounded bg-slate-800 hover:bg-slate-700 text-[10px] cursor-pointer"
                               >
@@ -1360,68 +1182,98 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
         </div>
       )}
 
-      {/* Send Warning / Note Modal */}
+      {/* Send Message / Warning / Email Modal */}
       {noteTarget && (
         <div className="fixed inset-0 z-[220] bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setNoteTarget(null)}>
           <form
             onSubmit={handleSendNote}
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[#0d111a] border border-slate-700 p-4 space-y-3 text-xs text-white"
+            className="w-full sm:max-w-lg max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[#0d111a] border border-slate-700 p-4 space-y-3 text-xs text-white"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-black truncate">Send warning to {noteTarget.email}</h3>
+              <h3 className="text-sm font-black truncate">Send message</h3>
               <button type="button" onClick={() => setNoteTarget(null)} aria-label="Close note composer" className="p-1 text-slate-400 hover:text-white cursor-pointer">
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {buildFriendlyWarningTemplates(noteTarget.email).map((tpl) => (
-                <HealthTooltip key={tpl.id} content={`Fill composer with the "${tpl.label}" template.`}>
-                  <button
-                    type="button"
-                    onClick={() => {
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label className="space-y-0.5 block">
+                <span className="text-[10px] text-slate-400">To (read-only)</span>
+                <input
+                  readOnly
+                  value={noteTarget.email}
+                  aria-label="Recipient email"
+                  className="w-full h-8 px-2.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-300"
+                />
+              </label>
+              <label className="space-y-0.5 block">
+                <span className="text-[10px] text-slate-400">Template</span>
+                <select
+                  aria-label="Message template"
+                  value={noteTemplateId}
+                  onChange={(e) => {
+                    const id = e.target.value
+                    setNoteTemplateId(id)
+                    const tpl = buildFriendlyWarningTemplates(noteTarget.email).find((t) => t.id === id)
+                    if (tpl) {
                       setNoteMessage(tpl.text)
                       setNoteSeverity(tpl.severity)
                       setNoteKind(tpl.kind)
                       setNoteTriggerReason(tpl.label)
-                    }}
-                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] font-bold text-slate-200 cursor-pointer"
-                  >
-                    {tpl.label}
-                  </button>
-                </HealthTooltip>
-              ))}
+                    }
+                  }}
+                  className="w-full h-8 px-2 rounded-lg bg-slate-900 border border-slate-700 text-white"
+                >
+                  {buildFriendlyWarningTemplates(noteTarget.email).map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>{tpl.label}</option>
+                  ))}
+                </select>
+              </label>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <select
-                aria-label="Note severity"
-                value={noteSeverity}
-                onChange={(e) => setNoteSeverity(e.target.value as "info" | "warning" | "important")}
-                className="w-full h-9 px-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white"
-              >
-                <option value="warning">Warning (friendly amber)</option>
-                <option value="info">Info (soft blue)</option>
-              </select>
-              <input
-                value={noteTriggerReason}
-                onChange={(e) => setNoteTriggerReason(e.target.value)}
-                placeholder="Reason (optional)"
-                aria-label="Trigger reason"
-                className="w-full h-9 px-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white"
-              />
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label className="space-y-0.5 block">
+                <span className="text-[10px] text-slate-400">Subject (email)</span>
+                <input
+                  value={noteSubject}
+                  onChange={(e) => setNoteSubject(e.target.value)}
+                  aria-label="Email subject"
+                  className="w-full h-8 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-white"
+                />
+              </label>
+              <label className="space-y-0.5 block">
+                <span className="text-[10px] text-slate-400">In-app severity</span>
+                <select
+                  aria-label="Note severity"
+                  value={noteSeverity}
+                  onChange={(e) => setNoteSeverity(e.target.value as "info" | "warning" | "important")}
+                  className="w-full h-8 px-2 rounded-lg bg-slate-900 border border-slate-700 text-white"
+                >
+                  <option value="warning">Warning (friendly amber)</option>
+                  <option value="info">Info (soft blue)</option>
+                </select>
+              </label>
             </div>
+
             <textarea
               value={noteMessage}
-              onChange={(e) => setNoteMessage(e.target.value.slice(0, 500))}
+              onChange={(e) => setNoteMessage(e.target.value)}
               rows={5}
-              placeholder="Write a friendly message (max 500 chars)..."
-              aria-label="Note message"
+              placeholder="Write a friendly message (500 char limit for in-app note; unlimited for email)..."
+              aria-label="Message text"
               className="w-full p-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white"
             />
+            <div className="flex items-center justify-between text-[10px] text-slate-400">
+              <span>{noteMessage.length} chars {noteMessage.length > 500 ? "(in-app note trims to 500)" : "(max 500 for in-app)"}</span>
+              <span>Kind: <strong>{noteKind}</strong></span>
+            </div>
+
             <div className={`rounded-xl border p-2.5 text-[11px] space-y-1 ${noteSeverity === "warning" ? "bg-amber-950/60 border-amber-400/35 text-amber-100" : "bg-blue-950/60 border-blue-400/35 text-blue-100"}`}>
               <div className="text-[10px] font-bold opacity-80">Preview (what the user sees)</div>
               <p className="break-words">{noteMessage || "Your message preview appears here."}</p>
             </div>
+
             <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
               <input
                 type="checkbox"
@@ -1432,14 +1284,46 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
               />
               <span>Also keep a copy in my Notifications</span>
             </label>
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] text-slate-500">{noteMessage.length}/500</span>
+
+            <p className="text-[10px] text-slate-400">
+              The in-app note is sent when you press Send. Email is sent by you from your own email app. Nothing is sent automatically.
+            </p>
+
+            <div className="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-slate-800">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(noteMessage)
+                    const nowIso = new Date().toISOString()
+                    setLastReceipt({ label: "Message copied", email: noteTarget.email, sentAt: nowIso, kind: noteKind, message: noteMessage })
+                    toast.success("Message copied")
+                  }}
+                  aria-label="Copy message"
+                  className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Copy className="h-3 w-3" /> Copy message
+                </button>
+                <a
+                  href={buildMailtoHref(noteTarget.email, noteSubject, noteMessage)}
+                  onClick={() => {
+                    const nowIso = new Date().toISOString()
+                    const timeStr = new Date(nowIso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+                    setLastReceipt({ label: "Email draft opened", email: noteTarget.email, sentAt: nowIso, kind: noteKind, message: noteMessage })
+                    toast.success(`Email draft opened ${timeStr}`)
+                  }}
+                  aria-label="Open email draft"
+                  className="h-8 px-2.5 rounded-lg bg-blue-700 hover:bg-blue-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Mail className="h-3 w-3" /> Email this
+                </a>
+              </div>
               <div className="flex gap-2">
                 <button type="button" onClick={() => setNoteTarget(null)} className="h-8 px-3 rounded-lg bg-slate-800 font-bold cursor-pointer">
                   Cancel
                 </button>
-                <button type="submit" disabled={sendingNote || !noteMessage.trim()} className="h-8 px-4 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 font-black cursor-pointer">
-                  {sendingNote ? "Sending..." : "Send"}
+                <button type="submit" disabled={sendingNote || !noteMessage.trim()} className="h-8 px-3.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 font-black cursor-pointer">
+                  {sendingNote ? "Sending..." : "Send in-app note"}
                 </button>
               </div>
             </div>

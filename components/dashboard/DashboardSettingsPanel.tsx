@@ -38,6 +38,19 @@ import {
 } from "lucide-react"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import { ModuleIcon } from "@/components/module-icon"
+import { useAuth } from "@/components/auth-provider"
+import { AdminUsersSettingsFields } from "./AdminUsersSettingsFields"
+import { AdminHelpPanel } from "./AdminHelpPanel"
+import {
+  ADMIN_DISPLAY_PREFS_EVENT,
+  getDefaultAdminDisplayPrefs,
+  isAdminPanelEmail,
+  loadAdminDisplayPrefs,
+  loadCachedAdminSummary,
+  loadPanelEgressStats,
+  saveAdminDisplayPrefs,
+  type AdminDisplayPrefs,
+} from "@/lib/admin-activity-tracker"
 import {
   FAVORITABLE_PAGES,
   getGroupedFavoritablePages,
@@ -261,11 +274,12 @@ import {
   type ComingUpSettings,
 } from "@/lib/coming-up-settings"
 
-type SettingsSectionId = "favorites" | "display" | "privacy" | "comingUp" | "insights" | "apps"
+type SettingsSectionId = "favorites" | "display" | "privacy" | "comingUp" | "usersEgressAdmin" | "insights" | "apps"
 
 const SECTION_HELP_IDS: Record<SettingsSectionId, string> = {
   favorites: "settings-dashboard-favorites",
   comingUp: "settings-dashboard-coming-up",
+  usersEgressAdmin: "settings-users-egress-admin",
   insights: "settings-dashboard-insights",
   display: "settings-dashboard-display",
   privacy: "settings-dashboard-privacy",
@@ -280,14 +294,35 @@ export function DashboardSettingsPanel({
   hideToggleAllButton = false,
   onOpenHelp,
 }: DashboardSettingsPanelProps) {
+  const { user } = useAuth()
+  const isAdmin = isAdminPanelEmail(user?.email)
   const { settings, updateSettings } = useDashboardSettings(userId)
   const hiddenSet = new Set(settings.hiddenTiles)
+
+  const [adminPrefs, setAdminPrefs] = useState<AdminDisplayPrefs>(() => getDefaultAdminDisplayPrefs())
+  const [adminHelpOpen, setAdminHelpOpen] = useState(false)
+  const [adminLastChecked, setAdminLastChecked] = useState<string | null>(null)
+  const [adminEgressStats, setAdminEgressStats] = useState(() => loadPanelEgressStats())
+
+  useEffect(() => {
+    if (!isAdmin) return
+    setAdminPrefs(loadAdminDisplayPrefs())
+    setAdminLastChecked(loadCachedAdminSummary()?.asOf || null)
+    setAdminEgressStats(loadPanelEgressStats())
+    const onChanged = (e: Event) => {
+      const d = (e as CustomEvent<AdminDisplayPrefs>).detail
+      if (d) setAdminPrefs(d)
+    }
+    window.addEventListener(ADMIN_DISPLAY_PREFS_EVENT, onChanged)
+    return () => window.removeEventListener(ADMIN_DISPLAY_PREFS_EVENT, onChanged)
+  }, [isAdmin])
 
   const [openSections, setOpenSections] = useState<Record<SettingsSectionId, boolean>>({
     favorites: true,
     display: false,
     privacy: false,
     comingUp: false,
+    usersEgressAdmin: false,
     insights: false,
     apps: false,
   })
@@ -306,6 +341,7 @@ export function DashboardSettingsPanel({
             display: Boolean(parsed.display),
             privacy: Boolean(parsed.privacy),
             comingUp: Boolean(parsed.comingUp),
+            usersEgressAdmin: Boolean(parsed.usersEgressAdmin),
             insights: Boolean(parsed.insights),
             apps: Boolean(parsed.apps),
           })
@@ -335,6 +371,7 @@ export function DashboardSettingsPanel({
       display: expand,
       privacy: expand,
       comingUp: expand,
+      usersEgressAdmin: expand,
       insights: expand,
       apps: expand,
     }))
@@ -349,6 +386,7 @@ export function DashboardSettingsPanel({
       display: nextVal,
       privacy: nextVal,
       comingUp: nextVal,
+      usersEgressAdmin: nextVal,
       insights: nextVal,
       apps: nextVal,
     }))
@@ -923,6 +961,48 @@ export function DashboardSettingsPanel({
           </div>
         )}
       </div>
+
+      {/* SECTION 3B2: USERS & EGRESS (ADMIN ONLY, consolidated shared settings) */}
+      {isAdmin && (
+        <div id="settings-users-egress-admin" className="rounded-2xl border border-emerald-500/25 bg-slate-900/60 overflow-hidden">
+          <div className="flex items-center justify-between gap-2 px-3 py-2.5">
+            <button
+              type="button"
+              onClick={() => updateOpenSections((p) => ({ ...p, usersEgressAdmin: !p.usersEgressAdmin }))}
+              aria-expanded={openSections.usersEgressAdmin}
+              className="flex items-center gap-2 text-left text-xs font-black uppercase tracking-wider text-emerald-300 cursor-pointer"
+            >
+              {openSections.usersEgressAdmin ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+              <span>Users & Egress (Admin)</span>
+            </button>
+            <HealthTooltip content="Open Admin Panel help.">
+              <button
+                type="button"
+                onClick={() => setAdminHelpOpen(true)}
+                aria-label="Help for Users and Egress Admin settings"
+                className="p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <HelpCircle className="h-3.5 w-3.5" />
+              </button>
+            </HealthTooltip>
+          </div>
+          {openSections.usersEgressAdmin && (
+            <div className="p-3 border-t border-white/10">
+              <AdminUsersSettingsFields
+                prefs={adminPrefs}
+                onChangePrefs={(next) => {
+                  setAdminPrefs(next)
+                  saveAdminDisplayPrefs(next)
+                }}
+                settingsRow={null}
+                egressStats={adminEgressStats}
+                lastCheckedAt={adminLastChecked}
+              />
+            </div>
+          )}
+          <AdminHelpPanel open={adminHelpOpen} onClose={() => setAdminHelpOpen(false)} />
+        </div>
+      )}
 
       {/* SECTION 3C: INSIGHTS SETTINGS */}
       <div className="rounded-2xl border border-white/10 bg-slate-900/60 overflow-hidden">
