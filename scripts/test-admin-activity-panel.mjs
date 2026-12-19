@@ -345,4 +345,13 @@ assert.ok(panelSrc.includes("If that email has an account, a reset link is on it
 assert.ok(panelSrc.includes("Invite user") && panelSrc.includes("Create user") && panelSrc.includes("Always-visible slim toolbar"))
 console.log("PASS 18: create_user, PASSWORD_RECOVERY fix, readable emails, directory view, and popup modals verified")
 
+// Test 19: Fix ambiguous user_id in admin_user_summary & admin RPCs
+const sql7 = read("supabase/migrations/20261219_fix_admin_summary_ambiguous_user_id.sql")
+assert.ok(sql7.includes("#variable_conflict use_column"), "Must declare #variable_conflict use_column")
+assert.ok(sql7.includes("ON CONFLICT ON CONSTRAINT admin_user_flags_pkey DO NOTHING"), "Must use explicit constraint name instead of bare ON CONFLICT (user_id)")
+const sql7NoComments = sql7.replace(/^--.*$/gm, "")
+assert.ok(!/ON CONFLICT\s*\(\s*user_id\s*\)/i.test(sql7NoComments), "Must not have ambiguous ON CONFLICT (user_id)")
+assert.ok(sql7.includes("NOTIFY pgrst, 'reload schema';"))
+console.log("PASS 19: Ambiguous user_id fix verified across admin RPCs")
+
 console.log("ALL ADMIN ACTIVITY PANEL TESTS PASSED.")
