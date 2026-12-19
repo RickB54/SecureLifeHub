@@ -17,21 +17,28 @@ if (!supabaseUrl || !supabaseAnonKey) {
 const globalForSupabase = globalThis as unknown as {
     __slhSupabase?: SupabaseClient;
     __slhRecordEgressBytes?: (bytes: number) => void;
+    __slhRecordAppEgressBytes?: (bytes: number, url: string) => void;
 };
 
-// Lightweight optional fetch wrapper for client-side egress estimation (no-op unless admin enables toggle)
+// Lightweight optional fetch wrapper for client-side egress estimation (no-op unless enabled)
 const trackedFetch: typeof fetch = async (input, init) => {
     const res = await fetch(input, init);
     const recorder = globalForSupabase.__slhRecordEgressBytes;
-    if (recorder) {
+    const appRecorder = globalForSupabase.__slhRecordAppEgressBytes;
+    if (recorder || appRecorder) {
         try {
+            const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
             const lenHeader = res.headers.get('content-length');
             const parsed = lenHeader ? Number(lenHeader) : 0;
             if (parsed > 0 && Number.isFinite(parsed)) {
-                recorder(parsed);
+                recorder?.(parsed);
+                appRecorder?.(parsed, url);
             } else if (res.body && typeof res.clone === 'function') {
                 res.clone().arrayBuffer().then((buf) => {
-                    if (buf.byteLength > 0) recorder(buf.byteLength);
+                    if (buf.byteLength > 0) {
+                        recorder?.(buf.byteLength);
+                        appRecorder?.(buf.byteLength, url);
+                    }
                 }).catch(() => {});
             }
         } catch {}

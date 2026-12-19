@@ -1,0 +1,695 @@
+import { supabase } from "./supabase"
+
+export const ADMIN_PANEL_OWNER_EMAIL = "rberube54@gmail.com"
+export const ADMIN_PANEL_BUILD = "e9713cd"
+
+export const FLAGS_CACHE_KEY = "slh_admin_flags_v1"
+export const NOTES_CACHE_KEY = "slh_user_notes_cache_v1"
+export const SESSION_LOGGED_KEY = "slh_user_session_logged_v1"
+export const SUMMARY_CACHE_KEY = "slh_admin_summary_cache_v1"
+export const DETAIL_CACHE_PREFIX = "slh_admin_detail_v1_"
+export const PANEL_OPEN_LS_KEY = "slh_admin_panel_open_v1"
+export const PANEL_EGRESS_LS_KEY = "slh_admin_panel_egress_v1"
+export const DISPLAY_PREFS_LS_KEY = "slh_admin_display_prefs_v1"
+
+export const FLAGS_TTL_MS = 30 * 60 * 1000 // 30 minutes
+export const NOTES_TTL_MS = 30 * 60 * 1000 // 30 minutes
+export const FLUSH_INTERVAL_MS = 15 * 60 * 1000 // 15 minutes
+export const SUMMARY_THROTTLE_MS = 60 * 1000 // 60 seconds
+
+export const QUICK_NOTE_TEMPLATES = [
+  "Your stored data is getting large. Please clear what you no longer need.",
+  "You're close to your storage limit.",
+  "Welcome to the app! Tell me if anything is confusing.",
+] as const
+
+export interface AdminPanelFlags {
+  monitoring_enabled: boolean
+  collect_usage: boolean
+  notes_enabled: boolean
+}
+
+export interface AdminPanelSettingsRow extends AdminPanelFlags {
+  id: number
+  mode: "on_demand" | "live"
+  daily_check_cap: number
+  checks_today: number
+  checks_day: string
+  last_check_at: string | null
+  last_summary_at: string | null
+  soft_limit_data_mb: number
+  soft_limit_egress_mb: number
+  plan_egress_gb: number
+  inactive_days: number
+  updated_at: string
+}
+
+export interface AdminDisplayPrefs {
+  softLimitDataMb: number
+  softLimitEgressMb: number
+  inactiveDays: number
+  warnPct: number
+  perUserLimits: Record<string, { dataMb?: number; egressMb?: number }>
+}
+
+export interface AdminUserSummaryRow {
+  user_id: string
+  email: string
+  created_at: string
+  last_sign_in_at: string | null
+  confirmed: boolean
+  total_size_kb: number
+  app_counts: Record<string, number>
+  est_egress_7d_kb: number
+  est_egress_30d_kb: number
+  device_types: string[]
+  top_apps: string[]
+  unread_replies: number
+}
+
+export interface AdminUserDetailData {
+  egress_by_day: { day: string; egress_kb: number }[]
+  opens_by_app: { app_id: string; opens: number; egress_kb: number; last_day: string }[]
+  size_by_app_kb: Record<string, number>
+  recent_sessions: { started_at: string; device_type: string; app_build: string }[]
+  prev_7d_egress_kb: number
+  last_7d_egress_kb: number
+}
+
+export interface AdminRecentActivityRow {
+  user_id: string
+  day: string
+  app_id: string
+  opens: number
+  est_egress_kb: number
+  writes: number
+  updated_at: string
+}
+
+export interface UserNoteRow {
+  id: string
+  message: string
+  severity: "info" | "warning" | "important"
+  created_at: string
+  created_by?: "admin" | "user"
+  read_at?: string | null
+  dismissed_at?: string | null
+}
+
+export interface PanelEgressStats {
+  sessionBytes: number
+  day: string
+  dayBytes: number
+  month: string
+  monthBytes: number
+}
+
+export interface CachedSummary {
+  asOf: string
+  rows: AdminUserSummaryRow[]
+}
+
+export type UserStatusChip = "Active" | "Inactive 30d+" | "Unconfirmed" | "Near limit"
+
+export function isAdminPanelEmail(email?: string | null): boolean {
+  return String(email || "").trim().toLowerCase() === ADMIN_PANEL_OWNER_EMAIL
+}
+
+export function getDefaultAdminDisplayPrefs(): AdminDisplayPrefs {
+  return {
+    softLimitDataMb: 50,
+    softLimitEgressMb: 500,
+    inactiveDays: 30,
+    warnPct: 80,
+    perUserLimits: {},
+  }
+}
+
+export function getDefaultFlags(): AdminPanelFlags {
+  return {
+    monitoring_enabled: true,
+    collect_usage: true,
+    notes_enabled: true,
+  }
+}
+
+export function detectDeviceType(): "phone" | "tablet" | "desktop" {
+  if (typeof window === "undefined") return "desktop"
+  const w = window.innerWidth
+  if (w < 640) return "phone"
+  if (w < 1024) return "tablet"
+  return "desktop"
+}
+
+export function shouldRefreshByTtl(savedAtMs: number | null | undefined, nowMs: number, ttlMs: number): boolean {
+  if (!savedAtMs || !Number.isFinite(savedAtMs)) return true
+  return nowMs - savedAtMs >= ttlMs
+}
+
+export function shouldFlushActivity(lastFlushMs: number, nowMs: number, dirty: boolean): boolean {
+  if (!dirty) return false
+  return nowMs - lastFlushMs >= FLUSH_INTERVAL_MS
+}
+
+export function inferAppIdFromUrl(url: string): string {
+  const m = String(url || "").match(/\/rest\/v1\/(?:rpc\/)?([a-zA-Z0-9_]+)/)
+  if (!m) return "app"
+  const raw = m[1].toLowerCase()
+  if (raw.includes("health") || raw.includes("med") || raw.includes("pillbox") || raw.includes("appointment")) return "health"
+  if (raw.includes("vault") || raw.includes("password") || raw.includes("folder")) return "vault"
+  if (raw.includes("calendar")) return "calendar"
+  if (raw.includes("journal") || raw.includes("ag_")) return "dev_journal"
+  if (raw.includes("subscription")) return "subscriptions"
+  if (raw.includes("budget") || raw.includes("finance") || raw.includes("card")) return "finance"
+  if (raw.includes("todo") || raw.includes("task")) return "todo"
+  if (raw.includes("home_automation") || raw.includes("home_info")) return "home_automation"
+  if (raw.includes("contact")) return "contacts"
+  if (raw.includes("diary")) return "diary"
+  if (raw.includes("travel") || raw.includes("vehicle")) return "travel"
+  if (raw.includes("sticky") || raw.includes("note")) return "notes"
+  if (raw.includes("goal")) return "goals"
+  if (raw.includes("social")) return "social_security"
+  if (raw.includes("media")) return "media"
+  return raw.slice(0, 24)
+}
+
+export function estimatePayloadBytes(payload: unknown): number {
+  try {
+    return new TextEncoder().encode(JSON.stringify(payload ?? "")).byteLength
+  } catch {
+    return 0
+  }
+}
+
+export function getUserEffectiveLimits(userId: string, prefs: AdminDisplayPrefs): { dataMb: number; egressMb: number } {
+  const ov = prefs.perUserLimits[userId] || {}
+  return {
+    dataMb: ov.dataMb && ov.dataMb > 0 ? ov.dataMb : prefs.softLimitDataMb,
+    egressMb: ov.egressMb && ov.egressMb > 0 ? ov.egressMb : prefs.softLimitEgressMb,
+  }
+}
+
+export function computeUserWarnings(
+  user: AdminUserSummaryRow,
+  prefs: AdminDisplayPrefs,
+  detail?: AdminUserDetailData | null,
+  nowMs: number = Date.now()
+): string[] {
+  const warnings: string[] = []
+  const limits = getUserEffectiveLimits(user.user_id, prefs)
+  const dataPct = limits.dataMb > 0 ? (user.total_size_kb / 1024 / limits.dataMb) * 100 : 0
+  const egressPct = limits.egressMb > 0 ? (user.est_egress_30d_kb / 1024 / limits.egressMb) * 100 : 0
+
+  if (dataPct >= prefs.warnPct) {
+    warnings.push(`Data size ${Math.round(dataPct)}% of limit`)
+  }
+  if (egressPct >= prefs.warnPct) {
+    warnings.push(`Egress 30d ${Math.round(egressPct)}% of limit`)
+  }
+  if (detail && detail.prev_7d_egress_kb > 0 && detail.last_7d_egress_kb >= detail.prev_7d_egress_kb * 3) {
+    const ratio = (detail.last_7d_egress_kb / detail.prev_7d_egress_kb).toFixed(1)
+    warnings.push(`Egress rose ${ratio}x vs last week`)
+  }
+  if (!user.confirmed) {
+    warnings.push("Never confirmed email")
+  }
+  if (user.last_sign_in_at) {
+    const days = Math.floor((nowMs - Date.parse(user.last_sign_in_at)) / 86400000)
+    if (Number.isFinite(days) && days >= prefs.inactiveDays) {
+      warnings.push(`No sign-in for ${days} days`)
+    }
+  } else {
+    warnings.push("Never signed in")
+  }
+  return warnings
+}
+
+export function computeUserStatus(
+  user: AdminUserSummaryRow,
+  prefs: AdminDisplayPrefs,
+  nowMs: number = Date.now()
+): UserStatusChip {
+  if (!user.confirmed) return "Unconfirmed"
+  const limits = getUserEffectiveLimits(user.user_id, prefs)
+  const dataPct = limits.dataMb > 0 ? (user.total_size_kb / 1024 / limits.dataMb) * 100 : 0
+  const egressPct = limits.egressMb > 0 ? (user.est_egress_30d_kb / 1024 / limits.egressMb) * 100 : 0
+  if (dataPct >= prefs.warnPct || egressPct >= prefs.warnPct) return "Near limit"
+  if (!user.last_sign_in_at) return "Inactive 30d+"
+  const days = Math.floor((nowMs - Date.parse(user.last_sign_in_at)) / 86400000)
+  if (Number.isFinite(days) && days >= prefs.inactiveDays) return "Inactive 30d+"
+  return "Active"
+}
+
+export function formatKb(kb: number): string {
+  if (kb >= 1024 * 1024) return `${(kb / (1024 * 1024)).toFixed(2)} GB`
+  if (kb >= 1024) return `${(kb / 1024).toFixed(1)} MB`
+  return `${Math.max(0, Math.round(kb))} KB`
+}
+
+// ---------- Local storage helpers (SSR-safe) ----------
+
+function todayKey(): string {
+  return new Date().toISOString().slice(0, 10)
+}
+
+function monthKey(): string {
+  return new Date().toISOString().slice(0, 7)
+}
+
+let sessionPanelBytes = 0
+
+export function loadPanelEgressStats(): PanelEgressStats {
+  const day = todayKey()
+  const month = monthKey()
+  if (typeof window === "undefined") {
+    return { sessionBytes: sessionPanelBytes, day, dayBytes: 0, month, monthBytes: 0 }
+  }
+  try {
+    const raw = JSON.parse(localStorage.getItem(PANEL_EGRESS_LS_KEY) || "{}")
+    const dayBytes = raw.day === day ? Number(raw.dayBytes || 0) : 0
+    const monthBytes = raw.month === month ? Number(raw.monthBytes || 0) : 0
+    return { sessionBytes: sessionPanelBytes, day, dayBytes, month, monthBytes }
+  } catch {
+    return { sessionBytes: sessionPanelBytes, day, dayBytes: 0, month, monthBytes: 0 }
+  }
+}
+
+export function recordPanelEgressBytes(bytes: number): PanelEgressStats {
+  const safe = Math.max(0, Math.round(bytes || 0))
+  sessionPanelBytes += safe
+  const curr = loadPanelEgressStats()
+  const next: PanelEgressStats = {
+    sessionBytes: sessionPanelBytes,
+    day: curr.day,
+    dayBytes: curr.dayBytes + safe,
+    month: curr.month,
+    monthBytes: curr.monthBytes + safe,
+  }
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.setItem(PANEL_EGRESS_LS_KEY, JSON.stringify({ day: next.day, dayBytes: next.dayBytes, month: next.month, monthBytes: next.monthBytes }))
+    } catch {}
+  }
+  return next
+}
+
+export function loadAdminDisplayPrefs(): AdminDisplayPrefs {
+  if (typeof window === "undefined") return getDefaultAdminDisplayPrefs()
+  try {
+    const raw = JSON.parse(localStorage.getItem(DISPLAY_PREFS_LS_KEY) || "null")
+    if (!raw || typeof raw !== "object") return getDefaultAdminDisplayPrefs()
+    return {
+      ...getDefaultAdminDisplayPrefs(),
+      ...raw,
+      perUserLimits: raw.perUserLimits && typeof raw.perUserLimits === "object" ? raw.perUserLimits : {},
+    }
+  } catch {
+    return getDefaultAdminDisplayPrefs()
+  }
+}
+
+export function saveAdminDisplayPrefs(prefs: AdminDisplayPrefs): void {
+  if (typeof window === "undefined") return
+  try {
+    localStorage.setItem(DISPLAY_PREFS_LS_KEY, JSON.stringify(prefs))
+  } catch {}
+}
+
+export function loadCachedAdminSummary(): CachedSummary | null {
+  if (typeof window === "undefined") return null
+  try {
+    const raw = JSON.parse(localStorage.getItem(SUMMARY_CACHE_KEY) || "null")
+    if (raw && Array.isArray(raw.rows) && typeof raw.asOf === "string") return raw
+  } catch {}
+  return null
+}
+
+export function saveCachedAdminSummary(summary: CachedSummary): void {
+  if (typeof window === "undefined") return
+  try {
+    localStorage.setItem(SUMMARY_CACHE_KEY, JSON.stringify(summary))
+  } catch {}
+}
+
+export function loadCachedUserDetail(userId: string): AdminUserDetailData | null {
+  if (typeof window === "undefined") return null
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(DETAIL_CACHE_PREFIX + userId) || "null")
+    if (raw && Array.isArray(raw.recent_sessions)) return raw
+  } catch {}
+  return null
+}
+
+export function saveCachedUserDetail(userId: string, data: AdminUserDetailData): void {
+  if (typeof window === "undefined") return
+  try {
+    sessionStorage.setItem(DETAIL_CACHE_PREFIX + userId, JSON.stringify(data))
+  } catch {}
+}
+
+// ---------- In-memory per-app activity accumulator ----------
+
+interface AppCounter {
+  opens: number
+  bytes: number
+  writes: number
+}
+
+const activityState: {
+  userId: string | null
+  active: boolean
+  dirty: boolean
+  lastFlushMs: number
+  counters: Record<string, AppCounter>
+  timerId: number | null
+  listenersAttached: boolean
+} = {
+  userId: null,
+  active: false,
+  dirty: false,
+  lastFlushMs: Date.now(),
+  counters: {},
+  timerId: null,
+  listenersAttached: false,
+}
+
+function bumpCounter(appId: string, delta: Partial<AppCounter>): void {
+  if (!activityState.active || !activityState.userId) return
+  const key = (appId || "app").slice(0, 32)
+  const curr = activityState.counters[key] || { opens: 0, bytes: 0, writes: 0 }
+  curr.opens += delta.opens || 0
+  curr.bytes += delta.bytes || 0
+  curr.writes += delta.writes || 0
+  activityState.counters[key] = curr
+  activityState.dirty = true
+}
+
+export function recordAppOpen(appId: string): void {
+  bumpCounter(appId, { opens: 1 })
+}
+
+export async function fetchAdminFlagsOnce(force = false): Promise<AdminPanelFlags> {
+  if (typeof window === "undefined") return getDefaultFlags()
+  const now = Date.now()
+  if (!force) {
+    try {
+      const cached = JSON.parse(sessionStorage.getItem(FLAGS_CACHE_KEY) || "null")
+      if (cached && cached.flags && !shouldRefreshByTtl(cached.fetchedAt, now, FLAGS_TTL_MS)) {
+        return cached.flags as AdminPanelFlags
+      }
+    } catch {}
+  }
+
+  try {
+    const { data, error } = await supabase.rpc("get_admin_panel_flags")
+    if (error || !data) return getDefaultFlags()
+    const row = Array.isArray(data) ? data[0] : data
+    const flags: AdminPanelFlags = {
+      monitoring_enabled: row?.monitoring_enabled !== false,
+      collect_usage: row?.collect_usage !== false,
+      notes_enabled: row?.notes_enabled !== false,
+    }
+    try {
+      sessionStorage.setItem(FLAGS_CACHE_KEY, JSON.stringify({ flags, fetchedAt: now }))
+    } catch {}
+    return flags
+  } catch {
+    return getDefaultFlags()
+  }
+}
+
+export async function flushUserActivity(useBeacon = false): Promise<boolean> {
+  if (!activityState.active || !activityState.userId || !activityState.dirty) return false
+  const entries = Object.entries(activityState.counters)
+  if (entries.length === 0) {
+    activityState.dirty = false
+    return false
+  }
+
+  const day = todayKey()
+  const rows = entries.map(([app_id, c]) => ({
+    user_id: activityState.userId!,
+    day,
+    app_id,
+    opens: c.opens,
+    est_egress_kb: Math.max(0, Math.round(c.bytes / 1024)),
+    writes: c.writes,
+    updated_at: new Date().toISOString(),
+  }))
+
+  activityState.dirty = false
+  activityState.lastFlushMs = Date.now()
+
+  try {
+    if (useBeacon && typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+      // Fall back cleanly to keepalive via supabase upsert with return=minimal
+      await supabase
+        .from("user_activity_daily")
+        .upsert(rows, { onConflict: "user_id,day,app_id" })
+      return true
+    }
+    const { error } = await supabase
+      .from("user_activity_daily")
+      .upsert(rows, { onConflict: "user_id,day,app_id" })
+    if (error) {
+      activityState.dirty = true
+      return false
+    }
+    return true
+  } catch {
+    activityState.dirty = true
+    return false
+  }
+}
+
+export async function initUserActivityTracking(userId: string): Promise<AdminPanelFlags> {
+  const flags = await fetchAdminFlagsOnce()
+  activityState.userId = userId
+
+  if (!flags.monitoring_enabled || !flags.collect_usage) {
+    activityState.active = false
+    const g = globalThis as unknown as { __slhRecordAppEgressBytes?: (bytes: number, url: string) => void }
+    g.__slhRecordAppEgressBytes = undefined
+    return flags
+  }
+
+  activityState.active = true
+
+  // Log session start ONCE per browser session (return=minimal, no select)
+  if (typeof window !== "undefined") {
+    const alreadyLogged = sessionStorage.getItem(SESSION_LOGGED_KEY) === userId
+    if (!alreadyLogged) {
+      sessionStorage.setItem(SESSION_LOGGED_KEY, userId)
+      try {
+        await supabase.from("user_sessions").insert({
+          user_id: userId,
+          device_type: detectDeviceType(),
+          app_build: ADMIN_PANEL_BUILD,
+        })
+      } catch {}
+    }
+  }
+
+  // Attach lightweight response-size hook to supabase fetch wrapper
+  const g = globalThis as unknown as { __slhRecordAppEgressBytes?: (bytes: number, url: string) => void }
+  g.__slhRecordAppEgressBytes = (bytes: number, url: string) => {
+    if (!activityState.active) return
+    if (url.includes("user_activity_daily") || url.includes("user_sessions")) return
+    const appId = inferAppIdFromUrl(url)
+    bumpCounter(appId, { bytes })
+  }
+
+  // Attach pagehide flush once
+  if (typeof window !== "undefined" && !activityState.listenersAttached) {
+    activityState.listenersAttached = true
+    window.addEventListener("pagehide", () => {
+      if (activityState.dirty) void flushUserActivity(true)
+    })
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden" && activityState.dirty) {
+        void flushUserActivity(true)
+      }
+    })
+    activityState.timerId = window.setInterval(() => {
+      if (shouldFlushActivity(activityState.lastFlushMs, Date.now(), activityState.dirty)) {
+        void flushUserActivity(false)
+      }
+    }, FLUSH_INTERVAL_MS)
+  }
+
+  return flags
+}
+
+// ---------- User notes (ONE query per session, LIMIT 5, unread only) ----------
+
+export async function fetchUnreadUserNotesOnce(userId: string, force = false): Promise<UserNoteRow[]> {
+  if (typeof window === "undefined" || !userId) return []
+  const now = Date.now()
+
+  const flags = await fetchAdminFlagsOnce()
+  if (!flags.monitoring_enabled || !flags.notes_enabled) return []
+
+  if (!force) {
+    try {
+      const cached = JSON.parse(sessionStorage.getItem(NOTES_CACHE_KEY) || "null")
+      if (cached && cached.userId === userId && !shouldRefreshByTtl(cached.fetchedAt, now, NOTES_TTL_MS)) {
+        return Array.isArray(cached.notes) ? cached.notes : []
+      }
+    } catch {}
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from("admin_user_notes")
+      .select("id,message,severity,created_at,created_by")
+      .eq("to_user_id", userId)
+      .is("read_at", null)
+      .is("dismissed_at", null)
+      .order("created_at", { ascending: false })
+      .limit(5)
+
+    if (error) return []
+    const notes = (data || []) as UserNoteRow[]
+    try {
+      sessionStorage.setItem(NOTES_CACHE_KEY, JSON.stringify({ userId, notes, fetchedAt: now }))
+    } catch {}
+    return notes
+  } catch {
+    return []
+  }
+}
+
+export async function markUserNoteRead(noteId: string, dismiss = false): Promise<boolean> {
+  try {
+    const { error } = await supabase.rpc("mark_user_note_read", {
+      p_note_id: noteId,
+      p_dismiss: dismiss,
+    })
+    if (error) return false
+    if (typeof window !== "undefined") {
+      try {
+        const cached = JSON.parse(sessionStorage.getItem(NOTES_CACHE_KEY) || "null")
+        if (cached && Array.isArray(cached.notes)) {
+          cached.notes = cached.notes.filter((n: UserNoteRow) => n.id !== noteId)
+          sessionStorage.setItem(NOTES_CACHE_KEY, JSON.stringify(cached))
+        }
+      } catch {}
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function replyToAdmin(message: string, severity: "info" | "warning" | "important" = "info"): Promise<boolean> {
+  const clean = message.trim().slice(0, 500)
+  if (!clean) return false
+  try {
+    const { error } = await supabase.rpc("reply_to_admin_note", {
+      p_message: clean,
+      p_severity: severity,
+    })
+    return !error
+  } catch {
+    return false
+  }
+}
+
+// ---------- Admin-only panel API (tracks own egress locally) ----------
+
+export async function fetchAdminPanelSettings(): Promise<AdminPanelSettingsRow | null> {
+  const { data, error } = await supabase
+    .from("admin_panel_settings")
+    .select("id,monitoring_enabled,mode,collect_usage,notes_enabled,daily_check_cap,checks_today,checks_day,last_check_at,last_summary_at,soft_limit_data_mb,soft_limit_egress_mb,plan_egress_gb,inactive_days,updated_at")
+    .eq("id", 1)
+    .single()
+  if (error || !data) return null
+  recordPanelEgressBytes(estimatePayloadBytes(data))
+  return data as AdminPanelSettingsRow
+}
+
+export async function updateAdminPanelSettings(patch: Partial<AdminPanelSettingsRow>): Promise<boolean> {
+  const { error } = await supabase
+    .from("admin_panel_settings")
+    .update({ ...patch, updated_at: new Date().toISOString() })
+    .eq("id", 1)
+  if (!error && typeof window !== "undefined") {
+    try {
+      sessionStorage.removeItem(FLAGS_CACHE_KEY)
+    } catch {}
+  }
+  return !error
+}
+
+export async function runAdminUserSummaryCheck(forceSizeRefresh = false): Promise<{
+  rows: AdminUserSummaryRow[]
+  error?: string
+}> {
+  const { data, error } = await supabase.rpc("admin_user_summary", {
+    p_force_size_refresh: forceSizeRefresh,
+  })
+  if (error) return { rows: [], error: error.message }
+  const rows = (data || []) as AdminUserSummaryRow[]
+  recordPanelEgressBytes(estimatePayloadBytes(rows))
+  saveCachedAdminSummary({ asOf: new Date().toISOString(), rows })
+  return { rows }
+}
+
+export async function fetchAdminUserDetail(userId: string): Promise<{
+  data: AdminUserDetailData | null
+  error?: string
+  fromCache: boolean
+}> {
+  const cached = loadCachedUserDetail(userId)
+  if (cached) return { data: cached, fromCache: true }
+
+  const { data, error } = await supabase.rpc("admin_user_detail", {
+    p_user_id: userId,
+  })
+  if (error || !data) return { data: null, error: error?.message || "Failed to load user details", fromCache: false }
+  const detail = data as AdminUserDetailData
+  recordPanelEgressBytes(estimatePayloadBytes(detail))
+  saveCachedUserDetail(userId, detail)
+  return { data: detail, fromCache: false }
+}
+
+export async function fetchAdminRecentActivity(opts: {
+  userId?: string | null
+  day?: string | null
+}): Promise<{ rows: AdminRecentActivityRow[]; error?: string }> {
+  const { data, error } = await supabase.rpc("admin_recent_activity", {
+    p_user_id: opts.userId || null,
+    p_day: opts.day || null,
+    p_limit: 25,
+  })
+  if (error) return { rows: [], error: error.message }
+  const rows = (data || []) as AdminRecentActivityRow[]
+  recordPanelEgressBytes(estimatePayloadBytes(rows))
+  return { rows }
+}
+
+export async function sendAdminUserNote(
+  toUserId: string,
+  message: string,
+  severity: "info" | "warning" | "important"
+): Promise<boolean> {
+  const clean = message.trim().slice(0, 500)
+  if (!clean) return false
+  const { error } = await supabase.from("admin_user_notes").insert({
+    to_user_id: toUserId,
+    message: clean,
+    severity,
+    created_by: "admin",
+  })
+  return !error
+}
+
+export async function pruneOldActivity(): Promise<{ deletedDaily: number; deletedSessions: number } | null> {
+  const { data, error } = await supabase.rpc("admin_prune_old_activity")
+  if (error || !data) return null
+  recordPanelEgressBytes(estimatePayloadBytes(data))
+  return {
+    deletedDaily: Number((data as any).deleted_daily || 0),
+    deletedSessions: Number((data as any).deleted_sessions || 0),
+  }
+}

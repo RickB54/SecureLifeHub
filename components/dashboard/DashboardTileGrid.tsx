@@ -85,6 +85,9 @@ import {
 } from "@/lib/coming-up-settings"
 import { ComingUpSettingsModal } from "./ComingUpSettingsModal"
 import { InsightsSection } from "./InsightsSection"
+import { AdminUsersPanel } from "./AdminUsersPanel"
+import { UserNotesBanner } from "./UserNotesBanner"
+import { initUserActivityTracking, recordAppOpen } from "@/lib/admin-activity-tracker"
 import { computeDashboardTodayStrip, computeTileQuickView } from "@/lib/dashboard-quick-views"
 import { subscribeHealthStore } from "@/lib/health-store"
 import { DashboardSettingsPanel } from "./DashboardSettingsPanel"
@@ -253,6 +256,11 @@ export function DashboardTileGrid({
 }: DashboardTileGridProps) {
   const { user, getAppAccess } = useAuth()
   const { settings, updateSettings } = useDashboardSettings(user?.id)
+
+  useEffect(() => {
+    if (!user?.id) return
+    void initUserActivityTracking(user.id)
+  }, [user?.id])
 
   const [settingsModalOpen, setSettingsModalOpen] = useState(false)
   const [hideAllDetails, setHideAllDetails] = useState(false)
@@ -988,6 +996,7 @@ export function DashboardTileGrid({
                     return
                   }
                   onOpenTile(fav.id)
+                  recordAppOpen(fav.id)
                 }
 
                 return (
@@ -1016,6 +1025,9 @@ export function DashboardTileGrid({
           </div>
         </div>
       </div>
+
+      {/* UNREAD ADMIN NOTES BANNER (checked once per session, LIMIT 5, hidden when none) */}
+      <UserNotesBanner userId={user?.id} />
 
       {/* COMPACT STACKED TODAY & COMING UP LISTS (zero horizontal scroll, fits 360-412px phones cleanly) */}
       {(() => {
@@ -1407,6 +1419,9 @@ export function DashboardTileGrid({
           onClose={() => setComingUpSettingsOpen(false)}
         />
       )}
+
+      {/* ADMIN-ONLY USER ACTIVITY & NOTES PANEL (renders nothing for non-admins, zero queries on open) */}
+      <AdminUsersPanel userEmail={user?.email} />
 
       {/* CUSTOM INSIGHTS WIDGETS (default collapsed, zero queries on open) */}
       <InsightsSection

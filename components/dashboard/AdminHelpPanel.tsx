@@ -1,0 +1,96 @@
+"use client"
+
+import React, { useEffect } from "react"
+import { createPortal } from "react-dom"
+import { BookOpen, X } from "lucide-react"
+
+const ADMIN_HELP_SECTIONS = [
+  {
+    id: "overview",
+    title: "Privacy & Metadata Only",
+    body: "This panel tracks only who signed in, when, which apps were opened, approximate data size, and estimated egress. It never reads titles, notes, vault, health, or finance contents.",
+  },
+  {
+    id: "egress",
+    title: "Strict Egress Rules",
+    body: "Opening the dashboard or expanding this panel makes zero queries in ON-DEMAND mode. Only tapping Check now runs admin_user_summary() (max 50 users, throttled 60s, capped daily). Expanding a user fetches one pre-aggregated JSON payload cached for the session.",
+  },
+  {
+    id: "modes",
+    title: "ON-DEMAND vs LIVE & Monitoring",
+    body: "Monitoring OFF stops all tracking writes and note checks for every user and stops panel reads. ON-DEMAND waits for Check now. LIVE loads the summary once on first expand per session (never polls).",
+  },
+  {
+    id: "notes",
+    title: "Notes & Replies",
+    body: "Send short notes (up to 500 characters) with info, warning, or important severity. Users see unread notes as a dismissible banner (checked at most once per 30 minutes) and can reply back to you.",
+  },
+  {
+    id: "limits",
+    title: "Soft Limits & Warnings",
+    body: "Warnings flag users near data or egress soft limits, email unconfirmed, inactive 30+ days, or egress jumping 3x vs the previous week. Estimates cover app traffic only; your Supabase Usage page is the source of truth.",
+  },
+]
+
+export function AdminHelpPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return
+    const prev = document.body.style.overflow
+    document.body.style.overflow = "hidden"
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => {
+      document.body.style.overflow = prev
+      window.removeEventListener("keydown", onKey)
+    }
+  }, [open, onClose])
+
+  if (!open || typeof document === "undefined") return null
+
+  return createPortal(
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Admin Panel Help"
+      className="fixed inset-0 z-[230] bg-black/70 flex items-end sm:items-stretch sm:justify-end"
+      onClick={onClose}
+    >
+      <div
+        className="w-full sm:max-w-md h-[82dvh] sm:h-full bg-[#0d111a] border-t sm:border-t-0 sm:border-l border-slate-700 rounded-t-2xl sm:rounded-none shadow-2xl flex flex-col text-white"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800 shrink-0">
+          <div className="flex items-center gap-2">
+            <BookOpen className="h-4 w-4 text-emerald-400" />
+            <h2 className="text-sm font-black">Admin Panel Help</h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close admin help"
+            className="h-8 w-8 rounded-lg bg-slate-800 hover:bg-slate-700 inline-flex items-center justify-center cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto p-4 space-y-2.5 overscroll-contain">
+          {ADMIN_HELP_SECTIONS.map((s) => (
+            <section key={s.id} className="rounded-xl p-3 bg-slate-900/80 border border-slate-800">
+              <h3 className="text-xs font-black text-white mb-1">{s.title}</h3>
+              <p className="text-[11px] leading-relaxed text-slate-300">{s.body}</p>
+            </section>
+          ))}
+        </div>
+        <div className="px-4 py-2.5 border-t border-slate-800 text-[10px] text-slate-500">
+          Press Esc to close
+        </div>
+      </div>
+    </div>,
+    document.body
+  )
+}

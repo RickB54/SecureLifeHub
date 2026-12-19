@@ -868,6 +868,9 @@ export function DashboardSettingsPanel({
         {renderSectionHeader("privacy", "Dashboard Privacy (Phone-Safe Defaults)", undefined, "text-amber-300")}
         {openSections.privacy && (
           <div className="p-3 border-t border-white/10 space-y-2">
+            <div className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-[11px] text-slate-300 leading-relaxed">
+              The app owner can see usage metrics (which apps you open, how much data you store, and approximate data use), never the contents of your data.
+            </div>
             <label className="flex items-center justify-between gap-2 cursor-pointer">
               <span className="text-slate-200">Show amounts on tiles (default OFF)</span>
               <input
