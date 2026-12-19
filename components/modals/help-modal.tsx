@@ -224,6 +224,10 @@ const HELP_PAGES: HelpPage[] = [
                         <li><strong>Sections:</strong> Appliances, Wi-Fi (with on-device QR payload), Breaker Panel, Paint &amp; Finishes (color picker), Who to Call, and Manuals &amp; Links — each with its own <strong>?</strong> guide.</li>
                     </ul>
                 </div>
+                <div id="help-home-ha" className="p-4 rounded-xl bg-purple-500/10 border border-purple-500/20 space-y-1.5">
+                    <h4 className="font-bold text-purple-300 text-xs uppercase tracking-wider">Home Assistant (Direct WebSocket)</h4>
+                    <p className="text-xs text-gray-300">Connects straight from your browser to your Home Assistant server over HTTPS/WSS using a Long-Lived Access Token stored only in this device&apos;s localStorage. Zero Supabase egress, zero polling, closes when the tab is hidden. Includes domain-aware tiles (lights, fans, switches, climate, locks/garage with confirmation, media, tap-only cameras, sensors, scenes, weather) and full-screen <strong>Tablet mode</strong> with Wake Lock and night dim.</p>
+                </div>
             </div>
         ),
     },

@@ -197,6 +197,8 @@ export const EXTRA_HELP_ALIASES: Record<string, string> = {
   "home-automation:home-scenes": "home-automation:home-scenes",
   "home-automation:home-maintenance": "home-automation:home-maintenance",
   "home-automation:home-info": "home-automation:home-info",
+  "home-automation:home-ha": "home-automation:home-ha",
+  "home-ha": "home-automation:home-ha",
   "database-actions": "secure-database",
   "data-insights": "secure-database",
   "reporting-engine": "reporting-engine-details",

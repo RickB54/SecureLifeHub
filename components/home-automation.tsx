@@ -29,6 +29,7 @@ import {
 import { toast } from "sonner"
 import { useAuth } from "./auth-provider"
 import { HomeInfoTab } from "./home-info-tab"
+import { HomeAssistantTab } from "./home-assistant-tab"
 import { HealthTooltip } from "./health-ui/health-tooltip"
 import {
   COMMON_MAINTENANCE_PRESETS,
@@ -79,7 +80,7 @@ export default function HomeAutomationPage({ onOpenHelp, onNavigate }: HomeAutom
   const { user } = useAuth()
   const userId = user?.id
 
-  const [tab, setTab] = useState<"devices" | "scenes" | "maintenance" | "info">("devices")
+  const [tab, setTab] = useState<"devices" | "scenes" | "maintenance" | "info" | "ha">("devices")
   const [items, setItems] = useState<HomeAutomationItem[]>(() => readCachedHomeAutomationItems())
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -364,7 +365,7 @@ export default function HomeAutomationPage({ onOpenHelp, onNavigate }: HomeAutom
             </p>
           </div>
         </div>
-        {tab !== "info" && (
+        {tab !== "info" && tab !== "ha" && (
         <HealthTooltip content={tab === "devices" ? "Add a new smart device tile." : tab === "scenes" ? "Create a new tap-through checklist scene." : "Add a new repeating home maintenance reminder."}>
           <button
             type="button"
@@ -380,13 +381,14 @@ export default function HomeAutomationPage({ onOpenHelp, onNavigate }: HomeAutom
       </div>
 
       {/* Tabs */}
-      <div className="grid grid-cols-4 gap-1.5 p-1 rounded-xl bg-slate-900 border border-white/10">
+      <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-slate-900 border border-white/10 overflow-x-auto">
         {(
           [
-            { id: "devices", label: `Devices (${devices.length})`, tip: "Launch your smart device apps and keep notes on each device." },
-            { id: "scenes", label: `Scenes (${scenes.length})`, tip: "Tap-through checklists such as Bedtime or Leaving home." },
-            { id: "maintenance", label: `Care (${reminders.length})`, tip: "Home maintenance reminders and warranty dates." },
-            { id: "info", label: "Home Info", tip: "Appliances, Wi-Fi, breaker panel, paint, contacts and manuals." },
+            { id: "devices", label: `Devices`, tip: "Launch your smart device apps and keep notes on each device." },
+            { id: "scenes", label: `Scenes`, tip: "Tap-through checklists such as Bedtime or Leaving home." },
+            { id: "maintenance", label: `Care`, tip: "Home maintenance reminders and warranty dates." },
+            { id: "info", label: "Info", tip: "Appliances, Wi-Fi, breaker panel, paint, contacts and manuals." },
+            { id: "ha", label: "HA", tip: "Direct Home Assistant WebSocket dashboard & Tablet mode (zero Supabase egress)." },
           ] as const
         ).map((t) => (
           <HealthTooltip key={t.id} content={t.tip}>
@@ -408,8 +410,10 @@ export default function HomeAutomationPage({ onOpenHelp, onNavigate }: HomeAutom
         <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/35 text-xs text-rose-200">{error}</div>
       )}
 
-      {loading && items.length === 0 ? (
+      {loading && items.length === 0 && tab !== "ha" ? (
         <div className="p-8 text-center text-xs text-slate-400">Loading Home Automation...</div>
+      ) : tab === "ha" ? (
+        <HomeAssistantTab />
       ) : tab === "info" ? (
         <HomeInfoTab userId={userId} items={items} onItemsChange={setItems} />
       ) : tab === "devices" ? (
