@@ -267,7 +267,9 @@ console.log("PASS 15: Defaults/migration, helper math, mailto encoding, timestam
 // Test 16: Per-user app access (RLS, admin bypass, defaults, batched write, friendly screen)
 const accessSrc = read("lib/user-app-access.ts")
 const accessMod = ts.transpileModule(
-  accessSrc.replace(/import \{ supabase \} from "\.\/supabase"/, "const supabase = {};"),
+  accessSrc
+    .replace(/import \{ useEffect, useState \} from "react"/, "const useEffect = () => {}; const useState = (v) => [v, () => {}];")
+    .replace(/import \{ supabase \} from "\.\/supabase"/, "const supabase = {};"),
   { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }
 ).outputText
 const accessExports = {}
@@ -300,5 +302,30 @@ const disabledScreenSrc = read("components/dashboard/AppDisabledScreen.tsx")
 assert.ok(disabledScreenSrc.includes("isn&apos;t enabled for your account. Ask Rick."))
 assert.ok(panelSrc.includes("Save app access") && panelSrc.includes("Copy from…") && panelSrc.includes("Enable all") && panelSrc.includes("Disable all"))
 console.log("PASS 16: Per-user app access migration, RLS, admin bypass, defaults, and UI verified")
+
+// Test 17: Account actions Edge Function, audit log, /reset-password, and isEnabled wiring
+const sql5 = read("supabase/migrations/20261219_admin_account_actions_audit.sql")
+assert.ok(sql5.includes("CREATE TABLE IF NOT EXISTS public.admin_audit_log"))
+assert.ok(sql5.includes("ENABLE ROW LEVEL SECURITY"))
+assert.ok(sql5.includes("admin_get_audit_log") && sql5.includes("LEAST(GREATEST(coalesce(p_limit, 50), 1), 50)"))
+assert.ok(sql5.includes("ADD COLUMN IF NOT EXISTS admin_notes text"))
+assert.ok(sql5.includes("NOTIFY pgrst, 'reload schema';"))
+
+const edgeSrc = read("supabase/functions/admin-user-actions/index.ts")
+assert.ok(edgeSrc.includes("rberube54@gmail.com") && edgeSrc.includes("email_confirmed_at"))
+assert.ok(edgeSrc.includes("ALLOWED_ACTIONS") && edgeSrc.includes("targetUserId === caller.id"))
+assert.ok(edgeSrc.includes("CALL_TIMESTAMPS.length >= 10"))
+assert.ok(edgeSrc.includes("must_change_password") && edgeSrc.includes("crypto.getRandomValues"))
+assert.ok(!/console\.log\(.*tempPassword/i.test(edgeSrc), "Edge function must never log temporary password")
+assert.ok(edgeSrc.includes("admin_audit_log"))
+
+const resetPageSrc = read("app/reset-password/page.tsx")
+assert.ok(resetPageSrc.includes("Choose a new password") && resetPageSrc.includes("updateUser"))
+assert.ok(panelSrc.includes("Share this privately. The user must change it at next sign-in."))
+assert.ok(panelSrc.includes("60_000") && panelSrc.includes("Admin activity log"))
+assert.ok(read("components/dashboard/DashboardTileGrid.tsx").includes("isAppEnabledForAccess"))
+assert.ok(read("components/dashboard/InsightsSection.tsx").includes("isAppEnabled"))
+assert.ok(read("components/dashboard/AdminUsersSettingsFields.tsx").includes("Require password change after temporary password"))
+console.log("PASS 17: Edge Function guards, audit log, /reset-password, 60s temp password, and isEnabled wiring verified")
 
 console.log("ALL ADMIN ACTIVITY PANEL TESTS PASSED.")

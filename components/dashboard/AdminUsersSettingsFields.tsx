@@ -482,6 +482,49 @@ export function AdminUsersSettingsFields({
         )}
       </div>
 
+      {/* Group G: Accounts */}
+      <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-2.5 space-y-2">
+        <h5 className="font-black uppercase tracking-wider text-rose-300 text-[10px]">Accounts</h5>
+        <div className="flex flex-wrap gap-2">
+          <HealthTooltip content="When enabled, temporary passwords force the user to choose a new password at next sign-in.">
+            <label className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                aria-label="Require password change after temporary password"
+                checked={prefs.requirePasswordChangeOnTemp}
+                onChange={(e) => onChangePrefs({ ...prefs, requirePasswordChangeOnTemp: e.target.checked })}
+                className="accent-rose-500"
+              />
+              <span>Require password change after temporary password</span>
+            </label>
+          </HealthTooltip>
+          <HealthTooltip content="Show the Delete user danger-zone button inside expanded user rows (default OFF).">
+            <label className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                aria-label="Show Delete user button"
+                checked={prefs.showDeleteUser}
+                onChange={(e) => onChangePrefs({ ...prefs, showDeleteUser: e.target.checked })}
+                className="accent-rose-500"
+              />
+              <span>Show Delete user</span>
+            </label>
+          </HealthTooltip>
+          <HealthTooltip content="Allow inviting new users by email from the Users panel.">
+            <label className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                aria-label="Allow inviting new users"
+                checked={prefs.allowInvites}
+                onChange={(e) => onChangePrefs({ ...prefs, allowInvites: e.target.checked })}
+                className="accent-emerald-500"
+              />
+              <span>Allow invites</span>
+            </label>
+          </HealthTooltip>
+        </div>
+      </div>
+
       {/* Footer shortcuts */}
       <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-800 text-[10px] text-slate-400">
         <span>

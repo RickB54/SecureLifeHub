@@ -223,6 +223,9 @@ export interface AdminDisplayPrefs {
   defaultCollapsed: boolean
   newUserDefaultMode: "all" | "selected"
   newUserAllowedAppIds: string[]
+  requirePasswordChangeOnTemp: boolean
+  showDeleteUser: boolean
+  allowInvites: boolean
   lastPruneAt?: string | null
   lastCleanupAt?: string | null
   perUserLimits: Record<string, { dataMb?: number; egressMb?: number }>
@@ -246,7 +249,32 @@ export interface AdminUserSummaryRow {
   last_warning_at?: string | null
   last_warning_read_at?: string | null
   disabled_app_ids?: string[]
+  provider?: string
+  disabled?: boolean
+  invited?: boolean
+  must_change_password?: boolean
+  admin_notes?: string | null
 }
+
+export interface AdminAuditLogRow {
+  id: string
+  at: string
+  action: string
+  target_user_id: string | null
+  target_email: string | null
+  detail: string | null
+  ok: boolean
+}
+
+export type AdminAccountActionName =
+  | "set_temp_password"
+  | "sign_out_everywhere"
+  | "disable_account"
+  | "enable_account"
+  | "confirm_email"
+  | "resend_confirmation"
+  | "invite_user"
+  | "delete_user"
 
 export interface EgressWarningResult {
   level: "none" | "warn" | "amber" | "red"
@@ -343,6 +371,9 @@ export function getDefaultAdminDisplayPrefs(): AdminDisplayPrefs {
     defaultCollapsed: true,
     newUserDefaultMode: "all",
     newUserAllowedAppIds: [],
+    requirePasswordChangeOnTemp: true,
+    showDeleteUser: false,
+    allowInvites: true,
     lastPruneAt: null,
     lastCleanupAt: null,
     perUserLimits: {},
@@ -1064,4 +1095,40 @@ export async function cleanupAdminTestData(): Promise<{
   if (error || !data) return null
   recordPanelEgressBytes(estimatePayloadBytes(data))
   return data as any
+}
+
+export async function sendPasswordResetLink(email: string): Promise<{ ok: boolean; error?: string }> {
+  const origin = typeof window !== "undefined" ? window.location.origin : ""
+  const { error } = await supabase.auth.resetPasswordForEmail(email, {
+    redirectTo: `${origin}/reset-password`,
+  })
+  return { ok: !error, error: error?.message }
+}
+
+export async function invokeAdminUserAction(
+  action: AdminAccountActionName,
+  payload: Record<string, unknown>
+): Promise<{ ok: boolean; data?: any; error?: string }> {
+  const { data, error } = await supabase.functions.invoke("admin-user-actions", {
+    body: { action, ...payload },
+  })
+  if (error) return { ok: false, error: error.message }
+  if (data?.error) return { ok: false, error: String(data.error) }
+  return { ok: true, data }
+}
+
+export async function fetchAdminAuditLogOnce(): Promise<AdminAuditLogRow[]> {
+  const { data, error } = await supabase.rpc("admin_get_audit_log", { p_limit: 50 })
+  if (error || !data) return []
+  const rows = data as AdminAuditLogRow[]
+  recordPanelEgressBytes(estimatePayloadBytes(rows))
+  return rows
+}
+
+export async function saveAdminUserPrivateNotes(userId: string, notes: string): Promise<boolean> {
+  const { error } = await supabase.rpc("admin_save_user_notes", {
+    p_user_id: userId,
+    p_notes: notes.slice(0, 300),
+  })
+  return !error
 }

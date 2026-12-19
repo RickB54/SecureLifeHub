@@ -45,6 +45,11 @@ const ADMIN_HELP_SECTIONS = [
     title: "Per-user app access",
     body: "Expand any user row to open their App access checklist (grouped Health, Money, Home, Work, Personal). Use Enable all, Disable all, or Copy from another user, then save with one batched write. Disabled apps are hidden for that user and show a friendly message if opened directly. Sensitive apps (Vault, Health Hub, Financial Cards) are labeled and each user's data always stays private to them. The admin account always ignores restrictions.",
   },
+  {
+    id: "account-actions",
+    title: "Account actions & audit log",
+    body: "Send password reset link uses Supabase Auth directly (note: free plans limit email sends per hour). Set temporary password, Sign out everywhere, Disable/Enable, Confirm email, Resend confirmation, Invite user, and Delete user run inside the admin-user-actions Edge Function (JWT verified admin + confirmed email, rate-limited 10/min, never acts on admin). Temporary passwords are shown ONCE with a 60-second auto-hide and never logged. Every action is recorded in Admin activity log (LIMIT 50, no secrets).",
+  },
 ]
 
 export function AdminHelpPanel({ open, onClose }: { open: boolean; onClose: () => void }) {

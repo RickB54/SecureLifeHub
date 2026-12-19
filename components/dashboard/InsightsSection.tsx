@@ -226,11 +226,13 @@ export function InsightsSection({
   records,
   hideAllDetails,
   onOpenHelp,
+  isAppEnabled,
 }: {
   records: any[]
   hideAllDetails: boolean
   isAdmin?: boolean
   onOpenHelp?: (topic?: string) => void
+  isAppEnabled?: (appId: string) => boolean
 }) {
   const [open, setOpen] = useState(false)
   const [editMode, setEditMode] = useState(false)
@@ -283,8 +285,8 @@ export function InsightsSection({
 
   const filteredRegistryApps = useMemo(() => {
     const q = pickerSearch.trim().toLowerCase()
-    return INSIGHTS_REGISTRY.filter((a) => !q || a.name.toLowerCase().includes(q) || a.metrics.some((m) => m.label.toLowerCase().includes(q)))
-  }, [pickerSearch])
+    return INSIGHTS_REGISTRY.filter((a) => !isAppEnabled || isAppEnabled(a.id)).filter((a) => !q || a.name.toLowerCase().includes(q) || a.metrics.some((m) => m.label.toLowerCase().includes(q)))
+  }, [pickerSearch, isAppEnabled])
 
   const selectedApp = INSIGHTS_REGISTRY.find((a) => a.id === pickAppId) || INSIGHTS_REGISTRY[0]
   const selectedMetric = selectedApp?.metrics.find((m) => m.id === pickMetricId) || selectedApp?.metrics[0]

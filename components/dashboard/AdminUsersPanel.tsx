@@ -44,6 +44,7 @@ import {
   computeUserStatus,
   computeUserWarnings,
   dedupeAppsByOpens,
+  fetchAdminAuditLogOnce,
   fetchAdminPanelSettings,
   fetchAdminRecentActivity,
   fetchAdminSentNotesOnce,
@@ -56,6 +57,7 @@ import {
   formatRelativeHint,
   getDefaultAdminDisplayPrefs,
   getUserEffectiveLimits,
+  invokeAdminUserAction,
   isAdminPanelEmail,
   isTestUserRow,
   loadAdminDisplayPrefs,
@@ -64,11 +66,14 @@ import {
   pruneOldActivity,
   runAdminUserSummaryCheck,
   saveAdminDisplayPrefs,
+  saveAdminUserPrivateNotes,
   saveCachedAdminSummary,
   sendAdminUserNote,
+  sendPasswordResetLink,
   setAdminUserFlag,
   summarizeTestAccountsByApp,
   updateAdminPanelSettings,
+  type AdminAuditLogRow,
   type AdminDisplayPrefs,
   type AdminNoteKind,
   type AdminPanelSettingsRow,
@@ -146,6 +151,14 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
   const [accessDrafts, setAccessDrafts] = useState<Record<string, string[]>>({})
   const [savingAccessUserId, setSavingAccessUserId] = useState<string | null>(null)
   const [copySourceUserId, setCopySourceUserId] = useState<string>("")
+
+  // Account actions, one-time temp password (60s auto-hide), private admin notes, audit log
+  const [accountBusyKey, setAccountBusyKey] = useState<string | null>(null)
+  const [tempPwReveal, setTempPwReveal] = useState<{ email: string; value: string } | null>(null)
+  const [adminNotesDrafts, setAdminNotesDrafts] = useState<Record<string, string>>({})
+  const [auditOpen, setAuditOpen] = useState(false)
+  const [auditLoading, setAuditLoading] = useState(false)
+  const [auditRows, setAuditRows] = useState<AdminAuditLogRow[]>([])
 
   // Load ONLY local cache on mount — ZERO Supabase queries on dashboard open!
   useEffect(() => {
@@ -411,6 +424,96 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
     }
   }
 
+  const handleToggleAuditLog = async () => {
+    const next = !auditOpen
+    setAuditOpen(next)
+    if (next && auditRows.length === 0) {
+      setAuditLoading(true)
+      const list = await fetchAdminAuditLogOnce()
+      setAuditRows(list)
+      setAuditLoading(false)
+      refreshStats()
+    }
+  }
+
+  const handleInviteUser = async () => {
+    const email = window.prompt("Invite new user by email:")
+    if (!email || !email.trim()) return
+    if (!window.confirm(`Send an invite email to ${email.trim()}?`)) return
+    setAccountBusyKey("invite")
+    const res = await invokeAdminUserAction("invite_user", { email: email.trim() })
+    setAccountBusyKey(null)
+    if (res.ok) toast.success(`Invited ${email.trim()} at ${formatDateTimeLocal(new Date().toISOString())}`)
+    else toast.error(res.error || "Invite failed")
+  }
+
+  const handleResetPasswordLink = async (u: AdminUserSummaryRow) => {
+    if (!window.confirm(`Send a password reset link to ${u.email}?`)) return
+    setAccountBusyKey(`reset:${u.user_id}`)
+    const res = await sendPasswordResetLink(u.email)
+    setAccountBusyKey(null)
+    if (res.ok) toast.success(`Reset link sent to ${u.email} at ${formatDateTimeLocal(new Date().toISOString())}`)
+    else toast.error(res.error || "Reset link failed")
+  }
+
+  const handleAccountAction = async (
+    u: AdminUserSummaryRow,
+    action: "set_temp_password" | "sign_out_everywhere" | "disable_account" | "enable_account" | "confirm_email" | "resend_confirmation" | "delete_user",
+    confirmMsg: string
+  ) => {
+    if (action === "delete_user") {
+      const typed = window.prompt(`Type ${u.email} to permanently delete this user and their data:`)
+      if (typed === null || typed.trim().toLowerCase() !== u.email.toLowerCase()) {
+        toast.info("Delete cancelled: email did not match")
+        return
+      }
+      setAccountBusyKey(`${action}:${u.user_id}`)
+      const res = await invokeAdminUserAction(action, { target_user_id: u.user_id, confirm_email: typed.trim() })
+      setAccountBusyKey(null)
+      if (res.ok) {
+        const nextRows = rows.filter((r) => r.user_id !== u.user_id)
+        const nextCached = { asOf: cached?.asOf || new Date().toISOString(), rows: nextRows }
+        setCached(nextCached)
+        saveCachedAdminSummary(nextCached)
+        toast.success(`Deleted ${u.email}`)
+      } else toast.error(res.error || "Delete failed")
+      return
+    }
+
+    if (!window.confirm(confirmMsg)) return
+    setAccountBusyKey(`${action}:${u.user_id}`)
+    const res = await invokeAdminUserAction(action, {
+      target_user_id: u.user_id,
+      ...(action === "set_temp_password" ? { require_change: prefs.requirePasswordChangeOnTemp } : {}),
+    })
+    setAccountBusyKey(null)
+    if (!res.ok) {
+      toast.error(res.error || "Action failed")
+      return
+    }
+    if (action === "set_temp_password" && res.data?.temp_password) {
+      setTempPwReveal({ email: u.email, value: String(res.data.temp_password) })
+      window.setTimeout(() => {
+        setTempPwReveal((curr) => (curr?.email === u.email ? null : curr))
+      }, 60_000)
+      toast.success(`Temporary password created for ${u.email}`)
+      return
+    }
+    toast.success(`${action.replace(/_/g, " ")} completed at ${formatDateTimeLocal(new Date().toISOString())}`)
+  }
+
+  const handleSaveAdminNotes = async (u: AdminUserSummaryRow) => {
+    const val = (adminNotesDrafts[u.user_id] ?? u.admin_notes ?? "").slice(0, 300)
+    const ok = await saveAdminUserPrivateNotes(u.user_id, val)
+    if (ok) {
+      const nextRows = rows.map((r) => (r.user_id === u.user_id ? { ...r, admin_notes: val } : r))
+      const nextCached = { asOf: cached?.asOf || new Date().toISOString(), rows: nextRows }
+      setCached(nextCached)
+      saveCachedAdminSummary(nextCached)
+      toast.success("Admin notes saved")
+    } else toast.error("Failed to save admin notes")
+  }
+
   const handleCleanupTestData = async () => {
     const counts = await fetchAdminTestDataCounts()
     refreshStats()
@@ -614,6 +717,30 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
               </div>
 
               <div className="flex items-center gap-2 flex-wrap">
+                {prefs.allowInvites && (
+                  <HealthTooltip content="Invite a new user by email.">
+                    <button
+                      type="button"
+                      disabled={accountBusyKey === "invite"}
+                      onClick={() => void handleInviteUser()}
+                      aria-label="Invite new user"
+                      className="h-7 px-2.5 rounded-lg bg-emerald-700/80 hover:bg-emerald-600 disabled:opacity-50 text-[11px] font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      + Invite user
+                    </button>
+                  </HealthTooltip>
+                )}
+                <HealthTooltip content="View admin account actions audit log (LIMIT 50, loaded on tap).">
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleAuditLog()}
+                    aria-expanded={auditOpen}
+                    aria-label="Toggle admin activity log"
+                    className="h-7 px-2.5 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 text-[11px] font-bold text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    Activity log
+                  </button>
+                </HealthTooltip>
                 <HealthTooltip content="View sent warnings and notes (LIMIT 25, loaded on tap).">
                   <button
                     type="button"
@@ -667,6 +794,34 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                   </button>
                 </div>
               ))}
+            </div>
+          )}
+
+          {/* One-time temporary password reveal (auto-hides in 60s, never logged) */}
+          {tempPwReveal && (
+            <div className="rounded-xl bg-amber-950/70 border border-amber-400/50 p-3 space-y-2 text-xs text-amber-100">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-black">Temporary password for {tempPwReveal.email} (hides in 60s)</span>
+                <button type="button" onClick={() => setTempPwReveal(null)} aria-label="Hide temporary password" className="text-amber-300 hover:text-white cursor-pointer">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 px-2.5 py-1.5 rounded bg-slate-950 border border-amber-500/40 font-mono text-sm select-all">
+                  {tempPwReveal.value}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(tempPwReveal.value)
+                    toast.success("Temporary password copied")
+                  }}
+                  className="h-8 px-3 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold cursor-pointer"
+                >
+                  Copy
+                </button>
+              </div>
+              <p className="text-[11px]">Share this privately. The user must change it at next sign-in.</p>
             </div>
           )}
 
@@ -778,7 +933,7 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                             <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] text-slate-300">{u.label}</span>
                           )}
                           <span className={`px-1.5 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${statusTone}`}>
-                            {status}
+                            {u.disabled ? "Disabled" : u.invited ? "Invited" : u.must_change_password ? "Must change password" : status}
                           </span>
                           <span className="px-1.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/30 text-cyan-200 text-[10px] font-bold shrink-0">
                             {getEnabledAppCount(u.disabled_app_ids || [])} of {APP_ACCESS_CATALOG.length} apps
@@ -1094,6 +1249,109 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                             </button>
                           </div>
                         </div>
+
+                        {/* Account Actions & Private Admin Notes */}
+                        <div className="rounded-xl bg-slate-950 border border-slate-700 p-3 space-y-2">
+                          <div className="flex items-center justify-between gap-2 flex-wrap text-[10px] text-slate-400">
+                            <h5 className="text-[11px] font-black text-slate-200">Account</h5>
+                            <span>
+                              Confirmed: <strong className="text-slate-200">{u.confirmed ? "Yes" : "No"}</strong> ·{" "}
+                              Provider: <strong className="text-slate-200">{u.provider || "email"}</strong>
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap gap-1.5 text-[10px]">
+                            <button
+                              type="button"
+                              disabled={accountBusyKey === `reset:${u.user_id}`}
+                              onClick={() => void handleResetPasswordLink(u)}
+                              aria-label={`Send password reset link to ${u.email}`}
+                              className="h-7 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold cursor-pointer"
+                            >
+                              Send reset link
+                            </button>
+                            <button
+                              type="button"
+                              disabled={accountBusyKey === `set_temp_password:${u.user_id}`}
+                              onClick={() => void handleAccountAction(u, "set_temp_password", `Generate a temporary 16-character password for ${u.email}?`)}
+                              aria-label={`Set temporary password for ${u.email}`}
+                              className="h-7 px-2 rounded-lg bg-amber-700/80 hover:bg-amber-600 font-bold cursor-pointer"
+                            >
+                              Set temporary password
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleAccountAction(u, "sign_out_everywhere", `Sign out all active sessions for ${u.email}?`)}
+                              aria-label={`Sign out ${u.email} everywhere`}
+                              className="h-7 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold cursor-pointer"
+                            >
+                              Sign out everywhere
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleAccountAction(
+                                  u,
+                                  u.disabled ? "enable_account" : "disable_account",
+                                  u.disabled ? `Re-enable account for ${u.email}?` : `Disable account for ${u.email}? Their data is kept.`
+                                )
+                              }
+                              aria-label={u.disabled ? `Enable account for ${u.email}` : `Disable account for ${u.email}`}
+                              className="h-7 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold cursor-pointer"
+                            >
+                              {u.disabled ? "Enable account" : "Disable account"}
+                            </button>
+                            {!u.confirmed && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleAccountAction(u, "confirm_email", `Manually mark ${u.email} as confirmed?`)}
+                                  className="h-7 px-2 rounded-lg bg-emerald-800/80 hover:bg-emerald-700 font-bold cursor-pointer"
+                                >
+                                  Confirm email manually
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleAccountAction(u, "resend_confirmation", `Resend confirmation email to ${u.email}?`)}
+                                  className="h-7 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold cursor-pointer"
+                                >
+                                  Resend confirmation
+                                </button>
+                              </>
+                            )}
+                            {prefs.showDeleteUser && (
+                              <button
+                                type="button"
+                                onClick={() => void handleAccountAction(u, "delete_user", "")}
+                                aria-label={`Delete user ${u.email}`}
+                                className="h-7 px-2 rounded-lg bg-rose-900/80 hover:bg-rose-800 border border-rose-500/40 text-rose-100 font-bold cursor-pointer"
+                              >
+                                Delete user
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="space-y-1 pt-1 border-t border-slate-800">
+                            <div className="flex items-center justify-between text-[10px] text-slate-400">
+                              <span>Admin notes (private, max 300 chars)</span>
+                              <button
+                                type="button"
+                                onClick={() => void handleSaveAdminNotes(u)}
+                                className="text-blue-400 hover:text-blue-300 font-bold cursor-pointer"
+                              >
+                                Save notes
+                              </button>
+                            </div>
+                            <textarea
+                              rows={2}
+                              value={adminNotesDrafts[u.user_id] ?? u.admin_notes ?? ""}
+                              onChange={(e) => setAdminNotesDrafts((prev) => ({ ...prev, [u.user_id]: e.target.value.slice(0, 300) }))}
+                              placeholder="Private note about this user (only you can see this)..."
+                              aria-label={`Private admin notes for ${u.email}`}
+                              className="w-full p-2 rounded-lg bg-slate-900 border border-slate-800 text-[11px] text-white"
+                            />
+                          </div>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1194,6 +1452,36 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                   These estimates cover app traffic only. My Supabase Usage page is the source of truth.
                 </p>
               </div>
+            </div>
+          )}
+
+          {/* Admin Activity Log (collapsed, loaded on tap, LIMIT 50) */}
+          {auditOpen && (
+            <div className="rounded-xl bg-slate-950 border border-slate-700 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-black text-slate-200">Admin activity log (max 50)</h4>
+                <button type="button" onClick={() => setAuditOpen(false)} aria-label="Close admin activity log" className="p-1 text-slate-400 hover:text-white cursor-pointer">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {auditLoading ? (
+                <div className="text-[11px] text-slate-400">Loading audit log...</div>
+              ) : auditRows.length === 0 ? (
+                <div className="text-[11px] text-slate-500">No admin actions recorded yet.</div>
+              ) : (
+                <div className="max-h-56 overflow-y-auto space-y-1 text-[10px]">
+                  {auditRows.map((a) => (
+                    <div key={a.id} className="flex items-center justify-between gap-2 py-1 border-b border-white/5 flex-wrap">
+                      <span className="text-slate-200">
+                        <strong>{a.action}</strong> {a.target_email ? `· ${a.target_email}` : ""} {a.detail ? `(${a.detail})` : ""}
+                      </span>
+                      <span className={a.ok ? "text-emerald-400" : "text-rose-400"}>
+                        {formatDateTimeLocal(a.at)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

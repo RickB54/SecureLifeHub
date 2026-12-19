@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react"
 import { supabase } from "./supabase"
 
 export type AppAccessGroup = "Health" | "Money" | "Home" | "Work" | "Personal"
@@ -155,4 +156,42 @@ export async function saveUserAppAccessBatch(
     .from("user_app_access")
     .upsert(rows, { onConflict: "user_id,app_id" })
   return !error
+}
+
+/**
+ * Shared hook returning ONE helper isEnabled(appId) fed by the user's cached access list.
+ * Read once per session; admin always returns true.
+ */
+export function useUserAppAccess(userId?: string | null, isAdmin = false) {
+  const [disabledAppIds, setDisabledAppIds] = useState<string[]>([])
+  const [loaded, setLoaded] = useState(isAdmin)
+
+  useEffect(() => {
+    if (isAdmin) {
+      setDisabledAppIds([])
+      setLoaded(true)
+      return
+    }
+    if (!userId) {
+      setLoaded(false)
+      return
+    }
+    let active = true
+    void fetchOwnUserAppAccessOnce(userId, false).then((list) => {
+      if (!active) return
+      setDisabledAppIds(list)
+      setLoaded(true)
+    })
+    return () => {
+      active = false
+    }
+  }, [userId, isAdmin])
+
+  const isEnabled = (appId: string): boolean => {
+    if (isAdmin) return true
+    if (!loaded) return false // hide restricted apps while loading (no flash)
+    return isAppEnabledForUser(appId, disabledAppIds, false)
+  }
+
+  return { disabledAppIds, loaded, isEnabled }
 }

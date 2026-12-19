@@ -39,6 +39,7 @@
     "node_modules",
     "backup",
     "secure-database-import",
-    "_gdft-reference-files"
+    "_gdft-reference-files",
+    "supabase/functions"
   ]
 }

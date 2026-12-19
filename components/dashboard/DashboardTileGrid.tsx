@@ -87,7 +87,8 @@ import { ComingUpSettingsModal } from "./ComingUpSettingsModal"
 import { InsightsSection } from "./InsightsSection"
 import { AdminUsersPanel } from "./AdminUsersPanel"
 import { UserNotesBanner } from "./UserNotesBanner"
-import { initUserActivityTracking, recordAppOpen } from "@/lib/admin-activity-tracker"
+import { initUserActivityTracking, isAdminPanelEmail, recordAppOpen } from "@/lib/admin-activity-tracker"
+import { useUserAppAccess } from "@/lib/user-app-access"
 import { computeDashboardTodayStrip, computeTileQuickView } from "@/lib/dashboard-quick-views"
 import { subscribeHealthStore } from "@/lib/health-store"
 import { DashboardSettingsPanel } from "./DashboardSettingsPanel"
@@ -256,6 +257,8 @@ export function DashboardTileGrid({
 }: DashboardTileGridProps) {
   const { user, getAppAccess } = useAuth()
   const { settings, updateSettings } = useDashboardSettings(user?.id)
+  const isAdminOwner = isAdminPanelEmail(user?.email)
+  const { isEnabled: isAppEnabledForAccess } = useUserAppAccess(user?.id, isAdminOwner)
 
   useEffect(() => {
     if (!user?.id) return
@@ -441,14 +444,14 @@ export function DashboardTileGrid({
 
   const hiddenSet = useMemo(() => new Set(settings.hiddenTiles), [settings.hiddenTiles])
   const visibleCore = useMemo(
-    () => settings.coreOrder.filter((id) => !hiddenSet.has(id) && hasTileOrChildAccess(id)),
+    () => settings.coreOrder.filter((id) => !hiddenSet.has(id) && hasTileOrChildAccess(id) && isAppEnabledForAccess(id)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [settings.coreOrder, hiddenSet, getAppAccess]
+    [settings.coreOrder, hiddenSet, getAppAccess, isAppEnabledForAccess]
   )
   const visibleQuick = useMemo(
-    () => settings.quickOrder.filter((id) => !hiddenSet.has(id) && hasTileOrChildAccess(id)),
+    () => settings.quickOrder.filter((id) => !hiddenSet.has(id) && hasTileOrChildAccess(id) && isAppEnabledForAccess(id)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [settings.quickOrder, hiddenSet, getAppAccess]
+    [settings.quickOrder, hiddenSet, getAppAccess, isAppEnabledForAccess]
   )
 
   const allOpen =
@@ -1427,7 +1430,8 @@ export function DashboardTileGrid({
       <InsightsSection
         records={records}
         hideAllDetails={hideAllDetails}
-        isAdmin={user?.email?.toLowerCase() === "rberube54@gmail.com"}
+        isAdmin={isAdminOwner}
+        isAppEnabled={isAppEnabledForAccess}
         onOpenHelp={onOpenHelp}
       />
 
