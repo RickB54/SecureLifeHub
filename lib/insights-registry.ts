@@ -374,19 +374,6 @@ export const INSIGHTS_REGISTRY: InsightsRegistryApp[] = [
       { id: "needs_attention", label: "Needs attention", type: "list" },
     ],
   },
-  {
-    id: "egress",
-    name: "Supabase Egress",
-    icon: "server",
-    openHref: "/?page=settings",
-    privacyClass: "public",
-    adminOnly: true,
-    metrics: [
-      { id: "usage_pct", label: "Egress usage %", type: "number" },
-      { id: "days_left", label: "Days left in cycle", type: "number" },
-      { id: "db_size", label: "Database size", type: "status" },
-    ],
-  },
 ]
 
 export const STARTER_PRESETS: InsightsLayoutPreset[] = [

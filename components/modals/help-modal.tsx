@@ -1681,9 +1681,13 @@ export default function HelpModal({ isOpen, onClose, theme, initialPageId }: { i
                 setTimeout(() => {
                     const element = document.getElementById(`help-${scrollTargetId}`)
                     if (element) {
-                        element.scrollIntoView({ behavior: "smooth", block: "start" })
+                        element.scrollIntoView({ behavior: "smooth", block: "center" })
+                        element.classList.add("ring-2", "ring-blue-400", "transition-all")
+                        setTimeout(() => {
+                            element.classList.remove("ring-2", "ring-blue-400")
+                        }, 1800)
                     }
-                }, 250)
+                }, 300)
             }
         } else {
             // NEVER fall back to index 0 (Sticky Notes) — open the Table of Contents instead

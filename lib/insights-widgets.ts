@@ -19,7 +19,6 @@ export type InsightSourceId =
   | "ag_tracker"
   | "contacts"
   | "diary"
-  | "egress"
 
 export type InsightDisplayStyle =
   | "number"
@@ -32,7 +31,7 @@ export type InsightDisplayStyle =
   | "badges"
 
 export type InsightTimeRange = "7d" | "30d" | "3m" | "1y" | "all"
-export type InsightWidgetSize = "small" | "wide" | "tall"
+export type InsightWidgetSize = "small" | "wide" | "tall" | "large"
 
 export interface InsightWidgetConfig {
   id: string
@@ -169,15 +168,6 @@ export const INSIGHTS_CATALOG: InsightCatalogSource[] = [
     appHref: "/?page=type-diary",
     metrics: [
       { id: "entry_count", label: "Diary entries", allowedStyles: ["number"], defaultStyle: "number" },
-    ],
-  },
-  {
-    id: "egress",
-    label: "Supabase Egress",
-    appHref: "/?page=settings",
-    adminOnly: true,
-    metrics: [
-      { id: "usage_pct", label: "Egress usage %", allowedStyles: ["progress", "number"], defaultStyle: "progress" },
     ],
   },
 ]
@@ -337,10 +327,6 @@ export function computeInsightWidgetData(
   if (widget.source === "diary") {
     const entries = all.filter((r) => r.category === "Diary" || r.type === "diary")
     return { bigNumber: entries.length, subtitle: "Diary entries" }
-  }
-
-  if (widget.source === "egress") {
-    return { bigNumber: "Admin", subtitle: "Open Settings > Egress", progressPct: 0 }
   }
 
   return { bigNumber: 0, subtitle: "Open app to load" }
