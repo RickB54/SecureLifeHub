@@ -47,8 +47,8 @@ const ADMIN_HELP_SECTIONS = [
   },
   {
     id: "account-actions",
-    title: "Account actions & audit log",
-    body: "Send password reset link uses Supabase Auth directly (note: free plans limit email sends per hour). Set temporary password, Sign out everywhere, Disable/Enable, Confirm email, Resend confirmation, Invite user, and Delete user run inside the admin-user-actions Edge Function (JWT verified admin + confirmed email, rate-limited 10/min, never acts on admin). Temporary passwords are shown ONCE with a 60-second auto-hide and never logged. Every action is recorded in Admin activity log (LIMIT 50, no secrets).",
+    title: "Account actions, Invite vs Create & audit log",
+    body: "Invite user sends an email so the user chooses their own password. Create user creates a confirmed account immediately with a random 16-character temporary password you share privately (must change at next sign-in). Send password reset link uses Supabase Auth directly (note: free plans limit email sends per hour). Set temporary password, Sign out everywhere, Disable/Enable, Confirm email, Resend confirmation, Invite, Create, and Delete run inside the admin-user-actions Edge Function (JWT verified admin + confirmed email, rate-limited 10/min, never acts on admin). Temporary passwords show ONCE with a 60-second auto-hide and are never logged. Every action is recorded in Admin activity log (LIMIT 50, no secrets).",
   },
 ]
 

@@ -328,4 +328,21 @@ assert.ok(read("components/dashboard/InsightsSection.tsx").includes("isAppEnable
 assert.ok(read("components/dashboard/AdminUsersSettingsFields.tsx").includes("Require password change after temporary password"))
 console.log("PASS 17: Edge Function guards, audit log, /reset-password, 60s temp password, and isEnabled wiring verified")
 
+// Test 18: Complete account management, create_user, readable emails, PASSWORD_RECOVERY fix, popup modals
+assert.ok(edgeSrc.includes('"create_user"') && edgeSrc.includes("createUser") && edgeSrc.includes("email_confirm: true"))
+const authSrc = read("components/auth-provider.tsx")
+assert.ok(authSrc.includes('router.replace("/reset-password")'), "auth-provider must route PASSWORD_RECOVERY to /reset-password")
+assert.ok(resetPageSrc.includes("PASSWORD_RECOVERY") && resetPageSrc.includes("exchangeCodeForSession") && resetPageSrc.includes("Send a new link"))
+const sql6 = read("supabase/migrations/20261219_readable_emails_directory.sql")
+for (const tbl of ["admin_user_notes", "admin_user_flags", "user_app_access", "user_activity_daily", "user_sessions", "admin_audit_log"]) {
+  assert.ok(sql6.includes(`ALTER TABLE public.${tbl} ADD COLUMN IF NOT EXISTS email text;`), `Missing email col on ${tbl}`)
+}
+assert.ok(sql6.includes("CREATE OR REPLACE VIEW public.admin_user_directory"))
+assert.ok(sql6.includes("REVOKE ALL ON public.admin_user_directory FROM anon;"))
+assert.ok(sql6.includes("REVOKE ALL ON public.admin_user_directory FROM authenticated;"))
+assert.ok(sql6.includes("NOTIFY pgrst, 'reload schema';"))
+assert.ok(panelSrc.includes("If that email has an account, a reset link is on its way."))
+assert.ok(panelSrc.includes("Invite user") && panelSrc.includes("Create user") && panelSrc.includes("Always-visible slim toolbar"))
+console.log("PASS 18: create_user, PASSWORD_RECOVERY fix, readable emails, directory view, and popup modals verified")
+
 console.log("ALL ADMIN ACTIVITY PANEL TESTS PASSED.")

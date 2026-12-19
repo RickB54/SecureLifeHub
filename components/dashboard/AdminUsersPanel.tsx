@@ -159,6 +159,28 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
   const [auditOpen, setAuditOpen] = useState(false)
   const [auditLoading, setAuditLoading] = useState(false)
   const [auditRows, setAuditRows] = useState<AdminAuditLogRow[]>([])
+  const [inviteModalOpen, setInviteModalOpen] = useState(false)
+  const [inviteEmailInput, setInviteEmailInput] = useState("")
+  const [createModalOpen, setCreateModalOpen] = useState(false)
+  const [createEmailInput, setCreateEmailInput] = useState("")
+  const [createFirstNameInput, setCreateFirstNameInput] = useState("")
+
+  // Esc closes whichever admin modal is open
+  useEffect(() => {
+    const anyOpen = inviteModalOpen || createModalOpen || auditOpen || sentNotesOpen || feedOpen || Boolean(noteTarget)
+    if (!anyOpen || typeof window === "undefined") return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return
+      setInviteModalOpen(false)
+      setCreateModalOpen(false)
+      setAuditOpen(false)
+      setSentNotesOpen(false)
+      setFeedOpen(false)
+      setNoteTarget(null)
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [inviteModalOpen, createModalOpen, auditOpen, sentNotesOpen, feedOpen, noteTarget])
 
   // Load ONLY local cache on mount — ZERO Supabase queries on dashboard open!
   useEffect(() => {
@@ -436,15 +458,47 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
     }
   }
 
-  const handleInviteUser = async () => {
-    const email = window.prompt("Invite new user by email:")
-    if (!email || !email.trim()) return
-    if (!window.confirm(`Send an invite email to ${email.trim()}?`)) return
+  const handleInviteUser = async (e?: React.FormEvent) => {
+    e?.preventDefault()
+    const email = inviteEmailInput.trim()
+    if (!email) return
+    if (!window.confirm(`Send an invite email to ${email}?`)) return
     setAccountBusyKey("invite")
-    const res = await invokeAdminUserAction("invite_user", { email: email.trim() })
+    const res = await invokeAdminUserAction("invite_user", { email })
     setAccountBusyKey(null)
-    if (res.ok) toast.success(`Invited ${email.trim()} at ${formatDateTimeLocal(new Date().toISOString())}`)
-    else toast.error(res.error || "Invite failed")
+    if (res.ok) {
+      toast.success(`Invited ${email} at ${formatDateTimeLocal(new Date().toISOString())}`)
+      setInviteEmailInput("")
+      setInviteModalOpen(false)
+    } else toast.error(res.error || "Invite failed")
+  }
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const email = createEmailInput.trim()
+    if (!email) return
+    if (!window.confirm(`Create confirmed account for ${email} with a temporary password?`)) return
+    setAccountBusyKey("create")
+    const res = await invokeAdminUserAction("create_user", {
+      email,
+      first_name: createFirstNameInput.trim(),
+      disabled_app_ids: prefs.newUserDefaultMode === "selected" ? [] : [],
+    })
+    setAccountBusyKey(null)
+    if (!res.ok) {
+      toast.error(res.error || "Create user failed")
+      return
+    }
+    if (res.data?.temp_password) {
+      setTempPwReveal({ email, value: String(res.data.temp_password) })
+      window.setTimeout(() => {
+        setTempPwReveal((curr) => (curr?.email === email ? null : curr))
+      }, 60_000)
+    }
+    toast.success(`Created ${email} at ${formatDateTimeLocal(new Date().toISOString())}`)
+    setCreateEmailInput("")
+    setCreateFirstNameInput("")
+    setCreateModalOpen(false)
   }
 
   const handleResetPasswordLink = async (u: AdminUserSummaryRow) => {
@@ -452,7 +506,7 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
     setAccountBusyKey(`reset:${u.user_id}`)
     const res = await sendPasswordResetLink(u.email)
     setAccountBusyKey(null)
-    if (res.ok) toast.success(`Reset link sent to ${u.email} at ${formatDateTimeLocal(new Date().toISOString())}`)
+    if (res.ok) toast.success("If that email has an account, a reset link is on its way.")
     else toast.error(res.error || "Reset link failed")
   }
 
@@ -686,84 +740,97 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
         </div>
       </div>
 
-      {/* Expanded Body */}
+      {/* Always-visible slim toolbar (collapsing hides only the user list) */}
+      <div className="px-3 py-2 border-t border-white/10 flex items-center justify-between gap-2 flex-wrap bg-slate-950/40">
+        {monitoringOff ? (
+          <span className="text-[11px] text-amber-200 font-semibold">
+            Monitoring is OFF. No data is being collected or read.
+          </span>
+        ) : (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <HealthTooltip content={capReached ? "Daily check limit reached. Raise it in Settings." : "Run one admin_user_summary() check (max 50 users, throttled 60s)."}>
+              <button
+                type="button"
+                disabled={loadingSummary || capReached}
+                onClick={() => void handleCheckNow()}
+                aria-label="Check user activity now"
+                className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-[11px] font-black text-white inline-flex items-center gap-1 cursor-pointer"
+              >
+                <RefreshCw className={`h-3 w-3 ${loadingSummary ? "animate-spin" : ""}`} />
+                {loadingSummary ? "Checking..." : "Check now"}
+              </button>
+            </HealthTooltip>
+            <span className="text-[10px] text-slate-400">
+              {checksToday}/{dailyCap}
+            </span>
+          </div>
+        )}
+
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {prefs.allowInvites && (
+            <>
+              <HealthTooltip content="Invite a new user by email (they choose their own password).">
+                <button
+                  type="button"
+                  onClick={() => setInviteModalOpen(true)}
+                  aria-label="Open invite user popup"
+                  className="h-7 px-2 rounded-lg bg-emerald-700/80 hover:bg-emerald-600 text-[10px] font-bold text-white cursor-pointer"
+                >
+                  Invite
+                </button>
+              </HealthTooltip>
+              <HealthTooltip content="Create a confirmed user account with a one-time temporary password.">
+                <button
+                  type="button"
+                  onClick={() => setCreateModalOpen(true)}
+                  aria-label="Open create user popup"
+                  className="h-7 px-2 rounded-lg bg-blue-700/80 hover:bg-blue-600 text-[10px] font-bold text-white cursor-pointer"
+                >
+                  Create
+                </button>
+              </HealthTooltip>
+            </>
+          )}
+          <HealthTooltip content="View admin account actions audit log (LIMIT 50, loaded on tap).">
+            <button
+              type="button"
+              onClick={() => void handleToggleAuditLog()}
+              aria-expanded={auditOpen}
+              aria-label="Open admin activity log popup"
+              className="h-7 px-2 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 text-[10px] font-bold text-slate-200 cursor-pointer"
+            >
+              Activity log
+            </button>
+          </HealthTooltip>
+          <HealthTooltip content="View sent warnings and notes (LIMIT 25, loaded on tap).">
+            <button
+              type="button"
+              onClick={() => void handleToggleSentNotes()}
+              aria-expanded={sentNotesOpen}
+              aria-label="Open sent notes popup"
+              className="h-7 px-2 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 text-[10px] font-bold text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Mail className="h-3 w-3" /> Sent notes
+            </button>
+          </HealthTooltip>
+          <HealthTooltip content="Load last 25 daily activity rows on demand.">
+            <button
+              type="button"
+              onClick={() => void handleLoadFeed()}
+              aria-label="Open recent activity popup"
+              className="h-7 px-2 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 text-[10px] font-bold text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Activity className="h-3 w-3" /> Recent activity
+            </button>
+          </HealthTooltip>
+        </div>
+      </div>
+
+      {/* Expanded Body (user list & warnings only; collapsing hides only this) */}
       {open && (
         <div className="p-3 pt-2 border-t border-white/10 space-y-3 text-xs text-white min-w-0">
-          {monitoringOff ? (
-            <div className="rounded-xl bg-amber-950/50 border border-amber-500/30 p-3 text-amber-200 text-xs">
-              Monitoring is OFF. No data is being collected or read.
-            </div>
-          ) : (
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2 flex-wrap">
-                <HealthTooltip content={capReached ? "Daily check limit reached. Raise it in Settings." : "Run one admin_user_summary() check (max 50 users, throttled 60s)."}>
-                  <button
-                    type="button"
-                    disabled={loadingSummary || capReached}
-                    onClick={() => void handleCheckNow()}
-                    aria-label="Check user activity now"
-                    className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-[11px] font-black text-white inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${loadingSummary ? "animate-spin" : ""}`} />
-                    {loadingSummary ? "Checking..." : "Check now"}
-                  </button>
-                </HealthTooltip>
-                <span className="text-[11px] text-slate-400">
-                  Checks today: <strong className="text-slate-200">{checksToday} / {dailyCap}</strong>
-                </span>
-                {capReached && (
-                  <span className="text-[10px] text-amber-300">Daily check limit reached. Raise it in Settings.</span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2 flex-wrap">
-                {prefs.allowInvites && (
-                  <HealthTooltip content="Invite a new user by email.">
-                    <button
-                      type="button"
-                      disabled={accountBusyKey === "invite"}
-                      onClick={() => void handleInviteUser()}
-                      aria-label="Invite new user"
-                      className="h-7 px-2.5 rounded-lg bg-emerald-700/80 hover:bg-emerald-600 disabled:opacity-50 text-[11px] font-bold text-white inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      + Invite user
-                    </button>
-                  </HealthTooltip>
-                )}
-                <HealthTooltip content="View admin account actions audit log (LIMIT 50, loaded on tap).">
-                  <button
-                    type="button"
-                    onClick={() => void handleToggleAuditLog()}
-                    aria-expanded={auditOpen}
-                    aria-label="Toggle admin activity log"
-                    className="h-7 px-2.5 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 text-[11px] font-bold text-slate-200 inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    Activity log
-                  </button>
-                </HealthTooltip>
-                <HealthTooltip content="View sent warnings and notes (LIMIT 25, loaded on tap).">
-                  <button
-                    type="button"
-                    onClick={() => void handleToggleSentNotes()}
-                    aria-expanded={sentNotesOpen}
-                    aria-label="Toggle sent notes list"
-                    className="h-7 px-2.5 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 text-[11px] font-bold text-slate-200 inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Mail className="h-3 w-3" /> Sent notes
-                  </button>
-                </HealthTooltip>
-                <HealthTooltip content="Load last 25 daily activity rows on demand.">
-                  <button
-                    type="button"
-                    onClick={() => void handleLoadFeed()}
-                    aria-label="Open recent activity feed"
-                    className="h-7 px-2.5 rounded-lg bg-slate-800 border border-slate-700 hover:bg-slate-700 text-[11px] font-bold text-slate-200 inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Activity className="h-3 w-3" /> Recent activity
-                  </button>
-                </HealthTooltip>
-              </div>
-            </div>
+          {capReached && !monitoringOff && (
+            <div className="text-[10px] text-amber-300">Daily check limit reached. Raise it in Settings.</div>
           )}
 
           {error && (
@@ -1455,153 +1522,167 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
             </div>
           )}
 
-          {/* Admin Activity Log (collapsed, loaded on tap, LIMIT 50) */}
-          {auditOpen && (
-            <div className="rounded-xl bg-slate-950 border border-slate-700 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <h4 className="text-xs font-black text-slate-200">Admin activity log (max 50)</h4>
-                <button type="button" onClick={() => setAuditOpen(false)} aria-label="Close admin activity log" className="p-1 text-slate-400 hover:text-white cursor-pointer">
-                  <X className="h-3.5 w-3.5" />
-                </button>
+        </div>
+      )}
+
+      {/* Invite User Modal (bottom sheet on phone) */}
+      {inviteModalOpen && (
+        <div className="fixed inset-0 z-[220] bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setInviteModalOpen(false)}>
+          <form onSubmit={handleInviteUser} onClick={(e) => e.stopPropagation()} className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl bg-[#0d111a] border border-slate-700 p-4 space-y-3 text-xs text-white">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black">Invite user</h3>
+              <button type="button" onClick={() => setInviteModalOpen(false)} aria-label="Close invite modal" className="p-1 text-slate-400 hover:text-white cursor-pointer"><X className="h-4 w-4" /></button>
+            </div>
+            <p className="text-[11px] text-slate-400">Sends an invite email so the user chooses their own password.</p>
+            <input type="email" required value={inviteEmailInput} onChange={(e) => setInviteEmailInput(e.target.value)} placeholder="user@example.com" aria-label="Invite email" className="w-full h-9 px-3 rounded-xl bg-slate-900 border border-slate-700 text-white" />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setInviteModalOpen(false)} className="h-8 px-3 rounded-lg bg-slate-800 font-bold cursor-pointer">Cancel</button>
+              <button type="submit" disabled={accountBusyKey === "invite"} className="h-8 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 font-black cursor-pointer">{accountBusyKey === "invite" ? "Sending..." : "Send invite"}</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Create User Modal (bottom sheet on phone) */}
+      {createModalOpen && (
+        <div className="fixed inset-0 z-[220] bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setCreateModalOpen(false)}>
+          <form onSubmit={handleCreateUser} onClick={(e) => e.stopPropagation()} className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl bg-[#0d111a] border border-slate-700 p-4 space-y-3 text-xs text-white">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black">Create user</h3>
+              <button type="button" onClick={() => setCreateModalOpen(false)} aria-label="Close create user modal" className="p-1 text-slate-400 hover:text-white cursor-pointer"><X className="h-4 w-4" /></button>
+            </div>
+            <p className="text-[11px] text-slate-400">Creates a confirmed account immediately with a random 16-character temporary password to share privately.</p>
+            <input type="email" required value={createEmailInput} onChange={(e) => setCreateEmailInput(e.target.value)} placeholder="user@example.com" aria-label="Create user email" className="w-full h-9 px-3 rounded-xl bg-slate-900 border border-slate-700 text-white" />
+            <input type="text" value={createFirstNameInput} onChange={(e) => setCreateFirstNameInput(e.target.value)} placeholder="First name (optional)" aria-label="Create user first name" className="w-full h-9 px-3 rounded-xl bg-slate-900 border border-slate-700 text-white" />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setCreateModalOpen(false)} className="h-8 px-3 rounded-lg bg-slate-800 font-bold cursor-pointer">Cancel</button>
+              <button type="submit" disabled={accountBusyKey === "create"} className="h-8 px-4 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 font-black cursor-pointer">{accountBusyKey === "create" ? "Creating..." : "Create account"}</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Admin Activity Log Modal */}
+      {auditOpen && (
+        <div className="fixed inset-0 z-[220] bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setAuditOpen(false)}>
+          <div onClick={(e) => e.stopPropagation()} className="w-full sm:max-w-lg max-h-[85vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[#0d111a] border border-slate-700 p-4 space-y-2 text-xs text-white">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
+              <h3 className="text-sm font-black">Admin activity log (max 50)</h3>
+              <button type="button" onClick={() => setAuditOpen(false)} aria-label="Close admin activity log" className="p-1 text-slate-400 hover:text-white cursor-pointer"><X className="h-4 w-4" /></button>
+            </div>
+            {auditLoading ? (
+              <div className="text-[11px] text-slate-400 py-4">Loading audit log...</div>
+            ) : auditRows.length === 0 ? (
+              <div className="text-[11px] text-slate-500 py-4">No admin actions recorded yet.</div>
+            ) : (
+              <div className="space-y-1 text-[10px]">
+                {auditRows.map((a) => (
+                  <div key={a.id} className="flex items-center justify-between gap-2 py-1.5 border-b border-white/5 flex-wrap">
+                    <span className="text-slate-200">
+                      <strong>{a.action}</strong> {a.target_email ? `· ${a.target_email}` : ""} {a.detail ? `(${a.detail})` : ""}
+                    </span>
+                    <span className={a.ok ? "text-emerald-400" : "text-rose-400"}>
+                      {formatDateTimeLocal(a.at)}
+                    </span>
+                  </div>
+                ))}
               </div>
-              {auditLoading ? (
-                <div className="text-[11px] text-slate-400">Loading audit log...</div>
-              ) : auditRows.length === 0 ? (
-                <div className="text-[11px] text-slate-500">No admin actions recorded yet.</div>
-              ) : (
-                <div className="max-h-56 overflow-y-auto space-y-1 text-[10px]">
-                  {auditRows.map((a) => (
-                    <div key={a.id} className="flex items-center justify-between gap-2 py-1 border-b border-white/5 flex-wrap">
-                      <span className="text-slate-200">
-                        <strong>{a.action}</strong> {a.target_email ? `· ${a.target_email}` : ""} {a.detail ? `(${a.detail})` : ""}
-                      </span>
-                      <span className={a.ok ? "text-emerald-400" : "text-rose-400"}>
-                        {formatDateTimeLocal(a.at)}
-                      </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Sent Notes Modal */}
+      {sentNotesOpen && (
+        <div className="fixed inset-0 z-[220] bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setSentNotesOpen(false)}>
+          <div onClick={(e) => e.stopPropagation()} className="w-full sm:max-w-lg max-h-[85vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[#0d111a] border border-slate-700 p-4 space-y-2 text-xs text-white">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
+              <h3 className="text-sm font-black">Sent notes (max 25)</h3>
+              <button type="button" onClick={() => setSentNotesOpen(false)} aria-label="Close sent notes list" className="p-1 text-slate-400 hover:text-white cursor-pointer"><X className="h-4 w-4" /></button>
+            </div>
+            {sentNotesLoading ? (
+              <div className="text-[11px] text-slate-400 py-4">Loading sent notes...</div>
+            ) : sentNotes.length === 0 ? (
+              <div className="text-[11px] text-slate-500 py-4">No sent notes recorded yet.</div>
+            ) : (
+              <div className="space-y-1.5 text-[10px]">
+                {sentNotes.map((n) => {
+                  const statusLabel = n.dismissed_at
+                    ? `Dismissed at ${new Date(n.dismissed_at).toLocaleString()}`
+                    : n.read_at
+                      ? `Seen at ${new Date(n.read_at).toLocaleString()}`
+                      : "Sent"
+                  const statusCls = n.read_at
+                    ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                    : n.dismissed_at
+                      ? "bg-slate-700/60 text-slate-300 border-slate-600"
+                      : "bg-amber-500/15 text-amber-200 border-amber-500/30"
+                  return (
+                    <div key={n.id} className="rounded-lg bg-slate-900 border border-slate-800 p-2 space-y-1">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="font-bold text-slate-200">{n.to_email}</span>
+                        <span className={`px-1.5 py-0.5 rounded-full border text-[9px] font-bold ${statusCls}`}>{statusLabel}</span>
+                      </div>
+                      <div className="text-slate-400">
+                        {new Date(n.created_at).toLocaleString()} · {n.kind}
+                        {n.trigger_reason ? ` · ${n.trigger_reason}` : ""}
+                      </div>
+                      <p className="text-slate-300 line-clamp-2">{n.message}</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(formatReceiptText({ email: n.to_email, sentAt: n.created_at, kind: n.kind, message: n.message }))
+                          toast.success("Receipt copied")
+                        }}
+                        aria-label={`Copy receipt for ${n.to_email}`}
+                        className="h-6 px-2 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Copy className="h-3 w-3" /> Copy receipt
+                      </button>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
-          {/* Sent Notes List (collapsed, loaded on tap, LIMIT 25) */}
-          {sentNotesOpen && (
-            <div className="rounded-xl bg-slate-950 border border-slate-700 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <h4 className="text-xs font-black text-slate-200">Sent notes (max 25)</h4>
-                <button type="button" onClick={() => setSentNotesOpen(false)} aria-label="Close sent notes list" className="p-1 text-slate-400 hover:text-white cursor-pointer">
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              {sentNotesLoading ? (
-                <div className="text-[11px] text-slate-400">Loading sent notes...</div>
-              ) : sentNotes.length === 0 ? (
-                <div className="text-[11px] text-slate-500">No sent notes recorded yet.</div>
-              ) : (
-                <div className="max-h-56 overflow-y-auto space-y-1.5 text-[10px]">
-                  {sentNotes.map((n) => {
-                    const statusLabel = n.dismissed_at
-                      ? `Dismissed at ${new Date(n.dismissed_at).toLocaleString()}`
-                      : n.read_at
-                        ? `Seen at ${new Date(n.read_at).toLocaleString()}`
-                        : "Sent"
-                    const statusCls = n.read_at
-                      ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-                      : n.dismissed_at
-                        ? "bg-slate-700/60 text-slate-300 border-slate-600"
-                        : "bg-amber-500/15 text-amber-200 border-amber-500/30"
-                    return (
-                      <div key={n.id} className="rounded-lg bg-slate-900 border border-slate-800 p-2 space-y-1">
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <span className="font-bold text-slate-200">{n.to_email}</span>
-                          <span className={`px-1.5 py-0.5 rounded-full border text-[9px] font-bold ${statusCls}`}>{statusLabel}</span>
-                        </div>
-                        <div className="text-slate-400">
-                          {new Date(n.created_at).toLocaleString()} · {n.kind}
-                          {n.trigger_reason ? ` · ${n.trigger_reason}` : ""}
-                        </div>
-                        <p className="text-slate-300 line-clamp-2">{n.message}</p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void navigator.clipboard?.writeText(
-                              formatReceiptText({
-                                email: n.to_email,
-                                sentAt: n.created_at,
-                                kind: n.kind,
-                                message: n.message,
-                              })
-                            )
-                            toast.success("Receipt copied")
-                          }}
-                          aria-label={`Copy receipt for ${n.to_email}`}
-                          className="h-6 px-2 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Copy className="h-3 w-3" /> Copy receipt
-                        </button>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
+      {/* Recent Activity Modal */}
+      {feedOpen && (
+        <div className="fixed inset-0 z-[220] bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setFeedOpen(false)}>
+          <div onClick={(e) => e.stopPropagation()} className="w-full sm:max-w-lg max-h-[85vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[#0d111a] border border-slate-700 p-4 space-y-2 text-xs text-white">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
+              <h3 className="text-sm font-black">Recent activity (max 25)</h3>
+              <button type="button" onClick={() => setFeedOpen(false)} aria-label="Close activity feed" className="p-1 text-slate-400 hover:text-white cursor-pointer"><X className="h-4 w-4" /></button>
             </div>
-          )}
-
-          {/* Recent Activity Feed (on tap, LIMIT 25) */}
-          {feedOpen && (
-            <div className="rounded-xl bg-slate-950 border border-slate-700 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h4 className="text-xs font-black text-slate-200">Recent Activity (max 25)</h4>
-                <button type="button" onClick={() => setFeedOpen(false)} aria-label="Close activity feed" className="p-1 text-slate-400 hover:text-white cursor-pointer">
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <select
-                  aria-label="Filter activity by user"
-                  value={feedUserFilter}
-                  onChange={(e) => setFeedUserFilter(e.target.value)}
-                  className="h-7 px-2 rounded bg-slate-900 border border-slate-700 text-[11px]"
-                >
-                  <option value="">All users</option>
-                  {rows.map((u) => (
-                    <option key={u.user_id} value={u.user_id}>{u.email}</option>
-                  ))}
-                </select>
-                <input
-                  type="date"
-                  aria-label="Filter activity by date"
-                  value={feedDayFilter}
-                  onChange={(e) => setFeedDayFilter(e.target.value)}
-                  className="h-7 px-2 rounded bg-slate-900 border border-slate-700 text-[11px]"
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleLoadFeed()}
-                  className="h-7 px-2.5 rounded bg-blue-600 text-[11px] font-bold cursor-pointer"
-                >
-                  Apply
-                </button>
-              </div>
-              {feedLoading ? (
-                <div className="text-[11px] text-slate-400">Loading...</div>
-              ) : (
-                <div className="max-h-48 overflow-y-auto space-y-1 text-[10px]">
-                  {feedRows.map((r, i) => {
-                    const who = rows.find((u) => u.user_id === r.user_id)?.email || r.user_id.slice(0, 8)
-                    return (
-                      <div key={i} className="flex items-center justify-between gap-2 py-1 border-b border-white/5">
-                        <span className="text-slate-300 truncate">{who} opened {r.app_id} x{r.opens}</span>
-                        <span className="text-slate-400 shrink-0">{r.day} · {formatKb(r.est_egress_kb)}</span>
-                      </div>
-                    )
-                  })}
-                  {feedRows.length === 0 && <div className="text-slate-500">No rows match filters.</div>}
-                </div>
-              )}
+            <div className="flex items-center gap-2 flex-wrap">
+              <select aria-label="Filter activity by user" value={feedUserFilter} onChange={(e) => setFeedUserFilter(e.target.value)} className="h-7 px-2 rounded bg-slate-900 border border-slate-700 text-[11px]">
+                <option value="">All users</option>
+                {rows.map((u) => (
+                  <option key={u.user_id} value={u.user_id}>{u.email}</option>
+                ))}
+              </select>
+              <input type="date" aria-label="Filter activity by date" value={feedDayFilter} onChange={(e) => setFeedDayFilter(e.target.value)} className="h-7 px-2 rounded bg-slate-900 border border-slate-700 text-[11px]" />
+              <button type="button" onClick={() => void handleLoadFeed()} className="h-7 px-2.5 rounded bg-blue-600 text-[11px] font-bold cursor-pointer">Apply</button>
             </div>
-          )}
+            {feedLoading ? (
+              <div className="text-[11px] text-slate-400 py-4">Loading...</div>
+            ) : (
+              <div className="space-y-1 text-[10px]">
+                {feedRows.map((r, i) => {
+                  const who = rows.find((u) => u.user_id === r.user_id)?.email || r.user_id.slice(0, 8)
+                  return (
+                    <div key={i} className="flex items-center justify-between gap-2 py-1 border-b border-white/5">
+                      <span className="text-slate-300 truncate">{who} opened {r.app_id} x{r.opens}</span>
+                      <span className="text-slate-400 shrink-0">{r.day} · {formatKb(r.est_egress_kb)}</span>
+                    </div>
+                  )
+                })}
+                {feedRows.length === 0 && <div className="text-slate-500 py-4">No rows match filters.</div>}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

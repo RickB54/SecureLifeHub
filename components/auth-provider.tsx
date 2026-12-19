@@ -381,7 +381,10 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
                     setLockedWithPersistence(false)
                 }
                 if (event === 'PASSWORD_RECOVERY') {
-                    setLockedWithPersistence(true)
+                    setLockedWithPersistence(false)
+                    if (typeof window !== "undefined" && window.location.pathname !== "/reset-password") {
+                        router.replace("/reset-password")
+                    }
                 }
             }
             if (!initialized) { initialized = true; setLoading(false) }

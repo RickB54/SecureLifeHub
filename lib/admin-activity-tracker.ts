@@ -268,6 +268,7 @@ export interface AdminAuditLogRow {
 
 export type AdminAccountActionName =
   | "set_temp_password"
+  | "create_user"
   | "sign_out_everywhere"
   | "disable_account"
   | "enable_account"

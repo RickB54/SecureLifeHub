@@ -8,6 +8,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
 const ADMIN_EMAIL = "rberube54@gmail.com"
 const ALLOWED_ACTIONS = new Set([
   "set_temp_password",
+  "create_user",
   "sign_out_everywhere",
   "disable_account",
   "enable_account",
@@ -120,6 +121,41 @@ Deno.serve(async (req) => {
     await writeAudit(data?.user?.id || null, email, error ? error.message : "Invite sent", !error)
     if (error) return json({ error: error.message }, 400)
     return json({ ok: true, user_id: data?.user?.id, message: `Invited ${email}` })
+  }
+
+  // Create user directly with email_confirm=true and server-generated 16-char temporary password
+  if (action === "create_user") {
+    const email = String(body?.email || "").trim().toLowerCase()
+    const firstName = String(body?.first_name || "").trim().slice(0, 60)
+    const disabledAppIds = Array.isArray(body?.disabled_app_ids) ? body.disabled_app_ids.map(String) : []
+    if (!email || !email.includes("@")) return json({ error: "Valid email required" }, 400)
+    const tempPassword = generateTempPassword(16)
+    const { data, error } = await adminClient.auth.admin.createUser({
+      email,
+      password: tempPassword,
+      email_confirm: true,
+      user_metadata: firstName ? { first_name: firstName } : {},
+      app_metadata: { must_change_password: true },
+    })
+    if (error || !data?.user?.id) {
+      await writeAudit(null, email, error?.message || "Create user failed", false)
+      return json({ error: error?.message || "Create user failed" }, 400)
+    }
+    if (disabledAppIds.length > 0) {
+      const nowIso = new Date().toISOString()
+      await adminClient.from("user_app_access").upsert(
+        disabledAppIds.map((app_id: string) => ({
+          user_id: data.user!.id,
+          app_id,
+          enabled: false,
+          updated_at: nowIso,
+        })),
+        { onConflict: "user_id,app_id" }
+      )
+    }
+    await writeAudit(data.user.id, email, "User created with temporary password", true)
+    // Return temporary password ONCE; never stored or logged
+    return json({ ok: true, user_id: data.user.id, temp_password: tempPassword, must_change_password: true })
   }
 
   const targetUserId = String(body?.target_user_id || "")
