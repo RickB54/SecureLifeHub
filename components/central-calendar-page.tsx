@@ -583,17 +583,43 @@ export default function CentralCalendarPage({
     }
   }
 
-  const handleConnect = async () => {
+  const [connectConfirmOpen, setConnectConfirmOpen] = useState(false)
+
+  const handleConnect = () => {
     if (!accessToken) {
       toast.error("Please sign in first.")
       return
     }
+    setConnectConfirmOpen(true)
+  }
+
+  const startGoogleOAuth = async () => {
+    if (!accessToken) {
+      toast.error("Please sign in first.")
+      return
+    }
+    setConnectConfirmOpen(false)
     const res = await fetch("/api/google-calendar/auth-url", {
       headers: { Authorization: `Bearer ${accessToken}` },
     })
     const data = await res.json()
-    if (res.ok && data.url) window.location.href = data.url
-    else toast.error(data.error || "Could not start Google connection")
+    if (!res.ok || !data.url) {
+      toast.error(data.error || "Could not start Google connection")
+      return
+    }
+    const isDesktop = typeof window !== "undefined" && window.innerWidth >= 768
+    if (isDesktop) {
+      const popup = window.open(
+        data.url,
+        "slh_google_oauth",
+        "width=520,height=640,noopener=no"
+      )
+      if (!popup) {
+        window.location.href = data.url
+      }
+    } else {
+      window.location.href = data.url
+    }
   }
 
   const handleDisconnect = async () => {
@@ -1342,20 +1368,33 @@ export default function CentralCalendarPage({
             </HealthTooltip>
 
             {isConnected && !isExpired ? (
-              <HealthTooltip content="Reload from Google Calendar (updates only when you tap this).">
-                <button
-                  type="button"
-                  aria-label="Reload from Google Calendar (updates only when you tap this)."
-                  onClick={() =>
-                    loadEvents(selectedCalendarIds, calendars, fetchRange.timeMin, fetchRange.timeMax, true)
-                  }
-                  disabled={isRefreshing}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 cursor-pointer disabled:opacity-50"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin" : ""}`} />
-                  <span className="hidden md:inline">Refresh</span>
-                </button>
-              </HealthTooltip>
+              <div className="inline-flex items-center gap-1.5">
+                <HealthTooltip content="Reload from Google Calendar (updates only when you tap this).">
+                  <button
+                    type="button"
+                    aria-label="Reload from Google Calendar (updates only when you tap this)."
+                    onClick={() =>
+                      loadEvents(selectedCalendarIds, calendars, fetchRange.timeMin, fetchRange.timeMax, true)
+                    }
+                    disabled={isRefreshing}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin" : ""}`} />
+                    <span className="hidden md:inline">Refresh</span>
+                  </button>
+                </HealthTooltip>
+                <HealthTooltip content="Revoke Google access and disconnect your calendar (keeps your SLH login active).">
+                  <button
+                    type="button"
+                    aria-label="Disconnect Google Calendar"
+                    onClick={handleDisconnect}
+                    className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl bg-white/5 hover:bg-rose-500/20 border border-white/10 text-xs font-bold text-gray-300 hover:text-rose-200 cursor-pointer"
+                  >
+                    <span className="hidden sm:inline">Disconnect</span>
+                    <X className="h-3.5 w-3.5 sm:hidden" />
+                  </button>
+                </HealthTooltip>
+              </div>
             ) : canUseGoogleCalendar ? (
               <HealthTooltip content="Connect your Google Calendar account to view and sync events.">
                 <button
@@ -2464,6 +2503,45 @@ export default function CentralCalendarPage({
         settings={settings}
         onUpdateSettings={handleUpdateSettings}
       />
+
+      {connectConfirmOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Connect Google Calendar"
+          className="fixed inset-0 z-[240] bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setConnectConfirmOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl bg-[#0d111a] border border-slate-700 p-5 space-y-3 text-xs text-white shadow-2xl"
+          >
+            <h3 className="text-sm font-black">Connect Google Calendar</h3>
+            <p className="text-slate-300 leading-relaxed">
+              Secure Life Hub asks Google for permission to view your calendars and create or edit Health visit events.
+            </p>
+            <p className="text-slate-400 leading-relaxed">
+              Events are never copied into our database, tokens stay private on the server, and you can disconnect anytime.
+            </p>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setConnectConfirmOpen(false)}
+                className="h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void startGoogleOAuth()}
+                className="h-8 px-4 rounded-lg bg-blue-600 hover:bg-blue-500 font-black cursor-pointer"
+              >
+                Continue to Google
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 
