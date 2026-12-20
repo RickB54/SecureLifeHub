@@ -4,10 +4,17 @@ import {
   QUICK_TOOL_TILE_IDS,
 } from "@/lib/dashboard-settings"
 import { getModuleDescription } from "@/lib/module-descriptions"
+import { supabase } from "@/lib/supabase"
 
 export interface TourStep {
   title: string
   body: string
+  /** Optional CSS selector for spotlight highlighting on Dashboard tour. */
+  selector?: string
+  /** Optional fallback selector if primary isn't mounted. */
+  fallbackSelector?: string
+  /** When true, tooltip tells the user "Tap this" and advances when they click the element. */
+  tapToAdvance?: boolean
 }
 
 export interface TourAppDef {
@@ -21,6 +28,7 @@ export const GUIDED_TOUR_OPEN_EVENT = "slh-guided-tour-open"
 
 const TOUR_DONE_PREFIX = "slh_guided_tour_done_v1_"
 const TOUR_ENABLED_PREFIX = "slh_guided_tour_first_signin_v1_"
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000
 
 export function isTourCompleted(userId?: string | null): boolean {
   if (!userId || typeof window === "undefined") return true
@@ -36,6 +44,24 @@ export function markTourCompleted(userId?: string | null): void {
   try {
     localStorage.setItem(TOUR_DONE_PREFIX + userId, "1")
   } catch {}
+}
+
+/**
+ * Saves tour_seen ONCE: localStorage immediately + single auth metadata write (never on every load).
+ */
+export function markTourSeenOnce(userId?: string | null, remoteAlreadySeen = false): void {
+  if (!userId) return
+  markTourCompleted(userId)
+  if (!remoteAlreadySeen) {
+    void supabase.auth.updateUser({ data: { tour_seen: true } }).catch(() => {})
+  }
+}
+
+export function isBrandNewAccount(createdAtIso?: string | null, nowMs: number = Date.now()): boolean {
+  if (!createdAtIso) return false
+  const createdMs = Date.parse(createdAtIso)
+  if (!Number.isFinite(createdMs)) return false
+  return nowMs - createdMs <= SEVEN_DAYS_MS
 }
 
 export function isShowTourOnFirstSignIn(userId?: string | null): boolean {
@@ -60,6 +86,7 @@ export function triggerGuidedTour(mode: "dashboard" | "app", appId?: string): vo
   window.dispatchEvent(new CustomEvent(GUIDED_TOUR_OPEN_EVENT, { detail: { mode, appId } }))
 }
 
+/** 5 preinstalled app walkthroughs, capped at 4 steps each. */
 export const FEATURED_TOUR_APPS: TourAppDef[] = [
   {
     id: "type-health-records",
@@ -67,10 +94,9 @@ export const FEATURED_TOUR_APPS: TourAppDef[] = [
     shortLabel: "Health",
     steps: [
       { title: "Health Hub top bar", body: "Use the top bar to switch between Overview, Meds, Visit Records, and Health Tools." },
-      { title: "Meds & Pill Box", body: "Open the Meds tab to manage prescriptions and launch the weekly Pill Box view." },
-      { title: "Appointments & Notes", body: "Use Visit Records to jump straight to Appointments, Doctor Visit Hub, or My Notes." },
-      { title: "Vitals & Lab Results", body: "Switch to the Vitals or Lab Results tabs whenever you want to log or review readings." },
-      { title: "Back & Help buttons", body: "Tap the top Back arrow to return to the Dashboard, or the ? icon for page help." },
+      { title: "Meds & Pill Box", body: "Open Meds to manage prescriptions and launch the weekly Pill Box view." },
+      { title: "Visit Records & Vitals", body: "Jump straight to Appointments, My Notes, Vitals, or Lab Results from the tabs." },
+      { title: "Back & Help", body: "Tap the Back arrow to return to the Dashboard, or ? for page help." },
     ],
   },
   {
@@ -78,11 +104,10 @@ export const FEATURED_TOUR_APPS: TourAppDef[] = [
     label: "Vault",
     shortLabel: "Vault",
     steps: [
-      { title: "Folders & categories", body: "Use the left list or category filter to narrow down your saved logins and items." },
-      { title: "Search bar", body: "Type in the top search bar to jump to any account by name or website." },
-      { title: "Add button", body: "Tap the + Add button in the header whenever you want to store a new login or note." },
-      { title: "Reveal & copy icons", body: "Use the eye icon to reveal sensitive fields and the copy icon for quick pasting." },
-      { title: "Lock & Security Audit", body: "Use the Lock button in the header when stepping away, or open Security Audit to check strength." },
+      { title: "Folders & search", body: "Use the folders list and top search bar to locate any saved item quickly." },
+      { title: "Add button", body: "Tap + Add in the header whenever you want to store a new login or note." },
+      { title: "Reveal & copy", body: "Use the eye icon to reveal fields and the copy icon for quick pasting." },
+      { title: "Lock & audit", body: "Use Lock when stepping away, or open Security Audit to check strength." },
     ],
   },
   {
@@ -91,9 +116,9 @@ export const FEATURED_TOUR_APPS: TourAppDef[] = [
     shortLabel: "Budget Manager",
     steps: [
       { title: "Budget tabs", body: "Use the tabs across the top to move between Overview, Transactions, and Categories." },
-      { title: "Month selector", body: "Switch months with the arrows at the top to navigate between current and past budgets." },
-      { title: "Add transaction button", body: "Tap + Add to open the entry form whenever you want to record income or expenses." },
-      { title: "Filters & Back", body: "Use the category and search filters to find items, or tap Back to return to the Dashboard." },
+      { title: "Month selector", body: "Use the top arrows to switch between current and past months." },
+      { title: "Add transaction", body: "Tap + Add to open the entry form for income or expenses." },
+      { title: "Filters & Back", body: "Use the filters to narrow items, or tap Back to return to the Dashboard." },
     ],
   },
   {
@@ -101,10 +126,10 @@ export const FEATURED_TOUR_APPS: TourAppDef[] = [
     label: "To-Do",
     shortLabel: "To-Do",
     steps: [
-      { title: "Quick-add bar", body: "Use the input at the top to add a new task quickly without opening a separate screen." },
-      { title: "Status & filter tabs", body: "Switch between open, completed, and priority filters right under the header." },
-      { title: "Task actions", body: "Tap a task row to edit details, set a due date, or check it off as done." },
-      { title: "Back to Dashboard", body: "Use the header Back arrow or the left-edge menu tab to switch to another app." },
+      { title: "Quick-add bar", body: "Use the top input to add a new task without opening a separate screen." },
+      { title: "Status & filters", body: "Switch between open, completed, and priority filters under the header." },
+      { title: "Task actions", body: "Tap a task row to edit details, set a due date, or check it off." },
+      { title: "Back to Dashboard", body: "Use the Back arrow or left-edge menu tab to switch to another app." },
     ],
   },
   {
@@ -112,11 +137,10 @@ export const FEATURED_TOUR_APPS: TourAppDef[] = [
     label: "Calendar",
     shortLabel: "Calendar",
     steps: [
-      { title: "View switcher", body: "Switch between Month, Week, Year, and Upcoming using the buttons above the grid." },
-      { title: "Date navigation", body: "Use Today and the left/right arrows to jump between dates quickly." },
-      { title: "Filters & search", body: "Use the search box and Filters button to show only the calendars or categories you want." },
-      { title: "Add Event & Refresh", body: "Tap + Add Event to open the event form, or Refresh to update your schedule." },
-      { title: "Settings & Print", body: "Use the Settings button to adjust calendar options, or Print / PDF to export a view." },
+      { title: "View switcher", body: "Switch between Month, Week, Year, and Upcoming above the grid." },
+      { title: "Date navigation", body: "Use Today and the arrows to jump between dates quickly." },
+      { title: "Filters & search", body: "Use search and Filters to show only the calendars or categories you want." },
+      { title: "Add Event & Refresh", body: "Tap + Add Event to schedule something, or Refresh to update." },
     ],
   },
 ]
@@ -134,7 +158,7 @@ export function getAllTourAppOptions(): Array<{ id: string; label: string }> {
 
 export function getAppTourSteps(appId: string): { title: string; steps: TourStep[] } {
   const custom = FEATURED_TOUR_APPS.find((a) => a.id === appId)
-  if (custom) return { title: custom.label, steps: custom.steps }
+  if (custom) return { title: custom.label, steps: custom.steps.slice(0, 4) }
 
   const label = DASHBOARD_TILE_LABELS[appId as keyof typeof DASHBOARD_TILE_LABELS] || appId
   const desc = getModuleDescription(appId)
@@ -142,44 +166,46 @@ export function getAppTourSteps(appId: string): { title: string; steps: TourStep
     title: label,
     steps: [
       { title: `Welcome to ${label}`, body: desc || `This is the ${label} section of Secure Life Hub.` },
-      { title: "Header & navigation", body: `Use the top toolbar and tabs inside ${label} to switch views and search your items.` },
-      { title: "Getting back", body: "Tap the Back arrow in the header or pull open the blue left-edge menu tab to return to the Dashboard." },
+      { title: "Header & navigation", body: `Use the top toolbar and tabs inside ${label} to switch views and search.` },
+      { title: "Getting back", body: "Tap Back or the blue left-edge menu tab to return to the Dashboard." },
     ],
   }
 }
 
+/** 6-step interactive spotlight Dashboard tour (real elements, no per-app cards). */
 export function getDashboardTourSteps(): TourStep[] {
-  const coreAndQuickIds = Array.from(new Set([...CORE_TILE_IDS, ...QUICK_TOOL_TILE_IDS]))
-  const appSteps: TourStep[] = coreAndQuickIds.map((id) => {
-    const label = DASHBOARD_TILE_LABELS[id] || id
-    const desc = getModuleDescription(id) || `Opens ${label}.`
-    return {
-      title: label,
-      body: desc,
-    }
-  })
-
   return [
     {
-      title: "Welcome to Secure Life Hub",
-      body: "This quick tour shows how to get around your Dashboard in under a minute.",
-    },
-    {
       title: "Favorites bar",
-      body: "Your pinned Favorites icons stay at the top so you can jump straight to your most-used pages.",
+      body: "Your pinned icons stay here at the top so you can jump straight to your most-used pages.",
+      selector: '[data-favorites-scroll="true"]',
     },
     {
       title: "Slide-out menu",
-      body: "Tap the blue tab on the left edge (or swipe from the left on phone) to open the full app menu.",
+      body: "Tap this blue tab on the left edge to open the full menu.",
+      selector: '[aria-label="Open side panel"]',
+      tapToAdvance: true,
     },
     {
       title: "Core Apps",
-      body: "Core Apps holds your main daily hubs, each with a quick Menu dropdown and an Open Hub button.",
+      body: "Your main daily hubs live here, each with a Menu dropdown and Open Hub button.",
+      selector: '[data-tour-section="core-apps"]',
     },
     {
       title: "Quick Tools",
-      body: "Quick Tools sits below Core Apps with everyday companion utilities you can reorder in Settings.",
+      body: "Everyday companion utilities sit below Core Apps and can be reordered anytime.",
+      selector: '[data-tour-section="quick-tools"]',
     },
-    ...appSteps,
+    {
+      title: "Open Hub",
+      body: "Tap Open Hub on any card to jump straight into that app.",
+      selector: '[data-tour-open-hub="true"]',
+    },
+    {
+      title: "Settings & Help",
+      body: "Use Settings to customize your dashboard, or ? anytime for help.",
+      selector: '[aria-label="Dashboard Settings"]',
+      fallbackSelector: '[aria-label="Help"]',
+    },
   ]
 }

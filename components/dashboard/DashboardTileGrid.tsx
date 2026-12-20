@@ -811,6 +811,7 @@ export function DashboardTileGrid({
             )}
             <button
               type="button"
+              data-tour-open-hub="true"
               onClick={(e) => {
                 e.stopPropagation()
                 handleTileClick()
@@ -1032,8 +1033,13 @@ export function DashboardTileGrid({
 
       {/* UNREAD ADMIN NOTES BANNER (checked once per session, LIMIT 5, hidden when none) */}
       <UserNotesBanner userId={user?.id} />
-      {/* STATIC ZERO-EGRESS GUIDED TOUR (first sign-in only, replay from Settings) */}
-      <GuidedTourOverlay userId={user?.id} />
+      {/* STATIC ZERO-EGRESS GUIDED TOUR (brand-new non-admin accounts only, replay from Demo menu or Settings) */}
+      <GuidedTourOverlay
+        userId={user?.id}
+        userEmail={user?.email}
+        userCreatedAt={user?.created_at}
+        remoteTourSeen={Boolean(user?.user_metadata?.tour_seen)}
+      />
 
       {/* COMPACT STACKED TODAY & COMING UP LISTS (zero horizontal scroll, fits 360-412px phones cleanly) */}
       {(() => {
@@ -1440,7 +1446,7 @@ export function DashboardTileGrid({
 
       {/* SECTION 1: CORE APPS (on top) */}
       {visibleCore.length > 0 && (
-        <section className="space-y-2.5">
+        <section data-tour-section="core-apps" className="space-y-2.5">
           <div className="flex items-center justify-between gap-2 px-1">
             <HealthTooltip content="Your primary apps. Related tools live inside each tile's Menu dropdown. Reorder or move apps between Core Apps and Quick Tools in Settings.">
               <button
@@ -1466,7 +1472,7 @@ export function DashboardTileGrid({
 
       {/* SECTION 2: QUICK TOOLS (below Core Apps) */}
       {visibleQuick.length > 0 && (
-        <section className="space-y-2.5">
+        <section data-tour-section="quick-tools" className="space-y-2.5">
           <div className="flex items-center justify-between gap-2 px-1">
             <HealthTooltip content="Everyday companion tools and utilities. Move any app between Quick Tools and Core Apps in Settings → Apps Order & Visibility.">
               <button

@@ -44,6 +44,7 @@ import {
 import { useAuth } from "./auth-provider"
 import { useUnifiedFavorites } from "@/lib/dashboard-settings"
 import { isAdminPanelEmail } from "@/lib/admin-activity-tracker"
+import { getAllTourAppOptions, triggerGuidedTour } from "@/lib/guided-tour-config"
 import { resolveFavoriteItem } from "@/lib/favoritable-pages"
 import {
   SLH_MENU_GROUPS_LS_KEY,
@@ -126,6 +127,9 @@ export function SlhMenuDrawer({
   const [filter, setFilter] = useState("")
   const [isAdmin, setIsAdmin] = useState(false)
   const [recentIds, setRecentIds] = useState<string[]>([])
+  const [demoMenuOpen, setDemoMenuOpen] = useState(false)
+  const [demoAppId, setDemoAppId] = useState("type-health-records")
+  const demoApps = useMemo(() => getAllTourAppOptions(), [])
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     favorites: true,
     recent: false,
@@ -532,7 +536,57 @@ export function SlhMenuDrawer({
             allGroups.map((group) => {
               const isOpen = filter.trim().length > 0 ? true : Boolean(openGroups[group.id])
               return (
-                <div key={group.id} className="rounded-xl bg-slate-900/70 border border-white/5 overflow-hidden">
+                <React.Fragment key={group.id}>
+                  {group.label === "Settings & Help" && (
+                    <div className="rounded-xl bg-blue-950/35 border border-blue-500/25 overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setDemoMenuOpen((v) => !v)}
+                        aria-expanded={demoMenuOpen}
+                        className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-blue-900/20 cursor-pointer"
+                      >
+                        <span className="text-xs font-black text-blue-200">Demo</span>
+                        <span className="text-[10px] text-blue-300/80">{demoMenuOpen ? "Hide" : "Tour"}</span>
+                      </button>
+                      {demoMenuOpen && (
+                        <div className="px-3 pb-2.5 pt-1.5 border-t border-blue-500/20 space-y-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose()
+                              triggerGuidedTour("dashboard")
+                            }}
+                            className="w-full h-8 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white cursor-pointer"
+                          >
+                            Dashboard tour
+                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <select
+                              value={demoAppId}
+                              aria-label="Choose app to tour"
+                              onChange={(e) => setDemoAppId(e.target.value)}
+                              className="flex-1 h-8 px-2 rounded-lg bg-slate-950 border border-slate-700 text-[11px] text-white"
+                            >
+                              {demoApps.map((a) => (
+                                <option key={a.id} value={a.id}>{a.label}</option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose()
+                                triggerGuidedTour("app", demoAppId)
+                              }}
+                              className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-white cursor-pointer shrink-0"
+                            >
+                              Tour an app
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <div className="rounded-xl bg-slate-900/70 border border-white/5 overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleGroup(group.id)}
@@ -616,6 +670,7 @@ export function SlhMenuDrawer({
                     </div>
                   )}
                 </div>
+                </React.Fragment>
               )
             })
           )}
