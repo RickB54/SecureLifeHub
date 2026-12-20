@@ -50,18 +50,26 @@ export function markTourCompleted(userId?: string | null): void {
  * Saves tour_seen ONCE: localStorage immediately + single auth metadata write (never on every load).
  */
 export function markTourSeenOnce(userId?: string | null, remoteAlreadySeen = false): void {
-  if (!userId) return
-  markTourCompleted(userId)
-  if (!remoteAlreadySeen) {
-    void supabase.auth.updateUser({ data: { tour_seen: true } }).catch(() => {})
-  }
+  try {
+    if (!userId) return
+    markTourCompleted(userId)
+    if (!remoteAlreadySeen) {
+      Promise.resolve()
+        .then(() => supabase.auth.updateUser({ data: { tour_seen: true } }))
+        .catch(() => {})
+    }
+  } catch {}
 }
 
 export function isBrandNewAccount(createdAtIso?: string | null, nowMs: number = Date.now()): boolean {
-  if (!createdAtIso) return false
-  const createdMs = Date.parse(createdAtIso)
-  if (!Number.isFinite(createdMs)) return false
-  return nowMs - createdMs <= SEVEN_DAYS_MS
+  try {
+    if (!createdAtIso) return false
+    const createdMs = Date.parse(createdAtIso)
+    if (!Number.isFinite(createdMs)) return false
+    return nowMs - createdMs <= SEVEN_DAYS_MS
+  } catch {
+    return false
+  }
 }
 
 export function isShowTourOnFirstSignIn(userId?: string | null): boolean {
@@ -82,8 +90,10 @@ export function setShowTourOnFirstSignIn(userId: string | null | undefined, enab
 }
 
 export function triggerGuidedTour(mode: "dashboard" | "app", appId?: string): void {
-  if (typeof window === "undefined") return
-  window.dispatchEvent(new CustomEvent(GUIDED_TOUR_OPEN_EVENT, { detail: { mode, appId } }))
+  try {
+    if (typeof window === "undefined") return
+    window.dispatchEvent(new CustomEvent(GUIDED_TOUR_OPEN_EVENT, { detail: { mode, appId } }))
+  } catch {}
 }
 
 /** 5 preinstalled app walkthroughs, capped at 4 steps each. */

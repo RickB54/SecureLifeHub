@@ -86,8 +86,31 @@ import {
 import { ComingUpSettingsModal } from "./ComingUpSettingsModal"
 import { InsightsSection } from "./InsightsSection"
 import { AdminUsersPanel } from "./AdminUsersPanel"
+import dynamic from "next/dynamic"
 import { UserNotesBanner } from "./UserNotesBanner"
-import { GuidedTourOverlay } from "./GuidedTourOverlay"
+
+const GuidedTourOverlay = dynamic(
+  () => import("./GuidedTourOverlay").then((m) => m.GuidedTourOverlay),
+  { ssr: false }
+)
+
+class GuidedTourErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props)
+    this.state = { hasError: false }
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true }
+  }
+  componentDidCatch() {}
+  render() {
+    if (this.state.hasError) return null
+    return this.props.children
+  }
+}
 import { initUserActivityTracking, isAdminPanelEmail, recordAppOpen } from "@/lib/admin-activity-tracker"
 import { useUserAppAccess } from "@/lib/user-app-access"
 import { computeDashboardTodayStrip, computeTileQuickView } from "@/lib/dashboard-quick-views"
@@ -1033,13 +1056,15 @@ export function DashboardTileGrid({
 
       {/* UNREAD ADMIN NOTES BANNER (checked once per session, LIMIT 5, hidden when none) */}
       <UserNotesBanner userId={user?.id} />
-      {/* STATIC ZERO-EGRESS GUIDED TOUR (brand-new non-admin accounts only, replay from Demo menu or Settings) */}
-      <GuidedTourOverlay
-        userId={user?.id}
-        userEmail={user?.email}
-        userCreatedAt={user?.created_at}
-        remoteTourSeen={Boolean(user?.user_metadata?.tour_seen)}
-      />
+      {/* STATIC ZERO-EGRESS GUIDED TOUR (client-only dynamic import + error boundary) */}
+      <GuidedTourErrorBoundary>
+        <GuidedTourOverlay
+          userId={user?.id}
+          userEmail={user?.email}
+          userCreatedAt={user?.created_at}
+          remoteTourSeen={Boolean(user?.user_metadata?.tour_seen)}
+        />
+      </GuidedTourErrorBoundary>
 
       {/* COMPACT STACKED TODAY & COMING UP LISTS (zero horizontal scroll, fits 360-412px phones cleanly) */}
       {(() => {

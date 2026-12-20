@@ -55,28 +55,43 @@ export function GuidedTourOverlay({
   const [activeAppTitle, setActiveAppTitle] = useState("")
   const [activeAppSteps, setActiveAppSteps] = useState<TourStep[]>([])
   const [targetRect, setTargetRect] = useState<TargetRect | null>(null)
+  const [viewport, setViewport] = useState<{ vw: number; vh: number }>({ vw: 400, vh: 800 })
 
-  const dashboardSteps = useMemo(() => getDashboardTourSteps(), [])
+  const dashboardSteps = useMemo(() => {
+    try {
+      return getDashboardTourSteps()
+    } catch {
+      return []
+    }
+  }, [])
   const steps = phase === "app-steps" ? activeAppSteps : dashboardSteps
   const current = steps[stepIdx]
 
   useEffect(() => {
     setMounted(true)
+    try {
+      setViewport({ vw: window.innerWidth, vh: window.innerHeight })
+      const onResize = () => setViewport({ vw: window.innerWidth, vh: window.innerHeight })
+      window.addEventListener("resize", onResize)
+      return () => window.removeEventListener("resize", onResize)
+    } catch {}
   }, [])
 
   // Auto-open ONLY for brand-new non-admin accounts (<= 7 days old) where neither flag is set.
   // Marks tour_seen IMMEDIATELY upon first open so Skip/Esc/backdrop/finish all count as seen.
   useEffect(() => {
-    if (!userId) return
-    if (isAdminPanelEmail(userEmail)) return
-    if (!isShowTourOnFirstSignIn(userId)) return
-    if (isTourCompleted(userId) || remoteTourSeen) return
-    if (!isBrandNewAccount(userCreatedAt)) return
+    try {
+      if (!userId) return
+      if (isAdminPanelEmail(userEmail)) return
+      if (!isShowTourOnFirstSignIn(userId)) return
+      if (isTourCompleted(userId) || remoteTourSeen) return
+      if (!isBrandNewAccount(userCreatedAt)) return
 
-    markTourSeenOnce(userId, remoteTourSeen)
-    setPhase("steps")
-    setStepIdx(0)
-    setOpen(true)
+      markTourSeenOnce(userId, remoteTourSeen)
+      setPhase("steps")
+      setStepIdx(0)
+      setOpen(true)
+    } catch {}
   }, [userId, userEmail, userCreatedAt, remoteTourSeen])
 
   // Manual replay from Settings or Slide-out Menu Demo item
@@ -184,8 +199,8 @@ export function GuidedTourOverlay({
   }
 
   // Position tooltip so it never covers the highlighted element (phone & desktop)
-  const vh = typeof window !== "undefined" ? window.innerHeight : 800
-  const vw = typeof window !== "undefined" ? window.innerWidth : 400
+  const vh = viewport.vh
+  const vw = viewport.vw
   const showSpotlight = phase === "steps" && Boolean(targetRect)
   const placeBelow = targetRect ? targetRect.top + targetRect.height / 2 < vh / 2 : false
   const tooltipStyle: React.CSSProperties = showSpotlight && targetRect
