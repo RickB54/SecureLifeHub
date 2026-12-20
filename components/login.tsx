@@ -11,7 +11,7 @@ import Logo from "./logo"
 import { toast } from "sonner"
 import { useAuth } from "@/components/auth-provider"
 import { SECURITY_SETTINGS_KEY, verifyPin } from "@/lib/pin-security"
-import { SESSION_EXPIRED_MESSAGE, isRefreshFailureError } from "@/lib/session-lock"
+import { formatSessionExpired, isNetworkAuthError, isRefreshFailureError, recordAuthIssue } from "@/lib/session-lock"
 
 interface LoginProps {
   isUnlockMode?: boolean
@@ -198,26 +198,26 @@ export default function Login({ isUnlockMode = false }: LoginProps) {
       })
 
       if (assertion) {
+        // Local screen lock only: call getSession() first (never manual refreshSession()).
         let session = null
+        let sessErr: any = null
         try {
-          const { data: { session: refreshedSession }, error: refreshError } = await supabase.auth.refreshSession()
-          if (refreshError && isRefreshFailureError(refreshError)) {
-            setError(SESSION_EXPIRED_MESSAGE)
-            await supabase.auth.signOut({ scope: "local" }).catch(() => {})
-            return
-          }
-          session = refreshedSession
-        } catch (refreshErr) {
-          if (isRefreshFailureError(refreshErr)) {
-            setError(SESSION_EXPIRED_MESSAGE)
-            await supabase.auth.signOut({ scope: "local" }).catch(() => {})
-            return
-          }
+          const { data, error } = await supabase.auth.getSession()
+          session = data?.session ?? null
+          sessErr = error
+        } catch (err) {
+          sessErr = err
         }
 
-        if (!session) {
-          const { data: { session: currentSession } } = await supabase.auth.getSession()
-          session = currentSession
+        if (sessErr && isNetworkAuthError(sessErr)) {
+          setError("Reconnecting… Please check your connection and try again.")
+          return
+        }
+
+        if (sessErr && isRefreshFailureError(sessErr)) {
+          recordAuthIssue("REFRESH_REVOKED")
+          setError(formatSessionExpired("REFRESH_REVOKED"))
+          return
         }
 
         if (session) {
@@ -232,7 +232,10 @@ export default function Login({ isUnlockMode = false }: LoginProps) {
             }
           }
         } else {
-          setError(SESSION_EXPIRED_MESSAGE)
+          // Genuinely no session: clear stale biometric credential only and fall back to password login.
+          recordAuthIssue("NO_SESSION")
+          try { localStorage.removeItem("biometric_credential_id") } catch {}
+          setError(formatSessionExpired("NO_SESSION"))
         }
       }
     } catch (err: any) {
@@ -404,20 +407,21 @@ export default function Login({ isUnlockMode = false }: LoginProps) {
         return
       }
 
-      // Ensure Supabase session is still alive when unlocking
+      // Local screen unlock only: check getSession() without manual refreshSession() or signOut on network error.
       const { data: { session: activeSession }, error: sessErr } = await supabase.auth.getSession()
+      if (sessErr && isNetworkAuthError(sessErr)) {
+        setError("Reconnecting… Please check your connection and try again.")
+        return
+      }
       if (sessErr && isRefreshFailureError(sessErr)) {
-        setError(SESSION_EXPIRED_MESSAGE)
-        await supabase.auth.signOut({ scope: "local" }).catch(() => {})
+        recordAuthIssue("REFRESH_REVOKED")
+        setError(formatSessionExpired("REFRESH_REVOKED"))
         return
       }
       if (!activeSession) {
-        const { data: refData, error: refErr } = await supabase.auth.refreshSession()
-        if (refErr || !refData?.session) {
-          setError(SESSION_EXPIRED_MESSAGE)
-          await supabase.auth.signOut({ scope: "local" }).catch(() => {})
-          return
-        }
+        recordAuthIssue("NO_SESSION")
+        setError(formatSessionExpired("NO_SESSION"))
+        return
       }
 
       setPinInput("")

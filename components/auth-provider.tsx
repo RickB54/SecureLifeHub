@@ -26,10 +26,12 @@ import { toast } from "sonner"
 import {
     AUTO_LOCK_STORAGE_KEY,
     SESSION_EXPIRED_MESSAGE,
+    formatSessionExpired,
     getAutoLockDurationMs,
+    isNetworkAuthError,
     isRefreshFailureError,
     parseAutoLockMinutes,
-    shouldRefreshSessionOnWake,
+    recordAuthIssue,
 } from "@/lib/session-lock"
 
 interface AuthContextType {
@@ -292,73 +294,86 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     }, [isLocked, loading, user])
 
     // Keep Supabase login session alive when returning to foreground / after phone wakes (zero polling)
-    const lastHiddenAtRef = useRef<number | null>(null)
     const lastRefreshAttemptRef = useRef<number>(0)
     useEffect(() => {
         if (typeof window === "undefined" || !user) return
 
-        const attemptForegroundRefresh = async () => {
+        // Rely on supabase-js autoRefreshToken: only call getSession() on wake/focus/online.
+        // Never call refreshSession() manually (avoids duplicate-refresh token rotation races).
+        const checkSessionOnWake = async () => {
             const now = Date.now()
-            if (now - lastRefreshAttemptRef.current < 30_000) return
-            if (!shouldRefreshSessionOnWake(session?.expires_at ?? null, lastHiddenAtRef.current, now)) {
-                return
-            }
+            if (now - lastRefreshAttemptRef.current < 10_000) return
             lastRefreshAttemptRef.current = now
-            lastHiddenAtRef.current = null
             try {
-                const { data, error } = await supabase.auth.refreshSession()
+                const { data, error } = await supabase.auth.getSession()
+                if (error && isNetworkAuthError(error)) {
+                    toast.info("Reconnecting…")
+                    return
+                }
                 if (error && isRefreshFailureError(error)) {
+                    recordAuthIssue("REFRESH_REVOKED")
+                    const msg = formatSessionExpired("REFRESH_REVOKED")
                     await supabase.auth.signOut({ scope: "local" }).catch(() => {})
                     setSession(null)
                     setUser(null)
                     setIsLocked(false)
                     try { localStorage.removeItem("vault_locked") } catch {}
-                    setSessionExpiredNotice(SESSION_EXPIRED_MESSAGE)
-                    toast.error(SESSION_EXPIRED_MESSAGE)
+                    setSessionExpiredNotice(msg)
+                    toast.error(msg)
                 } else if (data?.session) {
                     setSession(data.session)
                     setUser(data.session.user ?? null)
                 }
             } catch (err) {
+                if (isNetworkAuthError(err)) {
+                    toast.info("Reconnecting…")
+                    return
+                }
                 if (isRefreshFailureError(err)) {
+                    recordAuthIssue("REFRESH_REVOKED")
+                    const msg = formatSessionExpired("REFRESH_REVOKED")
                     await supabase.auth.signOut({ scope: "local" }).catch(() => {})
                     setSession(null)
                     setUser(null)
                     setIsLocked(false)
                     try { localStorage.removeItem("vault_locked") } catch {}
-                    setSessionExpiredNotice(SESSION_EXPIRED_MESSAGE)
-                    toast.error(SESSION_EXPIRED_MESSAGE)
+                    setSessionExpiredNotice(msg)
+                    toast.error(msg)
                 }
             }
         }
 
         const onVisibilityChange = () => {
-            if (document.visibilityState === "hidden") {
-                lastHiddenAtRef.current = Date.now()
-            } else if (document.visibilityState === "visible") {
-                void attemptForegroundRefresh()
+            if (document.visibilityState === "visible") {
+                void checkSessionOnWake()
             }
         }
 
         const onPageShow = (e: PageTransitionEvent) => {
             if (e.persisted) {
-                void attemptForegroundRefresh()
+                void checkSessionOnWake()
             }
         }
 
+        const onFocus = () => {
+            void checkSessionOnWake()
+        }
+
         const onOnline = () => {
-            void attemptForegroundRefresh()
+            void checkSessionOnWake()
         }
 
         document.addEventListener("visibilitychange", onVisibilityChange)
         window.addEventListener("pageshow", onPageShow)
+        window.addEventListener("focus", onFocus)
         window.addEventListener("online", onOnline)
         return () => {
             document.removeEventListener("visibilitychange", onVisibilityChange)
             window.removeEventListener("pageshow", onPageShow)
+            window.removeEventListener("focus", onFocus)
             window.removeEventListener("online", onOnline)
         }
-    }, [user, session?.expires_at])
+    }, [user])
 
     // Auth state listener
     useEffect(() => {
@@ -371,7 +386,8 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
                 setIsLocked(false)
                 localStorage.removeItem('vault_locked')
                 if (event === 'TOKEN_REFRESHED' && !session) {
-                    setSessionExpiredNotice(SESSION_EXPIRED_MESSAGE)
+                    recordAuthIssue("REFRESH_REVOKED")
+                    setSessionExpiredNotice(formatSessionExpired("REFRESH_REVOKED"))
                 }
             } else {
                 setSession(session)
@@ -394,8 +410,9 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
             try {
                 const { data: { session: currentSession }, error } = await supabase.auth.getSession()
                 if (error && isRefreshFailureError(error)) {
+                    recordAuthIssue("REFRESH_REVOKED")
                     await supabase.auth.signOut({ scope: "local" }).catch(() => {})
-                    setSessionExpiredNotice(SESSION_EXPIRED_MESSAGE)
+                    setSessionExpiredNotice(formatSessionExpired("REFRESH_REVOKED"))
                 }
                 if (!initialized) {
                     setSession(currentSession)
@@ -405,10 +422,11 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
                 }
             } catch (err: any) {
                 if (isRefreshFailureError(err)) {
+                    recordAuthIssue("REFRESH_REVOKED")
                     await supabase.auth.signOut({ scope: "local" }).catch(() => {})
                     setSession(null)
                     setUser(null)
-                    setSessionExpiredNotice(SESSION_EXPIRED_MESSAGE)
+                    setSessionExpiredNotice(formatSessionExpired("REFRESH_REVOKED"))
                 }
                 setLoading(false)
                 initialized = true

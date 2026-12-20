@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect } from "react"
+import { loadLastAuthIssue, type LastAuthIssue } from "@/lib/session-lock"
 import { Save, User } from "lucide-react"
 import ChangePasswordModal from "./modals/change-password-modal"
 import TwoFactorAuthModal from "./modals/two-factor-auth-modal"
@@ -18,6 +19,11 @@ export default function UserSettings() {
     phone: "",
     address: "",
   })
+  const [lastAuthIssue, setLastAuthIssue] = useState<LastAuthIssue | null>(null)
+
+  useEffect(() => {
+    setLastAuthIssue(loadLastAuthIssue())
+  }, [])
 
   // Load user data on mount
   useEffect(() => {
@@ -123,6 +129,12 @@ export default function UserSettings() {
 
       <div className="bg-[#2a2a2a] rounded-lg p-6">
         <h2 className="text-xl font-semibold mb-4">Profile Information</h2>
+
+        {lastAuthIssue && (
+          <div className="mb-4 rounded-lg bg-[#2a2a2a] border border-gray-700 px-3 py-2 text-xs text-gray-300">
+            Last auth issue: <strong>{lastAuthIssue.code}</strong> · {new Date(lastAuthIssue.time).toLocaleString()} ({lastAuthIssue.online ? "online" : "offline"})
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
