@@ -147,6 +147,14 @@ export function buildSlhMenuGroups(opts?: { isAdmin?: boolean }): SlhMenuGroup[]
         ...(opts?.isAdmin
           ? [
               {
+                id: "admin-page",
+                label: "Admin",
+                href: "/admin",
+                iconId: "settings",
+                keywords: ["admin", "users", "egress", "audit", "app access"],
+                adminOnly: true,
+              },
+              {
                 id: "slh-app-map",
                 label: "SLH App Map (Admin)",
                 href: "/?page=type-app-dev-journal&view=slh-apps",

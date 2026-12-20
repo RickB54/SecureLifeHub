@@ -1,8 +1,8 @@
 "use client"
 
 import React, { useEffect, useState } from "react"
-import { useRouter } from "next/navigation"
-import { ChevronDown, ChevronRight, ExternalLink, Settings } from "lucide-react"
+import { usePathname, useRouter } from "next/navigation"
+import { ChevronDown, ChevronRight, ExternalLink, Settings, Shield } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import {
   EGRESS_SNAPSHOT_UPDATED_EVENT,
@@ -34,6 +34,8 @@ interface AdminEgressBarProps {
 export function AdminEgressBar({ onOpenSettings, slimPinned = false }: AdminEgressBarProps) {
   const { user, isAdmin } = useAuth()
   const router = useRouter()
+  const pathname = usePathname()
+  const onAdminPage = pathname === "/admin"
   const isAllowed = Boolean(isAdmin && user?.id && isEgressAdminEmail(user.email))
 
   const [row, setRow] = useState<EgressMonitorRow | null>(null)
@@ -177,6 +179,21 @@ export function AdminEgressBar({ onOpenSettings, slimPinned = false }: AdminEgre
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {!onAdminPage && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                router.push("/admin")
+              }}
+              aria-label="Open Admin page"
+              title="Open Admin page"
+              className="text-[11px] font-semibold text-emerald-200 hover:text-white inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 whitespace-nowrap cursor-pointer"
+            >
+              <Shield className="h-3 w-3 text-emerald-300 shrink-0" />
+              <span>Admin</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={goToEgressSettings}

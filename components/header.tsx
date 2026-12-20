@@ -1,12 +1,14 @@
 "use client"
 
 import { useState } from "react"
+import { usePathname, useRouter } from "next/navigation"
 import { Lock, Clock, Moon, Sun, User, Menu, ChevronDown, ArrowLeft, Settings, Maximize, Minimize, HelpCircle, Shield, LayoutDashboard, Star } from "lucide-react"
 import { HealthTooltip } from "./health-ui/health-tooltip"
 import { useUnifiedFavorites } from "@/lib/dashboard-settings"
 import { resolveCurrentPageFavoriteId } from "@/lib/favoritable-pages"
 
 import { useAuth } from "./auth-provider"
+import { isAdminPanelEmail } from "@/lib/admin-activity-tracker"
 import Logo from "./logo"
 import { useLogoTapAction } from "@/lib/appearance-settings"
 
@@ -43,6 +45,10 @@ export default function Header({
   const [imgError, setImgError] = useState(false)
   const [logoTapAction] = useLogoTapAction()
   const { user, timeLeft } = useAuth()
+  const router = useRouter()
+  const pathname = usePathname()
+  const isOwnerAdmin = isAdminPanelEmail(user?.email)
+  const isOnAdminPage = pathname === "/admin"
   const { isFavorite, toggleFavorite } = useUnifiedFavorites(user?.id)
   const currentFavId = resolveCurrentPageFavoriteId(activePage)
   const currentIsFav = isFavorite(currentFavId)
@@ -192,6 +198,24 @@ export default function Header({
           </div>
         </div>
         <div className="flex items-center gap-0.5 sm:gap-1.5 md:gap-4 min-w-0 justify-end">
+          {isOwnerAdmin && (
+            <button
+              type="button"
+              onClick={() => router.push("/admin")}
+              aria-label="Admin"
+              title="Admin Page"
+              className={`flex items-center gap-1 p-1 md:px-2 md:py-1.5 rounded-xl transition-all shrink-0 cursor-pointer ${
+                isOnAdminPage
+                  ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/40"
+                  : theme === "light"
+                    ? "text-gray-700 hover:bg-emerald-50 hover:text-emerald-700"
+                    : "text-emerald-300 hover:bg-emerald-500/10 hover:text-emerald-200"
+              }`}
+            >
+              <Shield className="h-4 w-4 md:h-5 md:w-5" />
+              <span className="text-xs font-bold hidden md:inline">Admin</span>
+            </button>
+          )}
           <button
             onClick={onOpenHelp}
             className={`flex items-center gap-1 p-1 md:px-2 md:py-1.5 rounded-xl transition-all shrink-0 ${theme === "light" ? "text-gray-600 hover:bg-blue-50 hover:text-blue-600" : "text-gray-300 hover:bg-blue-500/10 hover:text-blue-400"}`}
