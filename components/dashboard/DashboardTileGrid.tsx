@@ -87,6 +87,7 @@ import { ComingUpSettingsModal } from "./ComingUpSettingsModal"
 import { InsightsSection } from "./InsightsSection"
 import { AdminUsersPanel } from "./AdminUsersPanel"
 import { UserNotesBanner } from "./UserNotesBanner"
+import { GuidedTourOverlay } from "./GuidedTourOverlay"
 import { initUserActivityTracking, isAdminPanelEmail, recordAppOpen } from "@/lib/admin-activity-tracker"
 import { useUserAppAccess } from "@/lib/user-app-access"
 import { computeDashboardTodayStrip, computeTileQuickView } from "@/lib/dashboard-quick-views"
@@ -1031,6 +1032,8 @@ export function DashboardTileGrid({
 
       {/* UNREAD ADMIN NOTES BANNER (checked once per session, LIMIT 5, hidden when none) */}
       <UserNotesBanner userId={user?.id} />
+      {/* STATIC ZERO-EGRESS GUIDED TOUR (first sign-in only, replay from Settings) */}
+      <GuidedTourOverlay userId={user?.id} />
 
       {/* COMPACT STACKED TODAY & COMING UP LISTS (zero horizontal scroll, fits 360-412px phones cleanly) */}
       {(() => {

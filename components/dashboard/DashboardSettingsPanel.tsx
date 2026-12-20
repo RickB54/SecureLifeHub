@@ -52,6 +52,12 @@ import {
   type AdminDisplayPrefs,
 } from "@/lib/admin-activity-tracker"
 import {
+  getAllTourAppOptions,
+  isShowTourOnFirstSignIn,
+  setShowTourOnFirstSignIn,
+  triggerGuidedTour,
+} from "@/lib/guided-tour-config"
+import {
   FAVORITABLE_PAGES,
   getGroupedFavoritablePages,
   getSubPagesForParent,
@@ -303,6 +309,13 @@ export function DashboardSettingsPanel({
   const [adminHelpOpen, setAdminHelpOpen] = useState(false)
   const [adminLastChecked, setAdminLastChecked] = useState<string | null>(null)
   const [adminEgressStats, setAdminEgressStats] = useState(() => loadPanelEgressStats())
+  const [tourFirstSignIn, setTourFirstSignIn] = useState(true)
+  const [tourAppId, setTourAppId] = useState("type-health-records")
+  const tourApps = useMemo(() => getAllTourAppOptions(), [])
+
+  useEffect(() => {
+    setTourFirstSignIn(isShowTourOnFirstSignIn(userId))
+  }, [userId])
 
   useEffect(() => {
     if (!isAdmin) return
@@ -1013,6 +1026,57 @@ export function DashboardSettingsPanel({
             <InsightsSettingsSection />
           </div>
         )}
+      </div>
+
+      {/* SECTION 3D: DEMO / GUIDED TOUR (static, zero egress, localStorage per user) */}
+      <div className="rounded-2xl border border-blue-500/25 bg-slate-900/60 p-3 space-y-2.5">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h4 className="text-xs font-black uppercase tracking-wider text-blue-300">Demo / Guided tour</h4>
+          <label className="flex items-center gap-2 text-[11px] text-slate-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={tourFirstSignIn}
+              aria-label="Show tour on first sign-in"
+              onChange={(e) => {
+                const next = e.target.checked
+                setTourFirstSignIn(next)
+                setShowTourOnFirstSignIn(userId, next)
+              }}
+              className="accent-blue-500"
+            />
+            <span>Show tour on first sign-in</span>
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => triggerGuidedTour("dashboard")}
+            className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white cursor-pointer"
+          >
+            Replay dashboard tour
+          </button>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <select
+              value={tourAppId}
+              aria-label="Select an app to tour"
+              onChange={(e) => setTourAppId(e.target.value)}
+              className="h-8 px-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+            >
+              {tourApps.map((a) => (
+                <option key={a.id} value={a.id}>{a.label}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => triggerGuidedTour("app", tourAppId)}
+              className="h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-100 cursor-pointer"
+            >
+              Tour an app
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* SECTION 4: APPS ORDER & VISIBILITY */}
