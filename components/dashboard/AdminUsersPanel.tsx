@@ -940,6 +940,7 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
                 onPrune={() => void handlePrune()}
                 onCleanupTestData={() => void handleCleanupTestData()}
                 onViewSentNotes={() => void handleToggleSentNotes()}
+                onOpenHelp={() => setHelpOpen(true)}
                 onOpenInDashboardSettings={() => {
                   const el = document.getElementById("settings-users-egress-admin")
                   if (el) el.scrollIntoView({ behavior: "smooth", block: "start" })

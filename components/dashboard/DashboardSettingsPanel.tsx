@@ -997,6 +997,7 @@ export function DashboardSettingsPanel({
                 settingsRow={null}
                 egressStats={adminEgressStats}
                 lastCheckedAt={adminLastChecked}
+                onOpenHelp={() => setAdminHelpOpen(true)}
               />
             </div>
           )}

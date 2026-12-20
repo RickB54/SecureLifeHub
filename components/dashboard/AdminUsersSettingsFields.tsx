@@ -1,7 +1,7 @@
 "use client"
 
-import React, { useState } from "react"
-import { ChevronDown, ChevronRight, ExternalLink, Mail, RotateCcw, Trash2 } from "lucide-react"
+import React, { useEffect, useRef, useState } from "react"
+import { ChevronDown, ChevronRight, ExternalLink, Info, Mail, RotateCcw, Trash2 } from "lucide-react"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import {
   WHY_THESE_NUMBERS_TEXT,
@@ -16,6 +16,100 @@ import {
 } from "@/lib/admin-activity-tracker"
 import { APP_ACCESS_CATALOG, APP_ACCESS_GROUPS } from "@/lib/user-app-access"
 
+function SettingInfoTip({ label, text }: { label: string; text: string }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLSpanElement | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onDocClick = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false)
+    }
+    document.addEventListener("mousedown", onDocClick)
+    window.addEventListener("keydown", onKey)
+    return () => {
+      document.removeEventListener("mousedown", onDocClick)
+      window.removeEventListener("keydown", onKey)
+    }
+  }, [open])
+
+  return (
+    <span
+      ref={ref}
+      className="relative inline-flex items-center shrink-0"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+    >
+      <button
+        type="button"
+        onClick={(e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          setOpen((v) => !v)
+        }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        aria-label={`About ${label}`}
+        aria-expanded={open}
+        className="p-0.5 rounded-full text-slate-400 hover:text-blue-300 focus:text-blue-300 focus:outline-none focus:ring-1 focus:ring-blue-400 cursor-pointer"
+      >
+        <Info className="h-3 w-3" />
+      </button>
+      {open && (
+        <span
+          role="tooltip"
+          className="absolute z-50 left-0 top-full mt-1 w-60 max-w-[80vw] rounded-lg bg-slate-950 border border-slate-700 p-2 text-[10px] leading-relaxed text-slate-200 shadow-xl font-normal normal-case tracking-normal"
+        >
+          {text}
+        </span>
+      )}
+    </span>
+  )
+}
+
+const SETTING_TIPS = {
+  dataLimit:
+    "Soft per-user database storage warning limit (recommended: 25 MB). Users approaching this limit show a warning badge; nothing is blocked or deleted.",
+  egressLimit:
+    "Soft per-user 30-day estimated egress warning limit (recommended: 300 MB). Helps spot heavy report or file re-opening before hitting the 5 GB monthly plan limit.",
+  plannedUsers:
+    "Expected number of real users for capacity math. Updates the helper lines showing total database and egress share (never affects limits or queries).",
+  warnPct:
+    "Early egress warning threshold as a percentage of the 30-day limit (default: 50%). Shows a soft notice chip on the user row and header.",
+  amberPct:
+    "High egress warning threshold (default: 75%). Turns the user's egress bar amber so you know to check in soon.",
+  redPct:
+    "Critical egress warning threshold (default: 90%). Turns the user's egress bar red so you can send a friendly heads-up.",
+  dailyCheckCap:
+    "Maximum number of Check now calls allowed per day (1–10, default: 2). Protects Supabase egress by preventing accidental repeated scans.",
+  mode:
+    "ON-DEMAND (default) makes zero automatic reads until you tap Check now. LIVE runs one summary check on first expand per session (never polls).",
+  monitoring:
+    "Master switch for usage monitoring. Turning it OFF stops all tracking writes, note checks, and panel reads for everyone.",
+  collectUsage:
+    "Turns per-app open counts and estimated response-size tracking on or off for all users. Content is never collected.",
+  notesEnabled:
+    "Turns user note checks and the unread message banner on or off across the app. Existing notes remain stored safely.",
+  inactiveDays:
+    "Number of days without signing in before a real user is flagged as Inactive (default: 30). Display-only warning; accounts stay active.",
+  pruneOldData:
+    "Manually deletes daily activity and session rows older than 90 days to keep database size small. Never deletes accounts or app content.",
+} as const
+
+const QUICK_TIPS: Array<{ situation: string; setting: string }> = [
+  { situation: "Keep Supabase egress as low as possible", setting: "Mode: ON-DEMAND, Daily check cap: 1–2" },
+  { situation: "Pause all tracking and note checks immediately", setting: "Monitoring enabled: OFF" },
+  { situation: "Stop collecting usage while keeping admin notes on", setting: "Collect usage: OFF (leave Monitoring ON)" },
+  { situation: "Plan capacity for more or fewer real users", setting: "Planned users + Reset to recommended" },
+  { situation: "Get earlier or later heads-up before limits", setting: "Warn / Amber / Red % (default 50 / 75 / 90)" },
+  { situation: "One person legitimately uses more space or data", setting: "Data limit / Egress 30d (per-user or global)" },
+  { situation: "Hide test accounts from counts and totals", setting: "Hide test accounts / Include test in totals: OFF" },
+  { situation: "Free up old usage history (> 90 days)", setting: "Prune old data now" },
+]
+
 export function AdminUsersSettingsFields({
   prefs,
   onChangePrefs,
@@ -27,6 +121,7 @@ export function AdminUsersSettingsFields({
   onCleanupTestData,
   onViewSentNotes,
   onOpenInDashboardSettings,
+  onOpenHelp,
   compact = false,
 }: {
   prefs: AdminDisplayPrefs
@@ -39,9 +134,11 @@ export function AdminUsersSettingsFields({
   onCleanupTestData?: () => void
   onViewSentNotes?: () => void
   onOpenInDashboardSettings?: () => void
+  onOpenHelp?: () => void
   compact?: boolean
 }) {
   const [whyOpen, setWhyOpen] = useState(false)
+  const [tipsOpen, setTipsOpen] = useState(false)
   const math = computePlannedUsersMath(prefs.plannedUsers, prefs.softLimitDataMb, prefs.softLimitEgressMb)
 
   const handleResetRecommended = () => {
@@ -61,6 +158,43 @@ export function AdminUsersSettingsFields({
 
   return (
     <div className={`space-y-3 text-[11px] text-white ${compact ? "" : "p-1"}`}>
+      {/* Quick tips card (collapsible, static text only, zero network requests) */}
+      <div className="rounded-xl bg-blue-950/35 border border-blue-500/25 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setTipsOpen((v) => !v)}
+          aria-expanded={tipsOpen}
+          className="w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left text-[11px] font-bold text-blue-200 hover:bg-blue-900/20 cursor-pointer"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            {tipsOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            Quick tips: which setting should I change?
+          </span>
+          <span className="text-[10px] font-normal text-blue-300/80">{tipsOpen ? "Hide" : "Show"}</span>
+        </button>
+        {tipsOpen && (
+          <div className="px-2.5 pb-2.5 pt-1 border-t border-blue-500/20 space-y-2 text-[10px]">
+            <ul className="space-y-1 text-slate-300">
+              {QUICK_TIPS.map((tip, i) => (
+                <li key={i} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 py-0.5 border-b border-white/5 last:border-b-0">
+                  <span>{tip.situation}</span>
+                  <span className="font-bold text-blue-200 shrink-0">→ {tip.setting}</span>
+                </li>
+              ))}
+            </ul>
+            {onOpenHelp && (
+              <button
+                type="button"
+                onClick={onOpenHelp}
+                className="text-[10px] font-bold text-blue-300 hover:text-blue-200 underline cursor-pointer"
+              >
+                Open full Admin Panel Help
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Summary line */}
       <div className="rounded-lg bg-slate-900/90 border border-slate-800 px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-300">
         <span>
@@ -93,90 +227,96 @@ export function AdminUsersSettingsFields({
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-          <HealthTooltip content="Soft warning limit for stored data per user (recommended: 25 MB).">
-            <label className="space-y-0.5 block">
-              <span className="text-[10px] text-slate-400">Data limit (MB)</span>
-              <input
-                type="number"
-                min={5}
-                max={500}
-                aria-label="Global data soft limit MB"
-                value={prefs.softLimitDataMb}
-                onChange={(e) => onChangePrefs({ ...prefs, softLimitDataMb: Math.max(5, Number(e.target.value || 25)) })}
-                className="w-full h-7 px-2 rounded bg-slate-900 border border-slate-700 text-white"
-              />
-            </label>
-          </HealthTooltip>
-          <HealthTooltip content="Soft warning limit for 30-day estimated egress per user (recommended: 300 MB).">
-            <label className="space-y-0.5 block">
-              <span className="text-[10px] text-slate-400">Egress 30d (MB)</span>
-              <input
-                type="number"
-                min={10}
-                max={50000}
-                aria-label="Global egress soft limit MB"
-                value={prefs.softLimitEgressMb}
-                onChange={(e) => onChangePrefs({ ...prefs, softLimitEgressMb: Math.max(10, Number(e.target.value || 300)) })}
-                className="w-full h-7 px-2 rounded bg-slate-900 border border-slate-700 text-white"
-              />
-            </label>
-          </HealthTooltip>
-          <HealthTooltip content="Planned number of real users for capacity math (default: 10).">
-            <label className="space-y-0.5 block">
-              <span className="text-[10px] text-slate-400">Planned users</span>
-              <input
-                type="number"
-                min={1}
-                max={100}
-                aria-label="Planned real users"
-                value={prefs.plannedUsers}
-                onChange={(e) => onChangePrefs({ ...prefs, plannedUsers: Math.max(1, Number(e.target.value || 10)) })}
-                className="w-full h-7 px-2 rounded bg-slate-900 border border-slate-700 text-white"
-              />
-            </label>
-          </HealthTooltip>
-          <HealthTooltip content="Early egress warning threshold (default: 50%).">
-            <label className="space-y-0.5 block">
-              <span className="text-[10px] text-slate-400">Warn (%)</span>
-              <input
-                type="number"
-                min={10}
-                max={95}
-                aria-label="Egress warning threshold"
-                value={prefs.egressWarnPct}
-                onChange={(e) => onChangePrefs({ ...prefs, egressWarnPct: Math.min(95, Math.max(10, Number(e.target.value || 50))) })}
-                className="w-full h-7 px-2 rounded bg-slate-900 border border-slate-700 text-white"
-              />
-            </label>
-          </HealthTooltip>
-          <HealthTooltip content="Amber escalation threshold (default: 75%).">
-            <label className="space-y-0.5 block">
-              <span className="text-[10px] text-slate-400">Amber (%)</span>
-              <input
-                type="number"
-                min={20}
-                max={99}
-                aria-label="Egress amber threshold"
-                value={prefs.egressAmberPct}
-                onChange={(e) => onChangePrefs({ ...prefs, egressAmberPct: Math.min(99, Math.max(20, Number(e.target.value || 75))) })}
-                className="w-full h-7 px-2 rounded bg-slate-900 border border-slate-700 text-white"
-              />
-            </label>
-          </HealthTooltip>
-          <HealthTooltip content="Red critical threshold (default: 90%).">
-            <label className="space-y-0.5 block">
-              <span className="text-[10px] text-slate-400">Red (%)</span>
-              <input
-                type="number"
-                min={30}
-                max={100}
-                aria-label="Egress red threshold"
-                value={prefs.egressRedPct}
-                onChange={(e) => onChangePrefs({ ...prefs, egressRedPct: Math.min(100, Math.max(30, Number(e.target.value || 90))) })}
-                className="w-full h-7 px-2 rounded bg-slate-900 border border-slate-700 text-white"
-              />
-            </label>
-          </HealthTooltip>
+          <label className="space-y-0.5 block">
+            <span className="text-[10px] text-slate-400 inline-flex items-center gap-1">
+              Data limit (MB)
+              <SettingInfoTip label="Data limit (MB)" text={SETTING_TIPS.dataLimit} />
+            </span>
+            <input
+              type="number"
+              min={5}
+              max={500}
+              aria-label="Global data soft limit MB"
+              value={prefs.softLimitDataMb}
+              onChange={(e) => onChangePrefs({ ...prefs, softLimitDataMb: Math.max(5, Number(e.target.value || 25)) })}
+              className="w-full h-7 px-2 rounded bg-slate-900 border border-slate-700 text-white"
+            />
+          </label>
+          <label className="space-y-0.5 block">
+            <span className="text-[10px] text-slate-400 inline-flex items-center gap-1">
+              Egress 30d (MB)
+              <SettingInfoTip label="Egress 30d (MB)" text={SETTING_TIPS.egressLimit} />
+            </span>
+            <input
+              type="number"
+              min={10}
+              max={50000}
+              aria-label="Global egress soft limit MB"
+              value={prefs.softLimitEgressMb}
+              onChange={(e) => onChangePrefs({ ...prefs, softLimitEgressMb: Math.max(10, Number(e.target.value || 300)) })}
+              className="w-full h-7 px-2 rounded bg-slate-900 border border-slate-700 text-white"
+            />
+          </label>
+          <label className="space-y-0.5 block">
+            <span className="text-[10px] text-slate-400 inline-flex items-center gap-1">
+              Planned users
+              <SettingInfoTip label="Planned users" text={SETTING_TIPS.plannedUsers} />
+            </span>
+            <input
+              type="number"
+              min={1}
+              max={100}
+              aria-label="Planned real users"
+              value={prefs.plannedUsers}
+              onChange={(e) => onChangePrefs({ ...prefs, plannedUsers: Math.max(1, Number(e.target.value || 10)) })}
+              className="w-full h-7 px-2 rounded bg-slate-900 border border-slate-700 text-white"
+            />
+          </label>
+          <label className="space-y-0.5 block">
+            <span className="text-[10px] text-slate-400 inline-flex items-center gap-1">
+              Warn (%)
+              <SettingInfoTip label="Warn (%)" text={SETTING_TIPS.warnPct} />
+            </span>
+            <input
+              type="number"
+              min={10}
+              max={95}
+              aria-label="Egress warning threshold"
+              value={prefs.egressWarnPct}
+              onChange={(e) => onChangePrefs({ ...prefs, egressWarnPct: Math.min(95, Math.max(10, Number(e.target.value || 50))) })}
+              className="w-full h-7 px-2 rounded bg-slate-900 border border-slate-700 text-white"
+            />
+          </label>
+          <label className="space-y-0.5 block">
+            <span className="text-[10px] text-slate-400 inline-flex items-center gap-1">
+              Amber (%)
+              <SettingInfoTip label="Amber (%)" text={SETTING_TIPS.amberPct} />
+            </span>
+            <input
+              type="number"
+              min={20}
+              max={99}
+              aria-label="Egress amber threshold"
+              value={prefs.egressAmberPct}
+              onChange={(e) => onChangePrefs({ ...prefs, egressAmberPct: Math.min(99, Math.max(20, Number(e.target.value || 75))) })}
+              className="w-full h-7 px-2 rounded bg-slate-900 border border-slate-700 text-white"
+            />
+          </label>
+          <label className="space-y-0.5 block">
+            <span className="text-[10px] text-slate-400 inline-flex items-center gap-1">
+              Red (%)
+              <SettingInfoTip label="Red (%)" text={SETTING_TIPS.redPct} />
+            </span>
+            <input
+              type="number"
+              min={30}
+              max={100}
+              aria-label="Egress red threshold"
+              value={prefs.egressRedPct}
+              onChange={(e) => onChangePrefs({ ...prefs, egressRedPct: Math.min(100, Math.max(30, Number(e.target.value || 90))) })}
+              className="w-full h-7 px-2 rounded bg-slate-900 border border-slate-700 text-white"
+            />
+          </label>
         </div>
 
         <div className="text-[10px] text-slate-300 space-y-0.5 pt-1">
@@ -208,90 +348,96 @@ export function AdminUsersSettingsFields({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
           {settingsRow && onChangeSettingsRow ? (
             <>
-              <HealthTooltip content="Turn OFF to stop all tracking writes, note checks, and panel reads.">
-                <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
-                  <span>Monitoring enabled</span>
-                  <input
-                    type="checkbox"
-                    aria-label="Monitoring master switch"
-                    checked={settingsRow.monitoring_enabled}
-                    onChange={(e) => onChangeSettingsRow({ monitoring_enabled: e.target.checked })}
-                    className="accent-emerald-500"
-                  />
-                </label>
-              </HealthTooltip>
-              <HealthTooltip content="ON-DEMAND makes zero automatic reads. LIVE reads once on first expand per session.">
-                <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
-                  <span>Mode</span>
-                  <select
-                    aria-label="Monitoring mode"
-                    value={settingsRow.mode}
-                    onChange={(e) => onChangeSettingsRow({ mode: e.target.value as "on_demand" | "live" })}
-                    className="h-7 px-1.5 rounded bg-slate-950 border border-slate-700 text-white"
-                  >
-                    <option value="on_demand">ON-DEMAND</option>
-                    <option value="live">LIVE</option>
-                  </select>
-                </label>
-              </HealthTooltip>
-              <HealthTooltip content="Maximum Check now calls allowed per day (1-10).">
-                <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
-                  <span>Daily check cap</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={10}
-                    aria-label="Daily check cap"
-                    value={settingsRow.daily_check_cap}
-                    onChange={(e) => onChangeSettingsRow({ daily_check_cap: Math.min(10, Math.max(1, Number(e.target.value || 2))) })}
-                    className="w-14 h-7 px-2 rounded bg-slate-950 border border-slate-700 text-white"
-                  />
-                </label>
-              </HealthTooltip>
-              <HealthTooltip content="Stop or resume collecting app opens and response sizes from users.">
-                <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
-                  <span>Collect usage</span>
-                  <input
-                    type="checkbox"
-                    aria-label="Collect usage from users"
-                    checked={settingsRow.collect_usage}
-                    onChange={(e) => onChangeSettingsRow({ collect_usage: e.target.checked })}
-                    className="accent-emerald-500"
-                  />
-                </label>
-              </HealthTooltip>
-              <HealthTooltip content="Enable or pause user note checks.">
-                <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
-                  <span>Notes enabled</span>
-                  <input
-                    type="checkbox"
-                    aria-label="Enable user notes"
-                    checked={settingsRow.notes_enabled}
-                    onChange={(e) => onChangeSettingsRow({ notes_enabled: e.target.checked })}
-                    className="accent-emerald-500"
-                  />
-                </label>
-              </HealthTooltip>
+              <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
+                <span className="inline-flex items-center gap-1">
+                  Monitoring enabled
+                  <SettingInfoTip label="Monitoring enabled" text={SETTING_TIPS.monitoring} />
+                </span>
+                <input
+                  type="checkbox"
+                  aria-label="Monitoring master switch"
+                  checked={settingsRow.monitoring_enabled}
+                  onChange={(e) => onChangeSettingsRow({ monitoring_enabled: e.target.checked })}
+                  className="accent-emerald-500"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
+                <span className="inline-flex items-center gap-1">
+                  Mode
+                  <SettingInfoTip label="Mode" text={SETTING_TIPS.mode} />
+                </span>
+                <select
+                  aria-label="Monitoring mode"
+                  value={settingsRow.mode}
+                  onChange={(e) => onChangeSettingsRow({ mode: e.target.value as "on_demand" | "live" })}
+                  className="h-7 px-1.5 rounded bg-slate-950 border border-slate-700 text-white"
+                >
+                  <option value="on_demand">ON-DEMAND</option>
+                  <option value="live">LIVE</option>
+                </select>
+              </label>
+              <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
+                <span className="inline-flex items-center gap-1">
+                  Daily check cap
+                  <SettingInfoTip label="Daily check cap" text={SETTING_TIPS.dailyCheckCap} />
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  aria-label="Daily check cap"
+                  value={settingsRow.daily_check_cap}
+                  onChange={(e) => onChangeSettingsRow({ daily_check_cap: Math.min(10, Math.max(1, Number(e.target.value || 2))) })}
+                  className="w-14 h-7 px-2 rounded bg-slate-950 border border-slate-700 text-white"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
+                <span className="inline-flex items-center gap-1">
+                  Collect usage
+                  <SettingInfoTip label="Collect usage" text={SETTING_TIPS.collectUsage} />
+                </span>
+                <input
+                  type="checkbox"
+                  aria-label="Collect usage from users"
+                  checked={settingsRow.collect_usage}
+                  onChange={(e) => onChangeSettingsRow({ collect_usage: e.target.checked })}
+                  className="accent-emerald-500"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
+                <span className="inline-flex items-center gap-1">
+                  Notes enabled
+                  <SettingInfoTip label="Notes enabled" text={SETTING_TIPS.notesEnabled} />
+                </span>
+                <input
+                  type="checkbox"
+                  aria-label="Enable user notes"
+                  checked={settingsRow.notes_enabled}
+                  onChange={(e) => onChangeSettingsRow({ notes_enabled: e.target.checked })}
+                  className="accent-emerald-500"
+                />
+              </label>
             </>
           ) : (
             <div className="sm:col-span-2 text-[10px] text-slate-400 p-2 rounded-lg bg-slate-900 border border-slate-800">
               Open the Users panel gear and run Check now to load live database switches.
             </div>
           )}
-          <HealthTooltip content="Days without sign-in before flagging a user as Inactive.">
-            <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
-              <span>Inactive (days)</span>
-              <input
-                type="number"
-                min={7}
-                max={365}
-                aria-label="Inactive days threshold"
-                value={prefs.inactiveDays}
-                onChange={(e) => onChangePrefs({ ...prefs, inactiveDays: Math.max(7, Number(e.target.value || 30)) })}
-                className="w-16 h-7 px-2 rounded bg-slate-950 border border-slate-700 text-white"
-              />
-            </label>
-          </HealthTooltip>
+          <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
+            <span className="inline-flex items-center gap-1">
+              Inactive (days)
+              <SettingInfoTip label="Inactive (days)" text={SETTING_TIPS.inactiveDays} />
+            </span>
+            <input
+              type="number"
+              min={7}
+              max={365}
+              aria-label="Inactive days threshold"
+              value={prefs.inactiveDays}
+              onChange={(e) => onChangePrefs({ ...prefs, inactiveDays: Math.max(7, Number(e.target.value || 30)) })}
+              className="w-16 h-7 px-2 rounded bg-slate-950 border border-slate-700 text-white"
+            />
+          </label>
         </div>
 
         <div className="flex items-center justify-between gap-2 flex-wrap text-[10px] text-slate-400 pt-1">
@@ -299,7 +445,7 @@ export function AdminUsersSettingsFields({
             Last prune: <strong className="text-slate-200">{formatDateTimeLocal(prefs.lastPruneAt)}</strong>
           </span>
           {onPrune && (
-            <HealthTooltip content="Delete activity and session rows older than 90 days.">
+            <span className="inline-flex items-center gap-1">
               <button
                 type="button"
                 onClick={onPrune}
@@ -308,7 +454,8 @@ export function AdminUsersSettingsFields({
               >
                 <Trash2 className="h-3 w-3" /> Prune old data now
               </button>
-            </HealthTooltip>
+              <SettingInfoTip label="Prune old data now" text={SETTING_TIPS.pruneOldData} />
+            </span>
           )}
         </div>
       </div>
