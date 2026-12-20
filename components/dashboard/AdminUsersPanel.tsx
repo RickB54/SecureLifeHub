@@ -87,6 +87,7 @@ import {
 import {
   APP_ACCESS_CATALOG,
   APP_ACCESS_GROUPS,
+  computeDefaultDisabledApps,
   getEnabledAppCount,
   saveUserAppAccessBatch,
 } from "@/lib/user-app-access"
@@ -477,7 +478,8 @@ export function AdminUsersPanel({
     if (!email) return
     if (!window.confirm(`Send an invite email to ${email}?`)) return
     setAccountBusyKey("invite")
-    const res = await invokeAdminUserAction("invite_user", { email })
+    const disabledAppIds = computeDefaultDisabledApps(prefs.newUserDefaultMode, prefs.newUserAllowedAppIds)
+    const res = await invokeAdminUserAction("invite_user", { email, disabled_app_ids: disabledAppIds })
     setAccountBusyKey(null)
     if (res.ok) {
       toast.success(`Invited ${email} at ${formatDateTimeLocal(new Date().toISOString())}`)
@@ -492,10 +494,11 @@ export function AdminUsersPanel({
     if (!email) return
     if (!window.confirm(`Create confirmed account for ${email} with a temporary password?`)) return
     setAccountBusyKey("create")
+    const disabledAppIds = computeDefaultDisabledApps(prefs.newUserDefaultMode, prefs.newUserAllowedAppIds)
     const res = await invokeAdminUserAction("create_user", {
       email,
       first_name: createFirstNameInput.trim(),
-      disabled_app_ids: prefs.newUserDefaultMode === "selected" ? [] : [],
+      disabled_app_ids: disabledAppIds,
     })
     setAccountBusyKey(null)
     if (!res.ok) {

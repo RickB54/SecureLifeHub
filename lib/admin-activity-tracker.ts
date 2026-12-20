@@ -1,4 +1,17 @@
 import { supabase } from "./supabase"
+import { APP_ACCESS_CATALOG } from "./user-app-access"
+import { recordSyncStatus } from "./sync-status-registry"
+
+export const NEW_USER_EXCLUDED_APP_IDS = [
+  "type-app-dev-journal",
+  "type-social-security",
+  "type-ag-tracker",
+] as const
+
+export function getDefaultNewUserAllowedAppIds(): string[] {
+  const excluded = new Set<string>(NEW_USER_EXCLUDED_APP_IDS)
+  return APP_ACCESS_CATALOG.map((a) => a.id).filter((id) => !excluded.has(id))
+}
 
 export const ADMIN_PANEL_OWNER_EMAIL = "rberube54@gmail.com"
 export const ADMIN_PANEL_BUILD = "e9713cd"
@@ -370,8 +383,8 @@ export function getDefaultAdminDisplayPrefs(): AdminDisplayPrefs {
     mailtoSubject: "Message from SecureLifeHub",
     showRelativeHints: true,
     defaultCollapsed: true,
-    newUserDefaultMode: "all",
-    newUserAllowedAppIds: [],
+    newUserDefaultMode: "selected",
+    newUserAllowedAppIds: getDefaultNewUserAllowedAppIds(),
     requirePasswordChangeOnTemp: true,
     showDeleteUser: false,
     allowInvites: true,
@@ -790,9 +803,11 @@ export async function flushUserActivity(useBeacon = false): Promise<boolean> {
       .from("user_activity_daily")
       .upsert(rows, { onConflict: "user_id,day,app_id" })
     if (error) {
+      recordSyncStatus("admin", { ok: false, error: error.message, table: "user_activity_daily" })
       activityState.dirty = true
       return false
     }
+    recordSyncStatus("admin", { ok: true, table: "user_activity_daily" })
     return true
   } catch {
     activityState.dirty = true

@@ -17,6 +17,8 @@ export interface ResolvedNavResult {
 
 const STATIC_ROUTE_OVERRIDES: Record<string, { href: string; lockKey?: string | null }> = {
   dashboard: { href: "/?page=dashboard", lockKey: null },
+  admin: { href: "/admin", lockKey: null },
+  "admin-page": { href: "/admin", lockKey: null },
   settings: { href: "/?page=settings", lockKey: null },
   "user-settings": { href: "/?page=user-settings", lockKey: null },
   "personal-info": { href: "/?page=personal-info", lockKey: "passwords" },

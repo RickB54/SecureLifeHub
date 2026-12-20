@@ -58,6 +58,17 @@ import {
   triggerGuidedTour,
 } from "@/lib/guided-tour-config"
 import {
+  APP_ACCESS_CATALOG,
+  useUserAppAccess,
+} from "@/lib/user-app-access"
+import {
+  SYNC_STATUS_UPDATED_EVENT,
+  loadAllSyncStatuses,
+  loadSyncStatusSelectedApps,
+  saveSyncStatusSelectedApps,
+  type SyncStatusEntry,
+} from "@/lib/sync-status-registry"
+import {
   FAVORITABLE_PAGES,
   getGroupedFavoritablePages,
   getSubPagesForParent,
@@ -309,6 +320,37 @@ export function DashboardSettingsPanel({
   const [adminHelpOpen, setAdminHelpOpen] = useState(false)
   const [adminLastChecked, setAdminLastChecked] = useState<string | null>(null)
   const [adminEgressStats, setAdminEgressStats] = useState(() => loadPanelEgressStats())
+  const { isEnabled: isSyncAppEnabled } = useUserAppAccess(user?.id, isAdmin)
+  const [syncSectionOpen, setSyncSectionOpen] = useState(false)
+  const [syncSearch, setSyncSearch] = useState("")
+  const [syncSelected, setSyncSelected] = useState<string[]>([])
+  const [syncMap, setSyncMap] = useState<Record<string, SyncStatusEntry>>({})
+
+  useEffect(() => {
+    setSyncSelected(loadSyncStatusSelectedApps())
+    setSyncMap(loadAllSyncStatuses())
+    const onSyncUpd = (e: Event) => {
+      const d = (e as CustomEvent<Record<string, SyncStatusEntry>>).detail
+      if (d) setSyncMap(d)
+    }
+    window.addEventListener(SYNC_STATUS_UPDATED_EVENT, onSyncUpd)
+    return () => window.removeEventListener(SYNC_STATUS_UPDATED_EVENT, onSyncUpd)
+  }, [])
+
+  const accessibleSyncApps = useMemo(
+    () => APP_ACCESS_CATALOG.filter((a) => isSyncAppEnabled(a.id)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isAdmin, user?.id]
+  )
+  const filteredSyncApps = useMemo(() => {
+    const q = syncSearch.trim().toLowerCase()
+    return accessibleSyncApps.filter((a) => !q || a.label.toLowerCase().includes(q))
+  }, [accessibleSyncApps, syncSearch])
+  const selectedAccessibleSyncApps = useMemo(
+    () => accessibleSyncApps.filter((a) => syncSelected.includes(a.id)),
+    [accessibleSyncApps, syncSelected]
+  )
+
   const [tourFirstSignIn, setTourFirstSignIn] = useState(true)
   const [tourAppId, setTourAppId] = useState("type-health-records")
   const tourApps = useMemo(() => getAllTourAppOptions(), [])
@@ -1077,6 +1119,129 @@ export function DashboardSettingsPanel({
             </button>
           </div>
         </div>
+      </div>
+
+      {/* SECTION 3E: SYNC STATUS PICKER (local metadata only, zero network requests) */}
+      <div className="rounded-2xl border border-emerald-500/25 bg-slate-900/60 overflow-hidden">
+        <div className="flex items-center justify-between gap-2 px-3 py-2.5">
+          <button
+            type="button"
+            onClick={() => setSyncSectionOpen((v) => !v)}
+            aria-expanded={syncSectionOpen}
+            className="flex items-center gap-2 text-left text-xs font-black uppercase tracking-wider text-emerald-300 cursor-pointer"
+          >
+            {syncSectionOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+            <span>Sync Status</span>
+          </button>
+          <HealthTooltip content="Pick which accessible apps show local sync status cards. Zero network requests.">
+            <span className="p-1 rounded-full text-slate-400">
+              <HelpCircle className="h-3.5 w-3.5" />
+            </span>
+          </HealthTooltip>
+        </div>
+
+        {syncSectionOpen && (
+          <div className="p-3 border-t border-white/10 space-y-3 text-xs">
+            <p className="text-[11px] text-slate-400">
+              Choose which apps to display. Status is read strictly from local device metadata (zero network requests).
+            </p>
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="relative flex-1 min-w-[160px]">
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  value={syncSearch}
+                  onChange={(e) => setSyncSearch(e.target.value)}
+                  placeholder="Search apps..."
+                  aria-label="Search Sync Status apps"
+                  className="w-full h-8 pl-8 pr-2.5 rounded-lg bg-slate-950 border border-slate-700 text-white"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const allIds = accessibleSyncApps.map((a) => a.id)
+                  setSyncSelected(allIds)
+                  saveSyncStatusSelectedApps(allIds)
+                }}
+                aria-label="Select all Sync Status apps"
+                className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold text-slate-200 cursor-pointer"
+              >
+                Select all
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSyncSelected([])
+                  saveSyncStatusSelectedApps([])
+                }}
+                aria-label="Clear all Sync Status apps"
+                className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold text-slate-200 cursor-pointer"
+              >
+                Clear all
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-40 overflow-y-auto pr-1">
+              {filteredSyncApps.map((app) => {
+                const checked = syncSelected.includes(app.id)
+                return (
+                  <label
+                    key={app.id}
+                    className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer text-[11px]"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      aria-label={`Show ${app.label} in Sync Status`}
+                      onChange={(e) => {
+                        const next = e.target.checked
+                          ? Array.from(new Set([...syncSelected, app.id]))
+                          : syncSelected.filter((id) => id !== app.id)
+                        setSyncSelected(next)
+                        saveSyncStatusSelectedApps(next)
+                      }}
+                      className="accent-emerald-500"
+                    />
+                    <span className="truncate text-slate-200">{app.label}</span>
+                  </label>
+                )
+              })}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-800">
+              {selectedAccessibleSyncApps.length === 0 ? (
+                <p className="text-[11px] text-slate-500">No apps selected.</p>
+              ) : (
+                selectedAccessibleSyncApps.map((app) => {
+                  const st = syncMap[app.id]
+                  return (
+                    <div key={app.id} className="rounded-xl bg-slate-950 border border-slate-800 p-2.5 space-y-1 text-[11px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-white truncate">{app.label}</span>
+                        {st ? (
+                          <span className={`text-[10px] font-bold ${st.ok ? "text-emerald-400" : "text-rose-400"}`}>
+                            {st.ok ? "Synced" : "Error"}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-slate-500">Pending</span>
+                        )}
+                      </div>
+                      {st ? (
+                        <div className="text-[10px] text-slate-400 space-y-0.5">
+                          <div>Last sync: {st.lastSuccessAt ? new Date(st.lastSuccessAt).toLocaleString() : "never"}</div>
+                          {st.table && <div>Table: <code>{st.table}</code></div>}
+                          {st.lastError && <div className="text-rose-300 break-words">Error: {st.lastError}</div>}
+                        </div>
+                      ) : (
+                        <div className="text-[10px] text-slate-500">No sync recorded yet. Open the app.</div>
+                      )}
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* SECTION 4: APPS ORDER & VISIBILITY */}

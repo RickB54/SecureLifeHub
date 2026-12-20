@@ -116,8 +116,21 @@ Deno.serve(async (req) => {
   // Invite does not require an existing target user_id
   if (action === "invite_user") {
     const email = String(body?.email || "").trim().toLowerCase()
+    const disabledAppIds = Array.isArray(body?.disabled_app_ids) ? body.disabled_app_ids.map(String) : []
     if (!email || !email.includes("@")) return json({ error: "Valid email required" }, 400)
     const { data, error } = await adminClient.auth.admin.inviteUserByEmail(email)
+    if (!error && data?.user?.id && disabledAppIds.length > 0) {
+      const nowIso = new Date().toISOString()
+      await adminClient.from("user_app_access").upsert(
+        disabledAppIds.map((app_id: string) => ({
+          user_id: data.user!.id,
+          app_id,
+          enabled: false,
+          updated_at: nowIso,
+        })),
+        { onConflict: "user_id,app_id" }
+      )
+    }
     await writeAudit(data?.user?.id || null, email, error ? error.message : "Invite sent", !error)
     if (error) return json({ error: error.message }, 400)
     return json({ ok: true, user_id: data?.user?.id, message: `Invited ${email}` })
