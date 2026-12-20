@@ -102,7 +102,15 @@ function formatShortDate(iso?: string | null): string {
   }
 }
 
-export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
+export function AdminUsersPanel({
+  userEmail,
+  hideSettingsGear = false,
+  onSettingsRowLoaded,
+}: {
+  userEmail?: string | null
+  hideSettingsGear?: boolean
+  onSettingsRowLoaded?: (row: AdminPanelSettingsRow | null) => void
+}) {
   const isAdmin = isAdminPanelEmail(userEmail)
 
   const [open, setOpen] = useState(false)
@@ -269,7 +277,10 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
     setLoadingSummary(true)
     try {
       const s = await fetchAdminPanelSettings()
-      if (s) setSettingsRow(s)
+      if (s) {
+        setSettingsRow(s)
+        onSettingsRowLoaded?.(s)
+      }
       if (s && !s.monitoring_enabled) {
         setError("Monitoring is OFF. No data is being collected or read.")
         refreshStats()
@@ -287,7 +298,9 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
         setCached({ asOf: new Date().toISOString(), rows: res.rows })
         setLastCheckLocalMs(Date.now())
         if (s) {
-          setSettingsRow({ ...s, checks_today: s.checks_today + 1, last_check_at: new Date().toISOString() })
+          const updated = { ...s, checks_today: s.checks_today + 1, last_check_at: new Date().toISOString() }
+          setSettingsRow(updated)
+          onSettingsRowLoaded?.(updated)
         }
         toast.success(`Checked ${res.rows.length} user(s)`)
       }
@@ -727,16 +740,18 @@ export function AdminUsersPanel({ userEmail }: { userEmail?: string | null }) {
               <HelpCircle className="h-3.5 w-3.5" />
             </button>
           </HealthTooltip>
-          <HealthTooltip content="Admin panel settings & limits.">
-            <button
-              type="button"
-              onClick={() => void handleOpenSettings()}
-              aria-label="Admin panel settings"
-              className="p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
-            >
-              <Settings className="h-3.5 w-3.5" />
-            </button>
-          </HealthTooltip>
+          {!hideSettingsGear && (
+            <HealthTooltip content="Admin panel settings & limits.">
+              <button
+                type="button"
+                onClick={() => void handleOpenSettings()}
+                aria-label="Admin panel settings"
+                className="p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <Settings className="h-3.5 w-3.5" />
+              </button>
+            </HealthTooltip>
+          )}
         </div>
       </div>
 

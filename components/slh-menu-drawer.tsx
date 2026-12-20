@@ -43,6 +43,7 @@ import {
 } from "lucide-react"
 import { useAuth } from "./auth-provider"
 import { useUnifiedFavorites } from "@/lib/dashboard-settings"
+import { isAdminPanelEmail } from "@/lib/admin-activity-tracker"
 import { resolveFavoriteItem } from "@/lib/favoritable-pages"
 import {
   SLH_MENU_GROUPS_LS_KEY,
@@ -620,8 +621,26 @@ export function SlhMenuDrawer({
           )}
         </nav>
 
-        {/* Bottom Dashboard Button + User Card */}
+        {/* Bottom Admin (admin-only) + Dashboard Button + User Card */}
         <div className="p-3 border-t border-white/10 space-y-2 shrink-0 bg-slate-950">
+          {isAdminPanelEmail(user?.email) && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose()
+                onNavigateHref("/admin", "admin")
+              }}
+              aria-current={activePage === "admin" ? "page" : undefined}
+              className={`w-full h-9 rounded-xl text-xs font-black inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+                activePage === "admin"
+                  ? "bg-emerald-600 text-white ring-2 ring-emerald-400/60"
+                  : "bg-emerald-700/80 hover:bg-emerald-600 text-white"
+              }`}
+            >
+              <Shield className="h-4 w-4" />
+              <span>Admin</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {

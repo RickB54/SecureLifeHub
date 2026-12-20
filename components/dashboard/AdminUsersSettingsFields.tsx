@@ -122,6 +122,7 @@ export function AdminUsersSettingsFields({
   onViewSentNotes,
   onOpenInDashboardSettings,
   onOpenHelp,
+  expandAllSignal,
   compact = false,
 }: {
   prefs: AdminDisplayPrefs
@@ -135,10 +136,16 @@ export function AdminUsersSettingsFields({
   onViewSentNotes?: () => void
   onOpenInDashboardSettings?: () => void
   onOpenHelp?: () => void
+  expandAllSignal?: { seq: number; expand: boolean } | null
   compact?: boolean
 }) {
   const [whyOpen, setWhyOpen] = useState(false)
   const [tipsOpen, setTipsOpen] = useState(false)
+  useEffect(() => {
+    if (!expandAllSignal || expandAllSignal.seq === 0) return
+    setTipsOpen(expandAllSignal.expand)
+    setWhyOpen(expandAllSignal.expand)
+  }, [expandAllSignal?.seq, expandAllSignal?.expand])
   const math = computePlannedUsersMath(prefs.plannedUsers, prefs.softLimitDataMb, prefs.softLimitEgressMb)
 
   const handleResetRecommended = () => {
@@ -420,7 +427,7 @@ export function AdminUsersSettingsFields({
             </>
           ) : (
             <div className="sm:col-span-2 text-[10px] text-slate-400 p-2 rounded-lg bg-slate-900 border border-slate-800">
-              Open the Users panel gear and run Check now to load live database switches.
+              Tap Check now in the Users Panel to load live database switches.
             </div>
           )}
           <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
