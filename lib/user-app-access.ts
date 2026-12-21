@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react"
 import { supabase } from "./supabase"
+import {
+  DEFAULT_ALLOWED_APP_IDS,
+  SLH_CONTROLLED_APPS,
+  type AppAccessLevel,
+} from "./app-access-control"
 
 export type AppAccessGroup = "Health" | "Money" | "Home" | "Work" | "Personal"
 
@@ -194,4 +199,67 @@ export function useUserAppAccess(userId?: string | null, isAdmin = false) {
   }
 
   return { disabledAppIds, loaded, isEnabled }
+}
+
+export interface UserAppAccessEntry {
+  id: string
+  label: string
+  level: AppAccessLevel
+}
+
+export interface UserAppAccessSummary {
+  isAdmin: boolean
+  full: UserAppAccessEntry[]
+  view: UserAppAccessEntry[]
+  none: UserAppAccessEntry[]
+  totalAllowed: number
+  viewCount: number
+  totalApps: number
+}
+
+/**
+ * ONE shared helper returning effective access levels (Full control / View only / No access)
+ * from the real enforced source of truth (SLH_CONTROLLED_APPS + DEFAULT_ALLOWED_APP_IDS + explicit overrides).
+ * Zero network requests; works from data already loaded by App Access Control or Check now.
+ */
+export function getUserAppAccess(
+  userId: string,
+  opts: {
+    isAdmin?: boolean
+    overrides?: Record<string, AppAccessLevel>
+    disabledAppIds?: readonly string[]
+  } = {}
+): UserAppAccessSummary {
+  const isAdmin = Boolean(opts.isAdmin)
+  const full: UserAppAccessEntry[] = []
+  const view: UserAppAccessEntry[] = []
+  const none: UserAppAccessEntry[] = []
+  const disabledSet = new Set(opts.disabledAppIds || [])
+
+  for (const app of SLH_CONTROLLED_APPS) {
+    let level: AppAccessLevel
+    if (isAdmin) {
+      level = "full"
+    } else if (opts.overrides && app.id in opts.overrides) {
+      level = opts.overrides[app.id]
+    } else if (disabledSet.has(app.id)) {
+      level = "none"
+    } else {
+      level = DEFAULT_ALLOWED_APP_IDS.has(app.id) ? "full" : "none"
+    }
+    const entry: UserAppAccessEntry = { id: app.id, label: app.label, level }
+    if (level === "full") full.push(entry)
+    else if (level === "view") view.push(entry)
+    else none.push(entry)
+  }
+
+  return {
+    isAdmin,
+    full,
+    view,
+    none,
+    totalAllowed: full.length + view.length,
+    viewCount: view.length,
+    totalApps: SLH_CONTROLLED_APPS.length,
+  }
 }

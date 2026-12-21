@@ -89,8 +89,10 @@ import {
   APP_ACCESS_GROUPS,
   computeDefaultDisabledApps,
   getEnabledAppCount,
+  getUserAppAccess,
   saveUserAppAccessBatch,
 } from "@/lib/user-app-access"
+import { UserAppAccessChip } from "@/components/dashboard/UserAppAccessChip"
 
 const CHART_COLORS = ["#3b82f6", "#10b981", "#f59e0b", "#a855f7", "#ec4899", "#06b6d4"]
 
@@ -1021,9 +1023,14 @@ export function AdminUsersPanel({
                           <span className={`px-1.5 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${statusTone}`}>
                             {u.disabled ? "Disabled" : u.invited ? "Invited" : u.must_change_password ? "Must change password" : status}
                           </span>
-                          <span className="px-1.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/30 text-cyan-200 text-[10px] font-bold shrink-0">
-                            {getEnabledAppCount(u.disabled_app_ids || [])} of {APP_ACCESS_CATALOG.length} apps
-                          </span>
+                          <UserAppAccessChip
+                            summary={getUserAppAccess(u.user_id, {
+                              isAdmin: isAdminPanelEmail(u.email),
+                              disabledAppIds: u.disabled_app_ids || [],
+                            })}
+                            notLoaded={!cached}
+                            label={`Allowed apps for ${u.email}`}
+                          />
                           {ew.level !== "none" && (
                             <span className={`px-1.5 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${
                               ew.level === "red"

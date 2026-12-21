@@ -41,6 +41,8 @@ import {
   type AdminAccessOverview,
   type AppAccessLevel,
 } from "@/lib/app-access-control"
+import { getUserAppAccess } from "@/lib/user-app-access"
+import { UserAppAccessChip } from "@/components/dashboard/UserAppAccessChip"
 
 function generateStrongTempPassword(length = 14): string {
   const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ"
@@ -649,7 +651,16 @@ export function AdminAppAccessControl({ isOpen }: { isOpen: boolean }) {
                         : "bg-white/[0.03] border-white/5 hover:border-white/15 text-gray-300"
                     }`}
                   >
-                    <div className="font-bold truncate">{u.email}</div>
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="font-bold truncate">{u.email}</span>
+                      <UserAppAccessChip
+                        summary={getUserAppAccess(u.id, {
+                          isAdmin: u.role === "admin",
+                          overrides: overview?.permissionsByUser?.[u.id] || {},
+                        })}
+                        label={`Allowed apps for ${u.email}`}
+                      />
+                    </div>
                     <div className="mt-1 flex items-center gap-1 flex-wrap">
                       <span
                         className={`text-[9px] px-1.5 py-0.5 rounded font-black uppercase ${
