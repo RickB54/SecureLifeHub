@@ -31,7 +31,8 @@ export default function MemoriesRoutePage() {
     <>
       <ShowcaseGalleryPage
         page="memories"
-        readOnly={!isAdmin && accessLevel === "view"}
+        readOnly={!isAdmin}
+        isAdmin={isAdmin}
         onBack={() => router.push("/?page=dashboard")}
       />
       <SlhMenuDrawer

@@ -119,6 +119,7 @@ import { computeDashboardTodayStrip, computeTileQuickView } from "@/lib/dashboar
 import { subscribeHealthStore } from "@/lib/health-store"
 import { DashboardSettingsPanel } from "./DashboardSettingsPanel"
 import { AdminEgressBar } from "./AdminEgressBar"
+import { ShowcaseAdminSettingsModal } from "@/components/showcase/ShowcaseAdminSettingsPanel"
 
 const TILE_VISUALS: Record<
   DashboardTileId,
@@ -402,6 +403,8 @@ export function DashboardTileGrid({
   }, [settings.rememberCollapse, user?.id])
 
   const router = useRouter()
+  const isOwnerAdmin = isAdminPanelEmail(user?.email)
+  const [showcaseAdminPage, setShowcaseAdminPage] = useState<"memories" | "paintings" | null>(null)
   const favorites = useMemo(() => settings.favorites || [], [settings.favorites])
 
   const toggleHideAll = () => {
@@ -729,6 +732,22 @@ export function DashboardTileGrid({
                 <Star className={`h-3.5 w-3.5 ${isFav ? "text-amber-400 fill-amber-400" : "text-slate-500 hover:text-slate-300"}`} />
               </button>
             </HealthTooltip>
+            {isOwnerAdmin && (id === "memories" || id === "paintings") && (
+              <HealthTooltip content={`Open ${label} Admin Settings`}>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setShowcaseAdminPage(id)
+                  }}
+                  aria-label={`${label} Admin Settings`}
+                  title={`${label} Admin Settings`}
+                  className="min-h-[30px] min-w-[30px] rounded-lg hover:bg-amber-500/20 text-amber-300 hover:text-amber-200 flex items-center justify-center cursor-pointer"
+                >
+                  <Settings className="h-3.5 w-3.5" />
+                </button>
+              </HealthTooltip>
+            )}
             {onOpenHelp && (
               <HealthTooltip content={`Open ${label} help guide`}>
                 <button
@@ -1590,6 +1609,14 @@ export function DashboardTileGrid({
             </div>
           </div>
         </div>
+      )}
+      {isOwnerAdmin && (
+        <ShowcaseAdminSettingsModal
+          open={Boolean(showcaseAdminPage)}
+          focusPage={showcaseAdminPage || undefined}
+          onClose={() => setShowcaseAdminPage(null)}
+          onOpenPage={(p) => router.push(`/${p}`)}
+        />
       )}
     </div>
   )

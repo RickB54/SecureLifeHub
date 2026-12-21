@@ -893,7 +893,8 @@ function HomeContent() {
         return (
           <ShowcaseGalleryPage
             page="memories"
-            readOnly={!isAdmin && getAppAccess("memories") !== "full"}
+            readOnly={!isAdmin}
+            isAdmin={isAdmin}
             onBack={handleBack}
           />
         )
@@ -902,7 +903,8 @@ function HomeContent() {
         return (
           <ShowcaseGalleryPage
             page="paintings"
-            readOnly={!isAdmin && getAppAccess("paintings") !== "full"}
+            readOnly={!isAdmin}
+            isAdmin={isAdmin}
             onBack={handleBack}
           />
         )

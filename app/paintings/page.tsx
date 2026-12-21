@@ -31,7 +31,8 @@ export default function PaintingsRoutePage() {
     <>
       <ShowcaseGalleryPage
         page="paintings"
-        readOnly={!isAdmin && accessLevel !== "full"}
+        readOnly={!isAdmin}
+        isAdmin={isAdmin}
         onBack={() => router.push("/?page=dashboard")}
       />
       <SlhMenuDrawer

@@ -15,13 +15,6 @@ import {
   type PanelEgressStats,
 } from "@/lib/admin-activity-tracker"
 import { APP_ACCESS_CATALOG, APP_ACCESS_GROUPS } from "@/lib/user-app-access"
-import {
-  DEFAULT_ALLOWED_SHOWCASE_DOMAINS,
-  getDefaultShowcaseSettings,
-  loadShowcaseSettings,
-  saveShowcaseSettings,
-  type ShowcasePlayerSettings,
-} from "@/lib/showcase-media"
 
 function SettingInfoTip({ label, text }: { label: string; text: string }) {
   const [open, setOpen] = useState(false)
@@ -148,15 +141,6 @@ export function AdminUsersSettingsFields({
 }) {
   const [whyOpen, setWhyOpen] = useState(false)
   const [tipsOpen, setTipsOpen] = useState(false)
-  const [showcaseCfg, setShowcaseCfg] = useState<ShowcasePlayerSettings>(() => loadShowcaseSettings())
-  const [domainsDraft, setDomainsDraft] = useState<string>(() =>
-    (loadShowcaseSettings().allowedDomains || DEFAULT_ALLOWED_SHOWCASE_DOMAINS).join(", ")
-  )
-  const updateShowcaseCfg = (patch: Partial<ShowcasePlayerSettings>) => {
-    const next: ShowcasePlayerSettings = { ...showcaseCfg, ...patch }
-    saveShowcaseSettings(next)
-    setShowcaseCfg(next)
-  }
   useEffect(() => {
     if (!expandAllSignal || expandAllSignal.seq === 0) return
     setTipsOpen(expandAllSignal.expand)
@@ -693,134 +677,6 @@ export function AdminUsersSettingsFields({
             </label>
           </HealthTooltip>
         </div>
-      </div>
-
-      {/* Group H: Memories & Paintings setup */}
-      <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-2.5 space-y-2">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <h5 className="font-black uppercase tracking-wider text-cyan-300 text-[10px]">
-            Memories &amp; Paintings setup
-          </h5>
-          <button
-            type="button"
-            onClick={() => {
-              const reset = getDefaultShowcaseSettings()
-              saveShowcaseSettings(reset)
-              setShowcaseCfg(reset)
-              setDomainsDraft(reset.allowedDomains.join(", "))
-            }}
-            className="h-6 px-2 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
-          >
-            <RotateCcw className="h-3 w-3" /> Reset player defaults
-          </button>
-        </div>
-        <p className="text-[10px] text-slate-400">
-          Zero Supabase media egress: playback &amp; thumbnails load directly from Google only when tapped. Memories defaults to Admin only; Paintings defaults to View only for new users.
-        </p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-          <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
-            <span>Autoplay on open</span>
-            <input
-              type="checkbox"
-              aria-label="Showcase autoplay"
-              checked={showcaseCfg.autoplay}
-              onChange={(e) => updateShowcaseCfg({ autoplay: e.target.checked })}
-              className="accent-cyan-500"
-            />
-          </label>
-          <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
-            <span>Start muted</span>
-            <input
-              type="checkbox"
-              aria-label="Showcase start muted"
-              checked={showcaseCfg.mute}
-              onChange={(e) => updateShowcaseCfg({ mute: e.target.checked })}
-              className="accent-cyan-500"
-            />
-          </label>
-          <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
-            <span>YouTube nocookie</span>
-            <input
-              type="checkbox"
-              aria-label="Use youtube-nocookie.com"
-              checked={showcaseCfg.nocookie}
-              onChange={(e) => updateShowcaseCfg({ nocookie: e.target.checked })}
-              className="accent-cyan-500"
-            />
-          </label>
-          <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
-            <span>Thumbnail quality</span>
-            <select
-              aria-label="Showcase thumbnail quality"
-              value={showcaseCfg.thumbQuality}
-              onChange={(e) =>
-                updateShowcaseCfg({ thumbQuality: e.target.value as ShowcasePlayerSettings["thumbQuality"] })
-              }
-              className="h-7 px-1.5 rounded bg-slate-950 border border-slate-700 text-white"
-            >
-              <option value="mqdefault">Medium (mqdefault)</option>
-              <option value="hqdefault">High (hqdefault)</option>
-              <option value="sddefault">SD (sddefault)</option>
-            </select>
-          </label>
-          <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
-            <span>Items per page</span>
-            <input
-              type="number"
-              min={8}
-              max={60}
-              aria-label="Showcase items per page"
-              value={showcaseCfg.itemsPerPage}
-              onChange={(e) =>
-                updateShowcaseCfg({ itemsPerPage: Math.min(60, Math.max(8, Number(e.target.value || 24))) })
-              }
-              className="w-16 h-7 px-2 rounded bg-slate-950 border border-slate-700 text-white"
-            />
-          </label>
-          <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800">
-            <span>Slideshow (sec)</span>
-            <input
-              type="number"
-              min={3}
-              max={120}
-              aria-label="Slideshow auto-advance seconds"
-              value={showcaseCfg.slideshowSeconds}
-              onChange={(e) =>
-                updateShowcaseCfg({ slideshowSeconds: Math.min(120, Math.max(3, Number(e.target.value || 8))) })
-              }
-              className="w-16 h-7 px-2 rounded bg-slate-950 border border-slate-700 text-white"
-            />
-          </label>
-          <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
-            <span>Loop slideshow</span>
-            <input
-              type="checkbox"
-              aria-label="Loop slideshow"
-              checked={showcaseCfg.slideshowLoop}
-              onChange={(e) => updateShowcaseCfg({ slideshowLoop: e.target.checked })}
-              className="accent-cyan-500"
-            />
-          </label>
-        </div>
-        <label className="block space-y-1">
-          <span className="text-[10px] text-slate-400">Allowed domains whitelist (comma-separated)</span>
-          <div className="flex gap-1.5">
-            <input
-              type="text"
-              aria-label="Allowed showcase domains"
-              value={domainsDraft}
-              onChange={(e) => setDomainsDraft(e.target.value)}
-              onBlur={() => {
-                const parsed = domainsDraft
-                  .split(/[\s,]+/)
-                  .map((s) => s.trim().toLowerCase())
-                  .filter(Boolean)
-                if (parsed.length > 0) updateShowcaseCfg({ allowedDomains: parsed })
-              }}
-              className="flex-1 h-7 px-2 rounded bg-slate-900 border border-slate-700 text-white text-[10px]"
-            />
-          </div>
-        </label>
       </div>
 
       {/* Footer shortcuts */}

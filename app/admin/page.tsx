@@ -12,6 +12,7 @@ import {
   ChevronsUpDown,
   HelpCircle,
   KeyRound,
+  Palette,
   Settings,
   Shield,
   Users,
@@ -24,6 +25,7 @@ import { AdminUsersSettingsFields } from "@/components/dashboard/AdminUsersSetti
 import { AdminHelpPanel } from "@/components/dashboard/AdminHelpPanel"
 import { AdminAppAccessControl } from "@/components/settings/admin-app-access-control"
 import { SupabaseEgressSection } from "@/components/settings/SupabaseEgressSection"
+import { ShowcaseAdminSettingsPanel } from "@/components/showcase/ShowcaseAdminSettingsPanel"
 import { SlhMenuDrawer } from "@/components/slh-menu-drawer"
 import {
   ADMIN_DISPLAY_PREFS_EVENT,
@@ -38,7 +40,7 @@ import {
   type AdminPanelSettingsRow,
 } from "@/lib/admin-activity-tracker"
 
-type AdminSectionKey = "users" | "usersSettings" | "egressSettings" | "appAccess" | "help"
+type AdminSectionKey = "users" | "usersSettings" | "egressSettings" | "appAccess" | "help" | "showcaseAdmin"
 
 function CollapsibleAdminSection({
   id,
@@ -87,6 +89,7 @@ export default function AdminPage() {
     egressSettings: false,
     appAccess: false,
     help: false,
+    showcaseAdmin: false,
   })
   const [expandAllSignal, setExpandAllSignal] = useState<{ seq: number; expand: boolean } | null>(null)
   const [slhMenuOpen, setSlhMenuOpen] = useState(false)
@@ -145,6 +148,7 @@ export default function AdminPage() {
       egressSettings: next,
       appAccess: next,
       help: next,
+      showcaseAdmin: next,
     })
     setExpandAllSignal((prev) => ({ seq: (prev?.seq || 0) + 1, expand: next }))
   }
@@ -295,6 +299,18 @@ export default function AdminPage() {
                 Open Admin Panel Help
               </button>
             </div>
+          </CollapsibleAdminSection>
+
+          <CollapsibleAdminSection
+            id="admin-memories-paintings"
+            title="Memories & Paintings Admin Settings"
+            icon={<Palette className="h-4 w-4 text-amber-400 shrink-0" />}
+            open={open.showcaseAdmin}
+            onToggle={() => toggle("showcaseAdmin")}
+          >
+            <ShowcaseAdminSettingsPanel
+              onOpenPage={(p) => router.push(`/${p}`)}
+            />
           </CollapsibleAdminSection>
         </div>
 

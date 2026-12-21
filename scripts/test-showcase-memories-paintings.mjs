@@ -166,13 +166,20 @@ test("4. Migration RLS, indexes, owner-share for paintings, and schema reload", 
   assert.match(migrationSrc, /page = 'paintings'/, "Authenticated users can read owner's paintings only")
 })
 
-test("5. Access control defaults: Memories = Admin only (none), Paintings = View only for new users", () => {
+test("5. Access control defaults & strict admin-only writes on both Memories and Paintings", () => {
   assert.match(accessSrc, /DEFAULT_VIEW_ONLY_APP_IDS\s*=\s*new Set<string>\(\[\s*"paintings"/m)
   assert.ok(!accessSrc.includes('"memories",\n  //'), "Memories is not in DEFAULT_ALLOWED_APP_IDS")
   assert.match(adminTrackerSrc, /NEW_USER_EXCLUDED_APP_IDS[\s\S]*"memories"/)
   assert.match(userAccessSrc, /getDefaultAppAccess\(app\.id\)/)
-  assert.match(paintingsPageSrc, /readOnly=\{!isAdmin && accessLevel !== "full"\}/)
-  assert.match(memoriesPageSrc, /accessLevel !== "none"/)
+  assert.match(paintingsPageSrc, /readOnly=\{!isAdmin\}/)
+  assert.match(memoriesPageSrc, /readOnly=\{!isAdmin\}/)
+  const adminRlsSql = read("supabase/migrations/20261221_showcase_admin_only_rls.sql")
+  assert.match(adminRlsSql, /is_showcase_admin\(\)/i)
+  assert.match(adminRlsSql, /NOTIFY pgrst, 'reload schema';/i)
+  assert.match(gallerySrc, /https:\/\/rjbart\.netlify\.app\/contact/)
+  assert.match(gallerySrc, /https:\/\/rjbart\.netlify\.app\//)
+  assert.match(gallerySrc, /Featured Playlists/)
+  assert.match(gallerySrc, /ShowcaseAdminSettingsModal/)
 })
 
 test("6. Full registry & feature coverage for both memories and paintings", () => {
@@ -190,7 +197,8 @@ test("6. Full registry & feature coverage for both memories and paintings", () =
     "lib/sidebar-config.tsx",
     "components/modals/help-modal.tsx",
     "components/dashboard/DashboardTileGrid.tsx",
-    "components/dashboard/AdminUsersSettingsFields.tsx",
+    "components/showcase/ShowcaseAdminSettingsPanel.tsx",
+    "app/admin/page.tsx",
     "components/dashboard/AdminHelpPanel.tsx",
     "lib/app-backup-engine.ts",
     "app/page.tsx",

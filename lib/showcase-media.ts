@@ -29,8 +29,24 @@ export interface ShowcaseCollection {
   name: string
   kind: ShowcaseCollectionKind
   youtube_playlist_id: string | null
+  cover_video_id?: string | null
   sort: number
   updated_at?: string
+}
+
+export interface StudioProfileSettings {
+  studioName: string
+  studioTagline: string
+  websiteUrl: string
+  contactUrl: string
+  aboutUrl: string
+  galleryUrl: string
+  commissionsUrl: string
+  youtubeUrl: string
+  aboutHeadline: string
+  aboutText: string
+  showStudioHero: boolean
+  showAboutCard: boolean
 }
 
 export interface ShowcasePlayerSettings {
@@ -42,7 +58,27 @@ export interface ShowcasePlayerSettings {
   slideshowSeconds: number
   slideshowLoop: boolean
   allowedDomains: string[]
+  studio: StudioProfileSettings
 }
+
+export const DEFAULT_STUDIO_PROFILE: StudioProfileSettings = {
+  studioName: "Rick J Berube Art Studio",
+  studioTagline:
+    "Original Oil, Acrylic & Watercolor Paintings — Featured YouTube Playlists, Time-Lapses & Studio Gallery",
+  websiteUrl: "https://rjbart.netlify.app/",
+  contactUrl: "https://rjbart.netlify.app/contact",
+  aboutUrl: "https://rjbart.netlify.app/about",
+  galleryUrl: "https://rjbart.netlify.app/gallery",
+  commissionsUrl: "https://rjbart.netlify.app/commissions",
+  youtubeUrl: "https://www.youtube.com/",
+  aboutHeadline: "About Rick J Berube Art Studio",
+  aboutText:
+    "Explore painting time-lapses and tutorials organized by subject — Floral, Wildlife, Watercolor, Acrylic, Landscapes, Portraits, and more. Visit rjbart.netlify.app for original works, commissions, prints, and direct contact.",
+  showStudioHero: true,
+  showAboutCard: true,
+}
+
+export const SHOWCASE_SETTINGS_EVENT = "slh-showcase-settings-changed"
 
 export const DEFAULT_ALLOWED_SHOWCASE_DOMAINS = [
   "youtube.com",
@@ -60,7 +96,7 @@ export const SHOWCASE_FAVS_PREFIX = "slh_showcase_favs_v1_"
 const SHOWCASE_ITEM_COLS =
   "id,user_id,page,source,source_id,url,title,collection,tags,taken_at,sort,notes,cover_url,updated_at"
 const SHOWCASE_COLLECTION_COLS =
-  "id,user_id,page,name,kind,youtube_playlist_id,sort,updated_at"
+  "id,user_id,page,name,kind,youtube_playlist_id,cover_video_id,sort,updated_at"
 
 export function getDefaultShowcaseSettings(): ShowcasePlayerSettings {
   return {
@@ -72,6 +108,7 @@ export function getDefaultShowcaseSettings(): ShowcasePlayerSettings {
     slideshowSeconds: 8,
     slideshowLoop: true,
     allowedDomains: [...DEFAULT_ALLOWED_SHOWCASE_DOMAINS],
+    studio: { ...DEFAULT_STUDIO_PROFILE },
   }
 }
 
@@ -83,6 +120,10 @@ export function loadShowcaseSettings(): ShowcasePlayerSettings {
     return {
       ...getDefaultShowcaseSettings(),
       ...raw,
+      studio: {
+        ...DEFAULT_STUDIO_PROFILE,
+        ...(raw.studio && typeof raw.studio === "object" ? raw.studio : {}),
+      },
       allowedDomains:
         Array.isArray(raw.allowedDomains) && raw.allowedDomains.length > 0
           ? raw.allowedDomains.map((d: any) => String(d).trim().toLowerCase()).filter(Boolean)
@@ -97,6 +138,7 @@ export function saveShowcaseSettings(next: ShowcasePlayerSettings): void {
   if (typeof window === "undefined") return
   try {
     localStorage.setItem(SHOWCASE_SETTINGS_LS_KEY, JSON.stringify(next))
+    window.dispatchEvent(new CustomEvent(SHOWCASE_SETTINGS_EVENT, { detail: next }))
   } catch {}
 }
 
@@ -245,7 +287,8 @@ export function parsePastedShowcaseLines(
   text: string,
   page: ShowcasePageKind,
   existingIds: Set<string>,
-  allowedDomains: readonly string[] = DEFAULT_ALLOWED_SHOWCASE_DOMAINS
+  allowedDomains: readonly string[] = DEFAULT_ALLOWED_SHOWCASE_DOMAINS,
+  defaultCollection: string | null = null
 ): {
   items: Omit<ShowcaseItem, "id" | "user_id" | "updated_at">[]
   skippedDuplicate: number
@@ -261,6 +304,7 @@ export function parsePastedShowcaseLines(
     const parts = lines[i].split("|").map((p) => p.trim())
     const rawUrl = parts[0]
     const customTitle = parts[1] || ""
+    const customCollection = parts[2] || defaultCollection || null
     const detected = detectShowcaseUrl(rawUrl, allowedDomains)
     if (!detected.ok) {
       rejectedHost++
@@ -282,7 +326,7 @@ export function parsePastedShowcaseLines(
       source_id: detected.source_id,
       url: detected.url,
       title: customTitle || (detected.source === "youtube" ? `YouTube ${detected.source_id}` : detected.url.slice(0, 60)),
-      collection: null,
+      collection: customCollection,
       tags: [],
       taken_at: null,
       sort: i,
@@ -451,7 +495,7 @@ export async function loadShowcasePageData(page: ShowcasePageKind): Promise<{
   collections: ShowcaseCollection[]
   error?: string
 }> {
-  const [itemsRes, colRes] = await Promise.all([
+  const [itemsRes, initialColRes] = await Promise.all([
     supabase
       .from("showcase_items")
       .select(SHOWCASE_ITEM_COLS)
@@ -464,6 +508,16 @@ export async function loadShowcasePageData(page: ShowcasePageKind): Promise<{
       .eq("page", page)
       .order("sort", { ascending: true }),
   ])
+
+  let colRes = initialColRes
+  // Graceful fallback if cover_video_id migration hasn't been run yet
+  if (colRes.error && /cover_video_id/i.test(colRes.error.message || "")) {
+    colRes = (await supabase
+      .from("showcase_collections")
+      .select("id,user_id,page,name,kind,youtube_playlist_id,sort,updated_at")
+      .eq("page", page)
+      .order("sort", { ascending: true })) as typeof colRes
+  }
 
   const err = itemsRes.error?.message || colRes.error?.message
   if (err) {
