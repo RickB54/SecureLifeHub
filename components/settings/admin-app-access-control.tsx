@@ -641,10 +641,17 @@ export function AdminAppAccessControl({ isOpen }: { isOpen: boolean }) {
               {(overview?.users || []).map((u) => {
                 const active = u.id === selectedUserId
                 return (
-                  <button
+                  <div
                     key={u.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => setSelectedUserId(u.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault()
+                        setSelectedUserId(u.id)
+                      }
+                    }}
                     className={`w-full text-left p-2.5 rounded-xl border transition-colors cursor-pointer ${
                       active
                         ? "bg-blue-600/20 border-blue-500/50 text-white"
@@ -683,7 +690,7 @@ export function AdminAppAccessControl({ isOpen }: { isOpen: boolean }) {
                         </span>
                       )}
                     </div>
-                  </button>
+                  </div>
                 )
               })}
             </div>

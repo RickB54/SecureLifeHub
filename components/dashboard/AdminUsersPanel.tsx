@@ -1008,21 +1008,23 @@ export function AdminUsersPanel({
                   <div key={u.user_id} className="rounded-xl bg-slate-950/80 border border-white/10 overflow-hidden">
                     <div className="p-2.5 flex flex-col gap-2">
                       <div className="flex items-start justify-between gap-2 flex-wrap">
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleUser(u)}
-                          aria-expanded={isExpanded}
-                          aria-label={`Toggle details for ${u.email}`}
-                          className="flex items-center gap-1.5 text-left min-w-0 cursor-pointer flex-wrap"
-                        >
-                          {isExpanded ? <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" /> : <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />}
-                          <span className="font-bold text-slate-100 truncate">{u.email}</span>
-                          {u.label && (
-                            <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] text-slate-300">{u.label}</span>
-                          )}
-                          <span className={`px-1.5 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${statusTone}`}>
-                            {u.disabled ? "Disabled" : u.invited ? "Invited" : u.must_change_password ? "Must change password" : status}
-                          </span>
+                        <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleUser(u)}
+                            aria-expanded={isExpanded}
+                            aria-label={`Toggle details for ${u.email}`}
+                            className="flex items-center gap-1.5 text-left min-w-0 cursor-pointer flex-wrap"
+                          >
+                            {isExpanded ? <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" /> : <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />}
+                            <span className="font-bold text-slate-100 truncate">{u.email}</span>
+                            {u.label && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] text-slate-300">{u.label}</span>
+                            )}
+                            <span className={`px-1.5 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${statusTone}`}>
+                              {u.disabled ? "Disabled" : u.invited ? "Invited" : u.must_change_password ? "Must change password" : status}
+                            </span>
+                          </button>
                           <UserAppAccessChip
                             summary={getUserAppAccess(u.user_id, {
                               isAdmin: isAdminPanelEmail(u.email),
@@ -1045,7 +1047,7 @@ export function AdminUsersPanel({
                               <Mail className="h-2.5 w-2.5" /> {u.unread_replies}
                             </span>
                           )}
-                        </button>
+                        </div>
 
                         <div className="flex items-center gap-1 shrink-0 flex-wrap">
                           <HealthTooltip content="Edit label for this user.">
