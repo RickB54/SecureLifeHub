@@ -46,8 +46,12 @@ export function ShowcaseHelpPanel({
             body: "Google Photos does not allow iframe embedding for shared albums or photos. Paste any photos.google.com or photos.app.goo.gl link to create an 'Open in Google Photos' card with an optional custom cover image URL.",
           },
           {
-            title: "Collections, Bulk Paste & Slideshow",
-            body: "Paste multiple links (one per line, optionally 'URL | Title') or import a CSV (title,url,collection,date,tags). Use Slideshow to play a collection in order or shuffle with fullscreen, keyboard arrows, and loop.",
+            title: "How the Slideshow Works",
+            body: "Videos play through before the slideshow moves on by itself. You can skip any video at any time with Next, Skip video, or by tapping another item. Pausing a video makes the slideshow wait for you with no time limit. The seconds-per-slide timer applies to pictures only (unless you switch to Timer mode). Your place is remembered on this device only (zero Supabase writes). Use the gear icon to change speed, shuffle, loop, transition, or clear your saved progress.",
+          },
+          {
+            title: "Settings Groups (Admin)",
+            body: "Admin Settings are split into sections — each has a Reset section button and its own gear icon on the page: (a) Slideshow (timing, transition, video behavior, resume), (b) Video setup (autoplay, mute, nocookie, start time, allowed domains), (c) Display (grid columns, aspect ratio, thumbnail quality, items per page), (d) Playlists/Collections (order, cover, visibility, sync overwrite), and (f) Memories sources & privacy (Drive, Photos, YouTube, links).",
           },
         ]
       : [
@@ -56,16 +60,16 @@ export function ShowcaseHelpPanel({
             body: "Egress: thumbnails and videos load from Google, not from this app. Thumbnails come from i.ytimg.com and videos load via youtube-nocookie.com only when you tap to play.",
           },
           {
-            title: "Importing 460+ Videos Without an API Key",
-            body: "Use Paste URLs/IDs (one per line, optionally 'URL | Title'), CSV Import (url,title,collection,date), or add a YouTube Playlist ID/URL to play an entire playlist directly via YouTube's nocookie playlist embed.",
+            title: "How the Slideshow Works",
+            body: "Videos play through before the slideshow moves on by itself. You can skip any video at any time with Next, Skip video, or by tapping another video. Pausing a video makes the slideshow wait for you. The timer applies to pictures only. Your place is remembered on this device (localStorage only, never sent to Supabase). Use the gear icon to change speed, shuffle, loop, or video behavior.",
           },
           {
-            title: "Exporting Titles from YouTube Studio or Google Takeout",
-            body: "In YouTube Studio, open Content or Analytics -> Export current view to CSV. Or visit takeout.google.com, select only YouTube and YouTube Music -> videos/playlists, download the CSV, and import it here. You can also tap 'Fetch titles' to look up missing titles via YouTube's keyless oEmbed endpoint (5 at a time).",
+            title: "Syncing & Importing Playlists",
+            body: "Admins can paste any YouTube playlist URL into a playlist and tap Sync now (or Sync all playlists) to fill all videos with pagination, preserving manual edits unless Overwrite is checked. You can also bulk paste URLs/IDs, import YouTube Studio / Takeout CSVs, or tap Fetch titles.",
           },
           {
-            title: "Showcase & View-Only Access",
-            body: "Family and friends get View-only access to browse, star local favorites, pick a Random painting, or run fullscreen Showcase mode on a TV or tablet. Only the admin can add, edit, import, or delete.",
+            title: "Settings Groups (Admin)",
+            body: "Each section has its own admin gear icon and Reset section button: (a) Slideshow (when a slide is a video, timing, transition, resume), (b) Video setup (autoplay, mute, nocookie, related off, start time), (c) Display (grid columns, thumbnail quality, aspect ratio, sort), (d) Playlists/Collections (order, visibility, cover, sync), and (e) Studio header (Rick J Berube Art Studio website, Contact, Gallery, Commissions, YouTube links, and About text).",
           },
         ]
 

@@ -1,5 +1,10 @@
 import { supabase } from "./supabase"
 import { recordSyncStatus } from "./sync-status-registry"
+import {
+  mergeShowcasePageSettings,
+  writeCachedAdminDefaults,
+  type ShowcasePageSettings,
+} from "./showcase-slideshow"
 
 export type ShowcasePageKind = "memories" | "paintings"
 export type ShowcaseSourceKind = "youtube" | "drive" | "photos" | "link"
@@ -493,9 +498,10 @@ export function toggleLocalShowcaseFavorite(userId: string | null | undefined, i
 export async function loadShowcasePageData(page: ShowcasePageKind): Promise<{
   items: ShowcaseItem[]
   collections: ShowcaseCollection[]
+  adminSettings?: ShowcasePageSettings | null
   error?: string
 }> {
-  const [itemsRes, initialColRes] = await Promise.all([
+  const [itemsRes, initialColRes, settingsRes] = await Promise.all([
     supabase
       .from("showcase_items")
       .select(SHOWCASE_ITEM_COLS)
@@ -507,6 +513,11 @@ export async function loadShowcasePageData(page: ShowcasePageKind): Promise<{
       .select(SHOWCASE_COLLECTION_COLS)
       .eq("page", page)
       .order("sort", { ascending: true }),
+    supabase
+      .from("showcase_settings")
+      .select("page,settings,updated_at")
+      .eq("page", page)
+      .maybeSingle(),
   ])
 
   let colRes = initialColRes
@@ -519,16 +530,46 @@ export async function loadShowcasePageData(page: ShowcasePageKind): Promise<{
       .order("sort", { ascending: true })) as typeof colRes
   }
 
+  let adminSettings: ShowcasePageSettings | null = null
+  if (!settingsRes.error && settingsRes.data?.settings && typeof settingsRes.data.settings === "object") {
+    adminSettings = mergeShowcasePageSettings(page, settingsRes.data.settings as Partial<ShowcasePageSettings>)
+    writeCachedAdminDefaults(page, adminSettings)
+  }
+
   const err = itemsRes.error?.message || colRes.error?.message
   if (err) {
     recordSyncStatus(page, { ok: false, error: err, table: "showcase_items" })
-    return { items: [], collections: [], error: err }
+    return { items: [], collections: [], adminSettings, error: err }
   }
   const items = (itemsRes.data || []) as ShowcaseItem[]
   const collections = (colRes.data || []) as ShowcaseCollection[]
   writeCachedShowcase(page, items, collections)
   recordSyncStatus(page, { ok: true, table: "showcase_items" })
-  return { items, collections }
+  return { items, collections, adminSettings }
+}
+
+/**
+ * Admin-only write of page defaults into showcase_settings (1 tiny row, return=minimal — no .select()).
+ */
+export async function saveAdminShowcaseSettingsToDb(
+  page: ShowcasePageKind,
+  settings: ShowcasePageSettings
+): Promise<{ ok: boolean; error?: string }> {
+  writeCachedAdminDefaults(page, settings)
+  const { error } = await supabase
+    .from("showcase_settings")
+    .upsert(
+      {
+        page,
+        settings,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "page" }
+    )
+  if (!error && typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(SHOWCASE_SETTINGS_EVENT, { detail: { page, settings } }))
+  }
+  return { ok: !error, error: error?.message }
 }
 
 export async function bulkInsertShowcaseItems(

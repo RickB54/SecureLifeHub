@@ -265,7 +265,7 @@ export async function buildPerAppBackup(opts: BuildBackupOptions): Promise<SlhMu
     }
 
     if (appId === "memories" || appId === "paintings") {
-      const [itemsRes, colsRes] = await Promise.all([
+      const [itemsRes, colsRes, settingsRes] = await Promise.all([
         supabase
           .from("showcase_items")
           .select("id, page, source, source_id, url, title, collection, tags, taken_at, sort, notes, updated_at")
@@ -273,20 +273,26 @@ export async function buildPerAppBackup(opts: BuildBackupOptions): Promise<SlhMu
           .eq("page", appId),
         supabase
           .from("showcase_collections")
-          .select("id, page, name, kind, youtube_playlist_id, sort, updated_at")
+          .select("id, page, name, kind, youtube_playlist_id, cover_video_id, sort, updated_at")
           .eq("user_id", userId)
+          .eq("page", appId),
+        supabase
+          .from("showcase_settings")
+          .select("page, settings, updated_at")
           .eq("page", appId),
       ])
       const items = clean(itemsRes.data || [])
       const collections = clean(colsRes.data || [])
+      const showcaseSettings = clean(settingsRes.data || [])
       apps[appId] = {
         appId,
         label,
         summary: `${items.length} item(s), ${collections.length} collection(s)`,
-        counts: { items: items.length, collections: collections.length },
+        counts: { items: items.length, collections: collections.length, settings: showcaseSettings.length },
         supabaseTables: {
           showcase_items: items,
           showcase_collections: collections,
+          showcase_settings: showcaseSettings,
         },
       }
       continue
@@ -678,6 +684,11 @@ export async function restoreSelectedApps(opts: RestoreSelectedOptions): Promise
       await upsertUserRows("todo_items", appPayload.supabaseTables.todo_items)
       await upsertUserRows("showcase_collections", appPayload.supabaseTables.showcase_collections)
       await upsertUserRows("showcase_items", appPayload.supabaseTables.showcase_items)
+      if (Array.isArray(appPayload.supabaseTables.showcase_settings) && appPayload.supabaseTables.showcase_settings.length > 0) {
+        await supabase
+          .from("showcase_settings")
+          .upsert(appPayload.supabaseTables.showcase_settings, { onConflict: "page" })
+      }
     }
 
     restoredApps.push(appPayload.label || appId)

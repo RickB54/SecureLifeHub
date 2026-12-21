@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useEffect, useMemo, useRef, useState } from "react"
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowLeft,
   ArrowRight,
@@ -21,10 +21,14 @@ import {
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Save,
   Search,
   Settings,
   Share2,
   Shuffle,
+  SkipForward,
+  SlidersHorizontal,
   Sparkles,
   Star,
   Trash2,
@@ -37,6 +41,7 @@ import { useAuth } from "@/components/auth-provider"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import { ShowcaseHelpPanel } from "./ShowcaseHelpPanel"
 import { ShowcaseAdminSettingsModal } from "./ShowcaseAdminSettingsPanel"
+import { YouTubeApiPlayer, type YTPlayerStatus } from "./YouTubeApiPlayer"
 import {
   bulkInsertShowcaseItems,
   deleteShowcaseCollection,
@@ -46,16 +51,15 @@ import {
   extractYouTubeVideoId,
   fetchYouTubeTitlesBatch,
   getDrivePreviewUrl,
-  getYouTubeEmbedUrl,
   getYouTubePlaylistEmbedUrl,
   getYouTubeThumbUrl,
   loadLocalShowcaseFavorites,
   loadPlaylistLastSyncedMap,
   loadShowcasePageData,
-  loadShowcaseSettings,
   parsePastedShowcaseLines,
   parseShowcaseCsv,
   readCachedShowcase,
+  saveAdminShowcaseSettingsToDb,
   SHOWCASE_SETTINGS_EVENT,
   syncPlaylistFromYouTube,
   toggleLocalShowcaseFavorite,
@@ -66,8 +70,29 @@ import {
   type ShowcaseCollectionKind,
   type ShowcaseItem,
   type ShowcasePageKind,
-  type ShowcasePlayerSettings,
 } from "@/lib/showcase-media"
+import {
+  clearAllViewerResumeProgress,
+  clearVideoResumePosition,
+  computeSlideshowAdvancePolicy,
+  formatPlaybackTime,
+  getSlideshowBookmark,
+  getVideoResumePosition,
+  loadViewerLocalOverrides,
+  mergeShowcasePageSettings,
+  readCachedAdminDefaults,
+  readResumeStore,
+  resolveEffectiveShowcaseSettings,
+  saveSlideshowBookmark,
+  saveVideoResumePosition,
+  saveViewerLocalOverrides,
+  SLIDESHOW_HOW_IT_WORKS_TIPS,
+  type ShowcasePageSettings,
+  type ShowcaseSettingsSectionKey,
+  type ShowcaseTransition,
+  type ShowcaseVideoBehavior,
+  type ViewerLocalOverrides,
+} from "@/lib/showcase-slideshow"
 import { writeInsightSnapshot } from "@/lib/insights-registry"
 
 type ViewMode = "collections" | "showcase" | "timeline" | "slideshow"
@@ -103,38 +128,55 @@ export function ShowcaseGalleryPage({
   const [collections, setCollections] = useState<ShowcaseCollection[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [settings, setSettings] = useState<ShowcasePlayerSettings>(() => loadShowcaseSettings())
 
-  // Paintings defaults to Featured Playlists view (matching Rick J Berube Art Studio)
+  // Admin defaults (from showcase_settings, cached locally) + Viewer local overrides (localStorage only)
+  const [adminDefaults, setAdminDefaults] = useState<ShowcasePageSettings>(() =>
+    mergeShowcasePageSettings(page, readCachedAdminDefaults(page))
+  )
+  const [viewerOverrides, setViewerOverrides] = useState<ViewerLocalOverrides>({})
+  const effective = useMemo(
+    () => resolveEffectiveShowcaseSettings(page, adminDefaults, viewerOverrides),
+    [page, adminDefaults, viewerOverrides]
+  )
+
+  // Paintings defaults to Featured Playlists view
   const [view, setView] = useState<ViewMode>(isPaintings ? "collections" : "showcase")
   const [search, setSearch] = useState("")
   const [filterCollection, setFilterCollection] = useState("")
   const [filterSource, setFilterSource] = useState("")
   const [filterYear, setFilterYear] = useState("")
-  const [sortBy, setSortBy] = useState<SortMode>(isPaintings ? "newest" : "manual")
-  const [visibleCount, setVisibleCount] = useState(24)
+  const [sortBy, setSortBy] = useState<SortMode>(effective.display.sortDefault)
+  const [visibleCount, setVisibleCount] = useState(effective.display.itemsPerPage || 24)
   const [aboutExpanded, setAboutExpanded] = useState(true)
 
-  // Local per-user favorites
+  // Local per-user favorites & resume store version counter (triggers re-read from localStorage)
   const [favIds, setFavIds] = useState<string[]>([])
   const [onlyFavs, setOnlyFavs] = useState(false)
+  const [resumeTick, setResumeTick] = useState(0)
 
-  // Lightbox / active video player (iframe created ONLY when user clicks play!)
+  // Lightbox / active video player (iframe created ONLY when user taps play!)
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
   const [playingId, setPlayingId] = useState<string | null>(null)
+  const [playerStartSec, setPlayerStartSec] = useState<number>(0)
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null)
 
-  // Slideshow / Showcase TV mode
+  // Slideshow state (YouTube IFrame API aware)
   const [slideIdx, setSlideIdx] = useState(0)
   const [slidePaused, setSlidePaused] = useState(false)
-  const [slideShuffle, setSlideShuffle] = useState(false)
-  const [slideLoop, setSlideLoop] = useState(true)
   const [slideFullscreen, setSlideFullscreen] = useState(false)
+  const [slideGearOpen, setSlideGearOpen] = useState(false)
+  const [slideHowItWorksOpen, setSlideHowItWorksOpen] = useState(false)
+  const [ytStatus, setYtStatus] = useState<YTPlayerStatus>("unstarted")
+  const [ytDuration, setYtDuration] = useState<number>(0)
+  const [ytError, setYtError] = useState<boolean>(false)
+  const [slideTransitionKey, setSlideTransitionKey] = useState(0)
   const slideContainerRef = useRef<HTMLDivElement | null>(null)
+  const touchStartXRef = useRef<number | null>(null)
 
-  // Modals (Add/Import, Edit Item, Edit Playlist, Help, Admin Settings)
+  // Modals (Add/Import, Edit Item, Edit Playlist, Help, Admin Settings with section deep-link)
   const [helpOpen, setHelpOpen] = useState(false)
   const [adminSettingsOpen, setAdminSettingsOpen] = useState(false)
+  const [adminSettingsSection, setAdminSettingsSection] = useState<ShowcaseSettingsSectionKey | null>(null)
   const [importOpen, setImportOpen] = useState(false)
   const [pasteText, setPasteText] = useState("")
   const [bulkTargetCollection, setBulkTargetCollection] = useState("")
@@ -172,20 +214,37 @@ export function ShowcaseGalleryPage({
   const [syncingColId, setSyncingColId] = useState<string | null>(null)
   const [syncAllRunning, setSyncAllRunning] = useState(false)
   const [syncProgressText, setSyncProgressText] = useState("")
-  const [overwriteOnSync, setOverwriteOnSync] = useState(false)
+  const [overwriteOnSync, setOverwriteOnSync] = useState(effective.playlists.overwriteOnSyncDefault)
+
+  const openAdminSection = (section: ShowcaseSettingsSectionKey) => {
+    if (effectiveReadOnly) return
+    setAdminSettingsSection(section)
+    setAdminSettingsOpen(true)
+  }
+
+  const updateViewerPref = useCallback(
+    (patch: ViewerLocalOverrides) => {
+      setViewerOverrides((prev) => {
+        const next = { ...prev, ...patch }
+        saveViewerLocalOverrides(page, next, user?.id)
+        return next
+      })
+    },
+    [page, user?.id]
+  )
 
   useEffect(() => {
-    const s = loadShowcaseSettings()
-    setSettings(s)
-    setVisibleCount(s.itemsPerPage || 24)
-    setSlideLoop(s.slideshowLoop)
+    setViewerOverrides(loadViewerLocalOverrides(page, user?.id))
     setFavIds(loadLocalShowcaseFavorites(user?.id))
     setLastSyncedMap(loadPlaylistLastSyncedMap())
 
     const onSettingsChanged = (e: Event) => {
-      const next = (e as CustomEvent<ShowcasePlayerSettings>).detail || loadShowcaseSettings()
-      setSettings(next)
-      setSlideLoop(next.slideshowLoop)
+      const detail = (e as CustomEvent<{ page?: ShowcasePageKind; settings?: ShowcasePageSettings }>).detail
+      if (!detail || !detail.page || detail.page === page) {
+        const next = detail?.settings || mergeShowcasePageSettings(page, readCachedAdminDefaults(page))
+        setAdminDefaults(next)
+        setOverwriteOnSync(next.playlists.overwriteOnSyncDefault)
+      }
     }
     window.addEventListener(SHOWCASE_SETTINGS_EVENT, onSettingsChanged)
 
@@ -199,6 +258,12 @@ export function ShowcaseGalleryPage({
     let active = true
     void loadShowcasePageData(page).then((res) => {
       if (!active) return
+      if (res.adminSettings) {
+        setAdminDefaults(res.adminSettings)
+        setVisibleCount(res.adminSettings.display.itemsPerPage || 24)
+        setSortBy(res.adminSettings.display.sortDefault)
+        setOverwriteOnSync(res.adminSettings.playlists.overwriteOnSyncDefault)
+      }
       if (res.error) {
         setError(res.error)
       } else {
@@ -217,6 +282,26 @@ export function ShowcaseGalleryPage({
     }
   }, [page, user?.id])
 
+  // Resume store snapshot for badges (pure localStorage, zero network)
+  const resumeStore = useMemo(() => {
+    void resumeTick
+    return readResumeStore(user?.id)
+  }, [user?.id, resumeTick])
+
+  const getItemResume = useCallback(
+    (it: ShowcaseItem) => {
+      if (!effective.slideshow.rememberPosition || !it.source_id) return null
+      return getVideoResumePosition({
+        userId: user?.id,
+        page,
+        playlist: it.collection || filterCollection || "_all",
+        videoId: it.source_id,
+      })
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [user?.id, page, filterCollection, effective.slideshow.rememberPosition, resumeStore]
+  )
+
   const collectionNames = useMemo(() => {
     const set = new Set<string>()
     collections.forEach((c) => set.add(c.name))
@@ -226,10 +311,11 @@ export function ShowcaseGalleryPage({
     return Array.from(set).sort((a, b) => a.localeCompare(b))
   }, [collections, items])
 
-  // Unified playlist cards (explicit collections + any collection names inferred from items)
   const playlistCards = useMemo<PlaylistCardModel[]>(() => {
+    const hiddenSet = new Set(effective.playlists.hiddenPlaylists || [])
     const byName = new Map<string, PlaylistCardModel>()
     for (const c of collections) {
+      if (effectiveReadOnly && hiddenSet.has(c.name)) continue
       byName.set(c.name, {
         id: c.id,
         name: c.name,
@@ -243,6 +329,7 @@ export function ShowcaseGalleryPage({
     for (const it of items) {
       const colName = (it.collection || "").trim()
       if (!colName) continue
+      if (effectiveReadOnly && hiddenSet.has(colName)) continue
       let card = byName.get(colName)
       if (!card) {
         card = {
@@ -259,14 +346,21 @@ export function ShowcaseGalleryPage({
       card.items.push(it)
     }
     const q = search.trim().toLowerCase()
-    const list = Array.from(byName.values())
-    if (!q) return list
-    return list.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        c.items.some((it) => it.title.toLowerCase().includes(q))
-    )
-  }, [collections, items, isPaintings, search])
+    let list = Array.from(byName.values())
+    if (q) {
+      list = list.filter(
+        (c) =>
+          c.name.toLowerCase().includes(q) ||
+          c.items.some((it) => it.title.toLowerCase().includes(q))
+      )
+    }
+    if (effective.playlists.orderMode === "az") {
+      list.sort((a, b) => a.name.localeCompare(b.name))
+    } else if (effective.playlists.orderMode === "count") {
+      list.sort((a, b) => b.items.length - a.items.length)
+    }
+    return list
+  }, [collections, items, isPaintings, search, effectiveReadOnly, effective.playlists.hiddenPlaylists, effective.playlists.orderMode])
 
   const years = useMemo(() => {
     const set = new Set<string>()
@@ -309,9 +403,164 @@ export function ShowcaseGalleryPage({
     [filterCollection, playlistCards]
   )
 
-  // Keyboard nav for lightbox & slideshow
+  const activeSlideItem = filteredItems[slideIdx] || filteredItems[0] || null
+  const activeLightboxItem = lightboxIdx !== null ? filteredItems[lightboxIdx] || null : null
+
+  const activePlaylistBookmark = useMemo(() => {
+    if (!effective.slideshow.rememberPosition) return null
+    void resumeTick
+    return getSlideshowBookmark({ userId: user?.id, page, playlist: filterCollection || "_all" })
+  }, [user?.id, page, filterCollection, effective.slideshow.rememberPosition, resumeTick])
+
+  // Immediate manual slide navigation (ALWAYS wins over any video or timer!)
+  const goToSlide = useCallback(
+    (nextIndex: number) => {
+      if (filteredItems.length === 0) return
+      const wrapped = ((nextIndex % filteredItems.length) + filteredItems.length) % filteredItems.length
+      setYtStatus("unstarted")
+      setYtDuration(0)
+      setYtError(false)
+      setSlideIdx(wrapped)
+      setSlideTransitionKey((k) => k + 1)
+
+      const target = filteredItems[wrapped]
+      if (target && effective.slideshow.rememberPosition) {
+        saveSlideshowBookmark({
+          userId: user?.id,
+          page,
+          playlist: filterCollection || "_all",
+          itemId: target.id,
+          index: wrapped,
+        })
+        setResumeTick((t) => t + 1)
+      }
+
+      // If auto-playing videos in slideshow, prepare start time from resume (if autoResume is ON)
+      if (target && target.source === "youtube" && target.source_id) {
+        const saved = effective.slideshow.rememberPosition
+          ? getVideoResumePosition({
+              userId: user?.id,
+              page,
+              playlist: target.collection || filterCollection || "_all",
+              videoId: target.source_id,
+            })
+          : null
+        if (effective.slideshow.autoResume && saved && saved.seconds >= 3) {
+          setPlayerStartSec(saved.seconds)
+          setPlayingId(target.id)
+        } else if (effective.video.autoplay) {
+          setPlayerStartSec(effective.video.startTime || 0)
+          setPlayingId(target.id)
+        } else {
+          setPlayingId(null)
+          setPlayerStartSec(0)
+        }
+      } else {
+        setPlayingId(null)
+        setPlayerStartSec(0)
+      }
+    },
+    [
+      filteredItems,
+      effective.slideshow.rememberPosition,
+      effective.slideshow.autoResume,
+      effective.video.autoplay,
+      effective.video.startTime,
+      user?.id,
+      page,
+      filterCollection,
+    ]
+  )
+
+  const advanceNextSlide = useCallback(() => {
+    if (filteredItems.length <= 1) return
+    if (effective.slideshow.shuffle) {
+      let next = Math.floor(Math.random() * filteredItems.length)
+      if (next === slideIdx && filteredItems.length > 1) next = (next + 1) % filteredItems.length
+      goToSlide(next)
+      return
+    }
+    const next = slideIdx + 1
+    if (next >= filteredItems.length) {
+      if (effective.slideshow.loop) goToSlide(0)
+      return
+    }
+    goToSlide(next)
+  }, [filteredItems.length, effective.slideshow.shuffle, effective.slideshow.loop, slideIdx, goToSlide])
+
+  const advancePrevSlide = useCallback(() => {
+    if (filteredItems.length <= 1) return
+    goToSlide(slideIdx - 1)
+  }, [filteredItems.length, slideIdx, goToSlide])
+
+  // Single authoritative slideshow timer & safety timeout (re-reads videoBehavior on every slide/playlist change!)
+  const isSlideVideoPlaying =
+    Boolean(activeSlideItem) &&
+    activeSlideItem?.source === "youtube" &&
+    playingId === activeSlideItem.id
+
+  const advancePolicy = useMemo(
+    () =>
+      computeSlideshowAdvancePolicy({
+        isVideoSlide: isSlideVideoPlaying,
+        videoBehavior: effective.slideshow.videoBehavior,
+        secondsPerSlide: effective.slideshow.secondsPerSlide,
+        videoSkipSeconds: effective.slideshow.videoSkipSeconds,
+        isPaused: slidePaused,
+        isVideoPlaying: ytStatus === "playing",
+        isVideoPaused: ytStatus === "paused",
+        isVideoBuffering: ytStatus === "buffering",
+        hasError: ytError,
+        videoDurationSec: ytDuration,
+      }),
+    [
+      isSlideVideoPlaying,
+      effective.slideshow.videoBehavior,
+      effective.slideshow.secondsPerSlide,
+      effective.slideshow.videoSkipSeconds,
+      slidePaused,
+      ytStatus,
+      ytError,
+      ytDuration,
+    ]
+  )
+
+  useEffect(() => {
+    if (view !== "slideshow" || filteredItems.length <= 1) return
+    let timerId: number | null = null
+    let safetyId: number | null = null
+
+    if (advancePolicy.runTimer && advancePolicy.delayMs !== null) {
+      timerId = window.setTimeout(() => {
+        advanceNextSlide()
+      }, advancePolicy.delayMs)
+    } else if (advancePolicy.safetyTimeoutMs !== null) {
+      safetyId = window.setTimeout(() => {
+        advanceNextSlide()
+      }, advancePolicy.safetyTimeoutMs)
+    }
+
+    return () => {
+      if (timerId !== null) window.clearTimeout(timerId)
+      if (safetyId !== null) window.clearTimeout(safetyId)
+    }
+  }, [
+    view,
+    filteredItems.length,
+    slideIdx,
+    filterCollection,
+    advancePolicy.runTimer,
+    advancePolicy.delayMs,
+    advancePolicy.safetyTimeoutMs,
+    advanceNextSlide,
+  ])
+
+  // Keyboard navigation (always wins immediately!)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return
+
       if (e.key === "Escape") {
         setLightboxIdx(null)
         setPlayingId(null)
@@ -319,6 +568,8 @@ export function ShowcaseGalleryPage({
         setImportOpen(false)
         setEditingItem(null)
         setPlaylistModalOpen(false)
+        setSlideGearOpen(false)
+        setSlideHowItWorksOpen(false)
       } else if (lightboxIdx !== null) {
         if (e.key === "ArrowRight") {
           setPlayingId(null)
@@ -328,8 +579,8 @@ export function ShowcaseGalleryPage({
           setLightboxIdx((i) => (i === null ? null : (i - 1 + filteredItems.length) % Math.max(1, filteredItems.length)))
         }
       } else if (view === "slideshow" && filteredItems.length > 0) {
-        if (e.key === "ArrowRight") setSlideIdx((i) => (i + 1) % filteredItems.length)
-        if (e.key === "ArrowLeft") setSlideIdx((i) => (i - 1 + filteredItems.length) % filteredItems.length)
+        if (e.key === "ArrowRight") advanceNextSlide()
+        if (e.key === "ArrowLeft") advancePrevSlide()
         if (e.key === " ") {
           e.preventDefault()
           setSlidePaused((p) => !p)
@@ -338,32 +589,37 @@ export function ShowcaseGalleryPage({
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [lightboxIdx, view, filteredItems.length])
+  }, [lightboxIdx, view, filteredItems.length, advanceNextSlide, advancePrevSlide])
 
-  // Slideshow auto-advance (respects prefers-reduced-motion)
-  useEffect(() => {
-    if (view !== "slideshow" || slidePaused || filteredItems.length <= 1) return
-    const reduced =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-    if (reduced) return
+  const startPlayingItem = (it: ShowcaseItem, startSec = 0) => {
+    setYtError(false)
+    setYtStatus("unstarted")
+    setPlayerStartSec(Math.max(0, Math.floor(startSec)))
+    setPlayingId(it.id)
+  }
 
-    const ms = Math.max(3, settings.slideshowSeconds || 8) * 1000
-    const timer = window.setInterval(() => {
-      setSlideIdx((curr) => {
-        if (slideShuffle) return Math.floor(Math.random() * filteredItems.length)
-        const next = curr + 1
-        if (next >= filteredItems.length) return slideLoop ? 0 : curr
-        return next
-      })
-    }, ms)
-    return () => window.clearInterval(timer)
-  }, [view, slidePaused, slideShuffle, slideLoop, filteredItems.length, settings.slideshowSeconds])
+  const openLightboxAt = (idx: number) => {
+    const target = filteredItems[idx]
+    setLightboxIdx(idx)
+    setYtError(false)
+    setYtStatus("unstarted")
+    if (target && target.source === "youtube" && target.source_id && effective.slideshow.autoResume) {
+      const saved = getItemResume(target)
+      if (saved && saved.seconds >= 3) {
+        setPlayerStartSec(saved.seconds)
+        setPlayingId(target.id)
+        return
+      }
+    }
+    setPlayingId(null)
+    setPlayerStartSec(effective.video.startTime || 0)
+  }
 
   const refreshData = async () => {
     setLoading(true)
     const res = await loadShowcasePageData(page)
     setLoading(false)
+    if (res.adminSettings) setAdminDefaults(res.adminSettings)
     if (res.error) toast.error(res.error)
     else {
       setItems(res.items)
@@ -421,7 +677,7 @@ export function ShowcaseGalleryPage({
       pasteText,
       page,
       existingDedupeSet,
-      settings.allowedDomains,
+      effective.video.allowedDomains,
       targetCol
     )
     if (parsed.items.length === 0) {
@@ -448,7 +704,7 @@ export function ShowcaseGalleryPage({
     e.target.value = ""
     if (!file || !user?.id || effectiveReadOnly) return
     const text = await file.text()
-    const parsed = parseShowcaseCsv(text, page, existingDedupeSet, settings.allowedDomains)
+    const parsed = parseShowcaseCsv(text, page, existingDedupeSet, effective.video.allowedDomains)
     if (parsed.items.length === 0) {
       toast.error(`No valid rows (${parsed.skippedDuplicate} duplicates, ${parsed.rejectedHost} rejected).`)
       return
@@ -472,7 +728,7 @@ export function ShowcaseGalleryPage({
   const handleManualAdd = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!user?.id || effectiveReadOnly) return
-    const det = detectShowcaseUrl(manualUrl, settings.allowedDomains)
+    const det = detectShowcaseUrl(manualUrl, effective.video.allowedDomains)
     if (!det.ok || (isPaintings && det.source !== "youtube")) {
       toast.error(det.reason || "URL not allowed for this page")
       return
@@ -511,7 +767,7 @@ export function ShowcaseGalleryPage({
   const handleSaveEditItem = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!user?.id || effectiveReadOnly || !editingItem) return
-    const det = detectShowcaseUrl(editUrl, settings.allowedDomains)
+    const det = detectShowcaseUrl(editUrl, effective.video.allowedDomains)
     if (!det.ok || (isPaintings && det.source !== "youtube")) {
       toast.error(det.reason || "URL not allowed for this page")
       return
@@ -639,8 +895,7 @@ export function ShowcaseGalleryPage({
   const handleRandomPainting = () => {
     if (filteredItems.length === 0) return
     const idx = Math.floor(Math.random() * filteredItems.length)
-    setPlayingId(null)
-    setLightboxIdx(idx)
+    openLightboxAt(idx)
   }
 
   const handleSyncSinglePlaylist = async (col: ShowcaseCollection) => {
@@ -683,7 +938,6 @@ export function ShowcaseGalleryPage({
     let totalUpdated = 0
     let totalRemoved = 0
     let failed = 0
-    let workingItems = items
 
     for (let i = 0; i < syncable.length; i++) {
       const col = syncable[i]
@@ -693,7 +947,7 @@ export function ShowcaseGalleryPage({
         userId: user.id,
         page,
         collection: col,
-        existingItems: workingItems,
+        existingItems: items,
         overwrite: overwriteOnSync,
       })
       if (!res.ok) {
@@ -709,8 +963,7 @@ export function ShowcaseGalleryPage({
     setSyncingColId(null)
     setSyncAllRunning(false)
     setLastSyncedMap(loadPlaylistLastSyncedMap())
-    const nowText = new Date().toLocaleString()
-    const summary = `Synced ${syncable.length - failed}/${syncable.length} playlists: +${totalAdded} added, ${totalUpdated} updated, ${totalRemoved} removed${failed > 0 ? ` (${failed} failed)` : ""} · Last synced ${nowText}`
+    const summary = `Synced ${syncable.length - failed}/${syncable.length} playlists: +${totalAdded} added, ${totalUpdated} updated, ${totalRemoved} removed${failed > 0 ? ` (${failed} failed)` : ""} · Last synced ${new Date().toLocaleString()}`
     setSyncProgressText(summary)
     toast.success(summary)
     await refreshData()
@@ -724,11 +977,43 @@ export function ShowcaseGalleryPage({
     } catch {}
   }
 
+  const handleSaveSlideshowAsAdminDefault = async () => {
+    if (effectiveReadOnly) return
+    const next: ShowcasePageSettings = {
+      ...adminDefaults,
+      slideshow: { ...effective.slideshow },
+    }
+    setAdminDefaults(next)
+    const res = await saveAdminShowcaseSettingsToDb(page, next)
+    if (res.ok) toast.success("Saved slideshow settings as default for everyone")
+    else toast.error(res.error || "Saved locally; run 20261222_showcase_settings.sql for DB sync")
+  }
+
+  const aspectClass =
+    effective.display.aspectRatio === "4:3"
+      ? "aspect-[4/3]"
+      : effective.display.aspectRatio === "1:1"
+        ? "aspect-square"
+        : "aspect-video"
+
+  const gridColsClass =
+    effective.display.gridColumns === 2
+      ? "grid-cols-1 sm:grid-cols-2"
+      : effective.display.gridColumns === 3
+        ? "grid-cols-1 sm:grid-cols-2 md:grid-cols-3"
+        : effective.display.gridColumns === 4
+          ? "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4"
+          : effective.display.gridColumns === 5
+            ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5"
+            : effective.display.gridColumns === 6
+              ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6"
+              : "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4"
+
   const renderFacadeThumb = (it: ShowcaseItem) => {
     if (it.source === "youtube" && it.source_id) {
       return (
         <img
-          src={getYouTubeThumbUrl(it.source_id, settings.thumbQuality)}
+          src={getYouTubeThumbUrl(it.source_id, effective.display.thumbQuality)}
           alt={it.title}
           loading="lazy"
           className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
@@ -755,11 +1040,14 @@ export function ShowcaseGalleryPage({
 
   const renderPlaylistCover = (card: PlaylistCardModel) => {
     const firstYt = card.items.find((x) => x.source === "youtube" && x.source_id)
-    const coverVid = card.cover_video_id || firstYt?.source_id || null
+    const coverVid =
+      effective.playlists.coverChoice === "custom"
+        ? card.cover_video_id || firstYt?.source_id || null
+        : firstYt?.source_id || card.cover_video_id || null
     if (coverVid) {
       return (
         <img
-          src={getYouTubeThumbUrl(coverVid, settings.thumbQuality)}
+          src={getYouTubeThumbUrl(coverVid, effective.display.thumbQuality)}
           alt={card.name}
           loading="lazy"
           className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
@@ -785,22 +1073,53 @@ export function ShowcaseGalleryPage({
     )
   }
 
-  const renderActivePlayer = (it: ShowcaseItem) => {
+  const renderActivePlayer = (it: ShowcaseItem, inSlideshow: boolean) => {
     if (it.source === "youtube" && it.source_id) {
       return (
-        <iframe
-          src={getYouTubeEmbedUrl(it.source_id, {
-            autoplay: true,
-            mute: settings.mute,
-            nocookie: settings.nocookie,
-            enableJsApi: true,
-          })}
+        <YouTubeApiPlayer
+          key={`${it.id}-${playerStartSec}`}
+          videoId={it.source_id}
           title={it.title}
-          sandbox="allow-scripts allow-same-origin allow-presentation"
-          referrerPolicy="strict-origin-when-cross-origin"
-          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-          allowFullScreen
-          className="w-full h-full border-0 rounded-xl"
+          autoplay={true}
+          mute={effective.video.mute}
+          nocookie={effective.video.nocookie}
+          relatedOff={effective.video.relatedOff}
+          startSeconds={playerStartSec}
+          onStateChange={(st, dur) => {
+            setYtStatus(st)
+            if (dur > 0) setYtDuration(dur)
+          }}
+          onProgress={(cur, dur) => {
+            if (effective.slideshow.rememberPosition && it.source_id) {
+              saveVideoResumePosition({
+                userId: user?.id,
+                page,
+                playlist: it.collection || filterCollection || "_all",
+                videoId: it.source_id,
+                seconds: cur,
+                duration: dur,
+              })
+              setResumeTick((t) => t + 1)
+            }
+          }}
+          onEnded={() => {
+            if (it.source_id) {
+              clearVideoResumePosition({
+                userId: user?.id,
+                page,
+                playlist: it.collection || filterCollection || "_all",
+                videoId: it.source_id,
+              })
+              setResumeTick((t) => t + 1)
+            }
+            if (inSlideshow) {
+              advanceNextSlide()
+            }
+          }}
+          onError={() => {
+            setYtError(true)
+            toast.error("Video unavailable or blocked — skipping in 3s")
+          }}
         />
       )
     }
@@ -836,9 +1155,11 @@ export function ShowcaseGalleryPage({
     )
   }
 
-  const activeLightboxItem = lightboxIdx !== null ? filteredItems[lightboxIdx] : null
-  const activeSlideItem = filteredItems[slideIdx] || filteredItems[0]
-  const studio = settings.studio
+  const studio = effective.studio
+  const reducedMotion =
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+  const activeTransition: ShowcaseTransition = reducedMotion ? "none" : effective.slideshow.transition
 
   return (
     <div className="min-h-screen bg-[#0a0d14] text-white p-3 sm:p-5 space-y-4 max-w-7xl mx-auto overflow-x-hidden">
@@ -846,7 +1167,7 @@ export function ShowcaseGalleryPage({
       <header className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
           {onBack && (
-            <HealthTooltip content="Back to Dashboard">
+            <HealthTooltip content="Return to the SecureLifeHub Dashboard.">
               <button
                 type="button"
                 onClick={onBack}
@@ -867,9 +1188,11 @@ export function ShowcaseGalleryPage({
             <h1 className="text-base sm:text-xl font-black tracking-tight truncate">
               {isPaintings ? "Paintings" : "Memories"}
             </h1>
-            <span className="px-2 py-0.5 rounded-full bg-white/10 text-[11px] font-bold text-slate-200 shrink-0">
-              {items.length}
-            </span>
+            {effective.display.showCounts && (
+              <span className="px-2 py-0.5 rounded-full bg-white/10 text-[11px] font-bold text-slate-200 shrink-0">
+                {items.length}
+              </span>
+            )}
             {effectiveReadOnly && (
               <span className="px-2 py-0.5 rounded-full bg-blue-500/20 border border-blue-400/30 text-[10px] font-bold text-blue-200 shrink-0">
                 View only
@@ -881,17 +1204,20 @@ export function ShowcaseGalleryPage({
         <div className="flex items-center gap-1.5 flex-wrap">
           {isPaintings && (
             <>
-              <HealthTooltip content="Contact Rick J Berube Art Studio.">
-                <a
-                  href={studio.contactUrl || "https://rjbart.netlify.app/contact"}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="h-8 px-3 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-xs font-black inline-flex items-center gap-1.5 shadow-sm"
-                >
-                  <Mail className="h-3.5 w-3.5" /> Contact
-                </a>
-              </HealthTooltip>
-              <HealthTooltip content="Pick a random painting from the gallery.">
+              {studio.showContactBtn && (
+                <HealthTooltip content="Open the Contact page on Rick J Berube Art Studio.">
+                  <a
+                    href={studio.contactUrl || "https://rjbart.netlify.app/contact"}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Contact Rick J Berube Art Studio"
+                    className="h-8 px-3 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-xs font-black inline-flex items-center gap-1.5 shadow-sm"
+                  >
+                    <Mail className="h-3.5 w-3.5" /> Contact
+                  </a>
+                </HealthTooltip>
+              )}
+              <HealthTooltip content="Pick a random painting video from the gallery.">
                 <button
                   type="button"
                   onClick={handleRandomPainting}
@@ -902,7 +1228,7 @@ export function ShowcaseGalleryPage({
                   <span className="hidden sm:inline">Random</span>
                 </button>
               </HealthTooltip>
-              <HealthTooltip content="Fullscreen Showcase mode for TV or tablet.">
+              <HealthTooltip content="Start fullscreen Showcase slideshow for TV or tablet.">
                 <button
                   type="button"
                   onClick={toggleFullscreenShowcase}
@@ -918,7 +1244,7 @@ export function ShowcaseGalleryPage({
 
           {!effectiveReadOnly && (
             <>
-              <HealthTooltip content="Add URLs, paste a list, or import CSV.">
+              <HealthTooltip content="Add a single link, bulk paste URLs, or import a CSV.">
                 <button
                   type="button"
                   onClick={() => openImportForPlaylist()}
@@ -953,12 +1279,11 @@ export function ShowcaseGalleryPage({
                   </button>
                 </HealthTooltip>
               )}
-              <HealthTooltip content={`Open ${isPaintings ? "Paintings" : "Memories"} Admin Settings`}>
+              <HealthTooltip content={`Open ${isPaintings ? "Paintings" : "Memories"} Admin Settings.`}>
                 <button
                   type="button"
-                  onClick={() => setAdminSettingsOpen(true)}
+                  onClick={() => openAdminSection(isPaintings ? "slideshow" : "memories")}
                   aria-label={`${isPaintings ? "Paintings" : "Memories"} Admin Settings`}
-                  title="Admin Settings"
                   className="h-8 px-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Settings className="h-3.5 w-3.5" />
@@ -968,7 +1293,7 @@ export function ShowcaseGalleryPage({
             </>
           )}
 
-          <HealthTooltip content="Refresh metadata list.">
+          <HealthTooltip content="Reload the metadata list from Supabase.">
             <button
               type="button"
               onClick={() => void refreshData()}
@@ -979,7 +1304,7 @@ export function ShowcaseGalleryPage({
             </button>
           </HealthTooltip>
 
-          <HealthTooltip content="Open Setup Guide & Help.">
+          <HealthTooltip content="Open Setup Guide, Slideshow How-To, and Settings Help.">
             <button
               type="button"
               onClick={() => setHelpOpen(true)}
@@ -1016,80 +1341,118 @@ export function ShowcaseGalleryPage({
             </div>
 
             <div className="flex items-center gap-1.5 flex-wrap shrink-0">
-              <a
-                href={studio.websiteUrl || "https://rjbart.netlify.app/"}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="h-8 px-3 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white inline-flex items-center gap-1.5"
-              >
-                <Globe className="h-3.5 w-3.5 text-amber-300" /> Studio Website
-              </a>
-              <a
-                href={studio.galleryUrl || "https://rjbart.netlify.app/gallery"}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="h-8 px-2.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-white/10 text-xs font-semibold text-slate-200 inline-flex items-center gap-1"
-              >
-                Gallery <ExternalLink className="h-3 w-3 opacity-70" />
-              </a>
-              <a
-                href={studio.commissionsUrl || "https://rjbart.netlify.app/commissions"}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="h-8 px-2.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-white/10 text-xs font-semibold text-slate-200 inline-flex items-center gap-1"
-              >
-                Commissions &amp; Prints <ExternalLink className="h-3 w-3 opacity-70" />
-              </a>
-              <a
-                href={studio.contactUrl || "https://rjbart.netlify.app/contact"}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="h-8 px-3 rounded-lg bg-fuchsia-600/90 hover:bg-fuchsia-500 text-xs font-bold text-white inline-flex items-center gap-1.5"
-              >
-                <Mail className="h-3.5 w-3.5" /> Contact Studio
-              </a>
-              {studio.youtubeUrl && (
-                <a
-                  href={studio.youtubeUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="h-8 px-2.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 border border-rose-500/35 text-xs font-bold text-rose-200 inline-flex items-center gap-1"
-                >
-                  <Youtube className="h-3.5 w-3.5 text-rose-400" /> YouTube
-                </a>
+              {studio.showWebsiteBtn && (
+                <HealthTooltip content="Visit Rick J Berube Art Studio home website.">
+                  <a
+                    href={studio.websiteUrl || "https://rjbart.netlify.app/"}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Visit Studio Website"
+                    className="h-8 px-3 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white inline-flex items-center gap-1.5"
+                  >
+                    <Globe className="h-3.5 w-3.5 text-amber-300" /> Studio Website
+                  </a>
+                </HealthTooltip>
+              )}
+              {studio.showGalleryBtn && (
+                <HealthTooltip content="Browse the painting gallery on rjbart.netlify.app.">
+                  <a
+                    href={studio.galleryUrl || "https://rjbart.netlify.app/gallery"}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Open Studio Gallery"
+                    className="h-8 px-2.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-white/10 text-xs font-semibold text-slate-200 inline-flex items-center gap-1"
+                  >
+                    Gallery <ExternalLink className="h-3 w-3 opacity-70" />
+                  </a>
+                </HealthTooltip>
+              )}
+              {studio.showCommissionsBtn && (
+                <HealthTooltip content="View custom commissions and prints information.">
+                  <a
+                    href={studio.commissionsUrl || "https://rjbart.netlify.app/commissions"}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Open Commissions and Prints"
+                    className="h-8 px-2.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-white/10 text-xs font-semibold text-slate-200 inline-flex items-center gap-1"
+                  >
+                    Commissions &amp; Prints <ExternalLink className="h-3 w-3 opacity-70" />
+                  </a>
+                </HealthTooltip>
+              )}
+              {studio.showContactBtn && (
+                <HealthTooltip content="Go directly to the Contact page on rjbart.netlify.app.">
+                  <a
+                    href={studio.contactUrl || "https://rjbart.netlify.app/contact"}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Contact Studio"
+                    className="h-8 px-3 rounded-lg bg-fuchsia-600/90 hover:bg-fuchsia-500 text-xs font-bold text-white inline-flex items-center gap-1.5"
+                  >
+                    <Mail className="h-3.5 w-3.5" /> Contact Studio
+                  </a>
+                </HealthTooltip>
+              )}
+              {studio.showYouTubeBtn && studio.youtubeUrl && (
+                <HealthTooltip content="Open the Rick J Berube Art Studio YouTube channel.">
+                  <a
+                    href={studio.youtubeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Open YouTube channel"
+                    className="h-8 px-2.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 border border-rose-500/35 text-xs font-bold text-rose-200 inline-flex items-center gap-1"
+                  >
+                    <Youtube className="h-3.5 w-3.5 text-rose-400" /> YouTube
+                  </a>
+                </HealthTooltip>
+              )}
+              {!effectiveReadOnly && (
+                <HealthTooltip content="Edit Studio header links and About text.">
+                  <button
+                    type="button"
+                    onClick={() => openAdminSection("studio")}
+                    aria-label="Studio header settings"
+                    className="h-8 w-8 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-300 inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <Settings className="h-3.5 w-3.5" />
+                  </button>
+                </HealthTooltip>
               )}
             </div>
           </div>
 
           {studio.showAboutCard && (
             <div className="rounded-xl bg-black/30 border border-white/10 overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setAboutExpanded((v) => !v)}
-                aria-expanded={aboutExpanded}
-                className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs font-bold text-amber-200 hover:bg-white/[0.03] cursor-pointer"
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <Info className="h-3.5 w-3.5 text-amber-400" />
-                  {studio.aboutHeadline}
-                </span>
-                <span className="text-[10px] font-semibold text-slate-400">
-                  {aboutExpanded ? "Hide" : "Show"}
-                </span>
-              </button>
+              <HealthTooltip content="Expand or collapse the About the Studio section.">
+                <button
+                  type="button"
+                  onClick={() => setAboutExpanded((v) => !v)}
+                  aria-expanded={aboutExpanded}
+                  aria-label="Toggle About the Studio"
+                  className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs font-bold text-amber-200 hover:bg-white/[0.03] cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Info className="h-3.5 w-3.5 text-amber-400" />
+                    {studio.aboutHeadline}
+                  </span>
+                  <span className="text-[10px] font-semibold text-slate-400">
+                    {aboutExpanded ? "Hide" : "Show"}
+                  </span>
+                </button>
+              </HealthTooltip>
               {aboutExpanded && (
                 <div className="px-3 pb-3 pt-1 border-t border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-300">
                   <p className="leading-relaxed">{studio.aboutText}</p>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <HealthTooltip content="Read the full About page on rjbart.netlify.app.">
                     <a
                       href={studio.aboutUrl || "https://rjbart.netlify.app/about"}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-[11px] font-bold text-fuchsia-300 hover:text-fuchsia-200 inline-flex items-center gap-1 whitespace-nowrap"
+                      className="text-[11px] font-bold text-fuchsia-300 hover:text-fuchsia-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                     >
                       Read Full About <ArrowRight className="h-3 w-3" />
                     </a>
-                  </div>
+                  </HealthTooltip>
                 </div>
               )}
             </div>
@@ -1104,42 +1467,54 @@ export function ShowcaseGalleryPage({
             {(
               isPaintings
                 ? [
-                    { id: "collections" as ViewMode, label: `Featured Playlists (${playlistCards.length})` },
-                    { id: "showcase" as ViewMode, label: "All Videos" },
-                    { id: "timeline" as ViewMode, label: "Timeline" },
-                    { id: "slideshow" as ViewMode, label: "Slideshow" },
+                    { id: "collections" as ViewMode, label: `Featured Playlists (${playlistCards.length})`, tip: "Browse painting playlists with cover thumbnails." },
+                    { id: "showcase" as ViewMode, label: "All Videos", tip: "Browse all painting video thumbnails in a grid." },
+                    { id: "timeline" as ViewMode, label: "Timeline", tip: "View paintings chronologically by date." },
+                    { id: "slideshow" as ViewMode, label: "Slideshow", tip: "Watch slides automatically; videos play to the end by default." },
                   ]
                 : [
-                    { id: "showcase" as ViewMode, label: "Showcase" },
-                    { id: "collections" as ViewMode, label: `Albums & Playlists (${playlistCards.length})` },
-                    { id: "timeline" as ViewMode, label: "Timeline" },
-                    { id: "slideshow" as ViewMode, label: "Slideshow" },
+                    { id: "showcase" as ViewMode, label: "Showcase", tip: "Browse all memory thumbnails in a grid." },
+                    { id: "collections" as ViewMode, label: `Albums & Playlists (${playlistCards.length})`, tip: "Browse albums and playlists." },
+                    { id: "timeline" as ViewMode, label: "Timeline", tip: "View memories chronologically by date." },
+                    { id: "slideshow" as ViewMode, label: "Slideshow", tip: "Play a slideshow of memories with video playback control." },
                   ]
             ).map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => {
-                  if (t.id === "collections") setFilterCollection("")
-                  setView(t.id)
-                }}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${
-                  view === t.id ? "bg-fuchsia-600 text-white" : "text-slate-300 hover:bg-white/5"
-                }`}
-              >
-                {t.label}
-              </button>
+              <HealthTooltip key={t.id} content={t.tip}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (t.id === "collections") setFilterCollection("")
+                    if (t.id === "slideshow") {
+                      if (effective.slideshow.startFrom === "random" && filteredItems.length > 0) {
+                        goToSlide(Math.floor(Math.random() * filteredItems.length))
+                      } else {
+                        setPlayingId(null)
+                      }
+                    }
+                    setView(t.id)
+                  }}
+                  aria-label={t.label}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                    view === t.id ? "bg-fuchsia-600 text-white" : "text-slate-300 hover:bg-white/5"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              </HealthTooltip>
             ))}
           </div>
 
           {!effectiveReadOnly && selectedIds.length > 0 && (
-            <button
-              type="button"
-              onClick={() => void handleBulkDelete()}
-              className="h-8 px-3 rounded-lg bg-rose-700 hover:bg-rose-600 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Trash2 className="h-3.5 w-3.5" /> Delete ({selectedIds.length})
-            </button>
+            <HealthTooltip content="Permanently delete the checked items.">
+              <button
+                type="button"
+                onClick={() => void handleBulkDelete()}
+                aria-label={`Delete ${selectedIds.length} selected items`}
+                className="h-8 px-3 rounded-lg bg-rose-700 hover:bg-rose-600 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Delete ({selectedIds.length})
+              </button>
+            </HealthTooltip>
           )}
         </div>
 
@@ -1151,85 +1526,124 @@ export function ShowcaseGalleryPage({
               onChange={(e) => setSearch(e.target.value)}
               placeholder={view === "collections" ? "Search playlists or videos..." : "Search titles, playlists, tags..."}
               aria-label="Search gallery"
+              title="Filter playlists and videos by keyword."
               className="w-full h-8 pl-8 pr-2.5 rounded-lg bg-slate-900 border border-slate-700 text-white"
             />
           </div>
 
           {view !== "collections" && (
-            <select
-              value={filterCollection}
-              onChange={(e) => setFilterCollection(e.target.value)}
-              aria-label="Filter by playlist"
-              className="h-8 px-2 rounded-lg bg-slate-900 border border-slate-700 text-white"
-            >
-              <option value="">All playlists</option>
-              {collectionNames.map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
+            <HealthTooltip content="Filter videos by playlist or album.">
+              <select
+                value={filterCollection}
+                onChange={(e) => {
+                  setFilterCollection(e.target.value)
+                  setSlideIdx(0)
+                  setPlayingId(null)
+                }}
+                aria-label="Filter by playlist"
+                className="h-8 px-2 rounded-lg bg-slate-900 border border-slate-700 text-white"
+              >
+                <option value="">All playlists</option>
+                {collectionNames.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </HealthTooltip>
           )}
 
           {!isPaintings && view !== "collections" && (
-            <select
-              value={filterSource}
-              onChange={(e) => setFilterSource(e.target.value)}
-              aria-label="Filter by source"
-              className="h-8 px-2 rounded-lg bg-slate-900 border border-slate-700 text-white"
-            >
-              <option value="">All sources</option>
-              <option value="youtube">YouTube</option>
-              <option value="drive">Google Drive</option>
-              <option value="photos">Google Photos</option>
-              <option value="link">Link</option>
-            </select>
+            <HealthTooltip content="Filter memories by media source.">
+              <select
+                value={filterSource}
+                onChange={(e) => setFilterSource(e.target.value)}
+                aria-label="Filter by source"
+                className="h-8 px-2 rounded-lg bg-slate-900 border border-slate-700 text-white"
+              >
+                <option value="">All sources</option>
+                {effective.memories.enableYouTube && <option value="youtube">YouTube</option>}
+                {effective.memories.enableDrive && <option value="drive">Google Drive</option>}
+                {effective.memories.enablePhotos && <option value="photos">Google Photos</option>}
+                {effective.memories.enableLinks && <option value="link">Link</option>}
+              </select>
+            </HealthTooltip>
           )}
 
           {years.length > 0 && view !== "collections" && (
-            <select
-              value={filterYear}
-              onChange={(e) => setFilterYear(e.target.value)}
-              aria-label="Filter by year"
-              className="h-8 px-2 rounded-lg bg-slate-900 border border-slate-700 text-white"
-            >
-              <option value="">All years</option>
-              {years.map((y) => (
-                <option key={y} value={y}>{y}</option>
-              ))}
-            </select>
+            <HealthTooltip content="Filter items by year.">
+              <select
+                value={filterYear}
+                onChange={(e) => setFilterYear(e.target.value)}
+                aria-label="Filter by year"
+                className="h-8 px-2 rounded-lg bg-slate-900 border border-slate-700 text-white"
+              >
+                <option value="">All years</option>
+                {years.map((y) => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
+              </select>
+            </HealthTooltip>
           )}
 
           {view !== "collections" && (
             <>
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as SortMode)}
-                aria-label="Sort items"
-                className="h-8 px-2 rounded-lg bg-slate-900 border border-slate-700 text-white"
-              >
-                <option value="newest">Newest</option>
-                <option value="oldest">Oldest</option>
-                <option value="az">A–Z</option>
-                <option value="manual">Manual</option>
-              </select>
+              <HealthTooltip content="Change how items are sorted.">
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as SortMode)}
+                  aria-label="Sort items"
+                  className="h-8 px-2 rounded-lg bg-slate-900 border border-slate-700 text-white"
+                >
+                  <option value="newest">Newest</option>
+                  <option value="oldest">Oldest</option>
+                  <option value="az">A–Z</option>
+                  <option value="manual">Manual</option>
+                </select>
+              </HealthTooltip>
 
-              <button
-                type="button"
-                onClick={() => setOnlyFavs((v) => !v)}
-                aria-pressed={onlyFavs}
-                aria-label="Show favorites only"
-                className={`h-8 px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1 cursor-pointer ${
-                  onlyFavs
-                    ? "bg-amber-500/20 border-amber-400/40 text-amber-200"
-                    : "bg-slate-900 border-slate-700 text-slate-300"
-                }`}
-              >
-                <Star className={`h-3.5 w-3.5 ${onlyFavs ? "fill-amber-400 text-amber-400" : ""}`} />
-                <span>Favorites</span>
-              </button>
+              <HealthTooltip content="Show only items you starred on this device.">
+                <button
+                  type="button"
+                  onClick={() => setOnlyFavs((v) => !v)}
+                  aria-pressed={onlyFavs}
+                  aria-label="Show favorites only"
+                  className={`h-8 px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1 cursor-pointer ${
+                    onlyFavs
+                      ? "bg-amber-500/20 border-amber-400/40 text-amber-200"
+                      : "bg-slate-900 border-slate-700 text-slate-300"
+                  }`}
+                >
+                  <Star className={`h-3.5 w-3.5 ${onlyFavs ? "fill-amber-400 text-amber-400" : ""}`} />
+                  <span>Favorites</span>
+                </button>
+              </HealthTooltip>
             </>
           )}
         </div>
       </div>
+
+      {/* Continue Where You Left Off Banner (localStorage bookmark only) */}
+      {effective.slideshow.rememberPosition && activePlaylistBookmark && filteredItems.length > 0 && view !== "collections" && (
+        <div className="rounded-xl bg-emerald-950/35 border border-emerald-500/30 px-3 py-2 flex items-center justify-between gap-2 flex-wrap text-xs">
+          <span className="text-emerald-200 font-semibold">
+            Your place is remembered on this device (slide {Math.min(activePlaylistBookmark.index + 1, filteredItems.length)} of {filteredItems.length}).
+          </span>
+          <HealthTooltip content="Jump straight back to the slide you were watching last.">
+            <button
+              type="button"
+              onClick={() => {
+                const idx = filteredItems.findIndex((x) => x.id === activePlaylistBookmark.itemId)
+                const targetIdx = idx >= 0 ? idx : Math.min(activePlaylistBookmark.index, filteredItems.length - 1)
+                setView("slideshow")
+                goToSlide(targetIdx)
+              }}
+              aria-label="Continue where you left off"
+              className="h-7 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Play className="h-3 w-3 fill-white" /> Continue where you left off
+            </button>
+          </HealthTooltip>
+        </div>
+      )}
 
       {error && (
         <div className="rounded-xl bg-rose-950/60 border border-rose-500/40 p-3 text-xs text-rose-200">
@@ -1237,7 +1651,7 @@ export function ShowcaseGalleryPage({
         </div>
       )}
 
-      {/* VIEW: FEATURED PLAYLISTS / ALBUMS (with visual thumbnails matching Rick J Berube Art Studio) */}
+      {/* VIEW: FEATURED PLAYLISTS / ALBUMS */}
       {view === "collections" && (
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -1246,7 +1660,20 @@ export function ShowcaseGalleryPage({
               <h2 className="text-base sm:text-lg font-black font-serif text-white">
                 {isPaintings ? "Featured Playlists" : "Playlists & Albums"}
               </h2>
+              {!effectiveReadOnly && (
+                <HealthTooltip content="Open Playlists & Collections admin settings.">
+                  <button
+                    type="button"
+                    onClick={() => openAdminSection("playlists")}
+                    aria-label="Playlists section settings"
+                    className="h-7 w-7 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-300 inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <Settings className="h-3.5 w-3.5" />
+                  </button>
+                </HealthTooltip>
+              )}
             </div>
+
             <div className="flex items-center gap-2 text-xs text-slate-400 flex-wrap">
               <span>{playlistCards.length} {playlistCards.length === 1 ? "Playlist" : "Playlists"}</span>
               {!effectiveReadOnly && (
@@ -1255,6 +1682,7 @@ export function ShowcaseGalleryPage({
                     <label className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-[11px] text-slate-300 cursor-pointer">
                       <input
                         type="checkbox"
+                        aria-label="Overwrite manual edits on sync"
                         checked={overwriteOnSync}
                         onChange={(e) => setOverwriteOnSync(e.target.checked)}
                         className="accent-fuchsia-500"
@@ -1263,24 +1691,29 @@ export function ShowcaseGalleryPage({
                     </label>
                   </HealthTooltip>
                   {collections.some((c) => Boolean(c.youtube_playlist_id)) && (
+                    <HealthTooltip content="Fetch and update videos for every linked YouTube playlist.">
+                      <button
+                        type="button"
+                        disabled={syncAllRunning || Boolean(syncingColId)}
+                        onClick={() => void handleSyncAllPlaylists()}
+                        aria-label="Sync all playlists from YouTube"
+                        className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${syncAllRunning ? "animate-spin" : ""}`} />
+                        <span>{syncAllRunning ? "Syncing..." : "Sync all playlists"}</span>
+                      </button>
+                    </HealthTooltip>
+                  )}
+                  <HealthTooltip content="Add a new playlist or album card.">
                     <button
                       type="button"
-                      disabled={syncAllRunning || Boolean(syncingColId)}
-                      onClick={() => void handleSyncAllPlaylists()}
-                      aria-label="Sync all playlists from YouTube"
-                      className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      onClick={() => openEditPlaylist(null)}
+                      aria-label="Add Playlist"
+                      className="h-7 px-2.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                     >
-                      <RefreshCw className={`h-3 w-3 ${syncAllRunning ? "animate-spin" : ""}`} />
-                      <span>{syncAllRunning ? "Syncing..." : "Sync all playlists"}</span>
+                      <Plus className="h-3 w-3" /> Add Playlist
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => openEditPlaylist(null)}
-                    className="h-7 px-2.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Plus className="h-3 w-3" /> Add Playlist
-                  </button>
+                  </HealthTooltip>
                 </>
               )}
             </div>
@@ -1310,11 +1743,11 @@ export function ShowcaseGalleryPage({
               <p className="text-xs text-slate-400">
                 {effectiveReadOnly
                   ? "No playlists have been added yet."
-                  : "Tap Add Playlist to create Floral, Wildlife, Watercolor Paintings, etc., then paste their YouTube video links."}
+                  : "Tap Add Playlist to create Floral, Wildlife, Watercolor Paintings, etc., then paste their YouTube playlist URL and tap Sync now."}
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className={`grid ${gridColsClass} gap-4`}>
               {playlistCards.map((card) => {
                 const count = card.items.length
                 return (
@@ -1322,38 +1755,44 @@ export function ShowcaseGalleryPage({
                     key={card.id || card.name}
                     className="group rounded-2xl bg-[#14101d] border border-white/10 hover:border-fuchsia-400/50 overflow-hidden flex flex-col transition-all shadow-lg"
                   >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (count > 0) {
-                          setFilterCollection(card.name)
-                          setView("showcase")
-                          setVisibleCount(Math.max(settings.itemsPerPage || 24, count))
-                        } else if (card.youtube_playlist_id) {
-                          setActivePlaylistId(card.youtube_playlist_id)
-                        } else {
-                          setFilterCollection(card.name)
-                          setView("showcase")
-                        }
-                      }}
-                      aria-label={`Open ${card.name} playlist`}
-                      className="relative aspect-video bg-slate-950 w-full overflow-hidden cursor-pointer text-left"
-                    >
-                      {renderPlaylistCover(card)}
+                    <HealthTooltip content={`Open ${card.name} to browse all ${count} videos.`}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (effective.video.playlistPlayMode === "embed" && card.youtube_playlist_id) {
+                            setActivePlaylistId(card.youtube_playlist_id)
+                            return
+                          }
+                          if (count > 0) {
+                            setFilterCollection(card.name)
+                            setView("showcase")
+                            setVisibleCount(Math.max(effective.display.itemsPerPage || 24, count))
+                          } else if (card.youtube_playlist_id) {
+                            setActivePlaylistId(card.youtube_playlist_id)
+                          } else {
+                            setFilterCollection(card.name)
+                            setView("showcase")
+                          }
+                        }}
+                        aria-label={`Open ${card.name} playlist`}
+                        className={`relative ${aspectClass} bg-slate-950 w-full overflow-hidden cursor-pointer text-left`}
+                      >
+                        {renderPlaylistCover(card)}
 
-                      {/* Top-right video count pill (matching screenshot) */}
-                      <span className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-full bg-black/80 backdrop-blur-sm border border-white/15 text-[11px] font-bold text-white inline-flex items-center gap-1.5">
-                        <Layers className="h-3 w-3 text-amber-300" />
-                        {count} {count === 1 ? "video" : "videos"}
-                      </span>
+                        {effective.display.showCounts && (
+                          <span className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-full bg-black/80 backdrop-blur-sm border border-white/15 text-[11px] font-bold text-white inline-flex items-center gap-1.5">
+                            <Layers className="h-3 w-3 text-amber-300" />
+                            {count} {count === 1 ? "video" : "videos"}
+                          </span>
+                        )}
 
-                      {/* Center hover CTA */}
-                      <span className="absolute inset-0 bg-black/0 group-hover:bg-black/35 flex items-center justify-center transition-colors">
-                        <span className="opacity-0 group-hover:opacity-100 transition-opacity px-3.5 py-1.5 rounded-full bg-fuchsia-600/90 text-white text-xs font-bold inline-flex items-center gap-1 shadow-lg">
-                          Browse Playlist <ArrowRight className="h-3.5 w-3.5" />
+                        <span className="absolute inset-0 bg-black/0 group-hover:bg-black/35 flex items-center justify-center transition-colors">
+                          <span className="opacity-0 group-hover:opacity-100 transition-opacity px-3.5 py-1.5 rounded-full bg-fuchsia-600/90 text-white text-xs font-bold inline-flex items-center gap-1 shadow-lg">
+                            Browse Playlist <ArrowRight className="h-3.5 w-3.5" />
+                          </span>
                         </span>
-                      </span>
-                    </button>
+                      </button>
+                    </HealthTooltip>
 
                     <div className="p-3.5 flex-1 flex flex-col justify-between gap-2.5">
                       <div>
@@ -1373,21 +1812,24 @@ export function ShowcaseGalleryPage({
                       </div>
 
                       <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFilterCollection(card.name)
-                            setView("showcase")
-                            setVisibleCount(Math.max(settings.itemsPerPage || 24, count))
-                          }}
-                          className="text-xs font-bold text-fuchsia-400 hover:text-fuchsia-300 inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          View Videos <ArrowRight className="h-3.5 w-3.5" />
-                        </button>
+                        <HealthTooltip content={`Show all video thumbnails inside ${card.name}.`}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFilterCollection(card.name)
+                              setView("showcase")
+                              setVisibleCount(Math.max(effective.display.itemsPerPage || 24, count))
+                            }}
+                            aria-label={`View videos in ${card.name}`}
+                            className="text-xs font-bold text-fuchsia-400 hover:text-fuchsia-300 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            View Videos <ArrowRight className="h-3.5 w-3.5" />
+                          </button>
+                        </HealthTooltip>
 
                         <div className="flex items-center gap-1">
                           {!effectiveReadOnly && card.collectionRow?.youtube_playlist_id && (
-                            <HealthTooltip content={`Sync ${card.name} videos from YouTube`}>
+                            <HealthTooltip content={`Sync ${card.name} videos from YouTube now.`}>
                               <button
                                 type="button"
                                 disabled={Boolean(syncingColId) || syncAllRunning}
@@ -1401,7 +1843,7 @@ export function ShowcaseGalleryPage({
                             </HealthTooltip>
                           )}
                           {card.youtube_playlist_id && (
-                            <HealthTooltip content="Play full YouTube playlist">
+                            <HealthTooltip content="Play the entire YouTube playlist inside the embed player.">
                               <button
                                 type="button"
                                 onClick={() => setActivePlaylistId(card.youtube_playlist_id)}
@@ -1414,7 +1856,7 @@ export function ShowcaseGalleryPage({
                           )}
                           {!effectiveReadOnly && (
                             <>
-                              <HealthTooltip content={`Add videos to ${card.name}`}>
+                              <HealthTooltip content={`Add videos directly into ${card.name}.`}>
                                 <button
                                   type="button"
                                   onClick={() => openImportForPlaylist(card.name)}
@@ -1424,7 +1866,7 @@ export function ShowcaseGalleryPage({
                                   <Plus className="h-3.5 w-3.5" />
                                 </button>
                               </HealthTooltip>
-                              <HealthTooltip content={`Edit ${card.name} playlist`}>
+                              <HealthTooltip content={`Edit ${card.name} name, YouTube playlist URL, or cover thumbnail.`}>
                                 <button
                                   type="button"
                                   onClick={() => openEditPlaylist(card.collectionRow, card.name)}
@@ -1435,7 +1877,7 @@ export function ShowcaseGalleryPage({
                                 </button>
                               </HealthTooltip>
                               {card.collectionRow && (
-                                <HealthTooltip content={`Delete ${card.name} playlist`}>
+                                <HealthTooltip content={`Delete ${card.name} playlist card.`}>
                                   <button
                                     type="button"
                                     onClick={async () => {
@@ -1469,75 +1911,114 @@ export function ShowcaseGalleryPage({
       {/* VIEW: SHOWCASE / PLAYLIST VIDEO THUMBNAIL GRID */}
       {view === "showcase" && (
         <div className="space-y-4">
-          {/* Active Playlist Header Banner (when browsing a specific playlist like Floral) */}
-          {filterCollection && (
-            <div className="rounded-xl bg-[#14101d] border border-fuchsia-500/30 p-3 flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2 min-w-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFilterCollection("")
-                    setView("collections")
-                  }}
-                  className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" /> All Playlists
-                </button>
-                <div className="min-w-0">
-                  <h2 className="text-sm sm:text-base font-black font-serif text-white truncate">
-                    {filterCollection}
-                  </h2>
-                  <p className="text-[11px] text-slate-400">
-                    {filteredItems.length} {filteredItems.length === 1 ? "video" : "videos"} shown
-                  </p>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            {filterCollection ? (
+              <div className="w-full rounded-xl bg-[#14101d] border border-fuchsia-500/30 p-3 flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 min-w-0">
+                  <HealthTooltip content="Return to the Featured Playlists grid.">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilterCollection("")
+                        setView("collections")
+                      }}
+                      aria-label="Back to All Playlists"
+                      className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" /> All Playlists
+                    </button>
+                  </HealthTooltip>
+                  <div className="min-w-0">
+                    <h2 className="text-sm sm:text-base font-black font-serif text-white truncate">
+                      {filterCollection}
+                    </h2>
+                    <p className="text-[11px] text-slate-400">
+                      {filteredItems.length} {filteredItems.length === 1 ? "video" : "videos"} shown
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {activePlaylistCard?.youtube_playlist_id && (
+                    <HealthTooltip content="Play the full YouTube playlist in order.">
+                      <button
+                        type="button"
+                        onClick={() => setActivePlaylistId(activePlaylistCard.youtube_playlist_id)}
+                        className="h-8 px-3 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-xs font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Play className="h-3.5 w-3.5" /> Play Full Playlist
+                      </button>
+                    </HealthTooltip>
+                  )}
+                  {filteredItems.length > 0 && (
+                    <HealthTooltip content="Watch this playlist as a slideshow.">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setView("slideshow")
+                          goToSlide(0)
+                        }}
+                        className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Maximize2 className="h-3.5 w-3.5" /> Slideshow
+                      </button>
+                    </HealthTooltip>
+                  )}
+                  {!effectiveReadOnly && activePlaylistCard?.collectionRow?.youtube_playlist_id && (
+                    <HealthTooltip content={`Sync ${filterCollection} videos from YouTube.`}>
+                      <button
+                        type="button"
+                        disabled={Boolean(syncingColId) || syncAllRunning}
+                        onClick={() => void handleSyncSinglePlaylist(activePlaylistCard.collectionRow!)}
+                        className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${syncingColId === activePlaylistCard.collectionRow.id ? "animate-spin" : ""}`} />
+                        <span>Sync now</span>
+                      </button>
+                    </HealthTooltip>
+                  )}
+                  {!effectiveReadOnly && (
+                    <>
+                      <HealthTooltip content={`Add videos to ${filterCollection}.`}>
+                        <button
+                          type="button"
+                          onClick={() => openImportForPlaylist(filterCollection)}
+                          className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" /> Add Videos
+                        </button>
+                      </HealthTooltip>
+                      <HealthTooltip content="Open Display grid settings.">
+                        <button
+                          type="button"
+                          onClick={() => openAdminSection("display")}
+                          aria-label="Display section settings"
+                          className="h-8 w-8 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-300 inline-flex items-center justify-center cursor-pointer"
+                        >
+                          <Settings className="h-3.5 w-3.5" />
+                        </button>
+                      </HealthTooltip>
+                    </>
+                  )}
                 </div>
               </div>
-
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {activePlaylistCard?.youtube_playlist_id && (
-                  <button
-                    type="button"
-                    onClick={() => setActivePlaylistId(activePlaylistCard.youtube_playlist_id)}
-                    className="h-8 px-3 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-xs font-bold text-white inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Play className="h-3.5 w-3.5" /> Play Full Playlist
-                  </button>
-                )}
-                {filteredItems.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSlideIdx(0)
-                      setView("slideshow")
-                    }}
-                    className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Maximize2 className="h-3.5 w-3.5" /> Slideshow
-                  </button>
-                )}
-                {!effectiveReadOnly && activePlaylistCard?.collectionRow?.youtube_playlist_id && (
-                  <button
-                    type="button"
-                    disabled={Boolean(syncingColId) || syncAllRunning}
-                    onClick={() => void handleSyncSinglePlaylist(activePlaylistCard.collectionRow!)}
-                    className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-bold text-white inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${syncingColId === activePlaylistCard.collectionRow.id ? "animate-spin" : ""}`} />
-                    <span>Sync now</span>
-                  </button>
-                )}
-                {!effectiveReadOnly && (
-                  <button
-                    type="button"
-                    onClick={() => openImportForPlaylist(filterCollection)}
-                    className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Plus className="h-3.5 w-3.5" /> Add Videos to {filterCollection}
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
+            ) : (
+              !effectiveReadOnly && (
+                <div className="w-full flex items-center justify-end">
+                  <HealthTooltip content="Open Display settings (columns, aspect ratio, thumbnail quality).">
+                    <button
+                      type="button"
+                      onClick={() => openAdminSection("display")}
+                      aria-label="Display section settings"
+                      className="h-7 px-2.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-300 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Settings className="h-3 w-3" /> Display Settings
+                    </button>
+                  </HealthTooltip>
+                </div>
+              )
+            )}
+          </div>
 
           {loading && items.length === 0 ? (
             <div className="py-12 text-center text-xs text-slate-400">Loading gallery...</div>
@@ -1549,15 +2030,23 @@ export function ShowcaseGalleryPage({
               <p className="text-xs text-slate-400">
                 {effectiveReadOnly
                   ? "Nothing has been added here yet."
-                  : "Tap Add / Import to paste YouTube video URLs/IDs or import a CSV."}
+                  : "Tap Sync now or Add / Import to fill this gallery."}
               </p>
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+              <div className={`grid ${gridColsClass} gap-3`}>
                 {visibleItems.map((it, idx) => {
                   const isFav = favIds.includes(it.id)
                   const isSelected = selectedIds.includes(it.id)
+                  const saved = getItemResume(it)
+                  const pct =
+                    saved && saved.duration > 0
+                      ? Math.min(100, Math.max(4, Math.round((saved.seconds / saved.duration) * 100)))
+                      : saved
+                        ? 30
+                        : 0
+
                   return (
                     <div
                       key={it.id}
@@ -1565,50 +2054,70 @@ export function ShowcaseGalleryPage({
                         isSelected ? "border-blue-400 ring-2 ring-blue-500/40" : "border-white/10"
                       }`}
                     >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPlayingId(null)
-                          setLightboxIdx(idx)
-                        }}
-                        aria-label={`Open ${it.title}`}
-                        className="relative aspect-video bg-slate-950 w-full overflow-hidden group cursor-pointer"
-                      >
-                        {renderFacadeThumb(it)}
-                        <span className="absolute inset-0 bg-black/25 group-hover:bg-black/40 flex items-center justify-center transition-colors">
-                          <span className="h-10 w-10 rounded-full bg-black/70 border border-white/30 flex items-center justify-center">
-                            <Play className="h-4 w-4 text-white fill-white ml-0.5" />
+                      <HealthTooltip content={saved ? `Resume "${it.title}" from ${formatPlaybackTime(saved.seconds)}.` : `Open "${it.title}" to watch.`}>
+                        <button
+                          type="button"
+                          onClick={() => openLightboxAt(idx)}
+                          aria-label={`Open ${it.title}`}
+                          className={`relative ${aspectClass} bg-slate-950 w-full overflow-hidden group cursor-pointer`}
+                        >
+                          {renderFacadeThumb(it)}
+                          <span className="absolute inset-0 bg-black/25 group-hover:bg-black/40 flex items-center justify-center transition-colors">
+                            <span className="h-10 w-10 rounded-full bg-black/70 border border-white/30 flex items-center justify-center">
+                              <Play className="h-4 w-4 text-white fill-white ml-0.5" />
+                            </span>
                           </span>
-                        </span>
-                      </button>
+                          {saved && (
+                            <>
+                              <span
+                                title={`Saved on this device at ${formatPlaybackTime(saved.seconds)}`}
+                                className="absolute bottom-2 left-2 px-2 py-0.5 rounded-full bg-emerald-600/90 text-white text-[10px] font-bold shadow"
+                              >
+                                Resume · {formatPlaybackTime(saved.seconds)}
+                              </span>
+                              <span className="absolute bottom-0 inset-x-0 h-1 bg-white/20">
+                                <span className="block h-full bg-emerald-400" style={{ width: `${pct}%` }} />
+                              </span>
+                            </>
+                          )}
+                        </button>
+                      </HealthTooltip>
 
                       <div className="p-2.5 flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="text-xs font-bold text-slate-100 line-clamp-2">{it.title}</div>
-                          <div className="text-[10px] text-slate-400 mt-0.5 truncate">
-                            {it.collection || it.source}
-                            {it.taken_at ? ` · ${it.taken_at}` : ""}
-                          </div>
+                          {effective.display.showTitles && (
+                            <div className="text-xs font-bold text-slate-100 line-clamp-2">{it.title}</div>
+                          )}
+                          {effective.display.showDates && (
+                            <div className="text-[10px] text-slate-400 mt-0.5 truncate">
+                              {it.collection || it.source}
+                              {it.taken_at ? ` · ${it.taken_at}` : ""}
+                            </div>
+                          )}
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => setFavIds(toggleLocalShowcaseFavorite(user?.id, it.id))}
-                            aria-label={isFav ? `Unstar ${it.title}` : `Star ${it.title}`}
-                            className="p-1 rounded hover:bg-white/10 cursor-pointer"
-                          >
-                            <Star className={`h-3.5 w-3.5 ${isFav ? "fill-amber-400 text-amber-400" : "text-slate-400"}`} />
-                          </button>
+                          <HealthTooltip content={isFav ? "Remove from your local favorites." : "Save to your local favorites."}>
+                            <button
+                              type="button"
+                              onClick={() => setFavIds(toggleLocalShowcaseFavorite(user?.id, it.id))}
+                              aria-label={isFav ? `Unstar ${it.title}` : `Star ${it.title}`}
+                              className="p-1 rounded hover:bg-white/10 cursor-pointer"
+                            >
+                              <Star className={`h-3.5 w-3.5 ${isFav ? "fill-amber-400 text-amber-400" : "text-slate-400"}`} />
+                            </button>
+                          </HealthTooltip>
                           {!effectiveReadOnly && (
                             <>
-                              <button
-                                type="button"
-                                onClick={() => openEditItemModal(it)}
-                                aria-label={`Edit ${it.title}`}
-                                className="p-1 rounded hover:bg-white/10 text-amber-300 cursor-pointer"
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
-                              </button>
+                              <HealthTooltip content="Edit title, playlist, date, or notes.">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditItemModal(it)}
+                                  aria-label={`Edit ${it.title}`}
+                                  className="p-1 rounded hover:bg-white/10 text-amber-300 cursor-pointer"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                              </HealthTooltip>
                               <input
                                 type="checkbox"
                                 checked={isSelected}
@@ -1631,13 +2140,15 @@ export function ShowcaseGalleryPage({
 
               {visibleCount < filteredItems.length && (
                 <div className="flex justify-center">
-                  <button
-                    type="button"
-                    onClick={() => setVisibleCount((c) => c + (settings.itemsPerPage || 24))}
-                    className="h-9 px-5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold cursor-pointer"
-                  >
-                    Load more ({filteredItems.length - visibleCount} remaining)
-                  </button>
+                  <HealthTooltip content="Load more thumbnails into the grid.">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleCount((c) => c + (effective.display.itemsPerPage || 24))}
+                      className="h-9 px-5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold cursor-pointer"
+                    >
+                      Load more ({filteredItems.length - visibleCount} remaining)
+                    </button>
+                  </HealthTooltip>
                 </div>
               )}
             </div>
@@ -1655,10 +2166,7 @@ export function ShowcaseGalleryPage({
             >
               <button
                 type="button"
-                onClick={() => {
-                  setPlayingId(null)
-                  setLightboxIdx(idx)
-                }}
+                onClick={() => openLightboxAt(idx)}
                 className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
               >
                 <div className="w-24 aspect-video rounded-lg overflow-hidden bg-slate-950 shrink-0">
@@ -1672,79 +2180,430 @@ export function ShowcaseGalleryPage({
                 </div>
               </button>
               {!effectiveReadOnly && (
-                <button
-                  type="button"
-                  onClick={() => openEditItemModal(it)}
-                  aria-label={`Edit ${it.title}`}
-                  className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 cursor-pointer shrink-0"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                </button>
+                <HealthTooltip content="Edit this item.">
+                  <button
+                    type="button"
+                    onClick={() => openEditItemModal(it)}
+                    aria-label={`Edit ${it.title}`}
+                    className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 cursor-pointer shrink-0"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                </HealthTooltip>
               )}
             </div>
           ))}
         </div>
       )}
 
-      {/* VIEW: SLIDESHOW / SHOWCASE */}
+      {/* VIEW: SLIDESHOW / SHOWCASE (Video Playback Control + Resume + Live Gear + How It Works) */}
       {view === "slideshow" && (
         <div
           ref={slideContainerRef}
+          onTouchStart={(e) => {
+            touchStartXRef.current = e.touches[0]?.clientX ?? null
+          }}
+          onTouchEnd={(e) => {
+            if (touchStartXRef.current === null) return
+            const endX = e.changedTouches[0]?.clientX ?? touchStartXRef.current
+            const diff = endX - touchStartXRef.current
+            touchStartXRef.current = null
+            if (Math.abs(diff) > 55) {
+              if (diff < 0) advanceNextSlide()
+              else advancePrevSlide()
+            }
+          }}
           className={`rounded-2xl bg-slate-950 border border-white/10 p-3 sm:p-5 space-y-3 ${
-            slideFullscreen ? "min-h-[80vh]" : ""
+            slideFullscreen ? "min-h-[82vh]" : ""
           }`}
         >
+          {/* Slideshow Control Bar */}
           <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
-            <span className="font-black text-slate-200">
-              {activeSlideItem ? `${slideIdx + 1} / ${filteredItems.length} · ${activeSlideItem.title}` : "Slideshow"}
-            </span>
+            <div className="min-w-0 flex-1">
+              {effective.slideshow.showTitles && (
+                <div className="font-black text-slate-100 truncate">
+                  {activeSlideItem ? `${slideIdx + 1} / ${filteredItems.length} · ${activeSlideItem.title}` : "Slideshow"}
+                </div>
+              )}
+              {advancePolicy.statusHint && (
+                <div className={`text-[11px] mt-0.5 ${ytError ? "text-rose-300" : slidePaused || ytStatus === "paused" ? "text-amber-300" : "text-slate-400"}`}>
+                  {advancePolicy.statusHint}
+                </div>
+              )}
+            </div>
+
             <div className="flex items-center gap-1.5 flex-wrap">
-              <button type="button" onClick={() => setSlideIdx((i) => (i - 1 + Math.max(1, filteredItems.length)) % Math.max(1, filteredItems.length))} aria-label="Previous slide" className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 cursor-pointer">
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <button type="button" onClick={() => setSlidePaused((p) => !p)} aria-label={slidePaused ? "Resume slideshow" : "Pause slideshow"} className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 font-bold inline-flex items-center gap-1 cursor-pointer">
-                {slidePaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-                <span>{slidePaused ? "Play" : "Pause"}</span>
-              </button>
-              <button type="button" onClick={() => setSlideIdx((i) => (i + 1) % Math.max(1, filteredItems.length))} aria-label="Next slide" className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 cursor-pointer">
-                <ChevronRight className="h-4 w-4" />
-              </button>
-              <button type="button" onClick={() => setSlideShuffle((v) => !v)} aria-pressed={slideShuffle} className={`h-8 px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer ${slideShuffle ? "bg-amber-500/20 border-amber-400/40 text-amber-200" : "bg-slate-800 border-slate-700"}`}>
-                Shuffle
-              </button>
-              <button type="button" onClick={() => setSlideLoop((v) => !v)} aria-pressed={slideLoop} className={`h-8 px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer ${slideLoop ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-200" : "bg-slate-800 border-slate-700"}`}>
-                Loop
-              </button>
+              <HealthTooltip content="Go to the previous slide immediately.">
+                <button
+                  type="button"
+                  onClick={advancePrevSlide}
+                  aria-label="Previous slide"
+                  className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 cursor-pointer"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+              </HealthTooltip>
+
+              <HealthTooltip content={slidePaused ? "Resume automatic slide advance." : "Pause automatic advance (waits with no time limit)."}>
+                <button
+                  type="button"
+                  onClick={() => setSlidePaused((p) => !p)}
+                  aria-label={slidePaused ? "Resume slideshow" : "Pause slideshow"}
+                  className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  {slidePaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                  <span>{slidePaused ? "Play" : "Pause"}</span>
+                </button>
+              </HealthTooltip>
+
+              {/* Next is ALWAYS enabled, never disabled while a video plays */}
+              <HealthTooltip content="Move to the next slide immediately, even mid-video.">
+                <button
+                  type="button"
+                  onClick={advanceNextSlide}
+                  aria-label="Next slide"
+                  className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 cursor-pointer"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </HealthTooltip>
+
+              {isSlideVideoPlaying && (
+                <HealthTooltip content="Skip this video immediately and move to the next slide.">
+                  <button
+                    type="button"
+                    onClick={advanceNextSlide}
+                    aria-label="Skip video"
+                    className="h-8 px-2.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <SkipForward className="h-3.5 w-3.5" /> Skip video
+                  </button>
+                </HealthTooltip>
+              )}
+
+              <HealthTooltip content="Play slides in random order.">
+                <button
+                  type="button"
+                  onClick={() => updateViewerPref({ shuffle: !effective.slideshow.shuffle })}
+                  aria-pressed={effective.slideshow.shuffle}
+                  aria-label="Toggle shuffle"
+                  className={`h-8 px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                    effective.slideshow.shuffle
+                      ? "bg-amber-500/20 border-amber-400/40 text-amber-200"
+                      : "bg-slate-800 border-slate-700"
+                  }`}
+                >
+                  Shuffle
+                </button>
+              </HealthTooltip>
+
+              <HealthTooltip content="Loop back to the first slide at the end.">
+                <button
+                  type="button"
+                  onClick={() => updateViewerPref({ loop: !effective.slideshow.loop })}
+                  aria-pressed={effective.slideshow.loop}
+                  aria-label="Toggle loop"
+                  className={`h-8 px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                    effective.slideshow.loop
+                      ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-200"
+                      : "bg-slate-800 border-slate-700"
+                  }`}
+                >
+                  Loop
+                </button>
+              </HealthTooltip>
+
+              <HealthTooltip content="Toggle fullscreen Showcase mode.">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (document.fullscreenElement) {
+                      document.exitFullscreen?.().catch(() => {})
+                      setSlideFullscreen(false)
+                    } else {
+                      toggleFullscreenShowcase()
+                    }
+                  }}
+                  aria-label="Toggle fullscreen"
+                  className="h-8 w-8 rounded-lg bg-slate-800 hover:bg-slate-700 inline-flex items-center justify-center cursor-pointer"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                </button>
+              </HealthTooltip>
+
+              <HealthTooltip content="Change speed, transition, video behavior, or clear your saved progress.">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSlideHowItWorksOpen(false)
+                    setSlideGearOpen((v) => !v)
+                  }}
+                  aria-expanded={slideGearOpen}
+                  aria-label="Slideshow live settings"
+                  className={`h-8 px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                    slideGearOpen
+                      ? "bg-blue-600 border-blue-400 text-white"
+                      : "bg-slate-800 border-slate-700 text-slate-200"
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Options</span>
+                </button>
+              </HealthTooltip>
+
+              <HealthTooltip content="How the slideshow works.">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSlideGearOpen(false)
+                    setSlideHowItWorksOpen((v) => !v)
+                  }}
+                  aria-expanded={slideHowItWorksOpen}
+                  aria-label="How the slideshow works"
+                  className="h-8 w-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-blue-300 inline-flex items-center justify-center cursor-pointer"
+                >
+                  <HelpCircle className="h-4 w-4" />
+                </button>
+              </HealthTooltip>
+
+              {!effectiveReadOnly && (
+                <HealthTooltip content="Open Admin Slideshow defaults.">
+                  <button
+                    type="button"
+                    onClick={() => openAdminSection("slideshow")}
+                    aria-label="Admin Slideshow settings"
+                    className="h-8 w-8 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-300 inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <Settings className="h-3.5 w-3.5" />
+                  </button>
+                </HealthTooltip>
+              )}
             </div>
           </div>
 
-          {activeSlideItem ? (
-            <div className="aspect-video max-h-[70vh] mx-auto rounded-xl overflow-hidden bg-black relative">
-              {playingId === activeSlideItem.id ? (
-                renderActivePlayer(activeSlideItem)
-              ) : (
+          {/* How the Slideshow Works Popover */}
+          {slideHowItWorksOpen && (
+            <div className="rounded-xl bg-blue-950/40 border border-blue-500/30 p-3 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between">
+                <strong className="text-blue-200">How the slideshow works</strong>
                 <button
                   type="button"
-                  onClick={() => setPlayingId(activeSlideItem.id)}
-                  className="w-full h-full relative cursor-pointer group"
-                  aria-label={`Play ${activeSlideItem.title}`}
+                  onClick={() => setSlideHowItWorksOpen(false)}
+                  aria-label="Close how slideshow works"
+                  className="text-slate-400 hover:text-white cursor-pointer"
                 >
-                  {renderFacadeThumb(activeSlideItem)}
-                  <span className="absolute inset-0 bg-black/25 flex items-center justify-center">
-                    <span className="h-14 w-14 rounded-full bg-black/75 border border-white/40 flex items-center justify-center">
-                      <Play className="h-6 w-6 text-white fill-white ml-0.5" />
-                    </span>
-                  </span>
+                  <X className="h-3.5 w-3.5" />
                 </button>
-              )}
+              </div>
+              <ul className="list-disc pl-4 space-y-1 text-[11px] text-slate-200">
+                {SLIDESHOW_HOW_IT_WORKS_TIPS.map((tip, i) => (
+                  <li key={i}>{tip}</li>
+                ))}
+              </ul>
             </div>
+          )}
+
+          {/* Live Slideshow Options Gear Panel (Viewer local overrides + Admin "Save as default for everyone") */}
+          {slideGearOpen && (
+            <div className="rounded-xl bg-slate-900 border border-slate-700 p-3 space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                <HealthTooltip content="Seconds per slide for picture or thumbnail slides (2–60s).">
+                  <label className="space-y-1 block p-2 rounded-lg bg-slate-950 border border-slate-800">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span>Seconds per slide</span>
+                      <input
+                        type="number"
+                        min={2}
+                        max={60}
+                        aria-label="Seconds per slide number"
+                        value={effective.slideshow.secondsPerSlide}
+                        onChange={(e) =>
+                          updateViewerPref({
+                            secondsPerSlide: Math.min(60, Math.max(2, Number(e.target.value) || 5)),
+                          })
+                        }
+                        className="w-14 h-6 px-1.5 rounded bg-slate-900 border border-slate-700 text-white text-right"
+                      />
+                    </div>
+                    <input
+                      type="range"
+                      min={2}
+                      max={60}
+                      aria-label="Seconds per slide slider"
+                      value={effective.slideshow.secondsPerSlide}
+                      onChange={(e) => updateViewerPref({ secondsPerSlide: Number(e.target.value) })}
+                      className="w-full accent-fuchsia-500"
+                    />
+                  </label>
+                </HealthTooltip>
+
+                <HealthTooltip content="Choose whether videos play to the end, skip after N seconds, or follow the picture timer.">
+                  <label className="space-y-1 block p-2 rounded-lg bg-slate-950 border border-slate-800">
+                    <span className="text-[11px] block">Videos in slideshow</span>
+                    <select
+                      aria-label="When a slide is a video"
+                      value={effective.slideshow.videoBehavior}
+                      onChange={(e) => updateViewerPref({ videoBehavior: e.target.value as ShowcaseVideoBehavior })}
+                      className="w-full h-7 px-2 rounded bg-slate-900 border border-slate-700 text-white text-[11px]"
+                    >
+                      <option value="finish">Play to the end (default)</option>
+                      <option value="skip_after">Skip after {effective.slideshow.videoSkipSeconds}s</option>
+                      <option value="timer">Use the timer ({effective.slideshow.secondsPerSlide}s)</option>
+                    </select>
+                  </label>
+                </HealthTooltip>
+
+                <HealthTooltip content="Slide transition style (disabled when Reduce Motion is enabled).">
+                  <label className="space-y-1 block p-2 rounded-lg bg-slate-950 border border-slate-800">
+                    <span className="text-[11px] block">Transition</span>
+                    <select
+                      aria-label="Slide transition"
+                      value={effective.slideshow.transition}
+                      onChange={(e) => updateViewerPref({ transition: e.target.value as ShowcaseTransition })}
+                      className="w-full h-7 px-2 rounded bg-slate-900 border border-slate-700 text-white text-[11px]"
+                    >
+                      <option value="none">None</option>
+                      <option value="fade">Fade</option>
+                      <option value="slide">Slide</option>
+                    </select>
+                  </label>
+                </HealthTooltip>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-800">
+                <div className="flex items-center gap-3 flex-wrap text-[11px]">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={effective.slideshow.showTitles}
+                      onChange={(e) => updateViewerPref({ showTitles: e.target.checked })}
+                      className="accent-fuchsia-500"
+                    />
+                    <span>Show titles</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={effective.slideshow.rememberPosition}
+                      onChange={(e) => updateViewerPref({ rememberPosition: e.target.checked })}
+                      className="accent-emerald-500"
+                    />
+                    <span>Remember my place</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={effective.slideshow.autoResume}
+                      onChange={(e) => updateViewerPref({ autoResume: e.target.checked })}
+                      className="accent-emerald-500"
+                    />
+                    <span>Auto-resume</span>
+                  </label>
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  <HealthTooltip content="Erase all saved video timestamps and bookmarks on this device.">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearAllViewerResumeProgress(user?.id, page)
+                        setResumeTick((t) => t + 1)
+                        toast.success("Cleared your saved progress on this device")
+                      }}
+                      aria-label="Clear my saved progress"
+                      className="h-7 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <RotateCcw className="h-3 w-3" /> Clear my saved progress
+                    </button>
+                  </HealthTooltip>
+
+                  {!effectiveReadOnly && (
+                    <HealthTooltip content="Save these slideshow settings as the default for all viewers.">
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveSlideshowAsAdminDefault()}
+                        aria-label="Save as default for everyone"
+                        className="h-7 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Save className="h-3 w-3" /> Save as default for everyone
+                      </button>
+                    </HealthTooltip>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Active Slide Stage */}
+          {activeSlideItem ? (
+            (() => {
+              const saved = getItemResume(activeSlideItem)
+              const animClass =
+                activeTransition === "fade"
+                  ? "animate-in fade-in duration-300"
+                  : activeTransition === "slide"
+                    ? "animate-in slide-in-from-right-4 duration-300"
+                    : ""
+
+              return (
+                <div
+                  key={`${activeSlideItem.id}-${slideTransitionKey}`}
+                  className={`aspect-video max-h-[70vh] mx-auto rounded-xl overflow-hidden bg-black relative ${animClass}`}
+                >
+                  {playingId === activeSlideItem.id ? (
+                    renderActivePlayer(activeSlideItem, true)
+                  ) : (
+                    <div className="w-full h-full relative group">
+                      {renderFacadeThumb(activeSlideItem)}
+                      <div className="absolute inset-0 bg-black/35 flex flex-col items-center justify-center gap-3 p-4">
+                        {saved && saved.seconds >= 3 ? (
+                          <div className="flex items-center gap-2 flex-wrap justify-center">
+                            <HealthTooltip content={`Resume from ${formatPlaybackTime(saved.seconds)}.`}>
+                              <button
+                                type="button"
+                                onClick={() => startPlayingItem(activeSlideItem, saved.seconds)}
+                                aria-label={`Resume from ${formatPlaybackTime(saved.seconds)}`}
+                                className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black inline-flex items-center gap-1.5 shadow-lg cursor-pointer"
+                              >
+                                <Play className="h-4 w-4 fill-white" /> Resume from {formatPlaybackTime(saved.seconds)}
+                              </button>
+                            </HealthTooltip>
+                            <HealthTooltip content="Start this video from the beginning.">
+                              <button
+                                type="button"
+                                onClick={() => startPlayingItem(activeSlideItem, 0)}
+                                aria-label="Start over"
+                                className="h-10 px-4 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" /> Start over
+                              </button>
+                            </HealthTooltip>
+                          </div>
+                        ) : (
+                          <HealthTooltip content={`Play ${activeSlideItem.title}.`}>
+                            <button
+                              type="button"
+                              onClick={() => startPlayingItem(activeSlideItem, effective.video.startTime || 0)}
+                              aria-label={`Play ${activeSlideItem.title}`}
+                              className="h-14 w-14 rounded-full bg-black/75 hover:bg-black/90 border border-white/40 flex items-center justify-center cursor-pointer"
+                            >
+                              <Play className="h-6 w-6 text-white fill-white ml-0.5" />
+                            </button>
+                          </HealthTooltip>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )
+            })()
           ) : (
             <div className="py-12 text-center text-xs text-slate-500">No items to display.</div>
           )}
         </div>
       )}
 
-      {/* LIGHTBOX MODAL (facade until tapped!) */}
+      {/* LIGHTBOX MODAL (facade until tapped, with Resume / Start over + YouTubeApiPlayer) */}
       {activeLightboxItem && (
         <div
           role="dialog"
@@ -1767,97 +2626,158 @@ export function ShowcaseGalleryPage({
                   <div className="text-[10px] text-fuchsia-300">{activeLightboxItem.collection}</div>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setLightboxIdx(null)
-                  setPlayingId(null)
-                }}
-                aria-label="Close viewer"
-                className="h-8 w-8 rounded-lg bg-slate-800 hover:bg-slate-700 inline-flex items-center justify-center cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {!effectiveReadOnly && (
+                  <HealthTooltip content="Open Video setup admin settings.">
+                    <button
+                      type="button"
+                      onClick={() => openAdminSection("video")}
+                      aria-label="Video setup settings"
+                      className="h-8 w-8 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-300 inline-flex items-center justify-center cursor-pointer"
+                    >
+                      <Settings className="h-3.5 w-3.5" />
+                    </button>
+                  </HealthTooltip>
+                )}
+                <HealthTooltip content="Close video viewer.">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLightboxIdx(null)
+                      setPlayingId(null)
+                    }}
+                    aria-label="Close viewer"
+                    className="h-8 w-8 rounded-lg bg-slate-800 hover:bg-slate-700 inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </HealthTooltip>
+              </div>
             </div>
 
-            <div className="aspect-video bg-black rounded-xl overflow-hidden relative">
-              {playingId === activeLightboxItem.id ? (
-                renderActivePlayer(activeLightboxItem)
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setPlayingId(activeLightboxItem.id)}
-                  aria-label={`Play ${activeLightboxItem.title}`}
-                  className="w-full h-full relative cursor-pointer group"
-                >
-                  {renderFacadeThumb(activeLightboxItem)}
-                  <span className="absolute inset-0 bg-black/30 hover:bg-black/40 flex items-center justify-center transition-colors">
-                    <span className="h-16 w-16 rounded-full bg-black/75 border border-white/40 flex items-center justify-center">
-                      <Play className="h-7 w-7 text-white fill-white ml-1" />
-                    </span>
-                  </span>
-                </button>
-              )}
-            </div>
+            {(() => {
+              const saved = getItemResume(activeLightboxItem)
+              return (
+                <div className="aspect-video bg-black rounded-xl overflow-hidden relative">
+                  {playingId === activeLightboxItem.id ? (
+                    renderActivePlayer(activeLightboxItem, false)
+                  ) : (
+                    <div className="w-full h-full relative group">
+                      {renderFacadeThumb(activeLightboxItem)}
+                      <div className="absolute inset-0 bg-black/35 flex flex-col items-center justify-center gap-3 p-4">
+                        {saved && saved.seconds >= 3 ? (
+                          <div className="flex items-center gap-2 flex-wrap justify-center">
+                            <HealthTooltip content={`Resume watching from ${formatPlaybackTime(saved.seconds)}.`}>
+                              <button
+                                type="button"
+                                onClick={() => startPlayingItem(activeLightboxItem, saved.seconds)}
+                                aria-label={`Resume from ${formatPlaybackTime(saved.seconds)}`}
+                                className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black inline-flex items-center gap-1.5 shadow-lg cursor-pointer"
+                              >
+                                <Play className="h-4 w-4 fill-white" /> Resume from {formatPlaybackTime(saved.seconds)}
+                              </button>
+                            </HealthTooltip>
+                            <HealthTooltip content="Start from the beginning.">
+                              <button
+                                type="button"
+                                onClick={() => startPlayingItem(activeLightboxItem, 0)}
+                                aria-label="Start over"
+                                className="h-10 px-4 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" /> Start over
+                              </button>
+                            </HealthTooltip>
+                          </div>
+                        ) : (
+                          <HealthTooltip content={`Play ${activeLightboxItem.title}.`}>
+                            <button
+                              type="button"
+                              onClick={() => startPlayingItem(activeLightboxItem, effective.video.startTime || 0)}
+                              aria-label={`Play ${activeLightboxItem.title}`}
+                              className="h-16 w-16 rounded-full bg-black/75 hover:bg-black/90 border border-white/40 flex items-center justify-center cursor-pointer"
+                            >
+                              <Play className="h-7 w-7 text-white fill-white ml-1" />
+                            </button>
+                          </HealthTooltip>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )
+            })()}
 
             <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPlayingId(null)
-                    setLightboxIdx((i) => (i === null ? null : (i - 1 + filteredItems.length) % filteredItems.length))
-                  }}
-                  className="h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <ChevronLeft className="h-4 w-4" /> Prev
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPlayingId(null)
-                    setLightboxIdx((i) => (i === null ? null : (i + 1) % filteredItems.length))
-                  }}
-                  className="h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  Next <ChevronRight className="h-4 w-4" />
-                </button>
+                <HealthTooltip content="Previous item.">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlayingId(null)
+                      setLightboxIdx((i) => (i === null ? null : (i - 1 + filteredItems.length) % filteredItems.length))
+                    }}
+                    aria-label="Previous item"
+                    className="h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <ChevronLeft className="h-4 w-4" /> Prev
+                  </button>
+                </HealthTooltip>
+                <HealthTooltip content="Next item.">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlayingId(null)
+                      setLightboxIdx((i) => (i === null ? null : (i + 1) % filteredItems.length))
+                    }}
+                    aria-label="Next item"
+                    className="h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    Next <ChevronRight className="h-4 w-4" />
+                  </button>
+                </HealthTooltip>
               </div>
 
               <div className="flex items-center gap-1.5 flex-wrap">
                 {!effectiveReadOnly && (
+                  <HealthTooltip content="Edit this item's title, playlist, date, or notes.">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = activeLightboxItem
+                        setLightboxIdx(null)
+                        setPlayingId(null)
+                        openEditItemModal(target)
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-amber-600/25 hover:bg-amber-600/40 border border-amber-400/30 text-amber-200 font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Pencil className="h-3.5 w-3.5" /> Edit
+                    </button>
+                  </HealthTooltip>
+                )}
+                <HealthTooltip content="Copy the video link to your clipboard.">
                   <button
                     type="button"
                     onClick={() => {
-                      const target = activeLightboxItem
-                      setLightboxIdx(null)
-                      setPlayingId(null)
-                      openEditItemModal(target)
+                      void navigator.clipboard?.writeText(activeLightboxItem.url)
+                      toast.success("Link copied")
                     }}
-                    className="h-8 px-2.5 rounded-lg bg-amber-600/25 hover:bg-amber-600/40 border border-amber-400/30 text-amber-200 font-bold inline-flex items-center gap-1 cursor-pointer"
+                    aria-label="Copy share link"
+                    className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <Pencil className="h-3.5 w-3.5" /> Edit
+                    <Share2 className="h-3.5 w-3.5" /> Share
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(activeLightboxItem.url)
-                    toast.success("Link copied")
-                  }}
-                  className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 font-bold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Share2 className="h-3.5 w-3.5" /> Share
-                </button>
-                <a
-                  href={activeLightboxItem.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="h-8 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 font-bold text-white inline-flex items-center gap-1"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  {activeLightboxItem.source === "youtube" ? "Open on YouTube" : "Open"}
-                </a>
+                </HealthTooltip>
+                <HealthTooltip content="Open this video directly on YouTube in a new tab.">
+                  <a
+                    href={activeLightboxItem.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-8 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 font-bold text-white inline-flex items-center gap-1"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    {activeLightboxItem.source === "youtube" ? "Open on YouTube" : "Open"}
+                  </a>
+                </HealthTooltip>
               </div>
             </div>
           </div>
@@ -1882,7 +2802,7 @@ export function ShowcaseGalleryPage({
             </div>
             <div className="aspect-video rounded-xl overflow-hidden bg-black">
               <iframe
-                src={getYouTubePlaylistEmbedUrl(activePlaylistId, settings.nocookie)}
+                src={getYouTubePlaylistEmbedUrl(activePlaylistId, effective.video.nocookie)}
                 title="YouTube Playlist"
                 sandbox="allow-scripts allow-same-origin allow-presentation"
                 referrerPolicy="strict-origin-when-cross-origin"
@@ -1914,7 +2834,6 @@ export function ShowcaseGalleryPage({
               </button>
             </div>
 
-            {/* Bulk Paste */}
             <div className="space-y-2">
               <label className="block space-y-1">
                 <span className="font-bold text-slate-300">Target Playlist / Album (optional)</span>
@@ -1958,7 +2877,6 @@ export function ShowcaseGalleryPage({
               </div>
             </div>
 
-            {/* Single Manual Form */}
             <form onSubmit={handleManualAdd} className="space-y-2 pt-3 border-t border-slate-800">
               <div className="font-bold text-slate-300">Or add one item manually</div>
               <input required value={manualUrl} onChange={(e) => setManualUrl(e.target.value)} placeholder="URL or YouTube ID *" className="w-full h-8 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-white" />
@@ -2114,11 +3032,13 @@ export function ShowcaseGalleryPage({
         </div>
       )}
 
-      {/* ADMIN ONLY: SEPARATE SHOWCASE ADMIN SETTINGS POPUP */}
+      {/* ADMIN ONLY: SEPARATE SHOWCASE ADMIN SETTINGS POPUP WITH SECTION DEEP-LINKING */}
       {!effectiveReadOnly && (
         <ShowcaseAdminSettingsModal
           open={adminSettingsOpen}
           focusPage={page}
+          initialSection={adminSettingsSection}
+          playlistNames={collectionNames}
           onClose={() => setAdminSettingsOpen(false)}
         />
       )}

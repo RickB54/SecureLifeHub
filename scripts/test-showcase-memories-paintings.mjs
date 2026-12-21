@@ -277,4 +277,178 @@ test("7. YouTube playlist sync: >50 videos pagination, dedupe, preserve edits vs
   assert.match(gallerySrc, /Last synced/)
 })
 
+test("8. Slideshow playback control, resume (500-entry cap, localStorage only), admin defaults vs viewer overrides, section gears, and Reset section", async () => {
+  // Dynamically transpile & import the REAL lib/showcase-slideshow.ts using typescript
+  const ts = await import("typescript")
+  const rawTs = read("lib/showcase-slideshow.ts")
+  const transpiled = ts.default.transpileModule(rawTs, {
+    compilerOptions: { module: ts.default.ModuleKind.ESNext, target: ts.default.ScriptTarget.ES2022 },
+  }).outputText
+  const mod = await import(`data:text/javascript;base64,${Buffer.from(transpiled).toString("base64")}`)
+
+  // 1) "watch the whole video" (finish) ON: does not advance while playing or paused; safety timeout = duration + 10s (or 2h)
+  const playingFinish = mod.computeSlideshowAdvancePolicy({
+    isVideoSlide: true,
+    videoBehavior: "finish",
+    secondsPerSlide: 5,
+    videoSkipSeconds: 30,
+    isPaused: false,
+    isVideoPlaying: true,
+    isVideoPaused: false,
+    isVideoBuffering: false,
+    hasError: false,
+    videoDurationSec: 120,
+  })
+  assert.equal(playingFinish.runTimer, false)
+  assert.equal(playingFinish.delayMs, null)
+  assert.equal(playingFinish.safetyTimeoutMs, 130000)
+
+  const pausedFinish = mod.computeSlideshowAdvancePolicy({
+    isVideoSlide: true,
+    videoBehavior: "finish",
+    secondsPerSlide: 5,
+    videoSkipSeconds: 30,
+    isPaused: false,
+    isVideoPlaying: false,
+    isVideoPaused: true,
+    isVideoBuffering: false,
+    hasError: false,
+    videoDurationSec: 120,
+  })
+  assert.equal(pausedFinish.runTimer, false)
+  assert.equal(pausedFinish.safetyTimeoutMs, null)
+  assert.equal(pausedFinish.statusHint, "Paused. Press Next when ready.")
+
+  // 2) Turning off "finish" restores timer / skip_after
+  const timerMode = mod.computeSlideshowAdvancePolicy({
+    isVideoSlide: true,
+    videoBehavior: "timer",
+    secondsPerSlide: 7,
+    videoSkipSeconds: 30,
+    isPaused: false,
+    isVideoPlaying: true,
+    isVideoPaused: false,
+    isVideoBuffering: false,
+    hasError: false,
+  })
+  assert.equal(timerMode.runTimer, true)
+  assert.equal(timerMode.delayMs, 7000)
+
+  const skipAfterMode = mod.computeSlideshowAdvancePolicy({
+    isVideoSlide: true,
+    videoBehavior: "skip_after",
+    secondsPerSlide: 5,
+    videoSkipSeconds: 60,
+    isPaused: false,
+    isVideoPlaying: true,
+    isVideoPaused: false,
+    isVideoBuffering: false,
+    hasError: false,
+  })
+  assert.equal(skipAfterMode.runTimer, true)
+  assert.equal(skipAfterMode.delayMs, 60000)
+
+  // 3) Picture slide uses secondsPerSlide
+  const picSlide = mod.computeSlideshowAdvancePolicy({
+    isVideoSlide: false,
+    videoBehavior: "finish",
+    secondsPerSlide: 9,
+    videoSkipSeconds: 30,
+    isPaused: false,
+    isVideoPlaying: false,
+    isVideoPaused: false,
+    isVideoBuffering: false,
+    hasError: false,
+  })
+  assert.equal(picSlide.runTimer, true)
+  assert.equal(picSlide.delayMs, 9000)
+
+  // 4) Blocked/unavailable video skips after 3s
+  const errSlide = mod.computeSlideshowAdvancePolicy({
+    isVideoSlide: true,
+    videoBehavior: "finish",
+    secondsPerSlide: 5,
+    videoSkipSeconds: 30,
+    isPaused: false,
+    isVideoPlaying: false,
+    isVideoPaused: false,
+    isVideoBuffering: false,
+    hasError: true,
+  })
+  assert.equal(errSlide.runTimer, true)
+  assert.equal(errSlide.delayMs, 3000)
+
+  // 5) Resume in localStorage only: save, reload, format 12:34, clear on end, 500-entry oldest-first cap
+  const memMap = new Map()
+  const mockStorage = {
+    getItem: (k) => (memMap.has(k) ? memMap.get(k) : null),
+    setItem: (k, v) => memMap.set(k, String(v)),
+    removeItem: (k) => memMap.delete(k),
+  }
+  assert.equal(mod.formatPlaybackTime(754), "12:34")
+  mod.saveVideoResumePosition(
+    { userId: "u1", page: "paintings", playlist: "Floral", videoId: "dQw4w9WgXcQ", seconds: 754, duration: 1200, nowMs: 1000 },
+    mockStorage
+  )
+  const loadedResume = mod.getVideoResumePosition(
+    { userId: "u1", page: "paintings", playlist: "Floral", videoId: "dQw4w9WgXcQ" },
+    mockStorage
+  )
+  assert.equal(loadedResume?.seconds, 754)
+  mod.clearVideoResumePosition(
+    { userId: "u1", page: "paintings", playlist: "Floral", videoId: "dQw4w9WgXcQ" },
+    mockStorage
+  )
+  assert.equal(
+    mod.getVideoResumePosition({ userId: "u1", page: "paintings", playlist: "Floral", videoId: "dQw4w9WgXcQ" }, mockStorage),
+    null
+  )
+
+  // 505 entries -> pruned oldest-first to 500
+  const bulkVideos = {}
+  for (let i = 0; i < 505; i++) {
+    const k = `paintings::Floral::vid${String(i).padStart(8, "0")}`
+    bulkVideos[k] = { key: k, page: "paintings", playlist: "Floral", videoId: `vid${String(i).padStart(8, "0")}`, seconds: 20, duration: 100, updatedAt: i + 1 }
+  }
+  const pruned = mod.pruneResumeVideos(bulkVideos, 500)
+  assert.equal(Object.keys(pruned).length, 500)
+  assert.equal(pruned["paintings::Floral::vid00000000"], undefined, "Oldest entry pruned")
+  assert.ok(pruned["paintings::Floral::vid00000504"], "Newest entry kept")
+
+  // 6) Admin default applies to viewer with no local override; viewer override applies only to viewer
+  const adminDef = mod.getDefaultShowcasePageSettings("paintings")
+  adminDef.slideshow.secondsPerSlide = 12
+  adminDef.slideshow.shuffle = true
+  const viewerNoOverride = mod.resolveEffectiveShowcaseSettings("paintings", adminDef, {})
+  assert.equal(viewerNoOverride.slideshow.secondsPerSlide, 12)
+  assert.equal(viewerNoOverride.slideshow.shuffle, true)
+  const viewerWithOverride = mod.resolveEffectiveShowcaseSettings("paintings", adminDef, { secondsPerSlide: 4, shuffle: false })
+  assert.equal(viewerWithOverride.slideshow.secondsPerSlide, 4)
+  assert.equal(viewerWithOverride.slideshow.shuffle, false)
+  assert.equal(adminDef.slideshow.secondsPerSlide, 12, "Admin default untouched")
+
+  // 7) Reset section restores ONLY that section
+  const modified = mod.getDefaultShowcasePageSettings("paintings")
+  modified.slideshow.secondsPerSlide = 42
+  modified.display.itemsPerPage = 50
+  const afterReset = mod.resetShowcaseSettingsSection("paintings", modified, "slideshow")
+  assert.equal(afterReset.slideshow.secondsPerSlide, 5)
+  assert.equal(afterReset.display.itemsPerPage, 50)
+
+  // 8) RLS migration + single player/timer cleanup + section gears
+  const settingsSql = read("supabase/migrations/20261222_showcase_settings.sql")
+  assert.match(settingsSql, /CREATE TABLE IF NOT EXISTS public\.showcase_settings/i)
+  assert.match(settingsSql, /is_showcase_admin\(\)/i)
+  assert.match(settingsSql, /NOTIFY pgrst, 'reload schema';/i)
+  const ytPlayerSrc = read("components/showcase/YouTubeApiPlayer.tsx")
+  assert.match(ytPlayerSrc, /playerRef\.current\?\.destroy\?\.\(\)/)
+  assert.match(ytPlayerSrc, /window\.clearInterval/)
+  assert.match(gallerySrc, /openAdminSection\("studio"\)/)
+  assert.match(gallerySrc, /openAdminSection\("playlists"\)/)
+  assert.match(gallerySrc, /openAdminSection\("display"\)/)
+  assert.match(gallerySrc, /openAdminSection\("slideshow"\)/)
+  assert.match(gallerySrc, /openAdminSection\("video"\)/)
+  assert.match(gallerySrc, /Skip video/)
+})
+
 console.log(`\nAll ${passed} showcase unit tests passed.`)
