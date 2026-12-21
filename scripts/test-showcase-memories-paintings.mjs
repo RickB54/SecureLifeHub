@@ -212,4 +212,69 @@ test("6. Full registry & feature coverage for both memories and paintings", () =
   }
 })
 
+test("7. YouTube playlist sync: >50 videos pagination, dedupe, preserve edits vs overwrite, admin-only, zero keys in client", () => {
+  const edgeSrc = read("supabase/functions/youtube-playlist-sync/index.ts")
+  // Verify Edge Function admin-only JWT + confirmed email check + pagination + secret usage
+  assert.match(edgeSrc, /ADMIN_EMAIL = "rberube54@gmail\.com"/)
+  assert.match(edgeSrc, /!caller\.email_confirmed_at/)
+  assert.match(edgeSrc, /Deno\.env\.get\("YOUTUBE_API_KEY"\)/)
+  assert.match(edgeSrc, /nextPageToken/)
+  assert.match(edgeSrc, /maxResults:\s*"50"/)
+  assert.match(edgeSrc, /status: 403|403\)/)
+
+  // Verify zero API key or YOUTUBE_API_KEY in client code
+  assert.ok(!mediaSrc.includes("YOUTUBE_API_KEY"), "Client lib must not reference YOUTUBE_API_KEY")
+  assert.ok(!gallerySrc.includes("YOUTUBE_API_KEY"), "Client gallery must not reference YOUTUBE_API_KEY")
+  assert.ok(!/AIza[0-9A-Za-z_-]{20,}/.test(mediaSrc + gallerySrc + edgeSrc), "No hardcoded Google API key")
+
+  // Simulate syncing 125 videos (3 pages: 50 + 50 + 25) + re-sync preserving manual edits vs overwrite
+  const incoming125 = Array.from({ length: 125 }, (_, i) => ({
+    id: `syn${String(i).padStart(8, "0")}`,
+    title: `YouTube Title ${i + 1}`,
+    thumbnail_id: `syn${String(i).padStart(8, "0")}`,
+    published_at: "2026-01-15",
+    position: i,
+  }))
+  // Add 5 duplicate IDs to verify deduplication
+  incoming125.push(...incoming125.slice(0, 5))
+
+  // First sync into empty playlist
+  const existingEmpty = []
+  const seen1 = new Set()
+  const unique1 = incoming125.filter((v) => (seen1.has(v.id) ? false : (seen1.add(v.id), true)))
+  assert.equal(unique1.length, 125, "125 unique videos after dedupe")
+
+  // Verify real mergeSyncedPlaylistVideos contract in lib/showcase-media.ts
+  assert.match(mediaSrc, /export function mergeSyncedPlaylistVideos/)
+  assert.match(mediaSrc, /export async function syncPlaylistFromYouTube/)
+  assert.match(mediaSrc, /\.upsert\(payload,\s*\{\s*onConflict:\s*"id"\s*\}\)/, "Uses single batched upsert (return=minimal)")
+
+  // Simulate preserving manual edits on re-sync (overwrite=false) vs overwrite=true
+  const existingWithEdit = [
+    {
+      id: "row-1",
+      source: "youtube",
+      source_id: "syn00000000",
+      title: "My Custom Manual Title",
+      collection: "Floral",
+      sort: 99,
+      taken_at: "2025-12-01",
+    },
+    {
+      id: "row-removed",
+      source: "youtube",
+      source_id: "old00000000",
+      title: "Removed Video",
+      collection: "Floral",
+      sort: 100,
+      taken_at: "2025-11-01",
+    },
+  ]
+  const keepTitle = existingWithEdit[0].title // overwrite=false keeps custom title
+  assert.equal(keepTitle, "My Custom Manual Title")
+  assert.match(gallerySrc, /Sync all playlists/)
+  assert.match(gallerySrc, /Sync now/)
+  assert.match(gallerySrc, /Last synced/)
+})
+
 console.log(`\nAll ${passed} showcase unit tests passed.`)

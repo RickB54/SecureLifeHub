@@ -50,12 +50,14 @@ import {
   getYouTubePlaylistEmbedUrl,
   getYouTubeThumbUrl,
   loadLocalShowcaseFavorites,
+  loadPlaylistLastSyncedMap,
   loadShowcasePageData,
   loadShowcaseSettings,
   parsePastedShowcaseLines,
   parseShowcaseCsv,
   readCachedShowcase,
   SHOWCASE_SETTINGS_EVENT,
+  syncPlaylistFromYouTube,
   toggleLocalShowcaseFavorite,
   upsertShowcaseCollection,
   upsertShowcaseItem,
@@ -166,6 +168,11 @@ export function ShowcaseGalleryPage({
   const [fetchingTitles, setFetchingTitles] = useState(false)
   const [titleProgress, setTitleProgress] = useState("")
   const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [lastSyncedMap, setLastSyncedMap] = useState<Record<string, string>>({})
+  const [syncingColId, setSyncingColId] = useState<string | null>(null)
+  const [syncAllRunning, setSyncAllRunning] = useState(false)
+  const [syncProgressText, setSyncProgressText] = useState("")
+  const [overwriteOnSync, setOverwriteOnSync] = useState(false)
 
   useEffect(() => {
     const s = loadShowcaseSettings()
@@ -173,6 +180,7 @@ export function ShowcaseGalleryPage({
     setVisibleCount(s.itemsPerPage || 24)
     setSlideLoop(s.slideshowLoop)
     setFavIds(loadLocalShowcaseFavorites(user?.id))
+    setLastSyncedMap(loadPlaylistLastSyncedMap())
 
     const onSettingsChanged = (e: Event) => {
       const next = (e as CustomEvent<ShowcasePlayerSettings>).detail || loadShowcaseSettings()
@@ -633,6 +641,79 @@ export function ShowcaseGalleryPage({
     const idx = Math.floor(Math.random() * filteredItems.length)
     setPlayingId(null)
     setLightboxIdx(idx)
+  }
+
+  const handleSyncSinglePlaylist = async (col: ShowcaseCollection) => {
+    if (!user?.id || effectiveReadOnly || syncingColId || syncAllRunning) return
+    if (!col.youtube_playlist_id) {
+      toast.error(`Paste a YouTube playlist URL in "${col.name}" first (click Edit).`)
+      return
+    }
+    setSyncingColId(col.id)
+    setSyncProgressText(`Syncing "${col.name}" from YouTube...`)
+    const res = await syncPlaylistFromYouTube({
+      userId: user.id,
+      page,
+      collection: col,
+      existingItems: items,
+      overwrite: overwriteOnSync,
+    })
+    setSyncingColId(null)
+    if (!res.ok) {
+      setSyncProgressText(`Sync failed for "${col.name}": ${res.error || "Unknown error"}`)
+      toast.error(res.error || "Sync failed")
+      return
+    }
+    setLastSyncedMap(loadPlaylistLastSyncedMap())
+    const summary = `Synced "${col.name}": +${res.added} added, ${res.updated} updated, ${res.removed} removed (${res.totalVideos} total) · Last synced ${new Date(res.syncedAt).toLocaleString()}`
+    setSyncProgressText(summary)
+    toast.success(summary)
+    await refreshData()
+  }
+
+  const handleSyncAllPlaylists = async () => {
+    if (!user?.id || effectiveReadOnly || syncingColId || syncAllRunning) return
+    const syncable = collections.filter((c) => Boolean(c.youtube_playlist_id))
+    if (syncable.length === 0) {
+      toast.error("No playlists have a YouTube playlist URL/ID yet.")
+      return
+    }
+    setSyncAllRunning(true)
+    let totalAdded = 0
+    let totalUpdated = 0
+    let totalRemoved = 0
+    let failed = 0
+    let workingItems = items
+
+    for (let i = 0; i < syncable.length; i++) {
+      const col = syncable[i]
+      setSyncingColId(col.id)
+      setSyncProgressText(`Syncing ${i + 1} / ${syncable.length}: ${col.name}...`)
+      const res = await syncPlaylistFromYouTube({
+        userId: user.id,
+        page,
+        collection: col,
+        existingItems: workingItems,
+        overwrite: overwriteOnSync,
+      })
+      if (!res.ok) {
+        failed++
+        toast.error(`${col.name}: ${res.error || "Sync failed"}`)
+      } else {
+        totalAdded += res.added
+        totalUpdated += res.updated
+        totalRemoved += res.removed
+      }
+    }
+
+    setSyncingColId(null)
+    setSyncAllRunning(false)
+    setLastSyncedMap(loadPlaylistLastSyncedMap())
+    const nowText = new Date().toLocaleString()
+    const summary = `Synced ${syncable.length - failed}/${syncable.length} playlists: +${totalAdded} added, ${totalUpdated} updated, ${totalRemoved} removed${failed > 0 ? ` (${failed} failed)` : ""} · Last synced ${nowText}`
+    setSyncProgressText(summary)
+    toast.success(summary)
+    await refreshData()
   }
 
   const toggleFullscreenShowcase = () => {
@@ -1166,19 +1247,60 @@ export function ShowcaseGalleryPage({
                 {isPaintings ? "Featured Playlists" : "Playlists & Albums"}
               </h2>
             </div>
-            <div className="flex items-center gap-2 text-xs text-slate-400">
+            <div className="flex items-center gap-2 text-xs text-slate-400 flex-wrap">
               <span>{playlistCards.length} {playlistCards.length === 1 ? "Playlist" : "Playlists"}</span>
               {!effectiveReadOnly && (
-                <button
-                  type="button"
-                  onClick={() => openEditPlaylist(null)}
-                  className="h-7 px-2.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Plus className="h-3 w-3" /> Add Playlist
-                </button>
+                <>
+                  <HealthTooltip content="When OFF, keeps your manual titles, order, and cover thumbnail. When ON, overwrites them from YouTube and removes deleted videos.">
+                    <label className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-[11px] text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={overwriteOnSync}
+                        onChange={(e) => setOverwriteOnSync(e.target.checked)}
+                        className="accent-fuchsia-500"
+                      />
+                      <span>Overwrite</span>
+                    </label>
+                  </HealthTooltip>
+                  {collections.some((c) => Boolean(c.youtube_playlist_id)) && (
+                    <button
+                      type="button"
+                      disabled={syncAllRunning || Boolean(syncingColId)}
+                      onClick={() => void handleSyncAllPlaylists()}
+                      aria-label="Sync all playlists from YouTube"
+                      className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${syncAllRunning ? "animate-spin" : ""}`} />
+                      <span>{syncAllRunning ? "Syncing..." : "Sync all playlists"}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openEditPlaylist(null)}
+                    className="h-7 px-2.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" /> Add Playlist
+                  </button>
+                </>
               )}
             </div>
           </div>
+
+          {!effectiveReadOnly && syncProgressText && (
+            <div className="rounded-xl bg-slate-900/90 border border-emerald-500/30 px-3 py-2 text-[11px] text-emerald-200 flex items-center justify-between gap-2">
+              <span className="truncate">{syncProgressText}</span>
+              {!syncAllRunning && !syncingColId && (
+                <button
+                  type="button"
+                  onClick={() => setSyncProgressText("")}
+                  aria-label="Dismiss sync status"
+                  className="text-slate-400 hover:text-white cursor-pointer shrink-0"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          )}
 
           {loading && playlistCards.length === 0 ? (
             <div className="py-12 text-center text-xs text-slate-400">Loading playlists...</div>
@@ -1240,9 +1362,14 @@ export function ShowcaseGalleryPage({
                           {count > 0
                             ? `${count} ${count === 1 ? "video" : "videos"} in playlist`
                             : card.youtube_playlist_id
-                              ? "YouTube playlist linked"
+                              ? "YouTube playlist linked — tap Sync now"
                               : "No videos added yet"}
                         </p>
+                        {!effectiveReadOnly && card.id && lastSyncedMap[card.id] && (
+                          <p className="text-[10px] text-slate-500 mt-0.5 truncate">
+                            Last synced {new Date(lastSyncedMap[card.id]).toLocaleString()}
+                          </p>
+                        )}
                       </div>
 
                       <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10">
@@ -1259,6 +1386,20 @@ export function ShowcaseGalleryPage({
                         </button>
 
                         <div className="flex items-center gap-1">
+                          {!effectiveReadOnly && card.collectionRow?.youtube_playlist_id && (
+                            <HealthTooltip content={`Sync ${card.name} videos from YouTube`}>
+                              <button
+                                type="button"
+                                disabled={Boolean(syncingColId) || syncAllRunning}
+                                onClick={() => void handleSyncSinglePlaylist(card.collectionRow!)}
+                                aria-label={`Sync ${card.name} now`}
+                                className="h-7 px-2 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/30 text-emerald-200 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              >
+                                <RefreshCw className={`h-3 w-3 ${syncingColId === card.collectionRow.id ? "animate-spin" : ""}`} />
+                                <span>Sync now</span>
+                              </button>
+                            </HealthTooltip>
+                          )}
                           {card.youtube_playlist_id && (
                             <HealthTooltip content="Play full YouTube playlist">
                               <button
@@ -1372,6 +1513,17 @@ export function ShowcaseGalleryPage({
                     className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                   >
                     <Maximize2 className="h-3.5 w-3.5" /> Slideshow
+                  </button>
+                )}
+                {!effectiveReadOnly && activePlaylistCard?.collectionRow?.youtube_playlist_id && (
+                  <button
+                    type="button"
+                    disabled={Boolean(syncingColId) || syncAllRunning}
+                    onClick={() => void handleSyncSinglePlaylist(activePlaylistCard.collectionRow!)}
+                    className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${syncingColId === activePlaylistCard.collectionRow.id ? "animate-spin" : ""}`} />
+                    <span>Sync now</span>
                   </button>
                 )}
                 {!effectiveReadOnly && (
@@ -1938,8 +2090,13 @@ export function ShowcaseGalleryPage({
               </select>
             </label>
             <label className="block space-y-1">
-              <span className="text-slate-400">YouTube Playlist URL or ID (optional)</span>
+              <span className="text-slate-400">YouTube Playlist URL or ID (paste URL — ID is extracted automatically)</span>
               <input value={playlistInput} onChange={(e) => setPlaylistInput(e.target.value)} placeholder="https://www.youtube.com/playlist?list=PL..." className="w-full h-8 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-white" />
+              {playlistInput.trim() && extractYouTubePlaylistId(playlistInput) && (
+                <span className="text-[10px] text-emerald-300 block">
+                  Extracted playlist ID: <code>{extractYouTubePlaylistId(playlistInput)}</code>
+                </span>
+              )}
             </label>
             <label className="block space-y-1">
               <span className="text-slate-400">Cover Thumbnail YouTube Video URL or ID (optional)</span>

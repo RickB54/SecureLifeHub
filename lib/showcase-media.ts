@@ -598,3 +598,276 @@ export async function clearShowcasePageData(userId: string, page: ShowcasePageKi
   writeCachedShowcase(page, [], [])
   return !r1.error && !r2.error
 }
+
+// ---------- Admin YouTube Playlist Sync (server-side Edge Function, zero API keys in browser) ----------
+
+export interface SyncedPlaylistVideo {
+  id: string
+  title: string
+  thumbnail_id: string
+  published_at: string | null
+  position: number
+}
+
+export interface PlaylistSyncDiffResult {
+  upsertRows: Array<Omit<ShowcaseItem, "user_id" | "updated_at">>
+  removedIds: string[]
+  added: number
+  updated: number
+  removed: number
+  firstVideoId: string | null
+}
+
+export const SHOWCASE_LAST_SYNCED_LS_KEY = "slh_showcase_playlist_last_synced_v1"
+
+export function loadPlaylistLastSyncedMap(): Record<string, string> {
+  if (typeof window === "undefined") return {}
+  try {
+    const raw = JSON.parse(localStorage.getItem(SHOWCASE_LAST_SYNCED_LS_KEY) || "{}")
+    return raw && typeof raw === "object" ? (raw as Record<string, string>) : {}
+  } catch {
+    return {}
+  }
+}
+
+export function savePlaylistLastSynced(key: string, iso: string): Record<string, string> {
+  const map = loadPlaylistLastSyncedMap()
+  map[key] = iso
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.setItem(SHOWCASE_LAST_SYNCED_LS_KEY, JSON.stringify(map))
+    } catch {}
+  }
+  return map
+}
+
+function makeUuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID()
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0
+    return (c === "x" ? r : (r & 0x3) | 0x8).toString(16)
+  })
+}
+
+/**
+ * Pure merge helper for YouTube playlist sync.
+ * - Dedupes incoming videos by video id.
+ * - Preserves manual edits (custom title, order, tags, notes, date) when overwrite=false.
+ * - Overwrites title, order, and date from YouTube when overwrite=true, and flags removed items.
+ */
+export function mergeSyncedPlaylistVideos(opts: {
+  page: ShowcasePageKind
+  collectionName: string
+  existingItems: ShowcaseItem[]
+  syncedVideos: SyncedPlaylistVideo[]
+  overwrite?: boolean
+}): PlaylistSyncDiffResult {
+  const { page, collectionName, existingItems, syncedVideos, overwrite = false } = opts
+  const inPlaylist = existingItems.filter((it) => (it.collection || "") === collectionName)
+  const existingBySourceId = new Map<string, ShowcaseItem>()
+  for (const it of inPlaylist) {
+    if (it.source === "youtube" && it.source_id) {
+      existingBySourceId.set(it.source_id, it)
+    }
+  }
+
+  const seenIncoming = new Set<string>()
+  const upsertRows: Array<Omit<ShowcaseItem, "user_id" | "updated_at">> = []
+  let added = 0
+  let updated = 0
+  let firstVideoId: string | null = null
+
+  for (let i = 0; i < syncedVideos.length; i++) {
+    const v = syncedVideos[i]
+    const vid = String(v.id || "").trim()
+    if (!vid || seenIncoming.has(vid)) continue
+    seenIncoming.add(vid)
+    if (!firstVideoId) firstVideoId = vid
+
+    const existing = existingBySourceId.get(vid)
+    const position = typeof v.position === "number" ? v.position : i
+    if (existing) {
+      const nextTitle = overwrite
+        ? v.title || existing.title
+        : existing.title && !/^YouTube [a-zA-Z0-9_-]{11}$/.test(existing.title)
+          ? existing.title
+          : v.title || existing.title
+      const nextSort = overwrite ? position : existing.sort
+      const nextDate = overwrite ? v.published_at || existing.taken_at : existing.taken_at || v.published_at
+
+      const changed =
+        nextTitle !== existing.title ||
+        nextSort !== existing.sort ||
+        nextDate !== existing.taken_at
+
+      if (changed) {
+        updated++
+        upsertRows.push({
+          id: existing.id,
+          page,
+          source: "youtube",
+          source_id: vid,
+          url: existing.url || `https://www.youtube.com/watch?v=${vid}`,
+          title: nextTitle,
+          collection: collectionName,
+          tags: existing.tags || [],
+          taken_at: nextDate || null,
+          sort: nextSort,
+          notes: existing.notes || null,
+          cover_url: existing.cover_url || null,
+        })
+      }
+    } else {
+      added++
+      upsertRows.push({
+        id: makeUuid(),
+        page,
+        source: "youtube",
+        source_id: vid,
+        url: `https://www.youtube.com/watch?v=${vid}`,
+        title: v.title || `YouTube ${vid}`,
+        collection: collectionName,
+        tags: [],
+        taken_at: v.published_at || null,
+        sort: position,
+        notes: null,
+        cover_url: null,
+      })
+    }
+  }
+
+  const removedIds: string[] = []
+  for (const it of inPlaylist) {
+    if (it.source === "youtube" && it.source_id && !seenIncoming.has(it.source_id)) {
+      removedIds.push(it.id)
+    }
+  }
+
+  return {
+    upsertRows,
+    removedIds: overwrite ? removedIds : [],
+    added,
+    updated,
+    removed: overwrite ? removedIds.length : 0,
+    firstVideoId,
+  }
+}
+
+export async function invokeYouTubePlaylistSync(playlistInput: string): Promise<{
+  ok: boolean
+  playlistId?: string
+  videos?: SyncedPlaylistVideo[]
+  syncedAt?: string
+  error?: string
+}> {
+  try {
+    const { data, error } = await supabase.functions.invoke("youtube-playlist-sync", {
+      body: { playlistInput },
+    })
+    if (error) {
+      return { ok: false, error: error.message || "Playlist sync failed" }
+    }
+    if (data?.error) {
+      return { ok: false, error: String(data.error) }
+    }
+    return {
+      ok: true,
+      playlistId: String(data?.playlistId || ""),
+      videos: Array.isArray(data?.videos) ? (data.videos as SyncedPlaylistVideo[]) : [],
+      syncedAt: String(data?.syncedAt || new Date().toISOString()),
+    }
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "Could not reach youtube-playlist-sync Edge Function" }
+  }
+}
+
+/**
+ * Syncs ONE playlist via the admin-only Edge Function and persists metadata in ONE batched upsert (return=minimal).
+ */
+export async function syncPlaylistFromYouTube(opts: {
+  userId: string
+  page: ShowcasePageKind
+  collection: ShowcaseCollection
+  existingItems: ShowcaseItem[]
+  overwrite?: boolean
+}): Promise<{
+  ok: boolean
+  added: number
+  updated: number
+  removed: number
+  totalVideos: number
+  syncedAt: string
+  error?: string
+}> {
+  const { userId, page, collection, existingItems, overwrite = false } = opts
+  if (!collection.youtube_playlist_id) {
+    return { ok: false, added: 0, updated: 0, removed: 0, totalVideos: 0, syncedAt: "", error: "No YouTube playlist URL/ID set." }
+  }
+
+  const edgeRes = await invokeYouTubePlaylistSync(collection.youtube_playlist_id)
+  if (!edgeRes.ok || !edgeRes.videos) {
+    return {
+      ok: false,
+      added: 0,
+      updated: 0,
+      removed: 0,
+      totalVideos: 0,
+      syncedAt: "",
+      error: edgeRes.error || "Sync failed",
+    }
+  }
+
+  const diff = mergeSyncedPlaylistVideos({
+    page,
+    collectionName: collection.name,
+    existingItems,
+    syncedVideos: edgeRes.videos,
+    overwrite,
+  })
+
+  const nowIso = edgeRes.syncedAt || new Date().toISOString()
+
+  // ONE batched upsert (return=minimal — no .select())
+  if (diff.upsertRows.length > 0) {
+    const payload = diff.upsertRows.map((r) => ({
+      ...r,
+      user_id: userId,
+      updated_at: nowIso,
+    }))
+    const { error } = await supabase
+      .from("showcase_items")
+      .upsert(payload, { onConflict: "id" })
+    if (error) {
+      recordSyncStatus(page, { ok: false, error: error.message, table: "showcase_items" })
+      return { ok: false, added: 0, updated: 0, removed: 0, totalVideos: 0, syncedAt: nowIso, error: error.message }
+    }
+  }
+
+  // Only delete removed videos when overwrite=true
+  if (diff.removedIds.length > 0) {
+    await supabase.from("showcase_items").delete().in("id", diff.removedIds).eq("user_id", userId)
+  }
+
+  // Update cover_video_id if unset (or overwrite=true)
+  if (diff.firstVideoId && (!collection.cover_video_id || overwrite)) {
+    await supabase
+      .from("showcase_collections")
+      .update({ cover_video_id: diff.firstVideoId, updated_at: nowIso })
+      .eq("id", collection.id)
+      .eq("user_id", userId)
+  }
+
+  savePlaylistLastSynced(collection.id, nowIso)
+  recordSyncStatus(page, { ok: true, table: "showcase_items" })
+
+  return {
+    ok: true,
+    added: diff.added,
+    updated: diff.updated,
+    removed: diff.removed,
+    totalVideos: edgeRes.videos.length,
+    syncedAt: nowIso,
+  }
+}
