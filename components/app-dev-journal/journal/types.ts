@@ -105,11 +105,6 @@ export const defaultCloudServices = [
   'Vercel'
 ];
 
-export const defaultAccounts = [
-  'Personal',
-  'Work',
-  'Account 1',
-  'Account 2'
-];
+export const defaultAccounts: string[] = [];
 
-export const defaultUserNames = [...defaultAccounts];
+export const defaultUserNames: string[] = [...defaultAccounts];
