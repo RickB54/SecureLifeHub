@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useMemo } from "react"
-import { X, ChevronLeft, ChevronRight, BookOpen, Shield, Heart, Activity, Briefcase, Car, Plane, Target, Settings, HelpCircle, LayoutDashboard, Database, Key, CreditCard, User, Globe, FileText, Smartphone, AlertCircle, Image, Pill, Clock, Sun, RotateCcw, Trash, Lock, DollarSign, Sparkles, Maximize2, Printer, Archive, LayoutGrid, ListTodo, TrendingUp, CheckCircle2, Zap, StickyNote, Pin, Tag, Folder, ChevronDown, ChevronUp, ChevronsDownUp, ChevronsUpDown, Search, RefreshCw, Palette, Calendar, Wrench, Home } from "lucide-react"
+import { X, ChevronLeft, ChevronRight, BookOpen, Shield, Heart, Activity, Briefcase, Car, Plane, Target, Settings, HelpCircle, LayoutDashboard, Database, Key, CreditCard, User, Globe, FileText, Film, Smartphone, AlertCircle, Image, Pill, Clock, Sun, RotateCcw, Trash, Lock, DollarSign, Sparkles, Maximize2, Printer, Archive, LayoutGrid, ListTodo, TrendingUp, CheckCircle2, Zap, StickyNote, Pin, Tag, Folder, ChevronDown, ChevronUp, ChevronsDownUp, ChevronsUpDown, Search, RefreshCw, Palette, Calendar, Wrench, Home } from "lucide-react"
 import Logo from "../logo"
 import { HEALTH_HUB_GUIDE_INTRO, HEALTH_HUB_HELP_SECTIONS } from "@/lib/helpContent"
 import { resolveHelpTarget, MODULE_HELP_SECTIONS, EXTRA_HELP_ALIASES } from "@/lib/module-registry"
@@ -190,6 +190,40 @@ export const HELP_MAP: Record<string, string> = {
 }
 
 const HELP_PAGES: HelpPage[] = [
+    {
+        id: "memories",
+        title: "Memories (Private)",
+        icon: Film,
+        content: (
+            <div className="space-y-4">
+                <div className="p-4 rounded-xl bg-cyan-500/10 border border-cyan-500/20 space-y-1.5">
+                    <h4 className="font-bold text-cyan-300 text-xs uppercase tracking-wider">Private Family Videos &amp; Albums</h4>
+                    <p className="text-xs text-gray-300">Admin-only gallery for Google Drive videos, Google Photos album links, and YouTube videos. Zero video or image bytes pass through Supabase or Netlify — playback loads directly from Google only when you tap an item.</p>
+                </div>
+                <div className="p-4 rounded-xl bg-white/5 border border-white/10 space-y-1.5">
+                    <h4 className="font-bold text-white text-xs uppercase tracking-wider">Views &amp; Bulk Import</h4>
+                    <p className="text-xs text-gray-300">Switch between <strong>Showcase</strong>, <strong>Playlists &amp; Albums</strong>, <strong>Timeline</strong>, and <strong>Slideshow</strong> (with auto-advance, shuffle, loop, keyboard controls, and reduced-motion support). Paste links in bulk (<code>URL | Title</code>) or import CSV in one batched save.</p>
+                </div>
+            </div>
+        ),
+    },
+    {
+        id: "paintings",
+        title: "Paintings Gallery",
+        icon: Palette,
+        content: (
+            <div className="space-y-4">
+                <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 space-y-1.5">
+                    <h4 className="font-bold text-amber-300 text-xs uppercase tracking-wider">YouTube Painting Showcase</h4>
+                    <p className="text-xs text-gray-300">Browse paintings with thumbnails from <code>i.ytimg.com</code> and privacy-enhanced <code>youtube-nocookie.com</code> playback that loads only when tapped. New family/friend users default to <strong>View only</strong> (watch, search, favorite, slideshow, showcase).</p>
+                </div>
+                <div className="p-4 rounded-xl bg-white/5 border border-white/10 space-y-1.5">
+                    <h4 className="font-bold text-white text-xs uppercase tracking-wider">Importing &amp; Playlists</h4>
+                    <p className="text-xs text-gray-300">Admins can paste hundreds of YouTube URLs/IDs, import YouTube Studio / Google Takeout CSVs, embed full YouTube playlists, or tap <strong>Fetch titles</strong> (keyless oEmbed, max 5 at a time).</p>
+                </div>
+            </div>
+        ),
+    },
     {
         id: "dashboard-insights",
         title: "Dashboard Insights & Settings",

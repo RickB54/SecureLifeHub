@@ -50,6 +50,8 @@ export const MODULE_DESCRIPTIONS: Record<string, string> = {
   contacts: "Private address book with CSV/vCard import and A–Z bar.",
   todo: "Task manager with lists, tags, subtasks, recurring tasks, and reminders.",
   "home-automation": "Smart devices, scenes, home reminders and house info.",
+  memories: "Private family videos, Drive clips, and photo albums (direct from Google).",
+  paintings: "YouTube art and painting gallery with lightbox, playlists, and slideshow.",
   settings: "Customize appearance, security, backups, and module access.",
 }
 

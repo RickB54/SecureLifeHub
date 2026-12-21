@@ -264,6 +264,34 @@ export async function buildPerAppBackup(opts: BuildBackupOptions): Promise<SlhMu
       continue
     }
 
+    if (appId === "memories" || appId === "paintings") {
+      const [itemsRes, colsRes] = await Promise.all([
+        supabase
+          .from("showcase_items")
+          .select("id, page, source, source_id, url, title, collection, tags, taken_at, sort, notes, updated_at")
+          .eq("user_id", userId)
+          .eq("page", appId),
+        supabase
+          .from("showcase_collections")
+          .select("id, page, name, kind, youtube_playlist_id, sort, updated_at")
+          .eq("user_id", userId)
+          .eq("page", appId),
+      ])
+      const items = clean(itemsRes.data || [])
+      const collections = clean(colsRes.data || [])
+      apps[appId] = {
+        appId,
+        label,
+        summary: `${items.length} item(s), ${collections.length} collection(s)`,
+        counts: { items: items.length, collections: collections.length },
+        supabaseTables: {
+          showcase_items: items,
+          showcase_collections: collections,
+        },
+      }
+      continue
+    }
+
     if (appId === "type-sticky-notes") {
       const [nbRes, secRes, noteRes] = await Promise.all([
         supabase.from("sticky_notebooks").select("id, name, created_at").eq("user_id", userId),
@@ -648,6 +676,8 @@ export async function restoreSelectedApps(opts: RestoreSelectedOptions): Promise
       await upsertUserRows("todo_lists", appPayload.supabaseTables.todo_lists)
       await upsertUserRows("todo_tags", appPayload.supabaseTables.todo_tags)
       await upsertUserRows("todo_items", appPayload.supabaseTables.todo_items)
+      await upsertUserRows("showcase_collections", appPayload.supabaseTables.showcase_collections)
+      await upsertUserRows("showcase_items", appPayload.supabaseTables.showcase_items)
     }
 
     restoredApps.push(appPayload.label || appId)

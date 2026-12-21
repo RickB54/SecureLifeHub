@@ -50,6 +50,11 @@ const ADMIN_HELP_SECTIONS = [
     title: "Account actions, Invite vs Create & audit log",
     body: "Invite user sends an email so the user chooses their own password. Create user creates a confirmed account immediately with a random 16-character temporary password you share privately (must change at next sign-in). Send password reset link uses Supabase Auth directly (note: free plans limit email sends per hour). Set temporary password, Sign out everywhere, Disable/Enable, Confirm email, Resend confirmation, Invite, Create, and Delete run inside the admin-user-actions Edge Function (JWT verified admin + confirmed email, rate-limited 10/min, never acts on admin). Temporary passwords show ONCE with a 60-second auto-hide and are never logged. Every action is recorded in Admin activity log (LIMIT 50, no secrets).",
   },
+  {
+    id: "memories-paintings",
+    title: "Memories & Paintings setup",
+    body: "Memories (private videos & albums) is Admin-only by default (No access for new users). Paintings (YouTube art gallery) defaults to View only for new users so family and friends can watch, favorite, and run slideshows without editing. Both pages store metadata only in showcase_items and showcase_collections — zero video or image bytes pass through Supabase or Netlify. Configure default player behavior, pagination, slideshow timing, and the allowed-domains whitelist under Memories & Paintings setup.",
+  },
 ]
 
 export function AdminHelpPanel({ open, onClose }: { open: boolean; onClose: () => void }) {

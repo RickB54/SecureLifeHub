@@ -107,6 +107,8 @@ export const MODULE_HELP_SECTIONS: Record<string, string> = {
   "type-social": "social",
   "type-social-audit": "social",
   "home-automation": "home-automation",
+  memories: "memories",
+  paintings: "paintings",
   settings: "settings",
 }
 
@@ -199,6 +201,8 @@ export const EXTRA_HELP_ALIASES: Record<string, string> = {
   "home-automation:home-info": "home-automation:home-info",
   "home-automation:home-ha": "home-automation:home-ha",
   "home-ha": "home-automation:home-ha",
+  memories: "memories",
+  paintings: "paintings",
   "dashboard-insights": "dashboard-insights:insights-overview",
   "insights-overview": "dashboard-insights:insights-overview",
   "insights-add-widget": "dashboard-insights:insights-add-widget",

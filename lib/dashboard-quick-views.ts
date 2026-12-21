@@ -2,6 +2,7 @@
 
 import { readDashboardAppSummary } from "./external-app-settings"
 import { getHomeMaintenanceDueItems, readCachedHomeAutomationItems } from "./home-automation"
+import { readCachedShowcase } from "./showcase-media"
 import type { DashboardSettings, DashboardTileId } from "./dashboard-settings"
 import { computeAppealDeadline, daysUntilDate, formatUsDate } from "./social-security-types"
 import { isAppointmentUpcoming } from "./health-appointments"
@@ -701,6 +702,48 @@ export function computeTileQuickView(
       bigNumber: devCount,
       lines,
       emptyText: "Open Home Automation",
+    }
+  }
+
+  if (tileId === "memories") {
+    const cached = readCachedShowcase("memories")
+    const count = cached?.items.length ?? 0
+    const colCount = cached?.collections.length ?? 0
+    return {
+      badge: `${count} ${count === 1 ? "MEMORY" : "MEMORIES"}`,
+      sectionLabel: "VIDEOS & ALBUMS",
+      subheading: "PRIVATE FAMILY MEMORIES",
+      bigNumber: count,
+      lines: hideAllDetails
+        ? ["Details hidden"]
+        : [
+            count > 0
+              ? `${count} item${count === 1 ? "" : "s"} · ${colCount} album${colCount === 1 ? "" : "s"}`
+              : "Open Memories to view or add links",
+            "Loads directly from Google Drive, Photos & YouTube",
+          ],
+      emptyText: "Open Memories",
+    }
+  }
+
+  if (tileId === "paintings") {
+    const cached = readCachedShowcase("paintings")
+    const count = cached?.items.length ?? 0
+    const colCount = cached?.collections.length ?? 0
+    return {
+      badge: `${count} ${count === 1 ? "PAINTING" : "PAINTINGS"}`,
+      sectionLabel: "ART GALLERY",
+      subheading: "YOUTUBE PAINTING SHOWCASE",
+      bigNumber: count,
+      lines: hideAllDetails
+        ? ["Details hidden"]
+        : [
+            count > 0
+              ? `${count} painting${count === 1 ? "" : "s"} · ${colCount} playlist${colCount === 1 ? "" : "s"}`
+              : "Open Paintings to browse gallery",
+            "Lightbox, Slideshow & fullscreen Showcase mode",
+          ],
+      emptyText: "Open Paintings",
     }
   }
 

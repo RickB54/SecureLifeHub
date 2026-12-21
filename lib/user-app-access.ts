@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { supabase } from "./supabase"
 import {
-  DEFAULT_ALLOWED_APP_IDS,
+  getDefaultAppAccess,
   SLH_CONTROLLED_APPS,
   type AppAccessLevel,
 } from "./app-access-control"
@@ -59,6 +59,8 @@ export const APP_ACCESS_CATALOG: AppAccessItemDef[] = [
   { id: "type-sticky-notes", label: "Sticky Notes", group: "Personal" },
   { id: "type-digital-life", label: "Digital Life", group: "Personal" },
   { id: "media", label: "Media", group: "Personal" },
+  { id: "memories", label: "Memories", group: "Personal" },
+  { id: "paintings", label: "Paintings", group: "Personal" },
 ]
 
 export const USER_APP_ACCESS_CACHE_KEY = "slh_own_app_access_v1"
@@ -245,7 +247,7 @@ export function getUserAppAccess(
     } else if (disabledSet.has(app.id)) {
       level = "none"
     } else {
-      level = DEFAULT_ALLOWED_APP_IDS.has(app.id) ? "full" : "none"
+      level = getDefaultAppAccess(app.id)
     }
     const entry: UserAppAccessEntry = { id: app.id, label: app.label, level }
     if (level === "full") full.push(entry)

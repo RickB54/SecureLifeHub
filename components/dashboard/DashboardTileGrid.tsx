@@ -30,6 +30,7 @@ import {
   EyeOff,
   FileCheck2,
   FileText,
+  Film,
   FlaskConical,
   Globe,
   Heart,
@@ -39,6 +40,7 @@ import {
   Key,
   Lock,
   Mail,
+  Palette,
   PieChart,
   Pill,
   Plane,
@@ -150,6 +152,8 @@ const TILE_VISUALS: Record<
   contacts: { icon: <Users className="h-5 w-5" />, accent: "text-cyan-400", badgeBg: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30", helpId: "contacts" },
   todo: { icon: <CheckCircle2 className="h-5 w-5" />, accent: "text-emerald-400", badgeBg: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30", helpId: "todo" },
   "home-automation": { icon: <Home className="h-5 w-5" />, accent: "text-amber-400", badgeBg: "bg-amber-500/15 text-amber-300 border-amber-500/30", helpId: "home-automation" },
+  memories: { icon: <Film className="h-5 w-5" />, accent: "text-cyan-400", badgeBg: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30", helpId: "memories" },
+  paintings: { icon: <Palette className="h-5 w-5" />, accent: "text-amber-400", badgeBg: "bg-amber-500/15 text-amber-300 border-amber-500/30", helpId: "paintings" },
 }
 
 interface TileSubmenuItem {
@@ -571,6 +575,10 @@ export function DashboardTileGrid({
 
     const handleTileClick = () => {
       if (parentAllowed) {
+        if (id === "memories" || id === "paintings") {
+          router.push(`/${id}`)
+          return
+        }
         onOpenTile(id)
         return
       }

@@ -58,8 +58,15 @@ export const DEFAULT_ALLOWED_APP_IDS = new Set<string>([
   "type-sticky-notes",
 ])
 
+export const DEFAULT_VIEW_ONLY_APP_IDS = new Set<string>([
+  "paintings",
+])
+
 export function getDefaultAppAccess(appId: string): AppAccessLevel {
-  return DEFAULT_ALLOWED_APP_IDS.has(normalizeControlledAppId(appId)) ? "full" : "none"
+  const norm = normalizeControlledAppId(appId)
+  if (DEFAULT_ALLOWED_APP_IDS.has(norm)) return "full"
+  if (DEFAULT_VIEW_ONLY_APP_IDS.has(norm)) return "view"
+  return "none"
 }
 
 function buildGroupedApps(
@@ -72,7 +79,7 @@ function buildGroupedApps(
       id,
       label: id === "type-social-security" ? "Social Security & Medicare" : DASHBOARD_TILE_LABELS[id] || id,
       group,
-      defaultLevel: (DEFAULT_ALLOWED_APP_IDS.has(id) ? "full" : "none") as AppAccessLevel,
+      defaultLevel: getDefaultAppAccess(id),
     })
     const children = MERGED_CHILDREN_BY_PARENT[id] || []
     for (const childId of children) {
@@ -80,7 +87,7 @@ function buildGroupedApps(
         id: childId,
         label: DASHBOARD_TILE_LABELS[childId] || childId,
         group,
-        defaultLevel: (DEFAULT_ALLOWED_APP_IDS.has(childId) ? "full" : "none") as AppAccessLevel,
+        defaultLevel: getDefaultAppAccess(childId),
         parentId: id,
       })
     }

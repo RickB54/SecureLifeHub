@@ -190,6 +190,15 @@ export function buildSlhMenuGroups(opts?: { isAdmin?: boolean }): SlhMenuGroup[]
       accent: "amber",
       items: take(["home-automation"]),
     },
+    {
+      id: "memories-paintings",
+      label: "Memories & Paintings",
+      accent: "cyan",
+      items: [
+        ...(opts?.isAdmin ? take(["memories"]) : []),
+        ...take(["paintings"]),
+      ],
+    },
   ]
 
   // Safety net: ensure ANY future page added to FAVORITABLE_PAGES is never silently dropped

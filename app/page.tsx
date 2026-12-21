@@ -69,6 +69,7 @@ import DoctorVisitHub from "@/components/doctor-visit-hub/DoctorVisitHub"
 import ContactsApp from "@/components/contacts/ContactsApp"
 import TodoApp from "@/components/todo/TodoApp"
 import HomeAutomationPage from "@/components/home-automation"
+import { ShowcaseGalleryPage } from "@/components/showcase/ShowcaseGalleryPage"
 import { Minimize } from "lucide-react"
 
 function HomeContent() {
@@ -885,6 +886,24 @@ function HomeContent() {
                 handleNavigate(href)
               }
             }}
+          />
+        )
+
+      case "memories":
+        return (
+          <ShowcaseGalleryPage
+            page="memories"
+            readOnly={!isAdmin && getAppAccess("memories") !== "full"}
+            onBack={handleBack}
+          />
+        )
+
+      case "paintings":
+        return (
+          <ShowcaseGalleryPage
+            page="paintings"
+            readOnly={!isAdmin && getAppAccess("paintings") !== "full"}
+            onBack={handleBack}
           />
         )
       // type-passports is already handled below, keep it simple for now or override it.

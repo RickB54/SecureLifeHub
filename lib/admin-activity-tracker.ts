@@ -6,6 +6,7 @@ export const NEW_USER_EXCLUDED_APP_IDS = [
   "type-app-dev-journal",
   "type-social-security",
   "type-ag-tracker",
+  "memories",
 ] as const
 
 export function getDefaultNewUserAllowedAppIds(): string[] {

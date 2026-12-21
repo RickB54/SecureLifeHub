@@ -363,6 +363,29 @@ export const INSIGHTS_REGISTRY: InsightsRegistryApp[] = [
     ],
   },
   {
+    id: "memories",
+    name: "Memories",
+    icon: "film",
+    openHref: "/memories",
+    privacyClass: "public",
+    adminOnly: true,
+    metrics: [
+      { id: "total_items", label: "Memories saved", type: "number" },
+      { id: "collections_count", label: "Albums & playlists", type: "number" },
+    ],
+  },
+  {
+    id: "paintings",
+    name: "Paintings",
+    icon: "palette",
+    openHref: "/paintings",
+    privacyClass: "public",
+    metrics: [
+      { id: "total_items", label: "Paintings saved", type: "number" },
+      { id: "collections_count", label: "Playlists & collections", type: "number" },
+    ],
+  },
+  {
     id: "cross_app",
     name: "Cross-App",
     icon: "layers",

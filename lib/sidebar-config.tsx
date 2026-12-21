@@ -1,4 +1,4 @@
-import { Activity, Calendar, ChevronsDown, ChevronsUp, Home, Key, Wand2, CreditCard, User, Settings, ChevronDown, ChevronRight, FileText, Shield, Star, Car, Wrench, Briefcase, Users, Box, Globe, Smartphone, Book, Plane, Target, Image, Trash, Pill, PieChart as PieChartIcon, Sparkles, Database, Zap, CheckCircle2, StickyNote, BookOpen, Hospital, Mail, Share2, HelpCircle, FileCheck2, FlaskConical, BarChart3, ClipboardList, Stethoscope } from "lucide-react"
+import { Activity, Calendar, ChevronsDown, ChevronsUp, Home, Key, Wand2, CreditCard, User, Settings, ChevronDown, ChevronRight, FileText, Film, Shield, Star, Car, Wrench, Briefcase, Users, Box, Globe, Smartphone, Book, Plane, Target, Image, Trash, Pill, Palette, PieChart as PieChartIcon, Sparkles, Database, Zap, CheckCircle2, StickyNote, BookOpen, Hospital, Mail, Share2, HelpCircle, FileCheck2, FlaskConical, BarChart3, ClipboardList, Stethoscope } from "lucide-react"
 import { HEALTH_LABELS } from "./health-labels"
 
 export const sidebarSections = [
@@ -122,6 +122,8 @@ export const sidebarSections = [
         color: "pink",
         items: [
             { id: "type-media", label: "Secure Pictures & Videos", icon: <Image className="h-4 w-4" /> },
+            { id: "memories", label: "Memories", icon: <Film className="h-4 w-4" /> },
+            { id: "paintings", label: "Paintings", icon: <Palette className="h-4 w-4" /> },
         ]
     },
     {

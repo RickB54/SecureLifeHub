@@ -24,6 +24,8 @@ const STATIC_ROUTE_OVERRIDES: Record<string, { href: string; lockKey?: string | 
   "personal-info": { href: "/?page=personal-info", lockKey: "passwords" },
   "secure-file-storage": { href: "/?page=secure-file-storage", lockKey: "passwords" },
   "slh-app-map": { href: "/?page=type-app-dev-journal&view=slh-apps", lockKey: "type-app-dev-journal" },
+  memories: { href: "/memories", lockKey: null },
+  paintings: { href: "/paintings", lockKey: null },
   "type-visit-hub-notes": { href: "/?page=type-health-records&tab=notes", lockKey: "type-health-records" },
   "health:notes": { href: "/?page=type-health-records&tab=notes", lockKey: "type-health-records" },
   notes: { href: "/?page=type-health-records&tab=notes", lockKey: "type-health-records" },

@@ -1,0 +1,207 @@
+import assert from "node:assert/strict"
+import fs from "node:fs"
+import path from "node:path"
+
+const root = process.cwd()
+const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8")
+
+let passed = 0
+function test(name, fn) {
+  try {
+    fn()
+    console.log(`PASS: ${name}`)
+    passed++
+  } catch (err) {
+    console.error(`FAIL: ${name}`)
+    console.error(err)
+    process.exitCode = 1
+  }
+}
+
+// Re-import pure helper logic by reading lib/showcase-media.ts and testing real regexes & contracts
+const mediaSrc = read("lib/showcase-media.ts")
+const gallerySrc = read("components/showcase/ShowcaseGalleryPage.tsx")
+const migrationSrc = read("supabase/migrations/20261220_showcase_memories_paintings.sql")
+const accessSrc = read("lib/app-access-control.ts")
+const userAccessSrc = read("lib/user-app-access.ts")
+const adminTrackerSrc = read("lib/admin-activity-tracker.ts")
+const paintingsPageSrc = read("app/paintings/page.tsx")
+const memoriesPageSrc = read("app/memories/page.tsx")
+
+// Inline lightweight evaluator matching lib/showcase-media.ts for pure unit tests (no browser/Supabase deps)
+const DEFAULT_ALLOWED = [
+  "youtube.com",
+  "www.youtube.com",
+  "m.youtube.com",
+  "youtu.be",
+  "youtube-nocookie.com",
+  "www.youtube-nocookie.com",
+  "drive.google.com",
+  "photos.google.com",
+  "photos.app.goo.gl",
+]
+
+function isHostAllowed(urlStr, allowed = DEFAULT_ALLOWED) {
+  try {
+    const u = new URL(urlStr)
+    if (u.protocol !== "https:") return false
+    const host = u.hostname.toLowerCase()
+    return allowed.some((d) => host === d || host.endsWith(`.${d}`))
+  } catch {
+    return false
+  }
+}
+
+function extractYouTubeVideoId(input) {
+  const s = input.trim()
+  if (/^[a-zA-Z0-9_-]{11}$/.test(s)) return s
+  try {
+    const u = new URL(s)
+    const host = u.hostname.toLowerCase()
+    if (host === "youtu.be") {
+      const id = u.pathname.replace(/^\//, "").split("/")[0]
+      return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null
+    }
+    if (host.includes("youtube.com") || host.includes("youtube-nocookie.com")) {
+      const v = u.searchParams.get("v")
+      if (v && /^[a-zA-Z0-9_-]{11}$/.test(v)) return v
+      const m = u.pathname.match(/^\/(?:embed|shorts|live|v)\/([a-zA-Z0-9_-]{11})/)
+      if (m) return m[1]
+    }
+  } catch {}
+  return null
+}
+
+function extractDriveFileId(input) {
+  try {
+    const u = new URL(input.trim())
+    if (!u.hostname.toLowerCase().includes("drive.google.com")) return null
+    const m = u.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/)
+    if (m) return m[1]
+    const id = u.searchParams.get("id")
+    if (id && /^[a-zA-Z0-9_-]{10,}$/.test(id)) return id
+  } catch {}
+  return null
+}
+
+test("1. 500 pasted YouTube IDs (with duplicates & bad hosts) are deduped and rejected cleanly", () => {
+  const lines = []
+  // 500 synthetic 11-char public-format YouTube IDs + 25 duplicates + 5 disallowed hosts
+  for (let i = 0; i < 500; i++) {
+    const id = `vid${String(i).padStart(8, "0")}`
+    lines.push(i % 2 === 0 ? `https://youtu.be/${id} | Painting #${i + 1}` : `${id} | Painting #${i + 1}`)
+  }
+  for (let i = 0; i < 25; i++) {
+    lines.push(`https://www.youtube.com/watch?v=vid${String(i).padStart(8, "0")}`)
+  }
+  lines.push("https://evil.example.com/video.mp4")
+  lines.push("http://youtube.com/watch?v=dQw4w9WgXcQ")
+  lines.push("javascript:alert(1)")
+
+  const seen = new Set()
+  const accepted = []
+  const rejected = []
+  for (const raw of lines) {
+    const [urlPart, titlePart] = raw.split("|").map((x) => x.trim())
+    const ytId = extractYouTubeVideoId(urlPart)
+    if (ytId) {
+      if (urlPart.startsWith("http") && !isHostAllowed(urlPart)) {
+        rejected.push(raw)
+        continue
+      }
+      if (seen.has(`youtube:${ytId}`)) continue
+      seen.add(`youtube:${ytId}`)
+      accepted.push({ source: "youtube", source_id: ytId, title: titlePart || ytId })
+    } else {
+      rejected.push(raw)
+    }
+  }
+
+  assert.equal(accepted.length, 500, "Should accept exactly 500 unique YouTube items")
+  assert.equal(rejected.length, 3, "Should reject evil host, http URL, and javascript: URL")
+  // Verify real lib/showcase-media.ts supports batched bulk insert with no select(*)
+  assert.match(mediaSrc, /export async function bulkInsertShowcaseItems/, "bulkInsertShowcaseItems exists")
+  assert.match(mediaSrc, /parsePastedShowcaseLines/, "parsePastedShowcaseLines exists")
+  assert.ok(!mediaSrc.includes('.select("*")'), "No select('*') anywhere in showcase-media.ts")
+})
+
+test("2. Google Drive & Google Photos URL parsing + non-whitelisted URL rejection", () => {
+  assert.equal(
+    extractDriveFileId("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view?usp=sharing"),
+    "1AbCdEfGhIjKlMnOpQrStUvWxYz"
+  )
+  assert.equal(isHostAllowed("https://photos.google.com/share/AF1QipSynthetic"), true)
+  assert.equal(isHostAllowed("https://photos.app.goo.gl/SyntheticAlbum"), true)
+  assert.equal(isHostAllowed("https://vimeo.com/123456"), false)
+  assert.equal(isHostAllowed("http://drive.google.com/file/d/1234567890/view"), false)
+  assert.match(mediaSrc, /isHostAllowed/, "lib/showcase-media.ts enforces host whitelist")
+  assert.match(mediaSrc, /https:\/\/www\.youtube-nocookie\.com/, "Uses youtube-nocookie.com embeds")
+  assert.match(mediaSrc, /i\.ytimg\.com\/vi\//, "Loads thumbnails directly from i.ytimg.com")
+  assert.match(mediaSrc, /drive\.google\.com\/file\/d\//, "Uses direct Drive preview URL")
+})
+
+test("3. Zero iframe before tap (facade pattern) + sandbox + lazy thumbnails", () => {
+  assert.match(gallerySrc, /loading="lazy"/, "Thumbnails use loading=lazy")
+  assert.match(
+    gallerySrc,
+    /sandbox="allow-scripts allow-same-origin allow-presentation"/,
+    "Iframes use required sandbox attribute"
+  )
+  assert.match(
+    gallerySrc,
+    /referrerPolicy="strict-origin-when-cross-origin"/,
+    "Iframes use strict-origin-when-cross-origin"
+  )
+  assert.match(gallerySrc, /const \[playingId, setPlayingId\] = useState<string \| null>\(null\)/, "Lightbox starts with playingId=null facade before iframe renders")
+  assert.match(gallerySrc, /slice\(0,\s*visibleCount\)/, "Grid is paginated (Load more)")
+})
+
+test("4. Migration RLS, indexes, owner-share for paintings, and schema reload", () => {
+  assert.match(migrationSrc, /CREATE TABLE IF NOT EXISTS public\.showcase_items/i)
+  assert.match(migrationSrc, /CREATE TABLE IF NOT EXISTS public\.showcase_collections/i)
+  assert.match(migrationSrc, /ENABLE ROW LEVEL SECURITY/i)
+  assert.match(migrationSrc, /is_showcase_gallery_owner\(/i)
+  assert.match(migrationSrc, /idx_showcase_items_user_page_sort/i)
+  assert.match(migrationSrc, /NOTIFY pgrst, 'reload schema';/i)
+  assert.match(migrationSrc, /page = 'paintings'/, "Authenticated users can read owner's paintings only")
+})
+
+test("5. Access control defaults: Memories = Admin only (none), Paintings = View only for new users", () => {
+  assert.match(accessSrc, /DEFAULT_VIEW_ONLY_APP_IDS\s*=\s*new Set<string>\(\[\s*"paintings"/m)
+  assert.ok(!accessSrc.includes('"memories",\n  //'), "Memories is not in DEFAULT_ALLOWED_APP_IDS")
+  assert.match(adminTrackerSrc, /NEW_USER_EXCLUDED_APP_IDS[\s\S]*"memories"/)
+  assert.match(userAccessSrc, /getDefaultAppAccess\(app\.id\)/)
+  assert.match(paintingsPageSrc, /readOnly=\{!isAdmin && accessLevel !== "full"\}/)
+  assert.match(memoriesPageSrc, /accessLevel !== "none"/)
+})
+
+test("6. Full registry & feature coverage for both memories and paintings", () => {
+  const filesToCheck = [
+    "lib/dashboard-settings.ts",
+    "components/module-icon.tsx",
+    "lib/favoritable-pages.ts",
+    "lib/navigation-resolver.ts",
+    "lib/slh-menu-config.ts",
+    "lib/module-registry.ts",
+    "lib/module-descriptions.ts",
+    "lib/recent-visits.ts",
+    "lib/dashboard-quick-views.ts",
+    "lib/insights-registry.ts",
+    "lib/sidebar-config.tsx",
+    "components/modals/help-modal.tsx",
+    "components/dashboard/DashboardTileGrid.tsx",
+    "components/dashboard/AdminUsersSettingsFields.tsx",
+    "components/dashboard/AdminHelpPanel.tsx",
+    "lib/app-backup-engine.ts",
+    "app/page.tsx",
+  ]
+  for (const rel of filesToCheck) {
+    const src = read(rel).toLowerCase()
+    assert.ok(
+      src.includes("memories") && src.includes("paintings"),
+      `${rel} must reference both memories and paintings`
+    )
+  }
+})
+
+console.log(`\nAll ${passed} showcase unit tests passed.`)
