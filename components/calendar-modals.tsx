@@ -2605,6 +2605,39 @@ export function CalendarSettingsDrawer({
                   />
                 </HealthTooltip>
               </label>
+
+              <label className="flex items-start justify-between gap-3 cursor-pointer pt-2 border-t border-white/10">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white">
+                    Google Tasks (To-Do sync)
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                    On by default. Lets users opt in to Google Tasks sync from To-Do. Current Google mode:{" "}
+                    <strong className="text-blue-200">
+                      {guideCfg.mode === "testing"
+                        ? "Testing (testers must be added, weekly reconnect)"
+                        : guideCfg.mode === "verified"
+                          ? "Verified (no warning screen)"
+                          : "Published, unverified (warning screen expected)"}
+                    </strong>
+                    .
+                  </p>
+                </div>
+                <HealthTooltip content="Show or hide optional Google Tasks sync on the To-Do page for all users">
+                  <input
+                    type="checkbox"
+                    aria-label="Allow Google Tasks sync"
+                    checked={settings.allowGoogleTasks !== false}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        ...settings,
+                        allowGoogleTasks: e.target.checked,
+                      })
+                    }
+                    className="mt-0.5 h-4 w-4 accent-blue-500 cursor-pointer shrink-0"
+                  />
+                </HealthTooltip>
+              </label>
             </div>
           </div>
         )}

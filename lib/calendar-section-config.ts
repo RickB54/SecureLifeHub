@@ -92,6 +92,8 @@ export interface CalendarAppSettings {
   defaultDestination?: AdminDefaultCalendarDestination
   /** Admin setting: allow users to create and use Local Calendar events (default ON). */
   allowLocalCalendar?: boolean
+  /** Admin setting: allow users to connect and sync Google Tasks from To-Do (default ON). */
+  allowGoogleTasks?: boolean
 }
 
 export const DEFAULT_CALENDAR_SETTINGS: CalendarAppSettings = {
@@ -106,6 +108,7 @@ export const DEFAULT_CALENDAR_SETTINGS: CalendarAppSettings = {
   googleGuideConfig: DEFAULT_GCAL_GUIDE_CONFIG,
   defaultDestination: "auto",
   allowLocalCalendar: true,
+  allowGoogleTasks: true,
 }
 
 export function loadSectionCalendarMapping(): SectionCalendarMapping {

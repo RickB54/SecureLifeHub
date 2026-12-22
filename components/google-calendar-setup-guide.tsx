@@ -276,6 +276,26 @@ export function GoogleCalendarGuideModal({
             </p>
           </div>
 
+          {/* Connect Google Tasks */}
+          <div className="p-3.5 rounded-2xl bg-indigo-500/10 border border-indigo-400/30 space-y-1.5">
+            <div className="font-bold text-indigo-200">Connect Google Tasks (optional, from To-Do)</div>
+            <p className="text-slate-200">
+              Syncs your SLH To-Do lists two-way with Google Tasks. It asks for a separate Google Tasks permission screen only when you tap <strong>Connect Google Tasks</strong> on the To-Do page.
+            </p>
+            <p className="text-slate-300 text-xs sm:text-sm">
+              <strong>Date-only due dates:</strong> Google Tasks stores due dates without a time — SLH keeps your due time safely on the same day. Priorities, tags, and reminders stay in SLH, and medications are never synced. Disconnect anytime from To-Do → Google Tasks or at{" "}
+              <a
+                href="https://myaccount.google.com/permissions"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-blue-300 underline"
+              >
+                myaccount.google.com/permissions
+              </a>
+              .
+            </p>
+          </div>
+
           {/* To stop sharing */}
           <div className="p-3.5 rounded-2xl bg-white/[0.04] border border-white/10 space-y-1.5">
             <div className="font-bold text-white">To stop sharing</div>

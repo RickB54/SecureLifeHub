@@ -1,6 +1,7 @@
 "use client"
 
-import React, { useState, useEffect, useCallback, useMemo } from "react"
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react"
+import { useRouter } from "next/navigation"
 import {
   ArrowLeft,
   LayoutDashboard,
@@ -32,9 +33,25 @@ import {
   CheckSquare,
   Square,
   FilterX,
+  RefreshCw,
+  Settings,
 } from "lucide-react"
 import { toast } from "sonner"
 import { useAuth } from "@/components/auth-provider"
+import { HealthTooltip } from "@/components/health-ui/health-tooltip"
+import { loadLocalCalendarSettings } from "@/lib/calendar-section-config"
+import {
+  DEFAULT_GOOGLE_TASKS_SETTINGS,
+  formatSyncSummaryLine,
+  loadGoogleTasksSettings,
+  saveGoogleTasksSettings,
+  shouldAutoSyncOnOpen,
+  type GoogleTasksSyncSettings,
+} from "@/lib/google-tasks-helpers"
+import {
+  GoogleTasksSyncModal,
+  type GoogleTaskListOption,
+} from "./GoogleTasksSyncModal"
 import {
   bulkUpdateTodos,
   clearTodoCaches,
@@ -103,8 +120,28 @@ function toDatetimeLocalValue(iso?: string | null): string {
 }
 
 export default function TodoApp({ onBack, onOpenHelp, setActivePage }: TodoAppProps) {
-  const { user } = useAuth()
+  const router = useRouter()
+  const { user, session } = useAuth()
   const userId = user?.id || ""
+  const accessToken = session?.access_token || ""
+
+  // Google Tasks Sync state (opt-in, zero polling, no errors for unconnected users)
+  const [allowGoogleTasks, setAllowGoogleTasks] = useState(true)
+  const [gtasksConnected, setGtasksConnected] = useState(false)
+  const [gtasksExpired, setGtasksExpired] = useState(false)
+  const [gtasksBusy, setGtasksBusy] = useState(false)
+  const [gtasksSyncing, setGtasksSyncing] = useState(false)
+  const [gtasksError, setGtasksError] = useState<string | null>(null)
+  const [gtasksSummary, setGtasksSummary] = useState<string | null>(null)
+  const [gtasksPendingDeletes, setGtasksPendingDeletes] = useState<
+    Array<{ side: "google" | "slh"; title: string }>
+  >([])
+  const [gtasksGoogleLists, setGtasksGoogleLists] = useState<GoogleTaskListOption[]>([])
+  const [gtasksSettings, setGtasksSettings] = useState<GoogleTasksSyncSettings>(
+    DEFAULT_GOOGLE_TASKS_SETTINGS
+  )
+  const [gtasksModalOpen, setGtasksModalOpen] = useState(false)
+  const autoSyncedOnOpenRef = useRef(false)
 
   const [items, setItems] = useState<TodoItem[]>([])
   const [trashItems, setTrashItems] = useState<TodoItem[]>([])
@@ -176,7 +213,88 @@ export default function TodoApp({ onBack, onOpenHelp, setActivePage }: TodoAppPr
     if (typeof window !== "undefined" && "Notification" in window) {
       setNotifPerm(Notification.permission)
     }
+    const calSettings = loadLocalCalendarSettings()
+    setAllowGoogleTasks(calSettings.allowGoogleTasks !== false)
   }, [])
+
+  useEffect(() => {
+    if (!userId) return
+    setGtasksSettings(loadGoogleTasksSettings(userId))
+  }, [userId])
+
+  const updateGtasksSettings = useCallback(
+    (next: GoogleTasksSyncSettings) => {
+      setGtasksSettings(next)
+      saveGoogleTasksSettings(userId, next)
+    },
+    [userId]
+  )
+
+  const handleOpenCalendarShortcut = useCallback(
+    (dueDate?: string | null, taskId?: string | null) => {
+      const params = new URLSearchParams({ section: "tasks", from: "ToDo" })
+      if (dueDate) params.set("date", dueDate.slice(0, 10))
+      if (taskId) params.set("highlight", `todo:${taskId}`)
+      router.push(`/calendar?${params.toString()}`)
+    },
+    [router]
+  )
+
+  const handleConnectGoogleTasks = useCallback(async () => {
+    if (!accessToken) {
+      toast.error("Please sign in first.")
+      return
+    }
+    setGtasksBusy(true)
+    setGtasksError(null)
+    try {
+      const res = await fetch("/api/google-tasks/auth-url", {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data?.url) {
+        throw new Error(data?.error || "Could not start Google Tasks connection.")
+      }
+      window.location.href = data.url
+    } catch (err: any) {
+      const msg = err?.message || "Failed to start Google Tasks connection."
+      setGtasksError(msg)
+      toast.error(msg)
+    } finally {
+      setGtasksBusy(false)
+    }
+  }, [accessToken])
+
+  const handleDisconnectGoogleTasks = useCallback(async () => {
+    if (!accessToken) return
+    if (!window.confirm("Disconnect Google Tasks? This revokes only Google Tasks access and keeps Google Calendar unchanged.")) {
+      return
+    }
+    setGtasksBusy(true)
+    setGtasksError(null)
+    try {
+      const res = await fetch("/api/google-tasks/disconnect", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${accessToken}` },
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || "Failed to disconnect Google Tasks.")
+      }
+      setGtasksConnected(false)
+      setGtasksExpired(false)
+      setGtasksGoogleLists([])
+      setGtasksPendingDeletes([])
+      setGtasksSummary(null)
+      toast.success("Google Tasks disconnected.")
+    } catch (err: any) {
+      const msg = err?.message || "Failed to disconnect Google Tasks."
+      setGtasksError(msg)
+      toast.error(msg)
+    } finally {
+      setGtasksBusy(false)
+    }
+  }, [accessToken])
 
   const loadAll = useCallback(
     async (force = false) => {
@@ -226,6 +344,178 @@ export default function TodoApp({ onBack, onOpenHelp, setActivePage }: TodoAppPr
       if (userId) clearTodoCaches(userId)
     }
   }, [loadAll, userId])
+
+  const runGoogleTasksSync = useCallback(
+    async (confirmDeletes = false, silentOnSuccess = false) => {
+      if (!accessToken || !userId) return
+      setGtasksSyncing(true)
+      setGtasksError(null)
+      try {
+        const res = await fetch("/api/google-tasks/sync", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({
+            action: "sync",
+            direction: gtasksSettings.direction,
+            includeCompletedDays: gtasksSettings.includeCompletedDays,
+            firstSyncCompleted: gtasksSettings.firstSyncCompleted,
+            confirmDeletes,
+            listMappings: gtasksSettings.listMappings,
+            syncedListIds: gtasksSettings.syncedListIds,
+          }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (data?.needsDeleteConfirmation && Array.isArray(data.pendingDeletes)) {
+          setGtasksPendingDeletes(data.pendingDeletes)
+          setGtasksModalOpen(true)
+          return
+        }
+        if (!res.ok || !data?.success) {
+          if (data?.expired) setGtasksExpired(true)
+          throw new Error(data?.error || "Google Tasks sync failed.")
+        }
+        setGtasksPendingDeletes([])
+        if (Array.isArray(data.googleLists)) setGtasksGoogleLists(data.googleLists)
+        const nextSettings: GoogleTasksSyncSettings = {
+          ...gtasksSettings,
+          lastSyncedAt: data.syncedAt || new Date().toISOString(),
+          firstSyncCompleted: true,
+          listMappings: data.listMappings || gtasksSettings.listMappings,
+        }
+        updateGtasksSettings(nextSettings)
+        const line = formatSyncSummaryLine(data.summary || { added: 0, updated: 0, deleted: 0, conflicts: 0 })
+        setGtasksSummary(line)
+        await loadAll(true)
+        if (!silentOnSuccess) {
+          toast.success(`Google Tasks synced: ${line}`)
+        }
+      } catch (err: any) {
+        const msg = err?.message || "Google Tasks sync failed."
+        setGtasksError(msg)
+        if (!silentOnSuccess) toast.error(msg)
+      } finally {
+        setGtasksSyncing(false)
+      }
+    },
+    [accessToken, userId, gtasksSettings, updateGtasksSettings, loadAll]
+  )
+
+  const pushSingleTaskToGoogle = useCallback(
+    async (taskId: string) => {
+      if (!accessToken || !gtasksConnected || gtasksExpired) return
+      try {
+        const res = await fetch("/api/google-tasks/sync", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ action: "push_single", taskId }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok || !data?.success) {
+          if (data?.expired) setGtasksExpired(true)
+          setGtasksError(data?.error || "Could not push task change to Google Tasks.")
+        }
+      } catch (err: any) {
+        setGtasksError(err?.message || "Could not push task change to Google Tasks.")
+      }
+    },
+    [accessToken, gtasksConnected, gtasksExpired]
+  )
+
+  // Handle Google Tasks OAuth callback (?gtasks_code=...) & check status ONCE on open (no polling)
+  useEffect(() => {
+    if (!accessToken || !userId || !allowGoogleTasks || typeof window === "undefined") return
+    const params = new URLSearchParams(window.location.search)
+    const code = params.get("gtasks_code")
+    const gtasksErr = params.get("gtasks_error")
+
+    if (gtasksErr) {
+      setGtasksError(`Google Tasks connection canceled or failed (${gtasksErr}).`)
+      params.delete("gtasks_error")
+      const ns = params.toString()
+      window.history.replaceState({}, "", `${window.location.pathname}${ns ? `?${ns}` : ""}`)
+      return
+    }
+
+    if (code) {
+      setGtasksBusy(true)
+      fetch("/api/google-tasks/connect", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ code }),
+      })
+        .then((r) => r.json())
+        .then((data) => {
+          if (data?.success) {
+            setGtasksConnected(true)
+            setGtasksExpired(false)
+            setGtasksModalOpen(true)
+            toast.success("Google Tasks connected! Tap Sync now to sync your lists.")
+            return fetch("/api/google-tasks/status?lists=1", {
+              headers: { Authorization: `Bearer ${accessToken}` },
+            })
+              .then((r) => r.json())
+              .then((st) => {
+                if (Array.isArray(st?.lists)) setGtasksGoogleLists(st.lists)
+              })
+          } else {
+            setGtasksError(data?.error || "Failed to connect Google Tasks.")
+            toast.error(data?.error || "Failed to connect Google Tasks.")
+          }
+        })
+        .catch(() => {
+          setGtasksError("Failed to complete Google Tasks connection.")
+        })
+        .finally(() => {
+          setGtasksBusy(false)
+          params.delete("gtasks_code")
+          params.delete("gtasks_state")
+          const ns = params.toString()
+          window.history.replaceState({}, "", `${window.location.pathname}${ns ? `?${ns}` : ""}`)
+        })
+      return
+    }
+
+    // Check connection status once on mount (never shows an error if unconnected)
+    let cancelled = false
+    fetch("/api/google-tasks/status?lists=1", {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (cancelled) return
+        const isConn = Boolean(data?.connected)
+        const isExp = Boolean(data?.expired)
+        setGtasksConnected(isConn)
+        setGtasksExpired(isExp)
+        if (Array.isArray(data?.lists)) setGtasksGoogleLists(data.lists)
+        const stored = loadGoogleTasksSettings(userId)
+        if (
+          isConn &&
+          !isExp &&
+          !autoSyncedOnOpenRef.current &&
+          shouldAutoSyncOnOpen(stored.lastSyncedAt, stored.autoSyncOnOpen)
+        ) {
+          autoSyncedOnOpenRef.current = true
+          void runGoogleTasksSync(false, true)
+        }
+      })
+      .catch(() => {
+        // Silent for unconnected users
+      })
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accessToken, userId, allowGoogleTasks])
 
   // Deep-link from Calendar ("Open in To-Do"): ?page=todo&task=<id>
   useEffect(() => {
@@ -566,6 +856,7 @@ export default function TodoApp({ onBack, onOpenHelp, setActivePage }: TodoAppPr
         const updated = await updateTodoItem(userId, editingItem.id, draft)
         setItems((prev) => prev.map((x) => (x.id === updated.id ? updated : x)))
         toast.success("Task updated")
+        void pushSingleTaskToGoogle(updated.id)
       } else {
         const created = await createTodoItem(userId, draft)
         setItems((prev) => [created, ...prev])
@@ -589,6 +880,7 @@ export default function TodoApp({ onBack, onOpenHelp, setActivePage }: TodoAppPr
       } else {
         setItems((prev) => prev.map((x) => (x.id === updated.id ? updated : x)))
       }
+      void pushSingleTaskToGoogle(updated.id)
       toast.success(
         wasCompleted
           ? "Task reopened"
@@ -769,6 +1061,20 @@ export default function TodoApp({ onBack, onOpenHelp, setActivePage }: TodoAppPr
     <div className="space-y-5">
       {/* Smart Views */}
       <div className="space-y-1">
+        <HealthTooltip content="Open the Calendar filtered to To-Do tasks">
+          <button
+            type="button"
+            onClick={() => handleOpenCalendarShortcut()}
+            aria-label="Open Calendar"
+            className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold text-blue-300 hover:bg-blue-500/15 hover:text-blue-200 border border-blue-500/25 mb-2 cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5">
+              <Calendar className="h-4 w-4 text-blue-400" />
+              Calendar
+            </span>
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </HealthTooltip>
         {(
           [
             { id: "today" as TodoViewId, label: "Today", count: counts.today + counts.overdue, icon: Calendar, color: "text-cyan-400" },
@@ -1058,26 +1364,84 @@ export default function TodoApp({ onBack, onOpenHelp, setActivePage }: TodoAppPr
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={requestBrowserNotifications}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
-                notifPerm === "granted"
-                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                  : "border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800"
-              }`}
-              title="Browser reminder notifications"
-            >
-              {notifPerm === "granted" ? <BellRing className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
-              <span className="hidden sm:inline">
-                {notifPerm === "granted" ? "Reminders On" : "Enable Reminders"}
-              </span>
-            </button>
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <HealthTooltip content="Open the Calendar showing your To-Do due dates (Back returns here)">
+              <button
+                type="button"
+                data-todo-calendar-btn="true"
+                onClick={() => handleOpenCalendarShortcut()}
+                aria-label="Open Calendar"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-blue-500/35 bg-blue-500/15 px-2.5 sm:px-3 py-2 text-xs font-semibold text-blue-200 hover:bg-blue-500/25 cursor-pointer"
+              >
+                <Calendar className="h-3.5 w-3.5 text-blue-300" />
+                <span>Calendar</span>
+              </button>
+            </HealthTooltip>
+            {allowGoogleTasks && (
+              gtasksConnected && !gtasksExpired ? (
+                <>
+                  <HealthTooltip content="Sync your To-Do lists with Google Tasks now">
+                    <button
+                      type="button"
+                      disabled={gtasksSyncing}
+                      onClick={() => void runGoogleTasksSync(false)}
+                      aria-label="Sync Google Tasks now"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${gtasksSyncing ? "animate-spin" : ""}`} />
+                      <span className="hidden sm:inline">{gtasksSyncing ? "Syncing..." : "Sync now"}</span>
+                    </button>
+                  </HealthTooltip>
+                  <HealthTooltip content="Google Tasks sync settings, list mapping, and disconnect">
+                    <button
+                      type="button"
+                      onClick={() => setGtasksModalOpen(true)}
+                      aria-label="Google Tasks sync settings"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 cursor-pointer"
+                    >
+                      <Settings className="h-3.5 w-3.5 text-cyan-400" />
+                      <span className="hidden md:inline">Google Tasks</span>
+                    </button>
+                  </HealthTooltip>
+                </>
+              ) : (
+                <HealthTooltip content="Optional: connect Google Tasks to sync your To-Do lists two-way">
+                  <button
+                    type="button"
+                    data-todo-google-tasks-prompt="true"
+                    onClick={() => setGtasksModalOpen(true)}
+                    aria-label="Sync with Google Tasks"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5 text-cyan-400" />
+                    <span className="hidden sm:inline">Sync with Google Tasks</span>
+                    <span className="sm:hidden">Sync</span>
+                  </button>
+                </HealthTooltip>
+              )
+            )}
+            <HealthTooltip content="Enable browser reminder notifications for tasks">
+              <button
+                type="button"
+                onClick={requestBrowserNotifications}
+                aria-label={notifPerm === "granted" ? "Browser reminders enabled" : "Enable browser reminders"}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 py-2 text-xs font-medium transition cursor-pointer ${
+                  notifPerm === "granted"
+                    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                    : "border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800"
+                }`}
+              >
+                {notifPerm === "granted" ? <BellRing className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
+                <span className="hidden md:inline">
+                  {notifPerm === "granted" ? "Reminders On" : "Enable Reminders"}
+                </span>
+              </button>
+            </HealthTooltip>
             <button
               type="button"
               onClick={openCreateModal}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-cyan-500"
+              aria-label="New Task"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-600 px-3 py-2 text-xs font-semibold text-white hover:bg-cyan-500 cursor-pointer"
             >
               <Plus className="h-4 w-4" /> New Task
             </button>
@@ -1562,6 +1926,19 @@ export default function TodoApp({ onBack, onOpenHelp, setActivePage }: TodoAppPr
                             </>
                           ) : (
                             <>
+                              {t.due_date && (
+                                <HealthTooltip content="View this task on the Calendar on its due date">
+                                  <button
+                                    type="button"
+                                    data-todo-view-calendar-btn="true"
+                                    onClick={() => handleOpenCalendarShortcut(t.due_date, t.id)}
+                                    aria-label="View on Calendar"
+                                    className="rounded-lg p-1.5 text-blue-300 hover:bg-blue-500/15 hover:text-blue-200 cursor-pointer"
+                                  >
+                                    <Calendar className="h-4 w-4" />
+                                  </button>
+                                </HealthTooltip>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => handleToggleStar(t)}
@@ -1856,6 +2233,32 @@ export default function TodoApp({ onBack, onOpenHelp, setActivePage }: TodoAppPr
           </div>
         </div>
       )}
+      <GoogleTasksSyncModal
+        open={gtasksModalOpen}
+        onClose={() => setGtasksModalOpen(false)}
+        connected={gtasksConnected}
+        expired={gtasksExpired}
+        busy={gtasksBusy}
+        syncing={gtasksSyncing}
+        error={gtasksError}
+        lastSummary={gtasksSummary}
+        pendingDeletes={gtasksPendingDeletes}
+        slhLists={lists}
+        googleLists={gtasksGoogleLists}
+        settings={gtasksSettings}
+        onUpdateSettings={updateGtasksSettings}
+        onConnect={() => void handleConnectGoogleTasks()}
+        onDisconnect={() => void handleDisconnectGoogleTasks()}
+        onSyncNow={(confirmDel) => void runGoogleTasksSync(Boolean(confirmDel))}
+        onOpenHelp={
+          onOpenHelp
+            ? () => {
+                setGtasksModalOpen(false)
+                onOpenHelp("todo-google-tasks")
+              }
+            : undefined
+        }
+      />
     </div>
   )
 }

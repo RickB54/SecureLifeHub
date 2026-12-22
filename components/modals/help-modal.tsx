@@ -345,7 +345,16 @@ const HELP_PAGES: HelpPage[] = [
                         <li><strong>Search, Sort &amp; Filters:</strong> Search titles, notes, subtasks, and tags instantly. Sort manually (drag <code>⋮⋮</code> handles to reorder), by due date, priority, title, or recently added. Filter by priority, tag, due date, or recurring.</li>
                         <li><strong>Bulk Actions &amp; Undo:</strong> Select multiple tasks to complete, star, move to a list, or move to Trash. Completing or deleting a task shows an <strong>Undo</strong> button in the toast.</li>
                         <li><strong>Recurring &amp; Reminders:</strong> Completing a recurring task automatically schedules the next due date with unchecked subtasks. Click <strong>Enable Reminders</strong> to allow browser notifications alongside in-app reminder toasts.</li>
-                        <li><strong>Calendar &amp; Sticky Notes:</strong> Tasks with due dates appear automatically on the SLH <strong>Calendar</strong> (with a <strong>Tasks</strong> shortcut button). Sticky Notes created while in ToDo are filed under <strong>From ToDo</strong>.</li>
+                        <li><strong>Calendar &amp; Sticky Notes:</strong> Tasks with due dates appear automatically on the SLH <strong>Calendar</strong> (with a <strong>To-Do</strong> shortcut button), and every dated task has a <strong>View on Calendar</strong> button. Sticky Notes created while in ToDo are filed under <strong>From ToDo</strong>.</li>
+                    </ul>
+                </div>
+                <div id="help-todo-google-tasks" className="p-4 rounded-xl bg-indigo-500/10 border border-indigo-500/25 space-y-2 scroll-mt-6">
+                    <h4 className="font-bold text-indigo-300 text-xs uppercase tracking-wider">Google Tasks Sync (Opt-In, Per User)</h4>
+                    <ul className="list-disc pl-5 text-xs text-gray-300 space-y-1">
+                        <li><strong>Separate permission:</strong> Tap <strong>Sync with Google Tasks</strong> in the To-Do header to request only Google Tasks access (separate from Calendar). Disconnect revokes only Tasks access.</li>
+                        <li><strong>List mapping &amp; direction:</strong> Map each SLH list to a Google Task list (or let SLH create a matching list), and choose <strong>Two-way</strong>, <strong>Google to SLH only</strong>, or <strong>SLH to Google only</strong>.</li>
+                        <li><strong>No background polling:</strong> Syncs only when you tap <strong>Sync now</strong>, on To-Do open (at most once every 10 minutes), or right after saving a synced task.</li>
+                        <li><strong>Google limits &amp; privacy:</strong> Google due dates are date-only (SLH keeps your due time on the same day). Priorities, tags, and reminders stay in SLH, subtasks map to Google child tasks, and medications/Pill Box items are never synced.</li>
                     </ul>
                 </div>
             </div>

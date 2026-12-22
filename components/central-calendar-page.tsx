@@ -165,14 +165,24 @@ export default function CentralCalendarPage({
 
   const rawSection = searchParams.get("section")
   const fromParam = searchParams.get("from")
+  const dateParam = searchParams.get("date")
+  const highlightParam = searchParams.get("highlight")
   const openSettingsParam = searchParams.get("settings") === "1"
 
   const [activeSection, setActiveSection] = useState<CalendarSectionKey | null>(
     isValidCalendarSection(rawSection) ? rawSection : null
   )
   const [viewMode, setViewMode] = useState<CalendarViewMode>("month")
-  const [cursorDate, setCursorDate] = useState<Date>(() => new Date())
-  const [selectedDayKey, setSelectedDayKey] = useState<string>(() => toLocalDateKey(new Date()))
+  const [cursorDate, setCursorDate] = useState<Date>(() => {
+    if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+      const [y, m, d] = dateParam.split("-").map(Number)
+      return new Date(y, (m || 1) - 1, d || 1)
+    }
+    return new Date()
+  })
+  const [selectedDayKey, setSelectedDayKey] = useState<string>(() =>
+    dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : toLocalDateKey(new Date())
+  )
   const [showCalTooltipGuide, setShowCalTooltipGuide] = useState(false)
   const [yearListScope, setYearListScope] = useState<"day" | "all">("all")
   const yearDetailRef = useRef<HTMLDivElement | null>(null)
@@ -764,6 +774,19 @@ export default function CentralCalendarPage({
     () => mergeCalendarEvents(googleEvents, slhItems, localEvents),
     [googleEvents, slhItems, localEvents]
   )
+
+  const highlightedAppliedRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!highlightParam || highlightedAppliedRef.current === highlightParam) return
+    const match = allUnifiedEvents.find(
+      (ev) => ev.slhItem?.id === highlightParam || ev.uid === `slh-${highlightParam}`
+    )
+    if (match) {
+      highlightedAppliedRef.current = highlightParam
+      setSelectedDayKey(match.dateKey)
+      setActiveEvent(match)
+    }
+  }, [highlightParam, allUnifiedEvents])
 
   const filteredEvents = useMemo(() => {
     const base = showCorrespondence
@@ -1482,6 +1505,10 @@ export default function CentralCalendarPage({
       onBack()
       return
     }
+    if (fromParam === "ToDo") {
+      router.push("/?page=todo")
+      return
+    }
     if (typeof window !== "undefined" && window.history.length > 1) router.back()
     else router.push("/?page=dashboard")
   }
@@ -1680,15 +1707,15 @@ export default function CentralCalendarPage({
               </button>
             </HealthTooltip>
 
-            <HealthTooltip content="Open your ToDo tasks list.">
+            <HealthTooltip content="Open your To-Do page.">
               <button
                 type="button"
-                aria-label="Open ToDo tasks"
+                aria-label="Open To-Do"
                 onClick={() => router.push("/?page=todo")}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-xs font-bold text-emerald-300 cursor-pointer"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Tasks</span>
+                <span className="hidden sm:inline">To-Do</span>
               </button>
             </HealthTooltip>
 
