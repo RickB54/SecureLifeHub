@@ -64,6 +64,12 @@ import type { DoctorOption, FacilityOption } from "@/components/health-ui/health
 import { SmartSelect } from "@/components/health-ui/smart-select"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import { exportCalendarAgendaPdf, PrintableCalendarRow } from "@/lib/calendar-pdf-export"
+import {
+  DEFAULT_GCAL_GUIDE_CONFIG,
+  normalizeGcalGuideConfig,
+  type GoogleConnectionMode,
+} from "@/lib/google-calendar-guide"
+import { GoogleCalendarHelpButton } from "./google-calendar-setup-guide"
 
 // ==============================================================================
 // 1. EVENT DETAIL / ACTION SHEET
@@ -1442,6 +1448,9 @@ interface CalendarSettingsDrawerProps {
   onToggleCalendar: (id: string) => void
   settings: CalendarAppSettings
   onUpdateSettings: (next: CalendarAppSettings) => void
+  isAdmin?: boolean
+  onOpenGuide?: () => void
+  scrollToAdminGuide?: boolean
 }
 
 export function CalendarSettingsDrawer({
@@ -1457,8 +1466,24 @@ export function CalendarSettingsDrawer({
   onToggleCalendar,
   settings,
   onUpdateSettings,
+  isAdmin = false,
+  onOpenGuide,
+  scrollToAdminGuide = false,
 }: CalendarSettingsDrawerProps) {
+  useEffect(() => {
+    if (!open || !scrollToAdminGuide || !isAdmin) return
+    const timer = window.setTimeout(() => {
+      const el = document.getElementById("calendar-admin-guide-settings")
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" })
+      }
+    }, 120)
+    return () => window.clearTimeout(timer)
+  }, [open, scrollToAdminGuide, isAdmin])
+
   if (!open) return null
+
+  const guideCfg = normalizeGcalGuideConfig(settings.googleGuideConfig)
 
   const writableCals = calendars.filter(isWritableCalendar)
   const writableOptions =
@@ -1498,17 +1523,22 @@ export function CalendarSettingsDrawer({
 
         {/* Google Connection + Reconnect Banner */}
         <div className="p-3.5 rounded-2xl bg-black/40 border border-white/10 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-xs font-bold text-white">Google Calendar</span>
-            {isConnected && !isExpired ? (
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                Connected
-              </span>
-            ) : (
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                {isExpired ? "Session Expired" : "Disconnected"}
-              </span>
-            )}
+            <div className="flex items-center gap-1.5">
+              {onOpenGuide && (
+                <GoogleCalendarHelpButton onOpenGuide={onOpenGuide} compact />
+              )}
+              {isConnected && !isExpired ? (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                  Connected
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                  {isExpired ? "Session Expired" : "Disconnected"}
+                </span>
+              )}
+            </div>
           </div>
           {isExpired && (
             <div className="p-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-[11px] text-amber-200">
@@ -1714,6 +1744,115 @@ export function CalendarSettingsDrawer({
             )}
           </div>
         </div>
+
+        {/* Admin-only Google Calendar Setup Guide Settings */}
+        {isAdmin && (
+          <div
+            id="calendar-admin-guide-settings"
+            className="p-3.5 rounded-2xl bg-blue-500/10 border border-blue-400/30 space-y-3"
+          >
+            <div>
+              <h3 className="text-[11px] font-black uppercase tracking-wider text-blue-300">
+                Admin: Google Calendar Setup Guide
+              </h3>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Adapts the setup guide shown to users when connecting their Google Calendar.
+              </p>
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="gcal-admin-connection-mode"
+                className="block text-xs font-bold text-white"
+              >
+                Google connection mode
+              </label>
+              <HealthTooltip content="Controls whether users see Testing mode, Published unverified warning steps, or Verified steps">
+                <select
+                  id="gcal-admin-connection-mode"
+                  aria-label="Google connection mode"
+                  value={guideCfg.mode}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      ...settings,
+                      googleGuideConfig: {
+                        ...guideCfg,
+                        mode: e.target.value as GoogleConnectionMode,
+                      },
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded-xl bg-black border border-white/15 text-xs text-white focus:outline-none focus:border-blue-400"
+                >
+                  <option value="testing">
+                    Testing (users must be added by email, reconnect weekly)
+                  </option>
+                  <option value="published_unverified">
+                    Published, unverified (users see the warning screen)
+                  </option>
+                  <option value="verified">
+                    Verified (no warning)
+                  </option>
+                </select>
+              </HealthTooltip>
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="gcal-admin-app-name"
+                className="block text-xs font-bold text-white"
+              >
+                App name shown by Google
+              </label>
+              <HealthTooltip content="Used in Step 3: Go to [app name] (unsafe)">
+                <input
+                  id="gcal-admin-app-name"
+                  type="text"
+                  aria-label="App name shown by Google"
+                  value={settings.googleGuideConfig?.appNameShownByGoogle ?? DEFAULT_GCAL_GUIDE_CONFIG.appNameShownByGoogle}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      ...settings,
+                      googleGuideConfig: {
+                        ...guideCfg,
+                        appNameShownByGoogle: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="Secure Life Hub"
+                  className="w-full px-3 py-2 rounded-xl bg-black border border-white/15 text-xs text-white focus:outline-none focus:border-blue-400"
+                />
+              </HealthTooltip>
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="gcal-admin-contact-help"
+                className="block text-xs font-bold text-white"
+              >
+                Contact for help
+              </label>
+              <HealthTooltip content="Shown in testing-mode and troubleshooting instructions">
+                <input
+                  id="gcal-admin-contact-help"
+                  type="text"
+                  aria-label="Contact for help"
+                  value={settings.googleGuideConfig?.contactForHelp ?? DEFAULT_GCAL_GUIDE_CONFIG.contactForHelp}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      ...settings,
+                      googleGuideConfig: {
+                        ...guideCfg,
+                        contactForHelp: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="Ask Rick"
+                  className="w-full px-3 py-2 rounded-xl bg-black border border-white/15 text-xs text-white focus:outline-none focus:border-blue-400"
+                />
+              </HealthTooltip>
+            </div>
+          </div>
+        )}
 
         {/* Compact Section -> Calendar Dropdown Mapping */}
         <div className="space-y-2.5">

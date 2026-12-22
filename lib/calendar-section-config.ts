@@ -16,6 +16,10 @@ import {
   isEntryOpenFollowUp,
 } from "./correspondence-utils"
 import type { GoogleCalendarEventItem, GoogleCalendarItem } from "./google-calendar"
+import {
+  DEFAULT_GCAL_GUIDE_CONFIG,
+  type GoogleCalendarGuideConfig,
+} from "./google-calendar-guide"
 
 export type CalendarSectionKey =
   | "health"
@@ -76,6 +80,8 @@ export interface CalendarAppSettings {
   includeMedicationReminders?: boolean
   /** Default OFF for all users: hide medications, doses & refills from the in-app Calendar page unless explicitly enabled. */
   showMedicationsOnCalendar?: boolean
+  /** Admin-configurable Google Calendar setup guide mode, app name, and contact line. */
+  googleGuideConfig?: GoogleCalendarGuideConfig
 }
 
 export const DEFAULT_CALENDAR_SETTINGS: CalendarAppSettings = {
@@ -87,6 +93,7 @@ export const DEFAULT_CALENDAR_SETTINGS: CalendarAppSettings = {
   defaultReminders: [30],
   includeMedicationReminders: false,
   showMedicationsOnCalendar: false,
+  googleGuideConfig: DEFAULT_GCAL_GUIDE_CONFIG,
 }
 
 export function loadSectionCalendarMapping(): SectionCalendarMapping {

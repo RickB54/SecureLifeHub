@@ -118,6 +118,7 @@ export const MODULE_HELP_SECTIONS: Record<string, string> = {
 export const EXTRA_HELP_ALIASES: Record<string, string> = {
   "financial-cards": "finance",
   subscriptions: "social",
+  "google-calendar-setup": "calendar:google-calendar-setup",
   gdft: "health:health-insurance-portals-diary",
   "social-security-app": "health:social-security-app",
   "type-social-security": "health:social-security-app",

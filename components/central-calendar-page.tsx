@@ -87,6 +87,15 @@ import {
   EventActionSheet,
   type QuickAddAppointmentPayload,
 } from "./calendar-modals"
+import {
+  GoogleCalendarConnectBanner,
+  GoogleCalendarGuideModal,
+  GoogleCalendarHelpButton,
+} from "./google-calendar-setup-guide"
+import {
+  isGcalBannerDismissed,
+  setGcalBannerDismissed,
+} from "@/lib/google-calendar-guide"
 
 type CalendarViewMode = "month" | "week" | "year" | "upcoming"
 const VIEW_PREF_KEY = "slh_calendar_view_pref_v1"
@@ -154,6 +163,9 @@ export default function CentralCalendarPage({
   const [settings, setSettings] = useState<CalendarAppSettings>(DEFAULT_CALENDAR_SETTINGS)
   const [settingsLoaded, setSettingsLoaded] = useState(false)
   const [showSettingsDrawer, setShowSettingsDrawer] = useState<boolean>(openSettingsParam)
+  const [scrollToAdminGuide, setScrollToAdminGuide] = useState(false)
+  const [gcalGuideOpen, setGcalGuideOpen] = useState(false)
+  const [gcalBannerDismissed, setGcalBannerDismissedState] = useState(false)
 
   // Google Calendar state
   const [isConnected, setIsConnected] = useState(false)
@@ -194,7 +206,18 @@ export default function CentralCalendarPage({
     } else {
       setExtraSlhRecords([])
     }
+    setGcalBannerDismissedState(isGcalBannerDismissed(userId))
   }, [userId])
+
+  const handleDismissGcalBanner = useCallback(() => {
+    setGcalBannerDismissedState(true)
+    setGcalBannerDismissed(userId, true)
+  }, [userId])
+
+  const handleOpenAdminGuideSettings = useCallback(() => {
+    setScrollToAdminGuide(true)
+    setShowSettingsDrawer(true)
+  }, [])
 
   // Modals
   const [activeEvent, setActiveEvent] = useState<UnifiedCalendarEvent | null>(null)
@@ -1368,7 +1391,7 @@ export default function CentralCalendarPage({
             </HealthTooltip>
 
             {isConnected && !isExpired ? (
-              <div className="inline-flex items-center gap-1.5">
+              <div className="inline-flex items-center gap-1.5 flex-wrap">
                 <HealthTooltip content="Reload from Google Calendar (updates only when you tap this).">
                   <button
                     type="button"
@@ -1394,19 +1417,32 @@ export default function CentralCalendarPage({
                     <X className="h-3.5 w-3.5 sm:hidden" />
                   </button>
                 </HealthTooltip>
+                <GoogleCalendarHelpButton
+                  onOpenGuide={() => setGcalGuideOpen(true)}
+                  isAdmin={isAdmin}
+                  onEditGuideText={handleOpenAdminGuideSettings}
+                  compact
+                />
               </div>
             ) : canUseGoogleCalendar ? (
-              <HealthTooltip content="Connect your Google Calendar account to view and sync events.">
-                <button
-                  type="button"
-                  aria-label={isExpired ? "Reconnect Google Calendar" : "Connect Google Calendar"}
-                  onClick={handleConnect}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold cursor-pointer"
-                >
-                  <Shield className="h-3.5 w-3.5" />
-                  <span>{isExpired ? "Reconnect" : "Connect Google"}</span>
-                </button>
-              </HealthTooltip>
+              <div className="inline-flex items-center gap-1.5 flex-wrap">
+                <HealthTooltip content="Connect your Google Calendar account to view and sync events.">
+                  <button
+                    type="button"
+                    aria-label={isExpired ? "Reconnect Google Calendar" : "Connect Google Calendar"}
+                    onClick={handleConnect}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Shield className="h-3.5 w-3.5" />
+                    <span>{isExpired ? "Reconnect" : "Connect Google"}</span>
+                  </button>
+                </HealthTooltip>
+                <GoogleCalendarHelpButton
+                  onOpenGuide={() => setGcalGuideOpen(true)}
+                  isAdmin={isAdmin}
+                  onEditGuideText={handleOpenAdminGuideSettings}
+                />
+              </div>
             ) : null}
 
             <HealthTooltip content="Open Calendar settings, Google connection, and medication display toggles.">
@@ -1449,8 +1485,27 @@ export default function CentralCalendarPage({
               <li><strong className="text-white">Refresh:</strong> Reload from Google Calendar (updates only when you tap this).</li>
               <li><strong className="text-white">Month / Week / Year / Upcoming / Today:</strong> Switch calendar views or jump to today.</li>
               <li><strong className="text-white">Filters &amp; Chips:</strong> Show all calendars, toggle hidden correspondence, or pick which Google calendars appear.</li>
+              <li>
+                <strong className="text-blue-300">Connect your Google Calendar:</strong>{" "}
+                Private per-user connection — never shares your events or exports medications.{" "}
+                <button
+                  type="button"
+                  onClick={() => setGcalGuideOpen(true)}
+                  className="text-blue-300 hover:text-blue-200 underline font-bold cursor-pointer"
+                >
+                  Open 1-minute setup guide →
+                </button>
+              </li>
             </ul>
           </div>
+        )}
+
+        {/* Dismissible Setup Guide Banner for users who have NOT connected Google Calendar yet */}
+        {mounted && !isConnected && canUseGoogleCalendar && !gcalBannerDismissed && (
+          <GoogleCalendarConnectBanner
+            onOpenGuide={() => setGcalGuideOpen(true)}
+            onDismiss={handleDismissGcalBanner}
+          />
         )}
 
         {/* Navigation + View Switcher + Jump to Date */}
@@ -2491,7 +2546,10 @@ export default function CentralCalendarPage({
 
       <CalendarSettingsDrawer
         open={showSettingsDrawer}
-        onClose={() => setShowSettingsDrawer(false)}
+        onClose={() => {
+          setShowSettingsDrawer(false)
+          setScrollToAdminGuide(false)
+        }}
         isConnected={isConnected}
         isExpired={isExpired}
         onConnect={handleConnect}
@@ -2502,6 +2560,21 @@ export default function CentralCalendarPage({
         onToggleCalendar={handleToggleCalendar}
         settings={settings}
         onUpdateSettings={handleUpdateSettings}
+        isAdmin={isAdmin}
+        onOpenGuide={() => setGcalGuideOpen(true)}
+        scrollToAdminGuide={scrollToAdminGuide}
+      />
+
+      <GoogleCalendarGuideModal
+        open={gcalGuideOpen}
+        onClose={() => setGcalGuideOpen(false)}
+        onConnect={handleConnect}
+        isConnected={isConnected}
+        isExpired={isExpired}
+        canUseGoogleCalendar={canUseGoogleCalendar}
+        config={settings.googleGuideConfig}
+        isAdmin={isAdmin}
+        onEditGuideText={handleOpenAdminGuideSettings}
       />
 
       {connectConfirmOpen && (

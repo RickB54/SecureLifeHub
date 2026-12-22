@@ -1050,6 +1050,31 @@ const HELP_PAGES: HelpPage[] = [
                         <strong className="text-white block mb-1">Dashboard Card (Zero Auto-Fetch)</strong>
                         On the Dashboard, the Calendar card shows a &ldquo;Next 7 days&rdquo; mini list only when the shared calendar cache is already loaded; otherwise tap &ldquo;Load upcoming&rdquo; to fetch on demand.
                     </div>
+                    <div id="help-google-calendar-setup" className="p-4 rounded-xl bg-blue-500/10 border border-blue-400/30 space-y-2 scroll-mt-6">
+                        <strong className="text-blue-200 block text-sm">Connect your Google Calendar (Setup Guide)</strong>
+                        <p>
+                            <strong>What this does:</strong> shows your own Google Calendar events inside this app. Only you can see your calendar. Other users never see it, and the app owner cannot read your events.
+                        </p>
+                        <p>
+                            <strong>What it never does:</strong> it does not send your medications or health information to Google Calendar.
+                        </p>
+                        <ol className="list-decimal pl-5 space-y-1">
+                            <li>Tap <strong>Connect Google Calendar</strong>.</li>
+                            <li>Choose the Google account that has your calendar.</li>
+                            <li>You may see a screen saying &ldquo;Google hasn&apos;t verified this app&rdquo;. This is expected while the app is private to family and friends. Tap <strong>Advanced</strong>, then tap <strong>Go to Secure Life Hub (unsafe)</strong>. (If you see &ldquo;This app is in testing mode&rdquo;, ask Rick to add your email first.)</li>
+                            <li>On the next screen, check the box to allow calendar access, then tap <strong>Continue</strong>.</li>
+                            <li>You return to the app and your events appear. Tap <strong>Refresh</strong> to update them.</li>
+                        </ol>
+                        <p>
+                            <strong>Why the warning?</strong> Google shows it for apps that have not finished its public review. Only connect if you trust the person who gave you this app.
+                        </p>
+                        <p>
+                            <strong>To stop sharing:</strong> tap <strong>Disconnect</strong> on the Calendar page, or remove access any time at <span className="text-blue-300">myaccount.google.com/permissions</span>.
+                        </p>
+                        <p>
+                            <strong>Troubleshooting:</strong> No events showing (check the right account and calendar are selected, then Refresh); &ldquo;Access blocked&rdquo; or &ldquo;Error 403 access_denied&rdquo; (the owner needs to add your email as a tester); connection stopped working after about a week (tap Reconnect; this happens while the app is in testing mode); work or school Google accounts may block third-party apps (use a personal account).
+                        </p>
+                    </div>
                 </div>
             </div>
         )
