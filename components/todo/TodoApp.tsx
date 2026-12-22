@@ -152,6 +152,7 @@ export default function TodoApp({ onBack, onOpenHelp, setActivePage }: TodoAppPr
   // Add/Edit Task Modal
   const [modalOpen, setModalOpen] = useState(false)
   const [editingItem, setEditingItem] = useState<TodoItem | null>(null)
+  const [highlightedTaskId, setHighlightedTaskId] = useState<string | null>(null)
   const [formTitle, setFormTitle] = useState("")
   const [formNotes, setFormNotes] = useState("")
   const [formListId, setFormListId] = useState<string>("")
@@ -225,6 +226,46 @@ export default function TodoApp({ onBack, onOpenHelp, setActivePage }: TodoAppPr
       if (userId) clearTodoCaches(userId)
     }
   }, [loadAll, userId])
+
+  // Deep-link from Calendar ("Open in To-Do"): ?page=todo&task=<id>
+  useEffect(() => {
+    if (loading || items.length === 0 || typeof window === "undefined") return
+    const params = new URLSearchParams(window.location.search)
+    const taskId = params.get("task")
+    if (!taskId) return
+    const found = items.find((t) => t.id === taskId)
+    if (!found) return
+    setSelectedListId(null)
+    setActiveView(found.status === "completed" ? "completed" : "all")
+    setHighlightedTaskId(found.id)
+    setEditingItem(found)
+    setFormTitle(found.title)
+    setFormNotes(found.notes || "")
+    setFormListId(found.list_id || "")
+    setFormPriority(found.priority || "none")
+    setFormDueDate(found.due_date || "")
+    setFormDueTime(found.due_time || "")
+    setFormReminderLocal(toDatetimeLocalValue(found.reminder_at))
+    setFormRecFreq(found.recurrence?.freq || "")
+    setFormRecInterval(found.recurrence?.interval || 1)
+    setFormTagIds(found.tag_ids || [])
+    setFormStarred(Boolean(found.is_starred))
+    setFormSubtasks(found.subtasks || [])
+    setNewSubtaskTitle("")
+    setModalOpen(true)
+    params.delete("task")
+    const nextSearch = params.toString()
+    window.history.replaceState({}, "", `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`)
+    const tmr = window.setTimeout(() => setHighlightedTaskId(null), 3500)
+    const scrollTmr = window.setTimeout(() => {
+      const el = document.getElementById(`todo-task-${found.id}`)
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "center" })
+    }, 150)
+    return () => {
+      window.clearTimeout(tmr)
+      window.clearTimeout(scrollTmr)
+    }
+  }, [loading, items])
 
   useEffect(() => {
     if (activeView === "trash" && !selectedListId) {
@@ -1376,6 +1417,8 @@ export default function TodoApp({ onBack, onOpenHelp, setActivePage }: TodoAppPr
                     return (
                       <div
                         key={t.id}
+                        id={`todo-task-${t.id}`}
+                        data-highlighted-task={highlightedTaskId === t.id ? "true" : undefined}
                         draggable={canDragReorder}
                         onDragStart={() => setDraggedId(t.id)}
                         onDragOver={(e) => {

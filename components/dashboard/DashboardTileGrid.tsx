@@ -5,6 +5,7 @@ import { createPortal } from "react-dom"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { ModuleIcon } from "@/components/module-icon"
+import { getOpenTarget } from "@/lib/calendar-item-routing"
 import { normalizeFavoriteId, resolveFavoriteItem } from "@/lib/favoritable-pages"
 import {
   Activity,
@@ -1129,15 +1130,17 @@ export function DashboardTileGrid({
             todayRows.push({
               key: `today-ap-${ap.id}`,
               text: ap.compactLine,
-              dotClass: ap.source === "health" ? "bg-emerald-400" : "bg-cyan-400",
-              textClass: "text-slate-100",
-              onClick: () =>
+              dotClass:
                 ap.source === "health"
-                  ? router.push(
-                      `/?page=type-health-records&tab=appointments&highlight=${encodeURIComponent(ap.id)}`,
-                      { scroll: false }
-                    )
-                  : router.push("/calendar", { scroll: false }),
+                  ? "bg-emerald-400"
+                  : ap.source === "local"
+                    ? "bg-teal-400"
+                    : "bg-cyan-400",
+              textClass: "text-slate-100",
+              onClick: () => {
+                const target = getOpenTarget({ id: ap.id, source: ap.source, isAppointment: ap.source === "health" })
+                router.push(target.route, { scroll: false })
+              },
             })
           }
         }
@@ -1409,16 +1412,14 @@ export function DashboardTileGrid({
                       <button
                         key={`${ap.source}-${ap.id}`}
                         type="button"
-                        onClick={() =>
-                          ap.source === "health"
-                            ? router.push(
-                                `/?page=type-health-records&tab=appointments&highlight=${encodeURIComponent(ap.id)}`,
-                                { scroll: false }
-                              )
-                            : ap.source === "home"
-                              ? onOpenTile("home-automation")
-                              : router.push("/calendar", { scroll: false })
-                        }
+                        onClick={() => {
+                          const target = getOpenTarget({
+                            id: ap.id,
+                            source: ap.source,
+                            isAppointment: ap.source === "health",
+                          })
+                          router.push(target.route, { scroll: false })
+                        }}
                         className={`w-full min-h-[30px] px-1.5 py-1 rounded-lg hover:bg-white/5 text-left text-xs font-semibold flex items-center gap-2 min-w-0 transition-colors cursor-pointer ${
                           isSoon48h ? "bg-amber-500/10 border border-amber-400/25" : ""
                         }`}
@@ -1429,7 +1430,9 @@ export function DashboardTileGrid({
                               ? "bg-emerald-400"
                               : ap.source === "home"
                                 ? "bg-amber-400"
-                                : "bg-cyan-400"
+                                : ap.source === "local"
+                                  ? "bg-teal-400"
+                                  : "bg-cyan-400"
                           }`}
                           aria-hidden="true"
                         />

@@ -238,7 +238,7 @@ export async function listTodoItems(
 export async function listDueTodosForCalendar(userId: string): Promise<TodoItem[]> {
   const { data, error } = await supabase
     .from("todo_items")
-    .select("id,user_id,list_id,title,status,priority,is_starred,due_date,due_time,recurrence,tag_ids,subtasks,sort_order,created_at,updated_at")
+    .select("id,user_id,list_id,title,notes,status,priority,is_starred,due_date,due_time,recurrence,tag_ids,subtasks,sort_order,created_at,updated_at")
     .eq("user_id", userId)
     .is("deleted_at", null)
     .not("due_date", "is", null)

@@ -31,7 +31,11 @@ import {
   ChevronUp,
   Archive,
   Trash2,
+  CheckSquare,
+  Square,
+  Flag,
 } from "lucide-react"
+import { getCalendarItemKind, getOpenTarget } from "@/lib/calendar-item-routing"
 import { toast } from "sonner"
 import { getCachedHealthRecords } from "@/lib/health-store"
 import { findAppCreatedMedGoogleEvents } from "@/lib/google-calendar-med-guard"
@@ -130,6 +134,20 @@ interface EventActionSheetProps {
   onDeleteLocalEvent?: (localEv: LocalCalendarEvent) => Promise<boolean>
   onCopyLocalToGoogle?: (localEv: LocalCalendarEvent) => Promise<GoogleWriteVerificationResult>
   onMoveGoogleToLocal?: (ev: UnifiedCalendarEvent) => Promise<{ ok: boolean; error?: string }>
+  hideDetails?: boolean
+  onOpenTarget?: (route: string) => void
+  onUpdateTodo?: (
+    todoItem: any,
+    patch: {
+      title: string
+      due_date: string | null
+      due_time: string | null
+      priority: "none" | "low" | "medium" | "high"
+      notes: string
+    }
+  ) => Promise<{ ok: boolean; error?: string }>
+  onToggleTodoComplete?: (todoItem: any) => Promise<{ ok: boolean; error?: string }>
+  onDeleteTodo?: (todoItem: any) => Promise<{ ok: boolean; error?: string }>
 }
 
 export function EventActionSheet({
@@ -157,6 +175,11 @@ export function EventActionSheet({
   onDeleteLocalEvent,
   onCopyLocalToGoogle,
   onMoveGoogleToLocal,
+  hideDetails = false,
+  onOpenTarget,
+  onUpdateTodo,
+  onToggleTodoComplete,
+  onDeleteTodo,
 }: EventActionSheetProps) {
   const [linkingMode, setLinkingMode] = useState(false)
   const [selectedApptId, setSelectedApptId] = useState("")
@@ -181,6 +204,13 @@ export function EventActionSheet({
   const [gmailHintOpen, setGmailHintOpen] = useState(false)
   const [copyDetailsToAppt, setCopyDetailsToAppt] = useState(true)
   const [googleDeleteFallback, setGoogleDeleteFallback] = useState<string | null>(null)
+  const [editingTodo, setEditingTodo] = useState(false)
+  const [todoTitle, setTodoTitle] = useState("")
+  const [todoDueDate, setTodoDueDate] = useState("")
+  const [todoDueTime, setTodoDueTime] = useState("")
+  const [todoPriority, setTodoPriority] = useState<"none" | "low" | "medium" | "high">("none")
+  const [todoNotes, setTodoNotes] = useState("")
+  const [todoError, setTodoError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!event) return
@@ -189,11 +219,22 @@ export function EventActionSheet({
     setQuickAddStep("idle")
     setSmartMatch(null)
     setEditingSlh(false)
+    setEditingTodo(false)
+    setTodoError(null)
     setMissingInGoogleCalId(null)
     setShowFullDetails(false)
     setGmailHintOpen(false)
     setCopyDetailsToAppt(true)
     setGoogleDeleteFallback(null)
+
+    const rawTodo = event.slhItem?.todoItem
+    if (rawTodo) {
+      setTodoTitle(String(rawTodo.title || ""))
+      setTodoDueDate(String(rawTodo.due_date || ""))
+      setTodoDueTime(String(rawTodo.due_time || ""))
+      setTodoPriority((rawTodo.priority || "none") as "none" | "low" | "medium" | "high")
+      setTodoNotes(String(rawTodo.notes || ""))
+    }
 
     const suggested = suggestDoctorAndFacility(
       {
@@ -223,6 +264,13 @@ export function EventActionSheet({
   }, [event, savedDoctors, savedFacilities])
 
   if (!event) return null
+
+  const itemKind = getCalendarItemKind(event)
+  const openTarget = getOpenTarget(event)
+  const todoItem = event.slhItem?.todoItem || null
+  const isTodoCompleted = todoItem?.status === "completed"
+  const todoPriorityVal = String(todoItem?.priority || event.slhItem?.todoPriority || "none")
+  const todoListNameVal = String(event.slhItem?.todoListName || "").trim()
 
   const writableCals = calendars.filter(isWritableCalendar)
   const targetRecreateCal =
@@ -302,6 +350,22 @@ export function EventActionSheet({
                   Local
                 </span>
               )}
+              {itemKind === "todo" && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-[10px] font-bold text-emerald-200">
+                  {isTodoCompleted ? <CheckSquare className="h-3 w-3" /> : <Square className="h-3 w-3" />}
+                  {isTodoCompleted ? "To-Do · Done" : "To-Do"}
+                </span>
+              )}
+              {itemKind === "todo" && todoPriorityVal !== "none" && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-[10px] font-bold uppercase text-amber-200">
+                  <Flag className="h-2.5 w-2.5" /> {todoPriorityVal}
+                </span>
+              )}
+              {itemKind === "todo" && todoListNameVal && (
+                <span className="px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-semibold text-gray-300">
+                  {todoListNameVal}
+                </span>
+              )}
               {event.isAppointment && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-bold text-emerald-300">
                   <Stethoscope className="h-3 w-3" /> In Health Appointments
@@ -318,7 +382,22 @@ export function EventActionSheet({
                 </span>
               )}
             </div>
-            <h3 className="text-base font-black text-white leading-snug">{event.title}</h3>
+            <h3 className="text-base font-black text-white leading-snug flex items-center gap-2">
+              {itemKind === "todo" && (
+                isTodoCompleted ? (
+                  <CheckSquare className="h-4 w-4 text-emerald-400 shrink-0" />
+                ) : (
+                  <Square className="h-4 w-4 text-slate-400 shrink-0" />
+                )
+              )}
+              <span className={itemKind === "todo" && isTodoCompleted ? "line-through text-gray-400" : ""}>
+                {hideDetails && itemKind === "todo"
+                  ? "To-Do item"
+                  : itemKind === "todo" && todoItem?.title
+                    ? todoItem.title
+                    : event.title}
+              </span>
+            </h3>
           </div>
           <button
             type="button"
@@ -855,6 +934,119 @@ export function EventActionSheet({
           </div>
         )}
 
+        {/* Inline To-Do Edit Form */}
+        {editingTodo && itemKind === "todo" && todoItem && onUpdateTodo && (
+          <div className="p-3.5 rounded-2xl bg-black/50 border border-emerald-500/35 space-y-2.5 text-xs">
+            <div className="font-bold text-emerald-300">Edit To-Do</div>
+            {todoError && (
+              <div role="alert" className="p-2 rounded-xl bg-rose-500/15 border border-rose-400/40 text-rose-200">
+                {todoError}
+              </div>
+            )}
+            <div>
+              <label className="text-[10px] font-bold uppercase text-gray-400 block mb-1">Title</label>
+              <input
+                aria-label="To-Do title"
+                value={todoTitle}
+                onChange={(e) => setTodoTitle(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-black border border-white/10 text-white"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div>
+                <label className="text-[10px] font-bold uppercase text-gray-400 block mb-1">Due Date</label>
+                <input
+                  type="date"
+                  aria-label="To-Do due date"
+                  value={todoDueDate}
+                  onChange={(e) => setTodoDueDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-black border border-white/10 text-white"
+                  style={{ colorScheme: "dark" }}
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-gray-400 block mb-1">Due Time</label>
+                <input
+                  type="time"
+                  aria-label="To-Do due time"
+                  value={todoDueTime}
+                  onChange={(e) => setTodoDueTime(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-black border border-white/10 text-white"
+                  style={{ colorScheme: "dark" }}
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-gray-400 block mb-1">Priority</label>
+                <select
+                  aria-label="To-Do priority"
+                  value={todoPriority}
+                  onChange={(e) => setTodoPriority(e.target.value as "none" | "low" | "medium" | "high")}
+                  className="w-full px-3 py-2 rounded-xl bg-black border border-white/10 text-white"
+                >
+                  <option value="none">None</option>
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="text-[10px] font-bold uppercase text-gray-400 block mb-1">Notes</label>
+              <textarea
+                rows={2}
+                aria-label="To-Do notes"
+                value={todoNotes}
+                onChange={(e) => setTodoNotes(e.target.value)}
+                placeholder="Optional notes..."
+                className="w-full px-3 py-2 rounded-xl bg-black border border-white/10 text-white"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingTodo(false)
+                  setTodoError(null)
+                }}
+                className="px-3 py-1.5 rounded-lg bg-white/5 text-gray-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  if (!todoTitle.trim()) {
+                    setTodoError("Task title is required.")
+                    return
+                  }
+                  setBusy(true)
+                  setTodoError(null)
+                  try {
+                    const res = await onUpdateTodo(todoItem, {
+                      title: todoTitle.trim(),
+                      due_date: todoDueDate || null,
+                      due_time: todoDueTime || null,
+                      priority: todoPriority,
+                      notes: todoNotes,
+                    })
+                    if (res.ok) {
+                      onClose()
+                    } else {
+                      setTodoError(res.error || "Could not save To-Do changes.")
+                    }
+                  } finally {
+                    setBusy(false)
+                  }
+                }}
+                className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer disabled:opacity-50"
+              >
+                Save To-Do
+              </button>
+            </div>
+          </div>
+        )}
+
         </div>
 
         {/* Sticky Footer Action Buttons (always visible even when Link or Quick Add form is open) */}
@@ -894,7 +1086,100 @@ export function EventActionSheet({
             </>
           )}
 
-          {event.slhItem && (
+          {itemKind === "todo" && todoItem && (
+            <>
+              <HealthTooltip content="Open this task in the To-Do app">
+                <button
+                  type="button"
+                  data-calendar-open-todo-btn="true"
+                  aria-label="Open in To-Do"
+                  onClick={() => {
+                    if (onOpenTarget) onOpenTarget(openTarget.route)
+                    onClose()
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white cursor-pointer"
+                >
+                  <CheckSquare className="h-3.5 w-3.5" /> Open in To-Do
+                </button>
+              </HealthTooltip>
+              {!editingTodo && onUpdateTodo && (
+                <HealthTooltip content="Edit this to-do's title, due date, time, priority, or notes">
+                  <button
+                    type="button"
+                    data-calendar-edit-todo-btn="true"
+                    aria-label="Edit to-do"
+                    onClick={() => setEditingTodo(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-xs font-bold text-emerald-300 cursor-pointer"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" /> Edit
+                  </button>
+                </HealthTooltip>
+              )}
+              {onToggleTodoComplete && (
+                <HealthTooltip content={isTodoCompleted ? "Re-open this to-do" : "Mark this to-do as completed"}>
+                  <button
+                    type="button"
+                    data-calendar-toggle-todo-btn="true"
+                    disabled={busy}
+                    aria-label={isTodoCompleted ? "Mark to-do open" : "Mark to-do done"}
+                    onClick={async () => {
+                      setBusy(true)
+                      try {
+                        const res = await onToggleTodoComplete(todoItem)
+                        if (res.ok) onClose()
+                      } finally {
+                        setBusy(false)
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/35 text-xs font-bold text-blue-200 cursor-pointer disabled:opacity-50"
+                  >
+                    <Check className="h-3.5 w-3.5" /> {isTodoCompleted ? "Mark open" : "Mark done"}
+                  </button>
+                </HealthTooltip>
+              )}
+              {onDeleteTodo && (
+                <HealthTooltip content="Delete this to-do (moves to 30-day Trash in To-Do)">
+                  <button
+                    type="button"
+                    data-calendar-delete-todo-btn="true"
+                    disabled={busy}
+                    aria-label="Delete to-do"
+                    onClick={async () => {
+                      if (!window.confirm("Delete this to-do?")) return
+                      setBusy(true)
+                      try {
+                        const res = await onDeleteTodo(todoItem)
+                        if (res.ok) onClose()
+                      } finally {
+                        setBusy(false)
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-red-600/20 hover:bg-red-600/35 border border-red-500/40 text-xs font-bold text-red-300 cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Delete
+                  </button>
+                </HealthTooltip>
+              )}
+            </>
+          )}
+
+          {event.slhItem && itemKind !== "todo" && itemKind !== "appointment" && (
+            <HealthTooltip content={`Open this item in ${openTarget.appName}`}>
+              <button
+                type="button"
+                aria-label={openTarget.label}
+                onClick={() => {
+                  if (onOpenTarget) onOpenTarget(openTarget.route)
+                  onClose()
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white cursor-pointer"
+              >
+                <ExternalLink className="h-3.5 w-3.5" /> {openTarget.label}
+              </button>
+            </HealthTooltip>
+          )}
+
+          {event.slhItem && itemKind === "appointment" && (
             <>
               <HealthTooltip content="Open this appointment in Health Hub">
                 <button

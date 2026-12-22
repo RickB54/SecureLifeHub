@@ -377,6 +377,10 @@ export interface SlhCalendarItem {
   google_event_id?: string | null
   google_calendar_id?: string | null
   isAppointment?: boolean
+  isTodo?: boolean
+  todoItem?: any
+  todoPriority?: string
+  todoListName?: string
   isCorrespondence?: boolean
   isCorrespondenceFollowUp?: boolean
   correspondenceId?: string

@@ -27,8 +27,12 @@ import {
 } from "lucide-react"
 import {
   listDueTodosForCalendar,
+  softDeleteTodoItems,
+  toggleTodoComplete,
+  updateTodoItem,
 } from "@/lib/todo-service"
 import type { TodoItem } from "@/lib/todo-types"
+import { getOpenTarget } from "@/lib/calendar-item-routing"
 import { useAuth } from "@/components/auth-provider"
 import { supabase } from "@/lib/supabase"
 import { removeSharedHealthRecord } from "@/lib/health-store"
@@ -712,6 +716,11 @@ export default function CentralCalendarPage({
         allDay: !t.due_time,
         section: "tasks",
         subtitle: t.priority !== "none" ? `Priority: ${t.priority}` : "ToDo task",
+        notes: t.notes || "",
+        isAppointment: false,
+        isTodo: true,
+        todoItem: t,
+        todoPriority: t.priority || "none",
         colorOverride:
           t.status === "completed"
             ? "#64748b"
@@ -850,6 +859,84 @@ export default function CentralCalendarPage({
 
   const handleOpenAppointment = (slhApptId: string) => {
     router.push(`/?page=type-health-records&tab=appointments&highlight=${encodeURIComponent(slhApptId)}`)
+  }
+
+  const handleOpenTargetRoute = (route: string) => {
+    router.push(route)
+  }
+
+  const handleUpdateTodoFromCalendar = async (
+    todoItem: TodoItem,
+    patch: {
+      title: string
+      due_date: string | null
+      due_time: string | null
+      priority: "none" | "low" | "medium" | "high"
+      notes: string
+    }
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!userId || !todoItem?.id) return { ok: false, error: "Not signed in." }
+    try {
+      const updated = await updateTodoItem(userId, todoItem.id, {
+        title: patch.title,
+        due_date: patch.due_date,
+        due_time: patch.due_time,
+        priority: patch.priority,
+        notes: patch.notes,
+      })
+      setDueTodos((prev) =>
+        updated.due_date
+          ? prev.map((t) => (t.id === updated.id ? updated : t))
+          : prev.filter((t) => t.id !== updated.id)
+      )
+      window.dispatchEvent(new CustomEvent(DASHBOARD_APPOINTMENTS_CHANGED_EVENT))
+      toast.success("To-Do updated.")
+      return { ok: true }
+    } catch (err: any) {
+      const msg = err?.message || "Could not update To-Do."
+      toast.error(msg)
+      return { ok: false, error: msg }
+    }
+  }
+
+  const handleToggleTodoCompleteFromCalendar = async (
+    todoItem: TodoItem
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!userId || !todoItem?.id) return { ok: false, error: "Not signed in." }
+    try {
+      const { updated, nextRecurringId } = await toggleTodoComplete(userId, todoItem)
+      if (nextRecurringId) {
+        // Reload due todos once so the new recurring occurrence appears immediately
+        const refreshed = await listDueTodosForCalendar(userId)
+        setDueTodos(refreshed)
+      } else {
+        setDueTodos((prev) => prev.map((t) => (t.id === updated.id ? updated : t)))
+      }
+      window.dispatchEvent(new CustomEvent(DASHBOARD_APPOINTMENTS_CHANGED_EVENT))
+      toast.success(updated.status === "completed" ? "To-Do marked done." : "To-Do re-opened.")
+      return { ok: true }
+    } catch (err: any) {
+      const msg = err?.message || "Could not update To-Do status."
+      toast.error(msg)
+      return { ok: false, error: msg }
+    }
+  }
+
+  const handleDeleteTodoFromCalendar = async (
+    todoItem: TodoItem
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!userId || !todoItem?.id) return { ok: false, error: "Not signed in." }
+    try {
+      await softDeleteTodoItems(userId, [todoItem.id])
+      setDueTodos((prev) => prev.filter((t) => t.id !== todoItem.id))
+      window.dispatchEvent(new CustomEvent(DASHBOARD_APPOINTMENTS_CHANGED_EVENT))
+      toast.success("To-Do deleted.")
+      return { ok: true }
+    } catch (err: any) {
+      const msg = err?.message || "Could not delete To-Do."
+      toast.error(msg)
+      return { ok: false, error: msg }
+    }
   }
 
   const handleDeleteSlhAppointment = async (slhItem: SlhCalendarItem) => {
@@ -2816,6 +2903,10 @@ export default function CentralCalendarPage({
         onDeleteLocalEvent={handleDeleteLocalEvent}
         onCopyLocalToGoogle={handleCopyLocalToGoogle}
         onMoveGoogleToLocal={handleMoveGoogleToLocal}
+        onOpenTarget={handleOpenTargetRoute}
+        onUpdateTodo={handleUpdateTodoFromCalendar}
+        onToggleTodoComplete={handleToggleTodoCompleteFromCalendar}
+        onDeleteTodo={handleDeleteTodoFromCalendar}
       />
 
       <AddEventModal
