@@ -145,7 +145,7 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       },
       {
         heading: "Read-Only Visit Mode",
-        body: "Tap Visit Mode in the Doctor Visit Hub for a clean, read-only doctor summary. Private health issues stay masked until you tap 'Reveal private details'.",
+        body: "Tap Visit Mode in the Doctor Visit Hub (or 'Visit Mode' on any appointment card) for a clean doctor summary. Use 'Choose meds for this visit' to pick active/OTC/custom items, edit how you take them now, and open Show Doctor (full-screen phone view, one-page Print/PDF, or Copy). Use the Scope switch (This visit / This doctor / Everything) and Sections customizer to show, hide, and reorder all 13 unified visit sections in both Visit Mode and Classic Visit Hub.",
       },
     ],
   },

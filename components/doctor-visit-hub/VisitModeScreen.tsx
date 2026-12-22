@@ -72,6 +72,7 @@ import {
   fetchHealthProfile,
   fetchHealthReferrals,
   fetchQuestions,
+  fetchVisitSummaries,
   saveQuestion,
   saveVisitSummary,
 } from "./doctor-visit-api"
@@ -81,7 +82,20 @@ import type {
   HealthProfile,
   HealthQuestion,
   HealthReferral,
+  HealthVisitSummary,
 } from "./doctor-visit-types"
+import { VisitMedListModal } from "./VisitMedListModal"
+import {
+  getDefaultVisitSectionLayout,
+  loadVisitSectionLayout,
+  matchesVisitScope,
+  reorderVisitSection,
+  saveVisitSectionLayout,
+  UNIFIED_VISIT_SECTIONS,
+  type UnifiedVisitSectionId,
+  type VisitScopeMode,
+  type VisitSectionLayout,
+} from "@/lib/visit-sections-registry"
 
 const DEFAULT_SCREEN_KEY = "slh_default_visit_screen_v1"
 const VISIT_DRAFT_PREFIX = "slh_visit_mode_draft_v1_"
@@ -109,6 +123,8 @@ const EMPTY_DRAFT: VisitDraft = {
 }
 
 export interface VisitModeScreenProps {
+  initialVisitId?: string
+  onVisitIdChange?: (id: string) => void
   onExit: () => void
   onSwitchToClassic: (section?: string) => void
   defaultVisitScreen: "visit_mode" | "classic"
@@ -116,6 +132,8 @@ export interface VisitModeScreenProps {
 }
 
 export function VisitModeScreen({
+  initialVisitId,
+  onVisitIdChange,
   onExit,
   onSwitchToClassic,
   defaultVisitScreen,
@@ -163,15 +181,29 @@ export function VisitModeScreen({
   const [notes, setNotes] = useState<HealthNote[]>([])
   const [letters, setLetters] = useState<HealthLetter[]>([])
   const [referrals, setReferrals] = useState<HealthReferral[]>([])
+  const [visitSummaries, setVisitSummaries] = useState<HealthVisitSummary[]>([])
   const [profile, setProfile] = useState<HealthProfile | null>(null)
 
   // Selected visit ("quick" or appointment record id)
-  const [selectedVisitId, setSelectedVisitId] = useState<string>("auto")
+  const [selectedVisitId, setSelectedVisitId] = useState<string>(initialVisitId || "auto")
+  const [visitScope, setVisitScope] = useState<VisitScopeMode>("this_visit")
+  const [visitLayout, setVisitLayout] = useState<VisitSectionLayout>(() => getDefaultVisitSectionLayout())
+  const [layoutEditorOpen, setLayoutEditorOpen] = useState(false)
+  const [medListModalOpen, setMedListModalOpen] = useState(false)
+  const [savingWhatChanged, setSavingWhatChanged] = useState(false)
   const [stage, setStage] = useState<VisitStage>("before")
   const [draft, setDraft] = useState<VisitDraft>(EMPTY_DRAFT)
   const [newQuestionText, setNewQuestionText] = useState("")
   const [savingSummary, setSavingSummary] = useState(false)
   const [finishingVisit, setFinishingVisit] = useState(false)
+
+  useEffect(() => {
+    setVisitLayout(loadVisitSectionLayout("visit_mode"))
+  }, [])
+
+  useEffect(() => {
+    if (selectedVisitId !== "auto") onVisitIdChange?.(selectedVisitId)
+  }, [selectedVisitId, onVisitIdChange])
 
   // UI overlays
   const [searchOpen, setSearchOpen] = useState(false)
@@ -240,13 +272,15 @@ export function VisitModeScreen({
       fetchHealthNotes(userId).catch(() => []),
       fetchHealthLetters(userId).catch(() => []),
       fetchHealthReferrals(userId).catch(() => []),
+      fetchVisitSummaries(userId).catch(() => []),
       fetchHealthProfile(userId).catch(() => null),
-    ]).then(([q, n, l, r, p]) => {
+    ]).then(([q, n, l, r, s, p]) => {
       if (cancelled) return
       setQuestions(q)
       setNotes(n)
       setLetters(l)
       setReferrals(r)
+      setVisitSummaries(s)
       setProfile(p)
     })
     return () => {
@@ -518,21 +552,113 @@ export function VisitModeScreen({
     try { localStorage.setItem(`${VISIT_STAGE_PREFIX}${visitKey}`, next) } catch {}
   }
 
-  // Load & autosave localStorage draft per visit
+  // Load & autosave localStorage draft per visit (hydrated from Supabase appointment metadata if present)
   const draftKey = `${VISIT_DRAFT_PREFIX}${selectedVisitId === "auto" ? "quick" : selectedVisitId}`
   useEffect(() => {
+    const dbWhatChanged = String(activeAppointment?.item_metadata?.what_changed_since_last_visit || "")
     try {
       const raw = localStorage.getItem(draftKey)
       if (raw) {
         const parsed = JSON.parse(raw)
-        setDraft({ ...EMPTY_DRAFT, ...parsed })
+        setDraft({
+          ...EMPTY_DRAFT,
+          ...parsed,
+          whatChanged: dbWhatChanged || parsed.whatChanged || "",
+        })
       } else {
-        setDraft(EMPTY_DRAFT)
+        setDraft({ ...EMPTY_DRAFT, whatChanged: dbWhatChanged })
       }
     } catch {
-      setDraft(EMPTY_DRAFT)
+      setDraft({ ...EMPTY_DRAFT, whatChanged: dbWhatChanged })
     }
-  }, [draftKey])
+  }, [draftKey, activeAppointment?.id, activeAppointment?.item_metadata?.what_changed_since_last_visit])
+
+  const handleSaveWhatChangedToDb = async (textOverride?: string) => {
+    const val = (textOverride ?? draft.whatChanged).trim()
+    if (!userId || !activeAppointment?.id) return
+    if (val === String(activeAppointment.item_metadata?.what_changed_since_last_visit || "").trim()) return
+    setSavingWhatChanged(true)
+    try {
+      const nextMeta = {
+        ...(activeAppointment.item_metadata || {}),
+        what_changed_since_last_visit: val,
+      }
+      const { data, error } = await supabase
+        .from("items")
+        .update({ item_metadata: nextMeta, updated_at: new Date().toISOString() })
+        .eq("id", activeAppointment.id)
+        .eq("user_id", userId)
+        .select("id, user_id, type, category, title, item_metadata, created_at, updated_at")
+        .single()
+      if (!error && data) {
+        upsertSharedHealthRecord(data)
+        toast.success("Saved 'What changed since last visit' to Supabase")
+      }
+    } catch {
+      // keep local draft safely
+    } finally {
+      setSavingWhatChanged(false)
+    }
+  }
+
+  // Scope context & counts (This visit / This doctor / Everything)
+  const scopeCtx = useMemo(
+    () => ({
+      visitId: activeAppointment?.id || null,
+      doctorId: activeProviderRef?.id || null,
+      doctorName: activeProviderRef?.name || (activeDoctorName !== "Quick Visit" ? activeDoctorName : null),
+    }),
+    [activeAppointment?.id, activeProviderRef?.id, activeProviderRef?.name, activeDoctorName]
+  )
+
+  const scopedNotes = useMemo(
+    () => notes.filter((n) => matchesVisitScope(n, visitScope, scopeCtx)),
+    [notes, visitScope, scopeCtx]
+  )
+  const scopedLetters = useMemo(
+    () => letters.filter((l) => matchesVisitScope(l, visitScope, scopeCtx)),
+    [letters, visitScope, scopeCtx]
+  )
+  const scopedReferrals = useMemo(
+    () => referrals.filter((r) => matchesVisitScope(r, visitScope, scopeCtx)),
+    [referrals, visitScope, scopeCtx]
+  )
+  const scopedSummaries = useMemo(
+    () => visitSummaries.filter((s) => matchesVisitScope(s, visitScope, scopeCtx)),
+    [visitSummaries, visitScope, scopeCtx]
+  )
+  const scopedQuestions = useMemo(
+    () => questions.filter((q) => matchesVisitScope(q, visitScope, scopeCtx)),
+    [questions, visitScope, scopeCtx]
+  )
+  const scopeCounts = useMemo(() => {
+    const countFor = (mode: VisitScopeMode) =>
+      questions.filter((q) => matchesVisitScope(q, mode, scopeCtx)).length +
+      notes.filter((n) => matchesVisitScope(n, mode, scopeCtx)).length +
+      letters.filter((l) => matchesVisitScope(l, mode, scopeCtx)).length +
+      referrals.filter((r) => matchesVisitScope(r, mode, scopeCtx)).length +
+      visitSummaries.filter((s) => matchesVisitScope(s, mode, scopeCtx)).length
+    return {
+      this_visit: countFor("this_visit"),
+      this_doctor: countFor("this_doctor"),
+      everything: countFor("everything"),
+    }
+  }, [questions, notes, letters, referrals, visitSummaries, scopeCtx])
+
+  const allMedRecords = useMemo(
+    () =>
+      records.filter(
+        (r) =>
+          (r.category === "Medications" || r.type === "medication" || r.item_metadata?.is_medication) &&
+          !r.item_metadata?.is_preview
+      ),
+    [records]
+  )
+
+  const updateVisitLayout = (next: VisitSectionLayout) => {
+    setVisitLayout(next)
+    saveVisitSectionLayout("visit_mode", next)
+  }
 
   const updateDraft = (updater: (prev: VisitDraft) => VisitDraft) => {
     setDraft((prev) => {
@@ -1076,6 +1202,108 @@ export function VisitModeScreen({
             </div>
           )}
         </div>
+
+        {/* Scope Switch (This visit / This doctor / Everything) + Customize Sections */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="inline-flex items-center rounded-xl bg-slate-900 border border-white/10 p-0.5 gap-0.5 text-[11px]">
+            {(
+              [
+                { id: "this_visit" as VisitScopeMode, label: `This visit (${scopeCounts.this_visit})`, tip: "Show items linked to this appointment plus open items for this doctor." },
+                { id: "this_doctor" as VisitScopeMode, label: `This doctor (${scopeCounts.this_doctor})`, tip: "Show items across all visits with this doctor." },
+                { id: "everything" as VisitScopeMode, label: `Everything (${scopeCounts.everything})`, tip: "Show all health items across all doctors and visits." },
+              ]
+            ).map((opt) => (
+              <HealthTooltip key={opt.id} content={opt.tip}>
+                <button
+                  type="button"
+                  onClick={() => setVisitScope(opt.id)}
+                  aria-pressed={visitScope === opt.id}
+                  className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition-colors ${
+                    visitScope === opt.id
+                      ? "bg-emerald-600 text-white"
+                      : "text-slate-300 hover:bg-white/5"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              </HealthTooltip>
+            ))}
+          </div>
+
+          <HealthTooltip content="Show, hide, or reorder Visit Mode sections (saved on this device).">
+            <button
+              type="button"
+              onClick={() => setLayoutEditorOpen((v) => !v)}
+              aria-expanded={layoutEditorOpen}
+              className="h-7 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-[11px] font-bold text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Settings className="h-3 w-3 text-blue-300" />
+              <span>Sections ({UNIFIED_VISIT_SECTIONS.length - visitLayout.hidden.length}/{UNIFIED_VISIT_SECTIONS.length})</span>
+            </button>
+          </HealthTooltip>
+        </div>
+
+        {layoutEditorOpen && (
+          <div className="rounded-xl bg-slate-950/90 border border-slate-700 p-2.5 space-y-1.5 text-[11px]">
+            <div className="flex items-center justify-between text-slate-300 font-bold">
+              <span>Show, hide &amp; reorder Visit Mode sections (saved per device)</span>
+              <button
+                type="button"
+                onClick={() => updateVisitLayout(getDefaultVisitSectionLayout())}
+                className="text-[10px] text-blue-300 hover:underline cursor-pointer"
+              >
+                Reset order
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+              {visitLayout.order.map((secId, idx) => {
+                const def = UNIFIED_VISIT_SECTIONS.find((s) => s.id === secId)
+                if (!def) return null
+                const visible = !visitLayout.hidden.includes(secId)
+                return (
+                  <div key={secId} className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-slate-900 border border-slate-800">
+                    <label className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={visible}
+                        onChange={(e) =>
+                          updateVisitLayout({
+                            ...visitLayout,
+                            hidden: e.target.checked
+                              ? visitLayout.hidden.filter((h) => h !== secId)
+                              : [...visitLayout.hidden, secId],
+                          })
+                        }
+                        className="accent-emerald-500"
+                      />
+                      <span className="truncate text-slate-200">{def.label}</span>
+                    </label>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => updateVisitLayout({ ...visitLayout, order: reorderVisitSection(visitLayout.order, secId, "up") })}
+                        aria-label={`Move ${def.label} up`}
+                        className="p-0.5 rounded hover:bg-white/10 disabled:opacity-30 cursor-pointer"
+                      >
+                        <ChevronUp className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === visitLayout.order.length - 1}
+                        onClick={() => updateVisitLayout({ ...visitLayout, order: reorderVisitSection(visitLayout.order, secId, "down") })}
+                        aria-label={`Move ${def.label} down`}
+                        className="p-0.5 rounded hover:bg-white/10 disabled:opacity-30 cursor-pointer"
+                      >
+                        <ChevronDown className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
       </header>
 
       {/* MAIN CONTENT (Single column on phones, 1 or 2 columns on wide screens per Visit Hub Settings) */}
@@ -1085,7 +1313,7 @@ export function VisitModeScreen({
           {stage === "before" && (
             <div className={`grid grid-cols-1 ${visitCfg.columnsOnWide === 2 ? "lg:grid-cols-2" : ""} gap-3.5`}>
               {/* a) Questions for this visit */}
-              {renderSection(
+              {!visitLayout.hidden.includes("questions") && renderSection(
                 "questions",
                 "Questions for this visit",
                 <HelpCircle className="h-4 w-4 text-amber-400 shrink-0" />,
@@ -1146,13 +1374,23 @@ export function VisitModeScreen({
               )}
 
               {/* b) My current meds */}
-              {renderSection(
+              {!visitLayout.hidden.includes("meds") && renderSection(
                 "meds",
                 "My current meds",
                 <Pill className="h-4 w-4 text-emerald-400 shrink-0" />,
                 `${savedMeds.length} saved`,
                 <>
                   <div className="flex flex-wrap items-center gap-2">
+                    <HealthTooltip content="Choose which meds to bring for this visit, edit how you take them now, add OTC/eye drops, and open Show Doctor views">
+                      <button
+                        type="button"
+                        onClick={() => setMedListModalOpen(true)}
+                        aria-label="Choose meds for this visit"
+                        className="min-h-[44px] px-3 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/45 text-emerald-100 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Pill className="h-3.5 w-3.5" /> Choose meds for this visit
+                      </button>
+                    </HealthTooltip>
                     <HealthTooltip content="Open drug interaction checker on Medications page (your Visit Mode draft is saved automatically)">
                       <button
                         type="button"
@@ -1190,7 +1428,7 @@ export function VisitModeScreen({
               )}
 
               {/* c) Recent contact with this doctor */}
-              {renderSection(
+              {!visitLayout.hidden.includes("correspondence") && renderSection(
                 "correspondence",
                 "Recent contact with this doctor",
                 <MessageSquare className="h-4 w-4 text-cyan-400 shrink-0" />,
@@ -1235,7 +1473,7 @@ export function VisitModeScreen({
               )}
 
               {/* d) Latest labs & vitals */}
-              {renderSection(
+              {!visitLayout.hidden.includes("labsVitals") && renderSection(
                 "labsVitals",
                 "Latest labs & vitals",
                 <FlaskConical className="h-4 w-4 text-cyan-400 shrink-0" />,
@@ -1275,8 +1513,8 @@ export function VisitModeScreen({
               )}
 
               {/* e) Health issues & What changed since last visit */}
-              {renderSection(
-                "issuesChanged",
+              {!visitLayout.hidden.includes("issues") && renderSection(
+                "issues",
                 "Health issues & what changed",
                 <Activity className="h-4 w-4 text-rose-400 shrink-0" />,
                 `${healthIssues.length} issues`,
@@ -1296,14 +1534,27 @@ export function VisitModeScreen({
                     </div>
                   )}
                   <div>
-                    <label className="block text-[11px] font-semibold text-gray-300 mb-1">
-                      What changed since last visit (autosaves locally)
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-[11px] font-semibold text-gray-300">
+                        What changed since last visit {activeAppointment?.id ? "(syncs to Supabase with this visit)" : "(saved locally)"}
+                      </label>
+                      {activeAppointment?.id && (
+                        <button
+                          type="button"
+                          disabled={savingWhatChanged}
+                          onClick={() => void handleSaveWhatChangedToDb()}
+                          className="text-[10px] font-bold text-emerald-300 hover:text-emerald-200 cursor-pointer disabled:opacity-50"
+                        >
+                          {savingWhatChanged ? "Saving..." : "Save to visit"}
+                        </button>
+                      )}
+                    </div>
                     <div className="relative">
                       <textarea
                         rows={3}
                         value={draft.whatChanged}
                         onChange={(e) => updateDraft((p) => ({ ...p, whatChanged: e.target.value }))}
+                        onBlur={() => void handleSaveWhatChangedToDb()}
                         placeholder="New symptoms, side effects, improvements, or questions..."
                         className="w-full p-3 pr-10 rounded-xl bg-slate-800 border border-white/15 text-xs sm:text-sm text-white"
                       />
@@ -1319,7 +1570,7 @@ export function VisitModeScreen({
               )}
 
               {/* f) Bring with me */}
-              {renderSection(
+              {!visitLayout.hidden.includes("bringWithMe") && renderSection(
                 "bringWithMe",
                 "Bring with me",
                 <FileText className="h-4 w-4 text-purple-400 shrink-0" />,
@@ -1355,6 +1606,145 @@ export function VisitModeScreen({
                     )}
                   </div>
                 </>
+              )}
+
+              {/* Additional unified registry sections in Visit Mode (condensed cards matching Classic hub) */}
+              {!visitLayout.hidden.includes("nextAppt") && renderSection(
+                "nextAppt",
+                "Next appointment",
+                <CalendarIcon className="h-4 w-4 text-blue-400 shrink-0" />,
+                activeApptDateRaw ? formatLocalMmDdYyyy(activeApptDateRaw.slice(0, 10)) : "Not set",
+                <div className="text-xs space-y-1">
+                  <div className="font-bold text-white">{activeDoctorName}</div>
+                  <div className="text-slate-300">{activeReason}</div>
+                  {activeAppointment?.item_metadata?.location && (
+                    <div className="text-slate-400">{activeAppointment.item_metadata.location}</div>
+                  )}
+                  <button type="button" onClick={() => onSwitchToClassic("nextAppt")} className="text-blue-300 hover:underline font-semibold cursor-pointer">
+                    Open full Next Appointment →
+                  </button>
+                </div>
+              )}
+
+              {!visitLayout.hidden.includes("snapshot") && renderSection(
+                "snapshot",
+                "Snapshot (allergies, conditions, insurance)",
+                <User className="h-4 w-4 text-teal-400 shrink-0" />,
+                profile ? "Profile loaded" : "View",
+                <div className="text-xs space-y-1.5">
+                  <div><strong className="text-rose-300">Allergies:</strong> <span className="text-slate-200">{profile?.allergies || "None listed"}</span></div>
+                  <div><strong className="text-amber-300">Conditions:</strong> <span className="text-slate-200">{profile?.conditions || "None listed"}</span></div>
+                  <div><strong className="text-blue-300">Insurance:</strong> <span className="text-slate-200">{profile?.insurance_provider || "Not listed"}</span></div>
+                  <button type="button" onClick={() => onSwitchToClassic("snapshot")} className="text-teal-300 hover:underline font-semibold cursor-pointer">
+                    Open full Snapshot →
+                  </button>
+                </div>
+              )}
+
+              {!visitLayout.hidden.includes("notes") && renderSection(
+                "notes",
+                "My Notes",
+                <FileText className="h-4 w-4 text-amber-400 shrink-0" />,
+                `${scopedNotes.length}`,
+                <div className="space-y-1.5 text-xs">
+                  {scopedNotes.length === 0 ? (
+                    <p className="text-gray-500 italic">No notes in this scope.</p>
+                  ) : (
+                    scopedNotes.slice(0, 4).map((n) => (
+                      <div key={n.id} className="p-2 rounded-xl bg-black/25 border border-white/10">
+                        <div className="font-semibold text-white truncate">{n.title || "Note"}</div>
+                        {n.text && <p className="text-[11px] text-slate-400 line-clamp-2">{n.text}</p>}
+                      </div>
+                    ))
+                  )}
+                  <button type="button" onClick={() => onSwitchToClassic("notes")} className="text-amber-300 hover:underline font-semibold cursor-pointer">
+                    Open My Notes →
+                  </button>
+                </div>
+              )}
+
+              {!visitLayout.hidden.includes("letters") && renderSection(
+                "letters",
+                "Letters from Doctors",
+                <Mail className="h-4 w-4 text-sky-400 shrink-0" />,
+                `${scopedLetters.length}`,
+                <div className="space-y-1.5 text-xs">
+                  {scopedLetters.length === 0 ? (
+                    <p className="text-gray-500 italic">No doctor letters in this scope.</p>
+                  ) : (
+                    scopedLetters.slice(0, 4).map((l) => (
+                      <div key={l.id} className="p-2 rounded-xl bg-black/25 border border-white/10 flex items-center justify-between gap-2">
+                        <span className="truncate text-slate-200">{l.attachment_name || l.notes || l.doctor_name || "Doctor Letter"}</span>
+                        <button type="button" onClick={() => onSwitchToClassic("letters")} className="text-sky-300 hover:underline shrink-0 cursor-pointer">Open</button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {!visitLayout.hidden.includes("referrals") && renderSection(
+                "referrals",
+                "Referrals",
+                <Share2 className="h-4 w-4 text-indigo-400 shrink-0" />,
+                `${scopedReferrals.length}`,
+                <div className="space-y-1.5 text-xs">
+                  {scopedReferrals.length === 0 ? (
+                    <p className="text-gray-500 italic">No referrals in this scope.</p>
+                  ) : (
+                    scopedReferrals.slice(0, 4).map((r) => (
+                      <div key={r.id} className="p-2 rounded-xl bg-black/25 border border-white/10 flex items-center justify-between gap-2">
+                        <span className="truncate text-slate-200">{r.specialist_name || r.specialty || r.reason || "Referral"}</span>
+                        <button type="button" onClick={() => onSwitchToClassic("referrals")} className="text-indigo-300 hover:underline shrink-0 cursor-pointer">Open</button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {!visitLayout.hidden.includes("summary") && renderSection(
+                "summary",
+                "Visit Summary",
+                <FileCheck2 className="h-4 w-4 text-emerald-400 shrink-0" />,
+                `${scopedSummaries.length}`,
+                <div className="space-y-1.5 text-xs">
+                  {scopedSummaries.length === 0 ? (
+                    <p className="text-gray-500 italic">No visit summaries in this scope.</p>
+                  ) : (
+                    scopedSummaries.slice(0, 3).map((s) => (
+                      <div key={s.id} className="p-2 rounded-xl bg-black/25 border border-white/10">
+                        <div className="font-semibold text-white truncate">{s.doctor_name || "Visit Summary"}</div>
+                        <p className="text-[11px] text-slate-400 line-clamp-2">{s.summary_text || s.title || "Saved summary"}</p>
+                      </div>
+                    ))
+                  )}
+                  <button type="button" onClick={() => onSwitchToClassic("summary")} className="text-emerald-300 hover:underline font-semibold cursor-pointer">
+                    Open Visit Summaries →
+                  </button>
+                </div>
+              )}
+
+              {!visitLayout.hidden.includes("visits") && renderSection(
+                "visits",
+                "Appointments (past visits)",
+                <Clock className="h-4 w-4 text-slate-300 shrink-0" />,
+                `${pastAppointments.length}`,
+                <div className="space-y-1.5 text-xs">
+                  {pastAppointments.length === 0 ? (
+                    <p className="text-gray-500 italic">No past visits logged.</p>
+                  ) : (
+                    pastAppointments.slice(0, 4).map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setSelectedVisitId(p.id)}
+                        className="w-full text-left p-2 rounded-xl bg-black/25 hover:bg-white/5 border border-white/10 flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <span className="truncate text-slate-200">{p.item_metadata?.doctor || p.title}</span>
+                        <span className="text-[10px] text-slate-400 shrink-0">{formatLocalMmDdYyyy(String(p.item_metadata?.date || "").slice(0, 10))}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -1730,6 +2120,17 @@ export function VisitModeScreen({
           </div>
         </div>
       )}
+
+      {/* SHARED VISIT MEDICATION LIST MODAL */}
+      <VisitMedListModal
+        open={medListModalOpen}
+        onClose={() => setMedListModalOpen(false)}
+        userId={userId}
+        doctorName={activeDoctorName}
+        appointmentRecord={activeAppointment}
+        allMedRecords={allMedRecords}
+        profileAllergies={profile?.allergies || ""}
+      />
 
       {/* SHARED HEALTH HUB SETTINGS MODAL (scrolled directly to Doctor Visit Hub section) */}
       <HealthHubSettingsModal

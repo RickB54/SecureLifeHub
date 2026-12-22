@@ -20,6 +20,7 @@ import {
   HEALTH_HUB_LAST_PAGE_LS_KEY,
   useHealthHubSettings,
 } from "@/lib/health-hub-settings"
+import { VISIT_LAST_VIEW_LS_KEY } from "@/lib/visit-sections-registry"
 
 const DEFAULT_VISIT_SCREEN_KEY = "slh_default_visit_screen_v1"
 
@@ -31,6 +32,8 @@ function DoctorVisitHubContent() {
   const sectionParam = searchParams.get("section") as VisitHubSectionId | null
   const viewParam = searchParams.get("view") as "visit_mode" | "classic" | null
   const issueParam = searchParams.get("issue") || undefined
+  const visitParam = searchParams.get("visit") || undefined
+  const [sharedVisitId, setSharedVisitId] = useState<string>(visitParam || "auto")
   const { smartBack } = useSmartBack()
 
   useEffect(() => {
@@ -91,9 +94,14 @@ function DoctorVisitHubContent() {
   useEffect(() => {
     try {
       const saved = localStorage.getItem(DEFAULT_VISIT_SCREEN_KEY) as "visit_mode" | "classic" | null
+      const lastUsed = localStorage.getItem(VISIT_LAST_VIEW_LS_KEY) as "visit_mode" | "classic" | null
       if (saved === "visit_mode" || saved === "classic") {
         setDefaultVisitScreen(saved)
-        if (!sectionParam && !viewParam) {
+      }
+      if (!sectionParam && !viewParam) {
+        if (lastUsed === "visit_mode" || lastUsed === "classic") {
+          setActiveView(lastUsed)
+        } else if (saved === "visit_mode" || saved === "classic") {
           setActiveView(saved)
         }
       }
@@ -101,6 +109,14 @@ function DoctorVisitHubContent() {
       // ignore
     }
   }, [sectionParam, viewParam])
+
+  const switchView = (next: "visit_mode" | "classic", sec?: VisitHubSectionId) => {
+    if (sec) setClassicSection(sec)
+    setActiveView(next)
+    try {
+      localStorage.setItem(VISIT_LAST_VIEW_LS_KEY, next)
+    } catch {}
+  }
 
   const handleChangeDefaultVisitScreen = (val: "visit_mode" | "classic") => {
     setDefaultVisitScreen(val)
@@ -169,10 +185,11 @@ function DoctorVisitHubContent() {
         >
           {activeView === "visit_mode" ? (
             <VisitModeScreen
+              initialVisitId={sharedVisitId}
+              onVisitIdChange={setSharedVisitId}
               onExit={handleLeaveVisitHub}
               onSwitchToClassic={(sec) => {
-                setClassicSection((sec as VisitHubSectionId) || undefined)
-                setActiveView("classic")
+                switchView("classic", (sec as VisitHubSectionId) || undefined)
               }}
               defaultVisitScreen={defaultVisitScreen}
               onChangeDefaultVisitScreen={handleChangeDefaultVisitScreen}
@@ -181,8 +198,10 @@ function DoctorVisitHubContent() {
             <DoctorVisitHub
               initialSection={classicSection || sectionParam || undefined}
               initialIssueId={issueParam}
+              sharedVisitId={sharedVisitId}
+              onSharedVisitIdChange={setSharedVisitId}
               onClose={handleLeaveVisitHub}
-              onSwitchToVisitMode={() => setActiveView("visit_mode")}
+              onSwitchToVisitMode={() => switchView("visit_mode")}
               onNavigateTab={(tab) => {
                 router.push(`/?page=type-health-records&tab=${tab}`)
               }}

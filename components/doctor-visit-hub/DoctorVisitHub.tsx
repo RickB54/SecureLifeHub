@@ -127,6 +127,18 @@ import { syncItemIssueLinks } from "@/lib/health-issues-api"
 import { HEALTH_LABELS } from "@/lib/health-labels"
 import { getSlhReturnUrl } from "@/lib/health-route-map"
 import { isAppointmentDateInPast } from "@/lib/health-appointments"
+import { supabase } from "@/lib/supabase"
+import { upsertSharedHealthRecord } from "@/lib/health-store"
+import { extractCorrespondenceEntries } from "@/lib/correspondence-utils"
+import { VisitMedListModal } from "./VisitMedListModal"
+import {
+  getDefaultVisitSectionLayout,
+  loadVisitSectionLayout,
+  reorderVisitSection,
+  saveVisitSectionLayout,
+  UNIFIED_VISIT_SECTIONS,
+  type VisitSectionLayout,
+} from "@/lib/visit-sections-registry"
 
 interface SectionToolbarProps {
   search: string
@@ -314,6 +326,8 @@ interface DoctorVisitHubProps {
   onClose: () => void
   onNavigateTab?: (tab: string) => void
   onSwitchToVisitMode?: () => void
+  sharedVisitId?: string
+  onSharedVisitIdChange?: (id: string) => void
   theme?: string
   initialSection?: VisitHubSectionId
   initialIssueId?: string
@@ -327,6 +341,8 @@ export default function DoctorVisitHub({
   onClose,
   onNavigateTab,
   onSwitchToVisitMode,
+  sharedVisitId,
+  onSharedVisitIdChange,
   theme = "dark",
   initialSection,
   initialIssueId,
@@ -335,6 +351,76 @@ export default function DoctorVisitHub({
 }: DoctorVisitHubProps) {
   const { user } = useAuth()
   const userId = user?.id
+  const [classicMedListOpen, setClassicMedListOpen] = useState(false)
+  const [classicLayout, setClassicLayout] = useState<VisitSectionLayout>(() => getDefaultVisitSectionLayout())
+  const [classicLayoutOpen, setClassicLayoutOpen] = useState(false)
+  const [classicWhatChanged, setClassicWhatChanged] = useState("")
+  const [savingClassicWhatChanged, setSavingClassicWhatChanged] = useState(false)
+
+  useEffect(() => {
+    setClassicLayout(loadVisitSectionLayout("classic"))
+  }, [])
+
+  const cachedHealthRecs = useMemo(() => getCachedHealthRecords() || [], [])
+  const classicAllMeds = useMemo(
+    () =>
+      cachedHealthRecs.filter(
+        (r) =>
+          (r.category === "Medications" || r.type === "medication" || r.item_metadata?.is_medication) &&
+          !r.item_metadata?.is_preview
+      ),
+    [cachedHealthRecs]
+  )
+  const classicActiveAppt = useMemo(() => {
+    const appts = cachedHealthRecs.filter(
+      (r) =>
+        r.item_metadata?.type === "Appointment" ||
+        r.category === "Appointments" ||
+        r.type === "appointment" ||
+        r.item_metadata?.is_appointment === true
+    )
+    if (sharedVisitId && sharedVisitId !== "auto" && sharedVisitId !== "quick") {
+      const match = appts.find((a) => a.id === sharedVisitId)
+      if (match) return match
+    }
+    return appts[0] || null
+  }, [cachedHealthRecs, sharedVisitId])
+
+  useEffect(() => {
+    setClassicWhatChanged(String(classicActiveAppt?.item_metadata?.what_changed_since_last_visit || ""))
+  }, [classicActiveAppt?.id, classicActiveAppt?.item_metadata?.what_changed_since_last_visit])
+
+  const handleSaveClassicWhatChanged = async () => {
+    if (!userId || !classicActiveAppt?.id) return
+    setSavingClassicWhatChanged(true)
+    try {
+      const nextMeta = {
+        ...(classicActiveAppt.item_metadata || {}),
+        what_changed_since_last_visit: classicWhatChanged.trim(),
+      }
+      const { data, error } = await supabase
+        .from("items")
+        .update({ item_metadata: nextMeta, updated_at: new Date().toISOString() })
+        .eq("id", classicActiveAppt.id)
+        .eq("user_id", userId)
+        .select("id, user_id, type, category, title, item_metadata, created_at, updated_at")
+        .single()
+      if (!error && data) {
+        upsertSharedHealthRecord(data)
+        onSharedVisitIdChange?.(data.id)
+        toast.success("Saved 'What changed since last visit' to this visit")
+      }
+    } catch {
+      toast.error("Could not save changes")
+    } finally {
+      setSavingClassicWhatChanged(false)
+    }
+  }
+
+  const classicCorrespondence = useMemo(
+    () => extractCorrespondenceEntries(cachedHealthRecs).slice(0, 6),
+    [cachedHealthRecs]
+  )
   const { issues: healthIssuesList, links: healthIssueLinks } = useHealthIssuesCache(userId)
   const [visitsIssueFilter, setVisitsIssueFilter] = useState<string>(initialIssueId || "all")
   const [visitsTimeFilter, setVisitsTimeFilter] = useState<"all" | "upcoming" | "past">("all")
@@ -2604,6 +2690,17 @@ export default function DoctorVisitHub({
                       <ChevronsUpDown className="h-4 w-4" />
                     )}
                   </button>
+                  <HealthTooltip content="Choose which meds to bring for this visit, edit how you take them now, add OTC/eye drops, and open Show Doctor views">
+                    <button
+                      type="button"
+                      onClick={() => setClassicMedListOpen(true)}
+                      aria-label="Choose meds for this visit"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/40 text-xs text-emerald-200 font-bold transition-colors cursor-pointer"
+                    >
+                      <Pill className="h-3.5 w-3.5" />
+                      <span>Choose meds for this visit</span>
+                    </button>
+                  </HealthTooltip>
                   <button
                     type="button"
                     onClick={() => handleNavigateToFullTab("meds")}
@@ -4642,6 +4739,171 @@ export default function DoctorVisitHub({
           )}
         </section>
           )}
+
+          {/* Unified Registry Additional Sections in Classic Hub (Meds list, What changed, Labs & Vitals, Recent contact, Bring with me) */}
+          {!standaloneSection && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2 flex-wrap px-1">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  Unified Visit Sections ({UNIFIED_VISIT_SECTIONS.length - classicLayout.hidden.length}/{UNIFIED_VISIT_SECTIONS.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setClassicLayoutOpen((v) => !v)}
+                  className="h-7 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-bold text-slate-200 cursor-pointer"
+                >
+                  {classicLayoutOpen ? "Done customizing" : "Show / Hide / Reorder sections"}
+                </button>
+              </div>
+
+              {classicLayoutOpen && (
+                <div className="rounded-2xl bg-slate-900 border border-slate-700 p-3 space-y-2 text-[11px]">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                    {classicLayout.order.map((secId, idx) => {
+                      const def = UNIFIED_VISIT_SECTIONS.find((s) => s.id === secId)
+                      if (!def) return null
+                      const visible = !classicLayout.hidden.includes(secId)
+                      return (
+                        <div key={secId} className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-slate-950 border border-slate-800">
+                          <label className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={visible}
+                              onChange={(e) => {
+                                const next = {
+                                  ...classicLayout,
+                                  hidden: e.target.checked
+                                    ? classicLayout.hidden.filter((h) => h !== secId)
+                                    : [...classicLayout.hidden, secId],
+                                }
+                                setClassicLayout(next)
+                                saveVisitSectionLayout("classic", next)
+                              }}
+                              className="accent-emerald-500"
+                            />
+                            <span className="truncate text-slate-200">{def.label}</span>
+                          </label>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => {
+                                const next = { ...classicLayout, order: reorderVisitSection(classicLayout.order, secId, "up") }
+                                setClassicLayout(next)
+                                saveVisitSectionLayout("classic", next)
+                              }}
+                              aria-label={`Move ${def.label} up`}
+                              className="p-0.5 rounded hover:bg-white/10 disabled:opacity-30 cursor-pointer"
+                            >
+                              <ChevronUp className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === classicLayout.order.length - 1}
+                              onClick={() => {
+                                const next = { ...classicLayout, order: reorderVisitSection(classicLayout.order, secId, "down") }
+                                setClassicLayout(next)
+                                saveVisitSectionLayout("classic", next)
+                              }}
+                              aria-label={`Move ${def.label} down`}
+                              className="p-0.5 rounded hover:bg-white/10 disabled:opacity-30 cursor-pointer"
+                            >
+                              <ChevronDown className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {!classicLayout.hidden.includes("meds") && (
+                <section id="section-meds" className="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                      <Pill className="h-4 w-4 text-emerald-400" /> My meds list ({classicAllMeds.length})
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setClassicMedListOpen(true)}
+                      className="h-8 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Pill className="h-3.5 w-3.5" /> Choose meds for this visit
+                    </button>
+                  </div>
+                </section>
+              )}
+
+              {!classicLayout.hidden.includes("issues") && (
+                <section id="section-what-changed" className="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h3 className="text-sm sm:text-base font-bold text-white">What changed since last visit</h3>
+                    {classicActiveAppt?.id && (
+                      <button
+                        type="button"
+                        disabled={savingClassicWhatChanged}
+                        onClick={() => void handleSaveClassicWhatChanged()}
+                        className="h-7 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        {savingClassicWhatChanged ? "Saving..." : "Save to visit"}
+                      </button>
+                    )}
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={classicWhatChanged}
+                    onChange={(e) => setClassicWhatChanged(e.target.value)}
+                    onBlur={() => void handleSaveClassicWhatChanged()}
+                    placeholder="New symptoms, side effects, improvements, or changes since your last visit..."
+                    className="w-full p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                  />
+                </section>
+              )}
+
+              {!classicLayout.hidden.includes("labsVitals") && (
+                <section id="section-labsVitals" className="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h3 className="text-sm sm:text-base font-bold text-white">Labs and vitals</h3>
+                    <div className="flex items-center gap-2">
+                      <button type="button" onClick={() => handleNavigateToFullTab("labs")} className="text-xs font-bold text-cyan-300 hover:underline cursor-pointer">Open Lab Results →</button>
+                      <button type="button" onClick={() => handleNavigateToFullTab("vitals")} className="text-xs font-bold text-blue-300 hover:underline cursor-pointer">Open Vitals →</button>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {!classicLayout.hidden.includes("correspondence") && (
+                <section id="section-correspondence" className="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h3 className="text-sm sm:text-base font-bold text-white">Recent contact (correspondence)</h3>
+                    <button type="button" onClick={() => handleNavigateToFullTab("correspondence")} className="text-xs font-bold text-cyan-300 hover:underline cursor-pointer">Open Correspondence →</button>
+                  </div>
+                  {classicCorrespondence.length === 0 ? (
+                    <p className="text-xs text-slate-400 italic">No recent correspondence logged.</p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {classicCorrespondence.map((c) => (
+                        <div key={c.id} className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs flex items-center justify-between gap-2">
+                          <span className="font-semibold text-white truncate">{c.subject}</span>
+                          <span className="text-[10px] text-slate-400 shrink-0">{c.date}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {!classicLayout.hidden.includes("bringWithMe") && (
+                <section id="section-bringWithMe" className="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-5 space-y-2">
+                  <h3 className="text-sm sm:text-base font-bold text-white">Bring with me</h3>
+                  <p className="text-xs text-slate-300">
+                    Bring your Visit Medication List, open referrals ({referrals.length}), doctor letters ({letters.length}), and active questions ({questions.filter((q) => !q.answered).length}). Never include card numbers or passwords.
+                  </p>
+                </section>
+              )}
+            </div>
+          )}
         </div>
       </main>
 
@@ -5912,6 +6174,16 @@ export default function DoctorVisitHub({
         </div>
       )}
 
+      {/* SHARED VISIT MEDICATION LIST MODAL */}
+      <VisitMedListModal
+        open={classicMedListOpen}
+        onClose={() => setClassicMedListOpen(false)}
+        userId={userId}
+        doctorName={classicActiveAppt?.item_metadata?.doctor || classicActiveAppt?.title || "My Doctor"}
+        appointmentRecord={classicActiveAppt}
+        allMedRecords={classicAllMeds}
+        profileAllergies={profile?.allergies || ""}
+      />
     </div>
   )
 }

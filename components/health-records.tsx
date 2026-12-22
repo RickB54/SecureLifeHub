@@ -3397,8 +3397,19 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                         )}
                     </div>
 
-                    {/* Bottom Row: Icon-only Edit & Delete */}
-                    <div className="flex items-center justify-end gap-1 pt-2 mt-1 border-t border-white/10">
+                    {/* Bottom Row: Open in Visit Mode + Edit, Archive & Delete */}
+                    <div className="flex items-center justify-between gap-1 pt-2 mt-1 border-t border-white/10">
+                        <HealthTooltip content="Open this appointment directly in Visit Mode">
+                            <button
+                                type="button"
+                                onClick={() => router.push(`/doctor-visit-hub?view=visit_mode&visit=${encodeURIComponent(apt.id)}`)}
+                                aria-label="Open in Visit Mode"
+                                className="h-8 px-2.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            >
+                                <Stethoscope className="h-3.5 w-3.5" /> Visit Mode
+                            </button>
+                        </HealthTooltip>
+                        <div className="flex items-center gap-1">
                         <HealthTooltip content="Edit appointment">
                             <button
                                 type="button"
@@ -3438,6 +3449,7 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                 <Trash2 className="h-4 w-4" />
                             </button>
                         </HealthTooltip>
+                        </div>
                     </div>
                 </div>
             )
