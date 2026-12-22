@@ -82,6 +82,8 @@ import { HealthTooltip } from "./health-ui/health-tooltip"
 import { HealthIssueChips, HealthIssueMultiSelect, useHealthIssuesCache } from "./health-ui/health-issue-picker"
 import { syncItemIssueLinks } from "@/lib/health-issues-api"
 
+import type { ExtractedVitalMeasurement } from "@/lib/lab-paste-importer"
+
 interface LabResultsPageProps {
   theme?: string
   onOpenHelp?: (targetId?: string) => void
@@ -93,6 +95,7 @@ interface LabResultsPageProps {
     context: string
     notes: string
   }) => Promise<void>
+  syncMeasurementsToVitals?: (entries: ExtractedVitalMeasurement[]) => Promise<number>
   onLabsChanged?: () => void
 }
 
@@ -144,6 +147,7 @@ export default function LabResultsPage({
   onOpenHelp,
   vitalsContext,
   syncGlucoseToVital,
+  syncMeasurementsToVitals,
   onLabsChanged,
 }: LabResultsPageProps) {
   const { user } = useAuth()
@@ -808,6 +812,18 @@ export default function LabResultsPage({
           onAliasesUpdated={setUserAliases}
           vitalsContext={vitalsContext}
           syncGlucoseToVital={syncGlucoseToVital}
+          syncMeasurementsToVitals={syncMeasurementsToVitals}
+          onUndoSavedReport={async (reportId) => {
+            await deleteLabReport(userId, { id: reportId, source_file_path: null })
+            const [pageRes, trendRows] = await Promise.all([
+              fetchLabReportsPage(userId, 0, PAGE_SIZE),
+              fetchAllLabTrends(userId, true),
+            ])
+            setReports(pageRes.reports)
+            setTotalReports(pageRes.totalCount)
+            setTrends(trendRows)
+            onLabsChanged?.()
+          }}
           onReportSaved={async (saved) => {
             const [pageRes, trendRows] = await Promise.all([
               fetchLabReportsPage(userId, 0, PAGE_SIZE),

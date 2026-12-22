@@ -126,6 +126,10 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
         heading: "Allowlist Data Quality & Lab Trends",
         body: "A 600+ analyte allowlist keeps real lab tests in counts, panels, and Trends while moving header/address/ID lines into Report details (and uncertain rows into collapsed 'Needs review') with 'Treat as test / Treat as info' remembered by name. Lab Trends at the bottom lists only real tests using each report's collected date.",
       },
+      {
+        heading: "Smart Paste Import, Auto-Save & Vitals",
+        body: "Paste text from Quest, LabCorp, or MyChart without any AI key: headers (Lab, Collected/Received/Reported date, Physician, Fasting) are auto-detected, Height/Weight/Waist/BP/BMI lines are sent directly to Vitals (never lab rows), missing A1c is calculated from eAG when present, missing ranges show sourced Typical ranges (never marked Normal without a lab range), and clean reports auto-save with an Undo toast while uncertain rows open at the top of Review. Optional AI fallback is OFF by default and strips patient identifiers.",
+      },
     ],
   },
   {

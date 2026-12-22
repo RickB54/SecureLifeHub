@@ -131,6 +131,24 @@ export async function POST(req: NextRequest) {
 
     const geminiKey = process.env.GEMINI_API_KEY
 
+    if (action === "extract_unparsed_lines") {
+      if (!geminiKey) {
+        return NextResponse.json({ results: [], skipped: true })
+      }
+      const lines = Array.isArray(body?.lines)
+        ? body.lines.map((l: any) => String(l || "").trim()).filter(Boolean).slice(0, 60)
+        : []
+      if (lines.length === 0) {
+        return NextResponse.json({ results: [] })
+      }
+      const { parsed } = await callGeminiDirect(geminiKey, EXTRACTION_SYSTEM_PROMPT, [
+        {
+          text: `Extract ONLY lab test rows from these anonymized lines (no patient header present). Return strict JSON with "results" array only:\n${lines.join("\n")}`,
+        },
+      ])
+      return NextResponse.json({ results: Array.isArray(parsed?.results) ? parsed.results : [] })
+    }
+
     if (action === "extract") {
       if (geminiKey) {
         const parts: any[] = [

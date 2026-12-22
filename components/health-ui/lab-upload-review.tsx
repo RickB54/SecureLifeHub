@@ -36,6 +36,15 @@ import {
   normalizeTestName,
 } from "@/lib/lab-results-rules"
 import {
+  loadLabPastePrefs,
+  normalizeLabText,
+  parseLabPasteReport,
+  saveLabPastePrefs,
+  stripPatientIdentifiers,
+  type ExtractedVitalMeasurement,
+  type LabPastePrefs,
+} from "@/lib/lab-paste-importer"
+import {
   checkDuplicateLabReport,
   confirmAndSaveLabReport,
   deleteLabDraft,
@@ -61,6 +70,8 @@ interface LabUploadReviewProps {
     context: string
     notes: string
   }) => Promise<void>
+  syncMeasurementsToVitals?: (entries: ExtractedVitalMeasurement[]) => Promise<number>
+  onUndoSavedReport?: (reportId: string) => Promise<void>
 }
 
 export function LabUploadReview({
@@ -72,6 +83,8 @@ export function LabUploadReview({
   onReportSaved,
   vitalsContext,
   syncGlucoseToVital,
+  syncMeasurementsToVitals,
+  onUndoSavedReport,
 }: LabUploadReviewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [inputMode, setInputMode] = useState<"upload" | "paste" | "manual">("upload")
@@ -82,6 +95,16 @@ export function LabUploadReview({
   const [saveOriginalDefault, setSaveOriginalDefault] = useState<boolean>(true)
   const [pastedText, setPastedText] = useState("")
   const [extractingPaste, setExtractingPaste] = useState(false)
+  const [pastePrefs, setPastePrefs] = useState<LabPastePrefs>(() => loadLabPastePrefs())
+  const [lastPasteSummary, setLastPasteSummary] = useState<string | null>(null)
+
+  const updatePastePrefs = (patch: Partial<LabPastePrefs>) => {
+    setPastePrefs((prev) => {
+      const next = { ...prev, ...patch }
+      saveLabPastePrefs(next)
+      return next
+    })
+  }
 
   // Manual single-result form
   const [manualForm, setManualForm] = useState({
@@ -215,32 +238,136 @@ export function LabUploadReview({
       return
     }
     setExtractingPaste(true)
+    setLastPasteSummary(null)
     try {
-      const extracted = await extractLabReportViaAI({
-        pastedText: pastedText.trim(),
-        hints: { ...hints, inputType: "Pasted text" },
-        userAliases,
+      const parsed = parseLabPasteReport(pastedText.trim(), userAliases, {
+        ...hints,
+        inputType: "Pasted text",
       })
-      const needsReviewCount = extracted.results.filter((r) => r.flag_status === "needs_review").length
-      const status = extracted.needs_retake ? "needs_retake" : "ready"
+      const payload: LabDraftPayload = {
+        ...parsed.draftPayload,
+        results: [...parsed.results],
+      }
+
+      // Optional AI fallback (default OFF): send ONLY identifier-stripped unparsed lines and discard ungrounded rows
+      if (pastePrefs.enableAiFallback && parsed.unparsedLines.length > 0) {
+        const stripped = stripPatientIdentifiers(parsed.unparsedLines)
+        if (stripped.length > 0) {
+          try {
+            const res = await fetch("/api/lab-results-ai", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "extract_unparsed_lines", lines: stripped, userAliases }),
+            })
+            if (res.ok) {
+              const aiJson = await res.json()
+              const corpusLower = normalizeLabText(pastedText).toLowerCase().replace(/\s+/g, " ")
+              const existingKeys = new Set(payload.results.map((r) => r.normalized_test_key))
+              for (const rawRow of Array.isArray(aiJson?.results) ? aiJson.results : []) {
+                const valStr = String(rawRow?.value_text || "").trim()
+                if (!valStr || !corpusLower.includes(valStr.toLowerCase())) continue // Discard ungrounded AI rows
+                const evalRow = evaluateResultRules(rawRow, userAliases)
+                if (!existingKeys.has(evalRow.normalized_test_key)) {
+                  existingKeys.add(evalRow.normalized_test_key)
+                  payload.results.push(evalRow)
+                }
+              }
+            }
+          } catch {}
+        }
+      }
+
+      // Send any extracted Height/Weight/Waist/BP/BMI measurements to Vitals (never lab tests!)
+      if (parsed.extractedVitals.length > 0 && syncMeasurementsToVitals) {
+        try {
+          const sentCount = await syncMeasurementsToVitals(parsed.extractedVitals)
+          if (sentCount > 0) {
+            toast.success(`Sent ${sentCount} measurement${sentCount === 1 ? "" : "s"} to Vitals`)
+          }
+        } catch {}
+      }
+
+      setLastPasteSummary(parsed.summaryBanner)
+
+      if (payload.results.length === 0) {
+        toast.error(payload.retake_reason || "No lab results found in the pasted text.")
+        return
+      }
+
+      // Duplicate detection before auto-save
+      const dupCheck = await checkDuplicateLabReport(
+        userId,
+        payload.report.specimen_id,
+        payload.report.lab_name,
+        payload.report.date_collected
+      )
+
+      const shouldAutoSave =
+        parsed.checks.allPassed &&
+        pastePrefs.autoSaveWhenClean &&
+        !pastePrefs.alwaysReviewFirst &&
+        !dupCheck.duplicate
+
+      if (shouldAutoSave) {
+        const savedReport = await confirmAndSaveLabReport({
+          userId,
+          draftPayload: payload,
+          saveOriginalFile: false,
+          userAliases,
+          vitalsContext,
+          syncGlucoseToVital,
+        })
+        setPastedText("")
+        onReportSaved(savedReport)
+        const flagged = savedReport.flagged_count || 0
+        toast.success(
+          `Saved: ${savedReport.total_results_count} tests, ${flagged} flagged.`,
+          onUndoSavedReport
+            ? {
+                action: {
+                  label: "Undo",
+                  onClick: () => {
+                    void onUndoSavedReport(savedReport.id).then(() => toast.info("Import undone."))
+                  },
+                },
+              }
+            : undefined
+        )
+        return
+      }
+
+      // Uncertain rows sorted to the top so user sees them first
+      const sortedResults = [
+        ...parsed.uncertainRows,
+        ...parsed.cleanRows,
+      ]
+      const reviewPayload: LabDraftPayload = {
+        ...payload,
+        results: sortedResults.length === payload.results.length ? sortedResults : payload.results,
+      }
+      const needsReviewCount = reviewPayload.results.filter((r) => r.flag_status === "needs_review").length
       const savedDraft = await saveLabDraft(userId, {
-        file_name: `Pasted Report (${extracted.report.date_collected || "Today"})`,
+        file_name: `Pasted Report (${reviewPayload.report.date_collected || "No date"})`,
         input_type: "text",
-        status,
-        extraction_confidence: extracted.report.extraction_confidence,
+        status: "ready",
+        extraction_confidence: reviewPayload.report.extraction_confidence,
         needs_review_count: needsReviewCount,
-        date_collected: extracted.report.date_collected,
-        draft_json: extracted,
-        error_message: extracted.retake_reason || null,
+        date_collected: reviewPayload.report.date_collected,
+        draft_json: reviewPayload,
+        error_message: null,
       })
       setDrafts((prev) => [{ ...savedDraft, saveOriginalFile: false }, ...prev])
       setPastedText("")
-      if (status === "needs_retake") {
-        toast.error(extracted.retake_reason || "Text could not be read clearly.")
+      if (dupCheck.duplicate && dupCheck.matchType) {
+        setDuplicatePrompt({
+          draft: { ...savedDraft, saveOriginalFile: false },
+          duplicate: dupCheck.duplicate,
+          matchType: dupCheck.matchType,
+        })
       } else {
         setReviewingDraftId(savedDraft.id)
-        toast.success(`Extracted ${extracted.results.length} results — ready for review.`)
       }
+      toast.info(parsed.summaryBanner)
     } catch (err: any) {
       toast.error(err?.message || "Failed to extract pasted text")
     } finally {
@@ -570,19 +697,66 @@ export function LabUploadReview({
               rows={6}
               value={pastedText}
               onChange={(e) => setPastedText(e.target.value)}
-              placeholder="Paste copied text from any patient portal or lab report..."
+              placeholder="Paste copied text from Quest, LabCorp, or MyChart (no AI key needed)..."
+              aria-label="Paste lab report text"
               className="w-full p-3.5 rounded-xl bg-white/5 border border-white/10 text-xs text-white font-mono focus:outline-none focus:border-blue-500"
             />
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-gray-300">
+              <HealthTooltip content="Save immediately with an Undo toast when date, tests, grounding, and ranges all pass.">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    aria-label="Save automatically when everything checks out"
+                    checked={pastePrefs.autoSaveWhenClean}
+                    onChange={(e) => updatePastePrefs({ autoSaveWhenClean: e.target.checked })}
+                    className="accent-emerald-500"
+                  />
+                  <span>Save automatically when everything checks out</span>
+                </label>
+              </HealthTooltip>
+              <HealthTooltip content="Always open the review table before saving, even when every check passes.">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    aria-label="Always show the review screen first"
+                    checked={pastePrefs.alwaysReviewFirst}
+                    onChange={(e) => updatePastePrefs({ alwaysReviewFirst: e.target.checked })}
+                    className="accent-blue-500"
+                  />
+                  <span>Always show review first</span>
+                </label>
+              </HealthTooltip>
+              <HealthTooltip content="Optional: send only unparsed lines (identifiers stripped) to Gemini if a key is configured. OFF by default.">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    aria-label="Optional AI fallback for unparsed lines"
+                    checked={pastePrefs.enableAiFallback}
+                    onChange={(e) => updatePastePrefs({ enableAiFallback: e.target.checked })}
+                    className="accent-amber-500"
+                  />
+                  <span>Optional AI fallback (OFF by default)</span>
+                </label>
+              </HealthTooltip>
+            </div>
+            {lastPasteSummary && (
+              <div className="rounded-xl bg-blue-950/40 border border-blue-500/30 px-3 py-2 text-[11px] text-blue-200">
+                {lastPasteSummary}
+              </div>
+            )}
             <div className="flex justify-end">
-              <button
-                type="button"
-                disabled={extractingPaste || !pastedText.trim()}
-                onClick={handleExtractPastedText}
-                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
-              >
-                {extractingPaste ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                {extractingPaste ? "Extracting..." : "Extract Results"}
-              </button>
+              <HealthTooltip content="Parse pasted lab text locally (auto-saves if clean, or opens Review for any uncertain rows).">
+                <button
+                  type="button"
+                  disabled={extractingPaste || !pastedText.trim()}
+                  onClick={handleExtractPastedText}
+                  aria-label="Extract and import lab results"
+                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+                >
+                  {extractingPaste ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                  {extractingPaste ? "Extracting..." : "Extract Results"}
+                </button>
+              </HealthTooltip>
             </div>
           </div>
         )}

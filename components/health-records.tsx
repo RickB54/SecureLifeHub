@@ -4068,6 +4068,39 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                                 })
                                 if (created) upsertSharedHealthRecord(created)
                             }}
+                            syncMeasurementsToVitals={async (entries) => {
+                                let sent = 0
+                                for (const entry of entries) {
+                                    const targetDate = (entry.date || new Date().toISOString().slice(0, 10)).slice(0, 10)
+                                    const alreadyExists = vitalRecords.some((v) => {
+                                        if (v.title !== entry.label) return false
+                                        const vDate = String(v.item_metadata?.date || "").slice(0, 10)
+                                        const vVal = String(v.item_metadata?.value || "").trim()
+                                        return vDate === targetDate && vVal === entry.value.trim()
+                                    })
+                                    if (alreadyExists) continue
+                                    const created = await addItem({
+                                        type: "note",
+                                        category: "Vitals",
+                                        title: entry.label,
+                                        item_metadata: {
+                                            is_vital: true,
+                                            value: entry.value,
+                                            unit: entry.unit,
+                                            systolic: entry.systolic,
+                                            diastolic: entry.diastolic,
+                                            date: targetDate,
+                                            notes: "source: lab report",
+                                            source: "lab report",
+                                        },
+                                    })
+                                    if (created) {
+                                        upsertSharedHealthRecord(created)
+                                        sent++
+                                    }
+                                }
+                                return sent
+                            }}
                             onLabsChanged={() => refreshLabSummary(true)}
                         />
                     </div>
