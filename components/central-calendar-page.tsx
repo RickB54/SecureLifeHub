@@ -96,6 +96,22 @@ import {
   isGcalBannerDismissed,
   setGcalBannerDismissed,
 } from "@/lib/google-calendar-guide"
+import {
+  createLocalCalendarEvent,
+  deleteLocalCalendarEvent,
+  fetchLocalCalendarEvents,
+  updateLocalCalendarEvent,
+} from "@/lib/local-calendar-events"
+import {
+  LOCAL_CALENDAR_COLOR,
+  readCachedLocalCalendarEvents,
+  verifyGoogleCreateResponse,
+  verifyGoogleMutationResponse,
+  type CalendarEventDestination,
+  type GoogleWriteVerificationResult,
+  type LocalCalendarEvent,
+  type LocalCalendarEventInput,
+} from "@/lib/local-calendar-helpers"
 
 type CalendarViewMode = "month" | "week" | "year" | "upcoming"
 const VIEW_PREF_KEY = "slh_calendar_view_pref_v1"
@@ -206,6 +222,7 @@ export default function CentralCalendarPage({
     } else {
       setExtraSlhRecords([])
     }
+    setLocalEvents(readCachedLocalCalendarEvents(userId))
     setGcalBannerDismissedState(isGcalBannerDismissed(userId))
   }, [userId])
 
@@ -223,6 +240,9 @@ export default function CentralCalendarPage({
   const [activeEvent, setActiveEvent] = useState<UnifiedCalendarEvent | null>(null)
   const [addModalOpen, setAddModalOpen] = useState(false)
   const [addModalDate, setAddModalDate] = useState<string>(() => toLocalDateKey(new Date()))
+  const [addModalDestination, setAddModalDestination] = useState<CalendarEventDestination | null>(null)
+  const [editingLocalEvent, setEditingLocalEvent] = useState<LocalCalendarEvent | null>(null)
+  const [localEvents, setLocalEvents] = useState<LocalCalendarEvent[]>([])
   const [pdfModalOpen, setPdfModalOpen] = useState(false)
   const [showCorrespondence, setShowCorrespondence] = useState(true)
 
@@ -709,9 +729,31 @@ export default function CentralCalendarPage({
     [combinedRecords]
   )
 
+  // Load user's Local Calendar events once per visible range + 60 days (explicit columns, no polling)
+  useEffect(() => {
+    if (!userId) {
+      setLocalEvents([])
+      return
+    }
+    let cancelled = false
+    const rangeEndPlus60 = toLocalDateKey(
+      addDaysLocal(new Date(), Math.max(60, settings.upcomingDays || 60))
+    )
+    const maxBound =
+      fetchRange.visToKey > rangeEndPlus60 ? fetchRange.visToKey : rangeEndPlus60
+    fetchLocalCalendarEvents(userId, fetchRange.visFromKey, maxBound)
+      .then((res) => {
+        if (!cancelled) setLocalEvents(res.events)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [userId, fetchRange.visFromKey, fetchRange.visToKey, settings.upcomingDays])
+
   const allUnifiedEvents = useMemo(
-    () => mergeCalendarEvents(googleEvents, slhItems),
-    [googleEvents, slhItems]
+    () => mergeCalendarEvents(googleEvents, slhItems, localEvents),
+    [googleEvents, slhItems, localEvents]
   )
 
   const filteredEvents = useMemo(() => {
@@ -861,18 +903,28 @@ export default function CentralCalendarPage({
     }
     try {
       const res = await fetch("/api/google-calendar/delete-event", {
-        method: "POST",
+        method: "DELETE",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ eventId: gId, calendarId: calId }),
+        body: JSON.stringify({ eventId: gId, calendarId: calId, fallbackCalendarIds: selectedCalendarIds }),
       })
-      if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      const verified = verifyGoogleMutationResponse({
+        isConnected,
+        isExpired,
+        hasSessionToken: Boolean(token),
+        status: res.status,
+        ok: res.ok,
+        data,
+      })
+      if (!verified.ok) {
+        if (verified.expired) setIsExpired(true)
         return {
           ok: false,
           needsGoogleCalendar: true,
-          error: "This is a Google Calendar event. Delete it in Google Calendar",
+          error: verified.error || "This is a Google Calendar event. Delete it in Google Calendar",
         }
       }
       setGoogleEvents((prev) => {
@@ -1031,34 +1083,59 @@ export default function CentralCalendarPage({
       return {}
     }
 
-    if (params.syncToGoogle && params.slhItem.google_event_id && accessToken) {
-      const res = await fetch("/api/google-calendar/update-event", {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          eventId: params.slhItem.google_event_id,
-          calendarId: params.slhItem.google_calendar_id || "primary",
-          fallbackCalendarIds: selectedCalendarIds,
-          start: params.date,
-          allDay: !params.date.includes("T"),
-        }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (res.status === 404 || data.notFound) {
+    if (params.syncToGoogle && params.slhItem.google_event_id) {
+      if (!accessToken || !isConnected || isExpired) {
         await refreshSlhAppts()
-        return { notFoundInGoogle: true }
+        toast.error("Saved in SLH, but Google Calendar is not connected. Reconnect to sync changes to Google.")
+        return {}
       }
-      if (data.movedToCalendarId) {
-        await supabase
-          .from("vault_items")
-          .update({
-            item_metadata: { ...nextMeta, google_calendar_id: data.movedToCalendarId },
-          })
-          .eq("id", params.slhItem.id)
-          .eq("user_id", userId)
+      try {
+        const res = await fetch("/api/google-calendar/update-event", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({
+            eventId: params.slhItem.google_event_id,
+            calendarId: params.slhItem.google_calendar_id || "primary",
+            fallbackCalendarIds: selectedCalendarIds,
+            start: params.date,
+            allDay: !params.date.includes("T"),
+          }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (res.status === 404 || data.notFound) {
+          await refreshSlhAppts()
+          return { notFoundInGoogle: true }
+        }
+        const verified = verifyGoogleMutationResponse({
+          isConnected,
+          isExpired,
+          hasSessionToken: Boolean(accessToken),
+          status: res.status,
+          ok: res.ok,
+          data,
+        })
+        if (!verified.ok) {
+          if (verified.expired) setIsExpired(true)
+          await refreshSlhAppts()
+          toast.error(`Saved in SLH, but Google Calendar update failed: ${verified.error}`)
+          return {}
+        }
+        if (data.movedToCalendarId) {
+          await supabase
+            .from("vault_items")
+            .update({
+              item_metadata: { ...nextMeta, google_calendar_id: data.movedToCalendarId },
+            })
+            .eq("id", params.slhItem.id)
+            .eq("user_id", userId)
+        }
+      } catch (err: any) {
+        await refreshSlhAppts()
+        toast.error(`Saved in SLH, but Google Calendar update failed: ${err?.message || "Network error"}`)
+        return {}
       }
     }
 
@@ -1122,26 +1199,186 @@ export default function CentralCalendarPage({
     toast.success("Re-created event in Google Calendar.")
   }
 
-  const handleCreateEvent = async (payload: any) => {
-    if (!accessToken) {
-      toast.error("Connect Google Calendar first to create events.")
-      return
-    }
-    const res = await fetch("/api/google-calendar/create-event", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify(payload),
+  const handleCreateEvent = async (payload: any): Promise<GoogleWriteVerificationResult> => {
+    const preCheck = verifyGoogleCreateResponse({
+      isConnected,
+      isExpired,
+      hasSessionToken: Boolean(accessToken),
+      ok: true,
+      data: { event: { id: "precheck" } },
     })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      toast.error(data.error || "Failed to create event")
-      return
+    if (!preCheck.ok) {
+      return preCheck
     }
-    toast.success("Event created in Google Calendar.")
-    loadEvents(selectedCalendarIds, calendars, fetchRange.timeMin, fetchRange.timeMax, true)
+
+    try {
+      const res = await fetch("/api/google-calendar/create-event", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify(payload),
+      })
+      const data = await res.json().catch(() => ({}))
+      const verified = verifyGoogleCreateResponse({
+        isConnected,
+        isExpired,
+        hasSessionToken: Boolean(accessToken),
+        status: res.status,
+        ok: res.ok,
+        data,
+      })
+      if (!verified.ok) {
+        if (verified.expired) setIsExpired(true)
+        return verified
+      }
+      toast.success("Event created in Google Calendar.")
+      loadEvents(selectedCalendarIds, calendars, fetchRange.timeMin, fetchRange.timeMax, true)
+      return verified
+    } catch (err: any) {
+      return verifyGoogleCreateResponse({
+        isConnected,
+        isExpired,
+        hasSessionToken: Boolean(accessToken),
+        networkError: err?.message || "Network error",
+      })
+    }
+  }
+
+  const handleCreateLocalEvent = async (
+    input: LocalCalendarEventInput
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!userId) return { ok: false, error: "Please sign in first." }
+    const res = await createLocalCalendarEvent(userId, input)
+    if (!res.ok || !res.event) {
+      toast.error(res.error || "Failed to save Local Calendar event.")
+      return { ok: false, error: res.error }
+    }
+    setLocalEvents((prev) =>
+      [...prev.filter((e) => e.id !== res.event!.id), res.event!].sort((a, b) =>
+        a.start_at.localeCompare(b.start_at)
+      )
+    )
+    window.dispatchEvent(new CustomEvent(DASHBOARD_APPOINTMENTS_CHANGED_EVENT))
+    toast.success("Saved to Local Calendar.")
+    return { ok: true }
+  }
+
+  const handleUpdateLocalEvent = async (
+    id: string,
+    input: LocalCalendarEventInput
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!userId) return { ok: false, error: "Please sign in first." }
+    const res = await updateLocalCalendarEvent(userId, id, input)
+    if (!res.ok) {
+      toast.error(res.error || "Failed to update Local Calendar event.")
+      return { ok: false, error: res.error }
+    }
+    setLocalEvents((prev) =>
+      prev.map((e) =>
+        e.id === id
+          ? {
+              ...e,
+              title: input.title,
+              start_at: input.all_day ? input.start_at.slice(0, 10) : input.start_at,
+              end_at: input.end_at
+                ? input.all_day
+                  ? input.end_at.slice(0, 10)
+                  : input.end_at
+                : null,
+              all_day: input.all_day,
+              location: input.location ?? null,
+              description: input.description ?? null,
+              reminder_minutes: input.reminder_minutes ?? null,
+              color: input.color || LOCAL_CALENDAR_COLOR,
+              updated_at: new Date().toISOString(),
+            }
+          : e
+      )
+    )
+    window.dispatchEvent(new CustomEvent(DASHBOARD_APPOINTMENTS_CHANGED_EVENT))
+    toast.success("Local Calendar event updated.")
+    return { ok: true }
+  }
+
+  const handleDeleteLocalEvent = async (localEv: LocalCalendarEvent): Promise<boolean> => {
+    if (!userId) return false
+    const res = await deleteLocalCalendarEvent(userId, localEv.id)
+    if (!res.ok) {
+      toast.error(res.error || "Failed to delete Local Calendar event.")
+      return false
+    }
+    setLocalEvents((prev) => prev.filter((e) => e.id !== localEv.id))
+    window.dispatchEvent(new CustomEvent(DASHBOARD_APPOINTMENTS_CHANGED_EVENT))
+    toast.success("Local Calendar event deleted.")
+    return true
+  }
+
+  const handleDuplicateLocalEvent = async (localEv: LocalCalendarEvent): Promise<void> => {
+    await handleCreateLocalEvent({
+      title: `${localEv.title} (Copy)`,
+      start_at: localEv.start_at,
+      end_at: localEv.end_at,
+      all_day: localEv.all_day,
+      location: localEv.location,
+      description: localEv.description,
+      reminder_minutes: localEv.reminder_minutes,
+      color: localEv.color || LOCAL_CALENDAR_COLOR,
+      recurrence: localEv.recurrence,
+    })
+  }
+
+  const handleCopyLocalToGoogle = async (
+    localEv: LocalCalendarEvent
+  ): Promise<GoogleWriteVerificationResult> => {
+    const res = await handleCreateEvent({
+      summary: localEv.title,
+      start: localEv.start_at,
+      end: localEv.end_at || localEv.start_at,
+      allDay: localEv.all_day,
+      calendarId: settings.defaultNewEventCalendarId || "primary",
+      location: localEv.location || "",
+      description: localEv.description || "",
+      reminders:
+        typeof localEv.reminder_minutes === "number" ? [localEv.reminder_minutes] : [],
+      isMedical: false,
+      includeDetails: true,
+    })
+    if (!res.ok) {
+      toast.error(res.error || "Failed to copy event to Google Calendar.")
+    }
+    return res
+  }
+
+  const handleMoveGoogleToLocal = async (
+    ev: UnifiedCalendarEvent
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!ev.googleEvent) return { ok: false, error: "Not a Google Calendar event." }
+    // Step 1: Save to Local Calendar FIRST and verify success before deleting from Google
+    const created = await handleCreateLocalEvent({
+      title: ev.title,
+      start_at: ev.allDay ? ev.dateKey : ev.startRaw,
+      end_at: ev.endRaw ? (ev.allDay ? ev.endRaw.slice(0, 10) : ev.endRaw) : null,
+      all_day: ev.allDay,
+      location: ev.location || null,
+      description: ev.description || null,
+      reminder_minutes: settings.defaultReminders?.[0] ?? 30,
+      color: LOCAL_CALENDAR_COLOR,
+    })
+    if (!created.ok) {
+      return { ok: false, error: created.error || "Could not save to Local Calendar." }
+    }
+    // Step 2: Delete from Google ONLY after Local Calendar confirmed
+    const delRes = await handleDeleteGoogleEvent(ev)
+    if (!delRes.ok) {
+      toast.warning(
+        "Saved to Local Calendar, but could not delete the original from Google Calendar. You can delete it in Google Calendar."
+      )
+      return { ok: true }
+    }
+    toast.success("Moved event to Local Calendar.")
+    return { ok: true }
   }
 
   const sectionDef = activeSection ? CALENDAR_SECTION_MAP[activeSection] : null
@@ -1251,6 +1488,11 @@ export default function CentralCalendarPage({
                     </div>
                     <div className="flex items-center justify-between gap-2 text-[11px] text-gray-400 pl-4">
                       <span className="truncate">{friendlyRange.label}</span>
+                      {ev.source === "local" && (
+                        <span className="px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-300 border border-teal-500/35 text-[9px] font-bold shrink-0">
+                          Local
+                        </span>
+                      )}
                       {ev.isAppointment && (
                         <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[9px] font-bold shrink-0">
                           In Health Appointments
@@ -1368,6 +1610,8 @@ export default function CentralCalendarPage({
                 type="button"
                 aria-label="Add Event"
                 onClick={() => {
+                  setEditingLocalEvent(null)
+                  setAddModalDestination(null)
                   setAddModalDate(selectedDayKey || todayKey)
                   setAddModalOpen(true)
                 }}
@@ -1426,6 +1670,25 @@ export default function CentralCalendarPage({
               </div>
             ) : canUseGoogleCalendar ? (
               <div className="inline-flex items-center gap-1.5 flex-wrap">
+                {settings.allowLocalCalendar !== false && (
+                  <HealthTooltip content="Add an event to your private Local Calendar (no Google account needed)">
+                    <button
+                      type="button"
+                      data-local-calendar-btn="true"
+                      aria-label="Add event to Local Calendar"
+                      onClick={() => {
+                        setEditingLocalEvent(null)
+                        setAddModalDestination("local")
+                        setAddModalDate(selectedDayKey || todayKey)
+                        setAddModalOpen(true)
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-teal-600/25 hover:bg-teal-600/35 border border-teal-400/45 text-teal-100 text-xs font-bold cursor-pointer"
+                    >
+                      <CalendarIcon className="h-3.5 w-3.5 text-teal-300" />
+                      <span>Local Calendar</span>
+                    </button>
+                  </HealthTooltip>
+                )}
                 <HealthTooltip content="Connect your Google Calendar account to view and sync events.">
                   <button
                     type="button"
@@ -1443,6 +1706,24 @@ export default function CentralCalendarPage({
                   onEditGuideText={handleOpenAdminGuideSettings}
                 />
               </div>
+            ) : settings.allowLocalCalendar !== false ? (
+              <HealthTooltip content="Add an event to your private Local Calendar (no Google account needed)">
+                <button
+                  type="button"
+                  data-local-calendar-btn="true"
+                  aria-label="Add event to Local Calendar"
+                  onClick={() => {
+                    setEditingLocalEvent(null)
+                    setAddModalDestination("local")
+                    setAddModalDate(selectedDayKey || todayKey)
+                    setAddModalOpen(true)
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-teal-600/25 hover:bg-teal-600/35 border border-teal-400/45 text-teal-100 text-xs font-bold cursor-pointer"
+                >
+                  <CalendarIcon className="h-3.5 w-3.5 text-teal-300" />
+                  <span>Local Calendar</span>
+                </button>
+              </HealthTooltip>
             ) : null}
 
             <HealthTooltip content="Open Calendar settings, Google connection, and medication display toggles.">
@@ -2522,17 +2803,43 @@ export default function CentralCalendarPage({
         onDeleteSlhAppointment={handleDeleteSlhAppointment}
         onArchiveSlhAppointment={handleArchiveSlhAppointment}
         onDeleteGoogleEvent={handleDeleteGoogleEvent}
+        isConnected={isConnected}
+        isExpired={isExpired}
+        allowLocalCalendar={settings.allowLocalCalendar !== false}
+        onEditLocalEvent={(localEv) => {
+          setEditingLocalEvent(localEv)
+          setAddModalDestination("local")
+          setAddModalDate(String(localEv.start_at || todayKey).slice(0, 10))
+          setAddModalOpen(true)
+        }}
+        onDuplicateLocalEvent={handleDuplicateLocalEvent}
+        onDeleteLocalEvent={handleDeleteLocalEvent}
+        onCopyLocalToGoogle={handleCopyLocalToGoogle}
+        onMoveGoogleToLocal={handleMoveGoogleToLocal}
       />
 
       <AddEventModal
         open={addModalOpen}
         initialDate={addModalDate}
-        onClose={() => setAddModalOpen(false)}
+        onClose={() => {
+          setAddModalOpen(false)
+          setEditingLocalEvent(null)
+          setAddModalDestination(null)
+        }}
         calendars={calendars}
         defaultCalendarId={settings.defaultNewEventCalendarId}
         defaultReminders={settings.defaultReminders}
         defaultMedical={activeSection === "health"}
+        isConnected={isConnected}
+        isExpired={isExpired}
+        allowLocalCalendar={settings.allowLocalCalendar !== false}
+        adminDefaultDestination={settings.defaultDestination || "auto"}
+        initialDestination={addModalDestination}
+        editingLocalEvent={editingLocalEvent}
+        onConnectGoogle={canUseGoogleCalendar ? handleConnect : undefined}
         onCreateEvent={handleCreateEvent}
+        onCreateLocalEvent={handleCreateLocalEvent}
+        onUpdateLocalEvent={handleUpdateLocalEvent}
       />
 
       <CalendarPdfModal

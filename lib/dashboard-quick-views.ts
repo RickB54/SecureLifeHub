@@ -14,7 +14,8 @@ import {
   mergeDashboardUpcomingAppointments,
   type DashboardAppointmentItem,
 } from "./dashboard-appointments"
-import { getActiveLocalItem } from "./user-storage"
+import { getActiveLocalItem, getActiveStorageUserId } from "./user-storage"
+import { readCachedLocalCalendarEvents } from "./local-calendar-helpers"
 import { loadPaidServices } from "@/components/app-dev-journal/PaidServicesModal"
 import {
   getRenewingSoonSubscriptions,
@@ -141,10 +142,14 @@ export function computeDashboardTodayStrip(
     ? { dosesDue: 0, medsDue: 0, totalScheduledDosesToday: 0, scheduledMedsToday: 0, hasDetailedData: false }
     : computeMedsDueToday(mergedHealth)
 
+  const cachedLocalEvents = readCachedLocalCalendarEvents(getActiveStorageUserId())
   const { todayAppointments, upcomingAppointments } = mergeDashboardUpcomingAppointments(
     mergedHealth,
     calendarEvents || [],
-    365
+    365,
+    new Date(),
+    cachedLocalEvents,
+    hideAllDetails
   )
 
   let billsDueToday = 0

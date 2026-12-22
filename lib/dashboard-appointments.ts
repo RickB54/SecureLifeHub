@@ -33,7 +33,7 @@ export interface DashboardAppointmentItem {
   daysAway: number
   status: string
   doctor: string
-  source: "health" | "google"
+  source: "health" | "google" | "local"
   googleEventId?: string | null
   sortTs: number
 }
@@ -239,7 +239,9 @@ export function mergeDashboardUpcomingAppointments(
   healthRecords: any[],
   googleEvents: any[],
   windowDays: number = 14,
-  now: Date = new Date()
+  now: Date = new Date(),
+  localCalendarEvents: any[] = [],
+  hideAllDetails: boolean = false
 ): {
   todayAppointments: DashboardAppointmentItem[]
   upcomingAppointments: DashboardAppointmentItem[]
@@ -328,6 +330,62 @@ export function mergeDashboardUpcomingAppointments(
       doctor: "",
       source: "google",
       googleEventId: evId || null,
+      sortTs,
+    })
+  }
+
+  // Merge user's Local Calendar events (labeled "Local", honoring hideAllDetails)
+  for (const loc of localCalendarEvents || []) {
+    if (!loc || !loc.start_at) continue
+    const rawTitle = String(loc.title || "Local event").trim()
+    if (!rawTitle) continue
+    const startRaw = String(loc.start_at).trim()
+    const dateKey = extractAppointmentLocalDateKey(startRaw)
+    if (!dateKey || dateKey < todayKey || dateKey > endKey) continue
+
+    const displayTitle = hideAllDetails ? "Local event" : rawTitle
+    const shortTitle = abbreviateDashboardTitle(displayTitle, 22)
+    const [y, m, d] = dateKey.split("-").map(Number)
+    const localDay = new Date(y, (m || 1) - 1, d || 1)
+    const daysAway = Math.round(
+      (Date.UTC(y, (m || 1) - 1, d || 1) - Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) /
+        86400000
+    )
+    const isToday = dateKey === todayKey
+    const isTomorrow = dateKey === tomorrowKey
+    const friendlyDate = isToday
+      ? "Today"
+      : isTomorrow
+        ? "Tomorrow"
+        : `${SHORT_DAYS[localDay.getDay()]}, ${SHORT_MONTHS[(m || 1) - 1]} ${d}`
+
+    const isAllDay = Boolean(loc.all_day) || /^\d{4}-\d{2}-\d{2}$/.test(startRaw)
+    const { label: timeLabel, minutesOfDay } = isAllDay
+      ? { label: "All day", minutesOfDay: 0 }
+      : extractAppointmentTimeLabel(startRaw)
+    const sortTs = localDay.getTime() + minutesOfDay * 60_000
+    const compactDate = formatCompactDateShort(dateKey)
+    const compactTime = formatCompactTimeShort(timeLabel)
+    const compactLine = [compactDate, compactTime, `Local: ${shortTitle}`].filter(Boolean).join(" ")
+
+    merged.push({
+      id: `local-${loc.id || `${dateKey}-${rawTitle}`}`,
+      title: displayTitle,
+      shortTitle,
+      compactLine,
+      dateRaw: startRaw,
+      dateKey,
+      timeLabel,
+      compactTime,
+      friendlyDate,
+      compactDate,
+      isToday,
+      isTomorrow,
+      daysAway,
+      status: "Local",
+      doctor: "Local",
+      source: "local",
+      googleEventId: null,
       sortTs,
     })
   }

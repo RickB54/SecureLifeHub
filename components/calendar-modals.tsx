@@ -69,6 +69,16 @@ import {
   normalizeGcalGuideConfig,
   type GoogleConnectionMode,
 } from "@/lib/google-calendar-guide"
+import {
+  GOOGLE_NOT_CONNECTED_ERROR,
+  LOCAL_CALENDAR_COLOR,
+  resolveAddEventDestination,
+  type AdminDefaultCalendarDestination,
+  type CalendarEventDestination,
+  type GoogleWriteVerificationResult,
+  type LocalCalendarEvent,
+  type LocalCalendarEventInput,
+} from "@/lib/local-calendar-helpers"
 import { GoogleCalendarHelpButton } from "./google-calendar-setup-guide"
 
 // ==============================================================================
@@ -112,6 +122,14 @@ interface EventActionSheetProps {
   onDeleteSlhAppointment?: (slhItem: SlhCalendarItem) => Promise<void>
   onArchiveSlhAppointment?: (slhItem: SlhCalendarItem) => Promise<void>
   onDeleteGoogleEvent?: (ev: UnifiedCalendarEvent) => Promise<{ ok: boolean; needsGoogleCalendar?: boolean; error?: string }>
+  isConnected?: boolean
+  isExpired?: boolean
+  allowLocalCalendar?: boolean
+  onEditLocalEvent?: (localEv: LocalCalendarEvent) => void
+  onDuplicateLocalEvent?: (localEv: LocalCalendarEvent) => Promise<void>
+  onDeleteLocalEvent?: (localEv: LocalCalendarEvent) => Promise<boolean>
+  onCopyLocalToGoogle?: (localEv: LocalCalendarEvent) => Promise<GoogleWriteVerificationResult>
+  onMoveGoogleToLocal?: (ev: UnifiedCalendarEvent) => Promise<{ ok: boolean; error?: string }>
 }
 
 export function EventActionSheet({
@@ -131,6 +149,14 @@ export function EventActionSheet({
   onDeleteSlhAppointment,
   onArchiveSlhAppointment,
   onDeleteGoogleEvent,
+  isConnected = false,
+  isExpired = false,
+  allowLocalCalendar = true,
+  onEditLocalEvent,
+  onDuplicateLocalEvent,
+  onDeleteLocalEvent,
+  onCopyLocalToGoogle,
+  onMoveGoogleToLocal,
 }: EventActionSheetProps) {
   const [linkingMode, setLinkingMode] = useState(false)
   const [selectedApptId, setSelectedApptId] = useState("")
@@ -271,6 +297,11 @@ export function EventActionSheet({
               <span className="text-[11px] font-bold uppercase tracking-wider text-gray-300">
                 {event.calendarName}
               </span>
+              {event.source === "local" && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-500/20 border border-teal-400/40 text-[10px] font-bold text-teal-200">
+                  Local
+                </span>
+              )}
               {event.isAppointment && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-bold text-emerald-300">
                   <Stethoscope className="h-3 w-3" /> In Health Appointments
@@ -958,8 +989,117 @@ export function EventActionSheet({
             </>
           )}
 
+          {event.source === "local" && event.localEvent && (
+            <>
+              {onEditLocalEvent && (
+                <HealthTooltip content="Edit this Local Calendar event">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-label="Edit local event"
+                    onClick={() => {
+                      const target = event.localEvent!
+                      onClose()
+                      onEditLocalEvent(target)
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-500/20 hover:bg-teal-500/30 border border-teal-400/40 text-xs font-bold text-teal-200 cursor-pointer disabled:opacity-50"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" /> Edit
+                  </button>
+                </HealthTooltip>
+              )}
+              {onDuplicateLocalEvent && (
+                <HealthTooltip content="Create a duplicate copy in your Local Calendar">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-label="Duplicate local event"
+                    onClick={async () => {
+                      setBusy(true)
+                      try {
+                        await onDuplicateLocalEvent(event.localEvent!)
+                        onClose()
+                      } finally {
+                        setBusy(false)
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 cursor-pointer disabled:opacity-50"
+                  >
+                    <Copy className="h-3.5 w-3.5" /> Duplicate
+                  </button>
+                </HealthTooltip>
+              )}
+              {onCopyLocalToGoogle && isConnected && !isExpired && (
+                <HealthTooltip content="Copy this local event to your Google Calendar (keeps your local copy)">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-label="Copy to Google Calendar"
+                    onClick={async () => {
+                      if (!window.confirm(`Copy "${event.title}" to your Google Calendar?`)) return
+                      setBusy(true)
+                      try {
+                        const res = await onCopyLocalToGoogle(event.localEvent!)
+                        if (res.ok) onClose()
+                      } finally {
+                        setBusy(false)
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600/25 hover:bg-blue-600/35 border border-blue-400/40 text-xs font-bold text-blue-200 cursor-pointer disabled:opacity-50"
+                  >
+                    <CalendarPlus className="h-3.5 w-3.5" /> Copy to Google Calendar
+                  </button>
+                </HealthTooltip>
+              )}
+              {onDeleteLocalEvent && (
+                <HealthTooltip content="Delete this Local Calendar event permanently">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-label="Delete local event permanently"
+                    onClick={async () => {
+                      if (!window.confirm(`Delete Local Calendar event "${event.title}" permanently?`)) return
+                      setBusy(true)
+                      try {
+                        const ok = await onDeleteLocalEvent(event.localEvent!)
+                        if (ok) onClose()
+                      } finally {
+                        setBusy(false)
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-red-600/20 hover:bg-red-600/35 border border-red-500/40 text-xs font-bold text-red-300 cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Delete
+                  </button>
+                </HealthTooltip>
+              )}
+            </>
+          )}
+
           {event.googleEvent && (
             <>
+              {onMoveGoogleToLocal && allowLocalCalendar && (
+                <HealthTooltip content="Save a copy in your Local Calendar and remove it from Google Calendar only after saving succeeds">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-label="Move to Local Calendar"
+                    onClick={async () => {
+                      if (!window.confirm(`Move "${event.title}" to your Local Calendar? It will only be deleted from Google Calendar after Local Calendar confirms saving.`)) return
+                      setBusy(true)
+                      try {
+                        const res = await onMoveGoogleToLocal(event)
+                        if (res.ok) onClose()
+                      } finally {
+                        setBusy(false)
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/35 text-xs font-bold text-teal-200 cursor-pointer disabled:opacity-50"
+                  >
+                    <CalendarPlus className="h-3.5 w-3.5" /> Move to Local Calendar
+                  </button>
+                </HealthTooltip>
+              )}
               {event.googleEvent.htmlLink && (
                 <HealthTooltip content="Open this event in Google Calendar">
                   <a
@@ -1040,6 +1180,13 @@ interface AddEventModalProps {
   defaultCalendarId: string
   defaultReminders: number[]
   defaultMedical?: boolean
+  isConnected?: boolean
+  isExpired?: boolean
+  allowLocalCalendar?: boolean
+  adminDefaultDestination?: AdminDefaultCalendarDestination
+  initialDestination?: CalendarEventDestination | null
+  editingLocalEvent?: LocalCalendarEvent | null
+  onConnectGoogle?: () => void
   onCreateEvent: (payload: {
     summary: string
     start: string
@@ -1051,7 +1198,9 @@ interface AddEventModalProps {
     reminders: number[]
     isMedical: boolean
     includeDetails: boolean
-  }) => Promise<void>
+  }) => Promise<GoogleWriteVerificationResult>
+  onCreateLocalEvent?: (input: LocalCalendarEventInput) => Promise<{ ok: boolean; error?: string }>
+  onUpdateLocalEvent?: (id: string, input: LocalCalendarEventInput) => Promise<{ ok: boolean; error?: string }>
 }
 
 export function AddEventModal({
@@ -1062,9 +1211,27 @@ export function AddEventModal({
   defaultCalendarId,
   defaultReminders,
   defaultMedical = false,
+  isConnected = false,
+  isExpired = false,
+  allowLocalCalendar = true,
+  adminDefaultDestination = "auto",
+  initialDestination = null,
+  editingLocalEvent = null,
+  onConnectGoogle,
   onCreateEvent,
+  onCreateLocalEvent,
+  onUpdateLocalEvent,
 }: AddEventModalProps) {
   const writableCals = calendars.filter(isWritableCalendar)
+  const resolvedDest = resolveAddEventDestination({
+    isConnected,
+    isExpired,
+    adminDefaultDestination,
+    allowLocalCalendar,
+    forcedDestination: editingLocalEvent ? "local" : initialDestination,
+  })
+
+  const [destination, setDestination] = useState<CalendarEventDestination>(resolvedDest.destination)
   const [title, setTitle] = useState("")
   const [dateStr, setDateStr] = useState(initialDate)
   const [startTime, setStartTime] = useState("09:00")
@@ -1077,22 +1244,74 @@ export function AddEventModal({
   const [isMedical, setIsMedical] = useState(defaultMedical)
   const [includeDetails, setIncludeDetails] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
 
   useEffect(() => {
     if (open) {
-      setDateStr(initialDate || new Date().toISOString().slice(0, 10))
-      setTitle(defaultMedical ? "Doctor appointment" : "")
-      setIsMedical(defaultMedical)
-      setIncludeDetails(false)
-      const fallbackCal =
-        writableCals.find((c) => c.id === defaultCalendarId)?.id ||
-        writableCals.find((c) => c.primary)?.id ||
-        writableCals[0]?.id ||
-        "primary"
-      setCalendarId(fallbackCal)
-      setReminderVal(String(defaultReminders[0] ?? 30))
+      setSubmitError(null)
+      if (editingLocalEvent) {
+        setDestination("local")
+        setTitle(editingLocalEvent.title || "")
+        setAllDay(Boolean(editingLocalEvent.all_day))
+        setDateStr(String(editingLocalEvent.start_at || initialDate).slice(0, 10))
+        if (!editingLocalEvent.all_day && editingLocalEvent.start_at?.includes("T")) {
+          setStartTime(editingLocalEvent.start_at.slice(11, 16) || "09:00")
+        } else {
+          setStartTime("09:00")
+        }
+        if (!editingLocalEvent.all_day && editingLocalEvent.end_at?.includes("T")) {
+          setEndTime(editingLocalEvent.end_at.slice(11, 16) || "10:00")
+        } else {
+          setEndTime("10:00")
+        }
+        setLocation(editingLocalEvent.location || "")
+        setDescription(editingLocalEvent.description || "")
+        setReminderVal(
+          editingLocalEvent.reminder_minutes !== null && editingLocalEvent.reminder_minutes !== undefined
+            ? String(editingLocalEvent.reminder_minutes)
+            : String(defaultReminders[0] ?? 30)
+        )
+        setIsMedical(false)
+        setIncludeDetails(true)
+      } else {
+        const nextDest = resolveAddEventDestination({
+          isConnected,
+          isExpired,
+          adminDefaultDestination,
+          allowLocalCalendar,
+          forcedDestination: initialDestination,
+        })
+        setDestination(nextDest.destination)
+        setDateStr(initialDate || new Date().toISOString().slice(0, 10))
+        setTitle(defaultMedical && nextDest.destination === "google" ? "Doctor appointment" : "")
+        setAllDay(false)
+        setStartTime("09:00")
+        setEndTime("10:00")
+        setLocation("")
+        setDescription("")
+        setIsMedical(defaultMedical && nextDest.destination === "google")
+        setIncludeDetails(false)
+        const fallbackCal =
+          writableCals.find((c) => c.id === defaultCalendarId)?.id ||
+          writableCals.find((c) => c.primary)?.id ||
+          writableCals[0]?.id ||
+          "primary"
+        setCalendarId(fallbackCal)
+        setReminderVal(String(defaultReminders[0] ?? 30))
+      }
     }
-  }, [open, initialDate, defaultCalendarId, defaultMedical])
+  }, [
+    open,
+    initialDate,
+    defaultCalendarId,
+    defaultMedical,
+    isConnected,
+    isExpired,
+    allowLocalCalendar,
+    adminDefaultDestination,
+    initialDestination,
+    editingLocalEvent,
+  ])
 
   if (!open) return null
 
@@ -1110,18 +1329,66 @@ export function AddEventModal({
     { value: "1440", label: "1 day before" },
   ]
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const buildLocalInput = (): LocalCalendarEventInput => {
+    const start_at = allDay ? dateStr : `${dateStr}T${startTime}:00`
+    const end_at = allDay ? dateStr : `${dateStr}T${endTime}:00`
+    const mins = parseInt(reminderVal, 10)
+    return {
+      title: title.trim() || "New Event",
+      start_at,
+      end_at,
+      all_day: allDay,
+      location: location.trim() || null,
+      description: description.trim() || null,
+      reminder_minutes: Number.isFinite(mins) ? mins : null,
+      color: LOCAL_CALENDAR_COLOR,
+      recurrence: null,
+    }
+  }
+
+  const handleSaveToLocal = async () => {
     if (!dateStr) {
-      toast.error("Please select a date.")
+      setSubmitError("Please select a date.")
       return
     }
     setSaving(true)
+    setSubmitError(null)
+    try {
+      const input = buildLocalInput()
+      const res = editingLocalEvent && onUpdateLocalEvent
+        ? await onUpdateLocalEvent(editingLocalEvent.id, input)
+        : onCreateLocalEvent
+          ? await onCreateLocalEvent(input)
+          : { ok: false, error: "Local Calendar is not available." }
+
+      if (res.ok) {
+        onClose()
+      } else {
+        setSubmitError(res.error || "Failed to save to Local Calendar.")
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!dateStr) {
+      setSubmitError("Please select a date.")
+      return
+    }
+    if (destination === "local") {
+      await handleSaveToLocal()
+      return
+    }
+
+    setSaving(true)
+    setSubmitError(null)
     try {
       const start = allDay ? dateStr : `${dateStr}T${startTime}:00`
       const end = allDay ? dateStr : `${dateStr}T${endTime}:00`
       const mins = parseInt(reminderVal, 10)
-      await onCreateEvent({
+      const res = await onCreateEvent({
         summary: isMedical && !includeDetails ? "Doctor appointment" : title.trim() || "New Event",
         start,
         end,
@@ -1133,11 +1400,20 @@ export function AddEventModal({
         isMedical,
         includeDetails,
       })
-      onClose()
+      if (res?.ok) {
+        onClose()
+      } else {
+        // Keep form open and preserve all typed fields on any error
+        setSubmitError(res?.error || GOOGLE_NOT_CONNECTED_ERROR)
+      }
+    } catch (err: any) {
+      setSubmitError(err?.message || GOOGLE_NOT_CONNECTED_ERROR)
     } finally {
       setSaving(false)
     }
   }
+
+  const googleEnabled = Boolean(isConnected && !isExpired)
 
   return (
     <div
@@ -1150,42 +1426,160 @@ export function AddEventModal({
       >
         <div className="flex items-center justify-between border-b border-white/10 pb-3">
           <h3 className="text-base font-black text-white flex items-center gap-2">
-            <Plus className="h-4 w-4 text-blue-400" /> Add Event
+            <Plus className="h-4 w-4 text-blue-400" />{" "}
+            {editingLocalEvent ? "Edit Local Event" : "Add Event"}
           </h3>
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close Add Event modal"
             className="p-1.5 rounded-xl hover:bg-white/10 text-gray-400 hover:text-white cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
+        {/* Destination Selector (connected) OR Local Calendar banner (unconnected) */}
+        {!editingLocalEvent && (
+          googleEnabled ? (
+            allowLocalCalendar ? (
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-bold uppercase text-gray-400 block">
+                  Save to
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <HealthTooltip content="Create this event in your connected Google Calendar">
+                    <button
+                      type="button"
+                      aria-label="Save to Google Calendar"
+                      onClick={() => {
+                        setDestination("google")
+                        setSubmitError(null)
+                      }}
+                      className={`py-2 px-3 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                        destination === "google"
+                          ? "bg-blue-600/25 border-blue-400/60 text-blue-100"
+                          : "bg-black/40 border-white/10 text-gray-400 hover:text-white"
+                      }`}
+                    >
+                      Google Calendar
+                    </button>
+                  </HealthTooltip>
+                  <HealthTooltip content="Save only inside this app (never sent to Google Calendar)">
+                    <button
+                      type="button"
+                      aria-label="Save to Local Calendar"
+                      onClick={() => {
+                        setDestination("local")
+                        setIsMedical(false)
+                        setSubmitError(null)
+                      }}
+                      className={`py-2 px-3 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                        destination === "local"
+                          ? "bg-teal-600/25 border-teal-400/60 text-teal-100"
+                          : "bg-black/40 border-white/10 text-gray-400 hover:text-white"
+                      }`}
+                    >
+                      Local Calendar
+                    </button>
+                  </HealthTooltip>
+                </div>
+              </div>
+            ) : null
+          ) : (
+            <div
+              data-local-only-banner="true"
+              className="p-3 rounded-2xl bg-teal-500/10 border border-teal-400/35 text-xs text-teal-100 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 font-bold text-teal-200">
+                  <span className="h-2.5 w-2.5 rounded-full bg-teal-400 inline-block" />
+                  Local Calendar
+                </span>
+                {onConnectGoogle && (
+                  <HealthTooltip content="Connect your Google account so you can also save events to Google Calendar">
+                    <button
+                      type="button"
+                      onClick={onConnectGoogle}
+                      aria-label="Connect Google Calendar"
+                      className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      Connect Google Calendar
+                    </button>
+                  </HealthTooltip>
+                )}
+              </div>
+              <p className="text-[11px] text-teal-100/85">
+                Saved on this app only. Connect Google Calendar to also use Google.
+              </p>
+            </div>
+          )
+        )}
+
+        {/* Clear Error Banner with Recovery Buttons (never drops form data) */}
+        {submitError && (
+          <div
+            role="alert"
+            data-add-event-error="true"
+            className="p-3 rounded-2xl bg-rose-500/15 border border-rose-400/45 text-xs text-rose-100 space-y-2.5"
+          >
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 text-rose-300 shrink-0 mt-0.5" />
+              <span className="leading-snug">{submitError}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {onConnectGoogle && (
+                <button
+                  type="button"
+                  onClick={onConnectGoogle}
+                  aria-label="Connect Google Calendar"
+                  className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
+                >
+                  Connect Google Calendar
+                </button>
+              )}
+              {allowLocalCalendar && onCreateLocalEvent && destination === "google" && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleSaveToLocal()}
+                  aria-label="Save to Local Calendar"
+                  className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Save to Local Calendar
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="space-y-3 text-xs">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <label className="inline-flex items-center gap-2 text-gray-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={isMedical}
-                onChange={(e) => {
-                  const checked = e.target.checked
-                  setIsMedical(checked)
-                  if (checked && !includeDetails) setTitle("Doctor appointment")
-                }}
-              />
-              <span className="font-semibold">Medical appointment (generic Google title)</span>
-            </label>
-            {isMedical && (
-              <label className="inline-flex items-center gap-1.5 text-amber-300 cursor-pointer">
+          {destination === "google" && (
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <label className="inline-flex items-center gap-2 text-gray-300 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={includeDetails}
-                  onChange={(e) => setIncludeDetails(e.target.checked)}
+                  checked={isMedical}
+                  onChange={(e) => {
+                    const checked = e.target.checked
+                    setIsMedical(checked)
+                    if (checked && !includeDetails) setTitle("Doctor appointment")
+                  }}
                 />
-                <span>Include details</span>
+                <span className="font-semibold">Medical appointment (generic Google title)</span>
               </label>
-            )}
-          </div>
+              {isMedical && (
+                <label className="inline-flex items-center gap-1.5 text-amber-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeDetails}
+                    onChange={(e) => setIncludeDetails(e.target.checked)}
+                  />
+                  <span>Include details</span>
+                </label>
+              )}
+            </div>
+          )}
 
           <div>
             <label className="text-[10px] font-bold uppercase text-gray-400 block mb-1">Title</label>
@@ -1243,15 +1637,27 @@ export function AddEventModal({
           </label>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <SmartSelect
-              compact
-              fieldKey="calendar_target"
-              label="Calendar (Writable)"
-              value={calendarId}
-              onChange={setCalendarId}
-              defaults={calOptions.length > 0 ? calOptions : [{ value: "primary", label: "Primary" }]}
-              placeholder="Select calendar..."
-            />
+            {destination === "google" ? (
+              <SmartSelect
+                compact
+                fieldKey="calendar_target"
+                label="Calendar (Writable)"
+                value={calendarId}
+                onChange={setCalendarId}
+                defaults={calOptions.length > 0 ? calOptions : [{ value: "primary", label: "Primary" }]}
+                placeholder="Select calendar..."
+              />
+            ) : (
+              <div>
+                <label className="text-[10px] font-bold uppercase text-gray-400 block mb-1">
+                  Calendar
+                </label>
+                <div className="px-3 py-2 rounded-xl bg-teal-500/10 border border-teal-400/35 text-teal-200 font-bold flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-teal-400 inline-block shrink-0" />
+                  <span>Local Calendar</span>
+                </div>
+              </div>
+            )}
             <SmartSelect
               compact
               fieldKey="calendar_reminder"
@@ -1298,9 +1704,19 @@ export function AddEventModal({
             <button
               type="submit"
               disabled={saving}
-              className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold cursor-pointer"
+              className={`px-5 py-2 rounded-xl disabled:opacity-50 text-white font-bold cursor-pointer ${
+                destination === "local"
+                  ? "bg-teal-600 hover:bg-teal-500"
+                  : "bg-blue-600 hover:bg-blue-500"
+              }`}
             >
-              {saving ? "Creating..." : "Create in Google Calendar"}
+              {saving
+                ? "Saving..."
+                : editingLocalEvent
+                  ? "Save Local Event"
+                  : destination === "local"
+                    ? "Save to Local Calendar"
+                    : "Create in Google Calendar"}
             </button>
           </div>
         </form>
@@ -1850,6 +2266,60 @@ export function CalendarSettingsDrawer({
                   className="w-full px-3 py-2 rounded-xl bg-black border border-white/15 text-xs text-white focus:outline-none focus:border-blue-400"
                 />
               </HealthTooltip>
+            </div>
+
+            <div className="pt-2 border-t border-white/10 space-y-2.5">
+              <div className="space-y-1">
+                <label
+                  htmlFor="gcal-admin-default-destination"
+                  className="block text-xs font-bold text-white"
+                >
+                  Default destination
+                </label>
+                <HealthTooltip content="Default calendar destination when users add a new event">
+                  <select
+                    id="gcal-admin-default-destination"
+                    aria-label="Default destination for new calendar events"
+                    value={settings.defaultDestination || "auto"}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        ...settings,
+                        defaultDestination: e.target.value as AdminDefaultCalendarDestination,
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-xl bg-black border border-white/15 text-xs text-white focus:outline-none focus:border-blue-400"
+                  >
+                    <option value="auto">Auto: Google if connected else Local</option>
+                    <option value="always_local">Always Local</option>
+                    <option value="always_google">Always Google</option>
+                  </select>
+                </HealthTooltip>
+              </div>
+
+              <label className="flex items-start justify-between gap-3 cursor-pointer">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white">
+                    Allow users to use Local Calendar
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                    On by default. Lets users store private events in this app without connecting Google.
+                  </p>
+                </div>
+                <HealthTooltip content="Enable or disable the built-in Local Calendar for users">
+                  <input
+                    type="checkbox"
+                    aria-label="Allow users to use Local Calendar"
+                    checked={settings.allowLocalCalendar !== false}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        ...settings,
+                        allowLocalCalendar: e.target.checked,
+                      })
+                    }
+                    className="mt-0.5 h-4 w-4 accent-teal-500 cursor-pointer shrink-0"
+                  />
+                </HealthTooltip>
+              </label>
             </div>
           </div>
         )}

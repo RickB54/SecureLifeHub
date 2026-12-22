@@ -484,19 +484,32 @@ export async function buildPerAppBackup(opts: BuildBackupOptions): Promise<SlhMu
         const parsed = readParsedLocal(userId, k)
         if (parsed !== null) localKeys[k] = clean(parsed)
       }
-      const appSetRes = await supabase
-        .from("app_settings")
-        .select("calendar_settings")
-        .eq("user_id", userId)
-        .maybeSingle()
+      const [appSetRes, localEvRes] = await Promise.all([
+        supabase
+          .from("app_settings")
+          .select("calendar_settings")
+          .eq("user_id", userId)
+          .maybeSingle(),
+        supabase
+          .from("calendar_local_events")
+          .select("id, title, start_at, end_at, all_day, location, description, reminder_minutes, color, recurrence, created_at, updated_at")
+          .eq("user_id", userId),
+      ])
       const calSettings = appSetRes.data?.calendar_settings ? clean(appSetRes.data.calendar_settings) : null
+      const localEvents = clean(localEvRes.data || [])
+      const supabaseTables: Record<string, any[]> = {}
+      if (calSettings) supabaseTables.app_settings_calendar = [calSettings]
+      if (localEvents.length > 0) supabaseTables.calendar_local_events = localEvents
       apps[appId] = {
         appId,
         label,
-        summary: calSettings || Object.keys(localKeys).length > 0 ? "Calendar settings & section mapping (OAuth tokens excluded)" : "No custom settings",
-        counts: { settingsKeys: Object.keys(localKeys).length + (calSettings ? 1 : 0) },
+        summary: `${localEvents.length} local event(s)${calSettings || Object.keys(localKeys).length > 0 ? " + calendar settings (OAuth tokens excluded)" : ""}`,
+        counts: {
+          localEvents: localEvents.length,
+          settingsKeys: Object.keys(localKeys).length + (calSettings ? 1 : 0),
+        },
         localKeys,
-        supabaseTables: calSettings ? { app_settings_calendar: [calSettings] } : {},
+        supabaseTables,
       }
       continue
     }
@@ -684,6 +697,7 @@ export async function restoreSelectedApps(opts: RestoreSelectedOptions): Promise
       await upsertUserRows("todo_items", appPayload.supabaseTables.todo_items)
       await upsertUserRows("showcase_collections", appPayload.supabaseTables.showcase_collections)
       await upsertUserRows("showcase_items", appPayload.supabaseTables.showcase_items)
+      await upsertUserRows("calendar_local_events", appPayload.supabaseTables.calendar_local_events)
       if (Array.isArray(appPayload.supabaseTables.showcase_settings) && appPayload.supabaseTables.showcase_settings.length > 0) {
         await supabase
           .from("showcase_settings")

@@ -20,6 +20,12 @@ import {
   DEFAULT_GCAL_GUIDE_CONFIG,
   type GoogleCalendarGuideConfig,
 } from "./google-calendar-guide"
+import {
+  LOCAL_CALENDAR_COLOR,
+  LOCAL_CALENDAR_NAME,
+  type AdminDefaultCalendarDestination,
+  type LocalCalendarEvent,
+} from "./local-calendar-helpers"
 
 export type CalendarSectionKey =
   | "health"
@@ -82,6 +88,10 @@ export interface CalendarAppSettings {
   showMedicationsOnCalendar?: boolean
   /** Admin-configurable Google Calendar setup guide mode, app name, and contact line. */
   googleGuideConfig?: GoogleCalendarGuideConfig
+  /** Admin setting: default destination when creating events ("auto" | "always_local" | "always_google"). */
+  defaultDestination?: AdminDefaultCalendarDestination
+  /** Admin setting: allow users to create and use Local Calendar events (default ON). */
+  allowLocalCalendar?: boolean
 }
 
 export const DEFAULT_CALENDAR_SETTINGS: CalendarAppSettings = {
@@ -94,6 +104,8 @@ export const DEFAULT_CALENDAR_SETTINGS: CalendarAppSettings = {
   includeMedicationReminders: false,
   showMedicationsOnCalendar: false,
   googleGuideConfig: DEFAULT_GCAL_GUIDE_CONFIG,
+  defaultDestination: "auto",
+  allowLocalCalendar: true,
 }
 
 export function loadSectionCalendarMapping(): SectionCalendarMapping {
@@ -753,23 +765,26 @@ export interface UnifiedCalendarEvent {
   description?: string
   calendarName: string
   calendarColor: string
-  source: "google" | "slh" | "linked"
+  source: "google" | "slh" | "linked" | "local"
   googleEvent?: GoogleCalendarEventItem
   slhItem?: SlhCalendarItem
+  localEvent?: LocalCalendarEvent
   isAppointment: boolean
   timeDiffers: boolean
   hasConflict: boolean
 }
 
 /**
- * Merges Google Calendar events and SLH items:
+ * Merges Google Calendar events, SLH items, and Local Calendar events:
  * - Linked items (matching google_event_id) appear ONCE as source="linked".
+ * - Local Calendar events appear as source="local" with a distinct color and "Local" badge.
  * - Detects time drift between Google and SLH (> 2 minutes difference).
  * - Flags overlapping timed events with hasConflict=true.
  */
 export function mergeCalendarEvents(
   googleEvents: GoogleCalendarEventItem[],
-  slhItems: SlhCalendarItem[]
+  slhItems: SlhCalendarItem[],
+  localEvents: LocalCalendarEvent[] = []
 ): UnifiedCalendarEvent[] {
   const slhByGoogleId = new Map<string, SlhCalendarItem>()
   for (const s of slhItems) {
@@ -863,6 +878,41 @@ export function mergeCalendarEvents(
       source: "slh",
       slhItem: s,
       isAppointment: !!s.isAppointment,
+      timeDiffers: false,
+      hasConflict: false,
+    })
+  }
+
+  // Local Calendar events (private per user, never connected to Google)
+  for (const loc of localEvents || []) {
+    if (!loc || !loc.id || !loc.start_at) continue
+    const allDay = Boolean(loc.all_day)
+    const startRaw = allDay ? String(loc.start_at).slice(0, 10) : String(loc.start_at)
+    const endRaw = loc.end_at
+      ? allDay
+        ? String(loc.end_at).slice(0, 10)
+        : String(loc.end_at)
+      : undefined
+    const dateKey = getDateKeyFromIso(startRaw, allDay)
+    const startTs = getSortTimestamp(startRaw, allDay)
+    const endTs = endRaw ? getSortTimestamp(endRaw, allDay) : startTs + 60 * 60 * 1000
+
+    unified.push({
+      uid: `local-${loc.id}`,
+      title: loc.title || "(No Title)",
+      dateKey,
+      startRaw,
+      endRaw,
+      startTs,
+      endTs,
+      allDay,
+      location: loc.location || undefined,
+      description: loc.description || undefined,
+      calendarName: LOCAL_CALENDAR_NAME,
+      calendarColor: loc.color || LOCAL_CALENDAR_COLOR,
+      source: "local",
+      localEvent: loc,
+      isAppointment: false,
       timeDiffers: false,
       hasConflict: false,
     })

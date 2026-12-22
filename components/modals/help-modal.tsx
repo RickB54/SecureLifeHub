@@ -1074,6 +1074,15 @@ const HELP_PAGES: HelpPage[] = [
                         <p>
                             <strong>Troubleshooting:</strong> No events showing (check the right account and calendar are selected, then Refresh); &ldquo;Access blocked&rdquo; or &ldquo;Error 403 access_denied&rdquo; (the owner needs to add your email as a tester); connection stopped working after about a week (tap Reconnect; this happens while the app is in testing mode); work or school Google accounts may block third-party apps (use a personal account).
                         </p>
+                        <p>
+                            <strong>No Google account?</strong> Use the <strong>Local Calendar</strong>. It lives only in this app and is not connected to Google.
+                        </p>
+                    </div>
+                    <div id="help-local-calendar" className="p-4 rounded-xl bg-teal-500/10 border border-teal-400/30 space-y-1.5 scroll-mt-6">
+                        <strong className="text-teal-200 block text-sm">Local Calendar (No Google Account Needed)</strong>
+                        <p>
+                            Every user has a private <strong>Local Calendar</strong> stored in their own Secure Life Hub account (never sent to Google Calendar, Dr. AI, or other users). Unconnected users default to Local Calendar automatically and can add, edit, duplicate, and delete events right from the Calendar page; connected users can switch destinations in <strong>Add Event</strong>, copy a local event to Google, or move a Google event to Local Calendar. Local events appear in Month, Week, Year, Upcoming, Today, and Coming up (labeled &ldquo;Local&rdquo;, respecting Hide Details) and are included in Data Management export and App Backup.
+                        </p>
                     </div>
                 </div>
             </div>

@@ -268,6 +268,14 @@ export function GoogleCalendarGuideModal({
             </div>
           )}
 
+          {/* No Google account? Local Calendar option */}
+          <div className="p-3.5 rounded-2xl bg-teal-500/10 border border-teal-400/30 space-y-1">
+            <div className="font-bold text-teal-200">No Google account?</div>
+            <p className="text-slate-200">
+              Use the Local Calendar. It lives only in this app and is not connected to Google.
+            </p>
+          </div>
+
           {/* To stop sharing */}
           <div className="p-3.5 rounded-2xl bg-white/[0.04] border border-white/10 space-y-1.5">
             <div className="font-bold text-white">To stop sharing</div>
