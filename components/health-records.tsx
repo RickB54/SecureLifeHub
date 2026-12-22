@@ -3882,6 +3882,42 @@ export default function HealthDashboard({ records, addItem, updateItem, deleteIt
                     theme={theme}
                     existingAppointments={upcomingAppts}
                     onScheduleAppointment={openNewAppointmentModal}
+                    onAddEventAsAppointment={(ev) => {
+                        const summary = String(ev.summary || "").trim()
+                        const atParts = summary.split("@").map((s) => s.trim())
+                        const rawDocPart = atParts[0] || summary
+                        const rawFacPart = atParts.length > 1 ? atParts[1] : ""
+                        const matchedDoc = savedDoctors.find((d) => {
+                            const clean = d.name.replace(/^dr\.?\s+/i, "").trim().toLowerCase()
+                            return clean.length >= 3 && summary.toLowerCase().includes(clean)
+                        })
+                        const matchedFac = savedFacilities.find((f) => {
+                            const target = (rawFacPart || ev.location || summary).toLowerCase()
+                            return f.name.trim().length >= 3 && target.includes(f.name.trim().toLowerCase())
+                        })
+                        const drMatch = rawDocPart.match(/\b(Dr\.?\s+[A-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+)?)/)
+                        const startRaw = String(ev.start?.dateTime || ev.start?.date || "")
+                        const parsedDate = startRaw ? new Date(startRaw.length === 10 ? `${startRaw}T09:00:00` : startRaw) : new Date()
+                        const formattedDate = isNaN(parsedDate.getTime()) ? formatForDateTimeInput(new Date()) : formatForDateTimeInput(parsedDate)
+
+                        setEditingVital(null)
+                        setApptFormData({
+                            title: summary,
+                            notes: ev.description ? `${ev.description}\n(Imported from Google Calendar)` : "Imported from Google Calendar",
+                            doctor: matchedDoc?.name || (drMatch ? drMatch[1] : ""),
+                            doctor_id: matchedDoc?.id || null,
+                            facility_id: matchedFac?.id || null,
+                            facility_name: matchedFac?.name || rawFacPart || "",
+                            location: ev.location || matchedFac?.address || rawFacPart || "",
+                            specialty: matchedDoc?.specialty || "",
+                            date: formattedDate,
+                            status: "Scheduled",
+                            date_approx: false,
+                        })
+                        setApptPastMode(isAppointmentDateInPast(formattedDate))
+                        setAddModalType('appointment')
+                        setShowAddModal(true)
+                    }}
                     onEventsLoaded={setGoogleCalendarEvents}
                     onConnectionChange={setIsGCalConnected}
                     collapseCommand={apptGcalCollapseCmd}

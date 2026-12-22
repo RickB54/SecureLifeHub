@@ -58,6 +58,9 @@ import { HealthHubSettingsModal } from "@/components/health-ui/health-hub-settin
 import { useHealthHubSettings } from "@/lib/health-hub-settings"
 import { isAppointmentUpcoming } from "@/lib/health-appointments"
 import { isRecordArchived } from "@/lib/health-archive"
+import { getSharedCalendarCache } from "@/lib/calendar-section-config"
+import { getActiveLocalItem } from "@/lib/user-storage"
+import type { GoogleCalendarEventItem } from "@/lib/google-calendar"
 import DoctorVisitHub from "./DoctorVisitHub"
 import {
   CorrespondenceLogModal,
@@ -297,35 +300,192 @@ export function VisitModeScreen({
     return appointments.filter((a) => isAppointmentUpcoming(a))
   }, [appointments])
 
+  const pastAppointments = useMemo(() => {
+    return appointments
+      .filter((a) => !upcomingAppointments.some((u) => u.id === a.id))
+      .slice()
+      .reverse()
+  }, [appointments, upcomingAppointments])
+
+  const allDoctorsSorted = useMemo(() => {
+    const byName = new Map<string, (typeof doctors)[number]>()
+    for (const d of doctors) {
+      const k = d.name.trim().toLowerCase()
+      if (k && !byName.has(k)) byName.set(k, d)
+    }
+    return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name))
+  }, [doctors])
+
+  // Cached Google Calendar upcoming events (zero extra queries — reuses shared/dashboard cache)
+  const [gcalEvents, setGcalEvents] = useState<GoogleCalendarEventItem[]>([])
+  const [savingGcalAsAppt, setSavingGcalAsAppt] = useState(false)
+
+  useEffect(() => {
+    const todayIso = getLocalTodayIso()
+    let rawEvents: GoogleCalendarEventItem[] = []
+    const shared = getSharedCalendarCache(userId)
+    if (shared && Array.isArray(shared.events) && shared.events.length > 0) {
+      rawEvents = shared.events
+    } else {
+      try {
+        const persisted = JSON.parse(getActiveLocalItem("slh_dashboard_gcal_cache_v1") || "null")
+        if (persisted && Array.isArray(persisted.events)) {
+          rawEvents = persisted.events
+        }
+      } catch {}
+    }
+    const upcoming = rawEvents
+      .filter((ev) => {
+        const startStr = String(ev?.start?.dateTime || ev?.start?.date || "").slice(0, 10)
+        return startStr >= todayIso
+      })
+      .sort((a, b) =>
+        String(a?.start?.dateTime || a?.start?.date || "").localeCompare(
+          String(b?.start?.dateTime || b?.start?.date || "")
+        )
+      )
+    setGcalEvents(upcoming)
+  }, [userId])
+
   // Auto-select next upcoming appointment on first load
   useEffect(() => {
     if (selectedVisitId !== "auto") return
     if (upcomingAppointments.length > 0) {
       setSelectedVisitId(upcomingAppointments[0].id)
+    } else if (gcalEvents.length > 0) {
+      setSelectedVisitId(`gcal:${gcalEvents[0].id}`)
     } else if (appointments.length > 0) {
       setSelectedVisitId(appointments[appointments.length - 1].id)
     } else {
       setSelectedVisitId("quick")
     }
-  }, [selectedVisitId, upcomingAppointments, appointments])
+  }, [selectedVisitId, upcomingAppointments, gcalEvents, appointments])
 
   const activeAppointment = useMemo(
-    () => (selectedVisitId && selectedVisitId !== "quick" && selectedVisitId !== "auto" ? appointments.find((a) => a.id === selectedVisitId) || null : null),
+    () =>
+      selectedVisitId &&
+      selectedVisitId !== "quick" &&
+      selectedVisitId !== "auto" &&
+      !selectedVisitId.startsWith("gcal:") &&
+      !selectedVisitId.startsWith("doc:")
+        ? appointments.find((a) => a.id === selectedVisitId) || null
+        : null,
     [appointments, selectedVisitId]
   )
 
-  const activeDoctorName = activeAppointment?.item_metadata?.doctor || "Quick Visit"
-  const activeApptDateRaw = String(activeAppointment?.item_metadata?.date || "")
-  const activeReason = activeAppointment?.item_metadata?.reason || activeAppointment?.title || "Doctor Visit"
+  const activeGcalEvent = useMemo(
+    () =>
+      selectedVisitId.startsWith("gcal:")
+        ? gcalEvents.find((ev) => `gcal:${ev.id}` === selectedVisitId) || null
+        : null,
+    [gcalEvents, selectedVisitId]
+  )
+
+  const activeSelectedDoctor = useMemo(
+    () =>
+      selectedVisitId.startsWith("doc:")
+        ? allDoctorsSorted.find((d) => `doc:${d.id || d.name}` === selectedVisitId) || null
+        : null,
+    [allDoctorsSorted, selectedVisitId]
+  )
+
+  const extractDoctorFromText = (text: string): string => {
+    const lower = text.toLowerCase()
+    const matched = allDoctorsSorted.find((d) => {
+      const clean = d.name.replace(/^dr\.?\s+/i, "").trim().toLowerCase()
+      return clean.length >= 3 && lower.includes(clean)
+    })
+    if (matched) return matched.name
+    const drMatch = text.match(/\b(Dr\.?\s+[A-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+)?)/)
+    return drMatch ? drMatch[1] : text
+  }
+
+  const activeDoctorName = activeAppointment
+    ? activeAppointment.item_metadata?.doctor || activeAppointment.title || "Doctor Visit"
+    : activeGcalEvent
+      ? extractDoctorFromText(activeGcalEvent.summary || "Calendar Visit")
+      : activeSelectedDoctor
+        ? activeSelectedDoctor.name
+        : "Quick Visit"
+
+  const activeApptDateRaw = activeAppointment
+    ? String(activeAppointment.item_metadata?.date || "")
+    : activeGcalEvent
+      ? String(activeGcalEvent.start?.dateTime || activeGcalEvent.start?.date || "")
+      : ""
+
+  const activeReason = activeAppointment
+    ? activeAppointment.item_metadata?.reason || activeAppointment.title || "Doctor Visit"
+    : activeGcalEvent
+      ? activeGcalEvent.summary || "Calendar Event"
+      : activeSelectedDoctor
+        ? activeSelectedDoctor.specialty || "Doctor Visit"
+        : "Doctor Visit"
 
   const activeProviderRef = useMemo<CorrespondenceProviderRef | null>(() => {
-    if (!activeAppointment) return null
-    const docName = String(activeAppointment.item_metadata?.doctor || "").trim()
+    if (activeSelectedDoctor) {
+      return {
+        id: activeSelectedDoctor.id,
+        name: activeSelectedDoctor.name,
+        type: "doctor",
+        phone: activeSelectedDoctor.phone || "",
+      }
+    }
+    const docName = String(
+      activeAppointment?.item_metadata?.doctor || (activeGcalEvent ? activeDoctorName : "")
+    ).trim()
+    if (!docName) return null
     const match = doctors.find((d) => d.name.toLowerCase() === docName.toLowerCase())
     if (match) return { id: match.id, name: match.name, type: "doctor", phone: match.phone || "" }
-    if (docName) return { id: "", name: docName, type: "doctor" }
-    return null
-  }, [activeAppointment, doctors])
+    return { id: "", name: docName, type: "doctor" }
+  }, [activeAppointment, activeGcalEvent, activeSelectedDoctor, activeDoctorName, doctors])
+
+  const handlePromoteGcalToAppointment = async (ev: GoogleCalendarEventItem) => {
+    if (!userId || savingGcalAsAppt) return
+    setSavingGcalAsAppt(true)
+    try {
+      const summary = String(ev.summary || "Doctor Appointment").trim()
+      const atParts = summary.split("@").map((s) => s.trim())
+      const inferredFacility = atParts.length > 1 ? atParts[1] : ""
+      const inferredDoctor = extractDoctorFromText(atParts[0] || summary)
+      const matchedDoc = allDoctorsSorted.find(
+        (d) => d.name.toLowerCase() === inferredDoctor.toLowerCase()
+      )
+      const startRaw = String(ev.start?.dateTime || ev.start?.date || "")
+      const { data, error } = await supabase
+        .from("items")
+        .insert({
+          user_id: userId,
+          type: "note",
+          category: "Appointments",
+          title: summary,
+          item_metadata: {
+            type: "Appointment",
+            is_appointment: true,
+            date: startRaw,
+            doctor: matchedDoc?.name || inferredDoctor,
+            doctor_id: matchedDoc?.id || null,
+            facility_name: inferredFacility || ev.location || "",
+            location: ev.location || inferredFacility || "",
+            status: "Scheduled",
+            notes: ev.description || "Added from Google Calendar",
+            google_event_id: ev.id,
+          },
+        })
+        .select("id, user_id, type, category, title, item_metadata, created_at, updated_at")
+        .single()
+      if (error) throw error
+      if (data) {
+        upsertSharedHealthRecord(data)
+        setSelectedVisitId(data.id)
+        toast.success(`Added "${summary}" to My Appointments`)
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Could not save appointment")
+    } finally {
+      setSavingGcalAsAppt(false)
+    }
+  }
 
   // Auto-select BEFORE / DURING / AFTER by appointment time (or restore remembered choice)
   useEffect(() => {
@@ -828,7 +988,7 @@ export function VisitModeScreen({
 
         {/* Visit selector row + optional settings bar */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
+          <div className="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
             <label htmlFor="visit-mode-selector" className="text-[11px] font-semibold text-gray-400 shrink-0">
               Change visit:
             </label>
@@ -836,24 +996,60 @@ export function VisitModeScreen({
               id="visit-mode-selector"
               value={selectedVisitId === "auto" ? "quick" : selectedVisitId}
               onChange={(e) => setSelectedVisitId(e.target.value)}
-              className="h-8 flex-1 max-w-sm px-2.5 rounded-lg bg-slate-800 border border-white/15 text-xs text-white"
+              className="h-8 flex-1 min-w-[200px] max-w-md px-2.5 rounded-lg bg-slate-800 border border-white/15 text-xs text-white"
             >
               <option value="quick">Quick visit (no appointment)</option>
-              {upcomingAppointments.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {formatLocalMmDdYyyy(String(a.item_metadata?.date || "").slice(0, 10))} · {a.item_metadata?.doctor || a.title}
-                </option>
-              ))}
-              {appointments
-                .filter((a) => !upcomingAppointments.some((u) => u.id === a.id))
-                .slice(-5)
-                .reverse()
-                .map((a) => (
-                  <option key={a.id} value={a.id}>
-                    [Past] {formatLocalMmDdYyyy(String(a.item_metadata?.date || "").slice(0, 10))} · {a.item_metadata?.doctor || a.title}
-                  </option>
-                ))}
+              {upcomingAppointments.length > 0 && (
+                <optgroup label={`Upcoming Appointments (${upcomingAppointments.length})`}>
+                  {upcomingAppointments.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {formatLocalMmDdYyyy(String(a.item_metadata?.date || "").slice(0, 10))} · {a.item_metadata?.doctor || a.title}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {gcalEvents.length > 0 && (
+                <optgroup label={`Google Calendar Events (${gcalEvents.length})`}>
+                  {gcalEvents.map((ev) => (
+                    <option key={`gcal:${ev.id}`} value={`gcal:${ev.id}`}>
+                      [Cal] {formatLocalMmDdYyyy(String(ev.start?.dateTime || ev.start?.date || "").slice(0, 10))} · {ev.summary}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {allDoctorsSorted.length > 0 && (
+                <optgroup label={`All My Doctors (${allDoctorsSorted.length})`}>
+                  {allDoctorsSorted.map((d) => (
+                    <option key={`doc:${d.id || d.name}`} value={`doc:${d.id || d.name}`}>
+                      [Doctor] {d.name}{d.specialty ? ` · ${d.specialty}` : ""}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {pastAppointments.length > 0 && (
+                <optgroup label={`Past Appointments (${pastAppointments.length})`}>
+                  {pastAppointments.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      [Past] {formatLocalMmDdYyyy(String(a.item_metadata?.date || "").slice(0, 10))} · {a.item_metadata?.doctor || a.title}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
+            {activeGcalEvent && (
+              <HealthTooltip content="Save this Google Calendar event as a Health Hub Appointment so it tracks with your visits.">
+                <button
+                  type="button"
+                  disabled={savingGcalAsAppt}
+                  onClick={() => void handlePromoteGcalToAppointment(activeGcalEvent)}
+                  aria-label="Save Google Calendar event as Appointment"
+                  className="h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{savingGcalAsAppt ? "Saving..." : "Save as Appointment"}</span>
+                </button>
+              </HealthTooltip>
+            )}
           </div>
 
           {settingsOpen && (

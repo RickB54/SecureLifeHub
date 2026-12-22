@@ -26,6 +26,7 @@ interface GoogleCalendarIntegrationProps {
   theme: string
   existingAppointments: any[]
   onScheduleAppointment: () => void
+  onAddEventAsAppointment?: (ev: GoogleCalendarEventItem) => void
   onEventsLoaded?: (events: GoogleCalendarEventItem[]) => void
   onConnectionChange?: (connected: boolean) => void
   collapseCommand?: { action: "collapse" | "expand"; seq: number } | null
@@ -50,6 +51,7 @@ export default function GoogleCalendarIntegration({
   theme,
   existingAppointments,
   onScheduleAppointment,
+  onAddEventAsAppointment,
   onEventsLoaded,
   onConnectionChange,
   collapseCommand = null,
@@ -739,29 +741,59 @@ export default function GoogleCalendarIntegration({
                         {group.label}
                       </div>
                       <div className="space-y-1">
-                        {group.items.map((ev) => (
-                          <div
-                            key={ev.id}
-                            className="flex items-center gap-2 px-2 py-1 rounded-lg bg-slate-950/70 border border-slate-800/80 text-[11px] min-w-0"
-                            style={{ borderLeftWidth: "3px", borderLeftColor: ev.calendarColor }}
-                          >
-                            <span className="text-[10px] text-slate-400 font-mono shrink-0 w-[72px] truncate">
-                              {formatEventTime(ev)}
-                            </span>
-                            <span className="font-medium text-slate-100 truncate flex-1 min-w-0">
-                              {ev.summary}
-                            </span>
-                            <span
-                              className="px-1.5 py-0.2 rounded text-[9px] font-bold truncate max-w-[110px] shrink-0"
-                              style={{
-                                backgroundColor: `${ev.calendarColor}22`,
-                                color: ev.calendarColor,
-                              }}
+                        {group.items.map((ev) => {
+                          const evDate = String(ev.start?.dateTime || ev.start?.date || "").slice(0, 10)
+                          const evTitleLower = String(ev.summary || "").trim().toLowerCase()
+                          const alreadyAdded = (existingAppointments || []).some((apt: any) => {
+                            if (apt?.item_metadata?.google_event_id && apt.item_metadata.google_event_id === ev.id) {
+                              return true
+                            }
+                            const aptDate = String(apt?.item_metadata?.date || "").slice(0, 10)
+                            const aptTitle = String(apt?.title || "").trim().toLowerCase()
+                            return aptDate === evDate && aptTitle === evTitleLower
+                          })
+                          return (
+                            <div
+                              key={ev.id}
+                              className="flex items-center gap-2 px-2 py-1 rounded-lg bg-slate-950/70 border border-slate-800/80 text-[11px] min-w-0"
+                              style={{ borderLeftWidth: "3px", borderLeftColor: ev.calendarColor }}
                             >
-                              {ev.calendarName}
-                            </span>
-                          </div>
-                        ))}
+                              <span className="text-[10px] text-slate-400 font-mono shrink-0 w-[72px] truncate">
+                                {formatEventTime(ev)}
+                              </span>
+                              <span className="font-medium text-slate-100 truncate flex-1 min-w-0">
+                                {ev.summary}
+                              </span>
+                              <span
+                                className="hidden sm:inline-block px-1.5 py-0.2 rounded text-[9px] font-bold truncate max-w-[110px] shrink-0"
+                                style={{
+                                  backgroundColor: `${ev.calendarColor}22`,
+                                  color: ev.calendarColor,
+                                }}
+                              >
+                                {ev.calendarName}
+                              </span>
+                              {onAddEventAsAppointment && (
+                                alreadyAdded ? (
+                                  <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] font-bold inline-flex items-center gap-1 shrink-0">
+                                    <Check className="h-3 w-3" /> Added
+                                  </span>
+                                ) : (
+                                  <HealthTooltip content="Add this Google Calendar event as a Health Hub Appointment.">
+                                    <button
+                                      type="button"
+                                      onClick={() => onAddEventAsAppointment(ev)}
+                                      aria-label={`Add ${ev.summary} as Appointment`}
+                                      className="h-6 px-2 rounded-md bg-blue-600/80 hover:bg-blue-500 text-white text-[10px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                                    >
+                                      <Plus className="h-3 w-3" /> Appointment
+                                    </button>
+                                  </HealthTooltip>
+                                )
+                              )}
+                            </div>
+                          )
+                        })}
                       </div>
                     </div>
                   ))}
