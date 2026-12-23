@@ -444,6 +444,8 @@ export function AgStatusNoteEditor({
   updatedAt,
   onChange,
   onClose,
+  compact = false,
+  triggerId,
 }: {
   accountLabel: string
   reason: string
@@ -451,39 +453,45 @@ export function AgStatusNoteEditor({
   updatedAt?: string
   onChange: (next: { reason: string; note: string }) => void
   onClose: () => void
+  compact?: boolean
+  triggerId?: string
 }) {
   return (
-    <div className="p-3 rounded-xl bg-[#131b2e] border border-sky-400/35 space-y-2.5 text-xs">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 font-bold text-sky-200">
-          <StickyNote className="h-3.5 w-3.5" />
-          <span>Why this status? — {accountLabel}</span>
+    <div className={compact ? "space-y-2 text-xs" : "p-3 rounded-xl bg-[#131b2e] border border-sky-400/35 space-y-2.5 text-xs"}>
+      {!compact && (
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 font-bold text-sky-200">
+            <StickyNote className="h-3.5 w-3.5" />
+            <span>Why this status? — {accountLabel}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            {updatedAt && (
+              <span className="text-[10px] text-slate-400">
+                Updated {new Date(updatedAt).toLocaleDateString()}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-slate-400 hover:text-white cursor-pointer"
+              aria-label="Close status note editor"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          {updatedAt && (
-            <span className="text-[10px] text-slate-400">
-              Updated {new Date(updatedAt).toLocaleDateString()}
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-slate-400 hover:text-white cursor-pointer"
-            aria-label="Close status note editor"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
+      )}
 
-      <SmartSelect
-        fieldKey="ag_status_reason"
-        label="Quick Reason"
-        value={reason}
-        onChange={(val) => onChange({ reason: val, note })}
-        placeholder="Select a reason or + Custom..."
-        triggerClassName="w-full px-3 py-2 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white flex items-center justify-between gap-2 text-left"
-      />
+      <div id={triggerId}>
+        <SmartSelect
+          fieldKey="ag_status_reason"
+          label="Quick Reason"
+          value={reason}
+          onChange={(val) => onChange({ reason: val, note })}
+          placeholder="Select a reason or + Custom..."
+          triggerClassName="w-full px-2.5 py-1.5 rounded-lg bg-[#1e293b] border border-white/15 text-xs text-white flex items-center justify-between gap-2 text-left"
+        />
+      </div>
 
       <div>
         <div className="flex items-center justify-between mb-1">

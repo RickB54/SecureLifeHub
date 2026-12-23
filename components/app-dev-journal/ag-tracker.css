@@ -3666,3 +3666,7 @@ body.ag-status-mode-open [data-global-sticky-launcher="true"] {
   }
 }
 
+body:has([data-ag-status-note-popover="true"]) [data-radix-popper-content-wrapper] {
+  z-index: 2147483200 !important;
+}
+

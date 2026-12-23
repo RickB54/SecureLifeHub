@@ -872,6 +872,11 @@ function AccountNotePopover({
   noteUpdatedAt,
   anchorRect,
   isPhoneBottomSheet,
+  showWhyStatus = false,
+  rowChangedWithoutNote = false,
+  agents = [],
+  getStatusBadge,
+  onChangeWhyStatus,
   onSave,
   onClose,
 }: {
@@ -880,10 +885,22 @@ function AccountNotePopover({
   noteUpdatedAt?: string
   anchorRect: { top: number; bottom: number; left: number; right: number }
   isPhoneBottomSheet: boolean
+  showWhyStatus?: boolean
+  rowChangedWithoutNote?: boolean
+  agents?: {
+    name: string
+    status: string
+    statusReason: string
+    statusNote: string
+    statusNoteUpdatedAt?: string
+  }[]
+  getStatusBadge?: (st: string) => { label: string; className: string }
+  onChangeWhyStatus?: (agentName: string, next: { reason: string; note: string }) => void
   onSave: (nextNote: string) => void
   onClose: () => void
 }) {
   const [draft, setDraft] = useState<string>(() => clampAccountNote(initialNote))
+  const [selectedAgent, setSelectedAgent] = useState<string>(() => agents[0]?.name || "")
   const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(false)
   const panelRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -895,14 +912,22 @@ function AccountNotePopover({
   }, [accountLabel, initialNote])
 
   useEffect(() => {
+    if (agents.length > 0 && !agents.some((a) => a.name === selectedAgent)) {
+      setSelectedAgent(agents[0].name)
+    }
+  }, [accountLabel, agents, selectedAgent])
+
+  useEffect(() => {
     if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
       setPrefersReducedMotion(window.matchMedia("(prefers-reduced-motion: reduce)").matches)
     }
-    const t = window.setTimeout(() => {
-      textareaRef.current?.focus({ preventScroll: true })
-    }, 10)
-    return () => window.clearTimeout(t)
-  }, [accountLabel])
+    if (!showWhyStatus) {
+      const t = window.setTimeout(() => {
+        textareaRef.current?.focus({ preventScroll: true })
+      }, 10)
+      return () => window.clearTimeout(t)
+    }
+  }, [accountLabel, showWhyStatus])
 
   const requestClose = useCallback(() => {
     if (isDirty) {
@@ -915,13 +940,16 @@ function AccountNotePopover({
 
   useEffect(() => {
     function handleOutside(e: MouseEvent | TouchEvent) {
-      const target = e.target as Node | null
+      const target = e.target as HTMLElement | null
+      if (target?.closest?.("[data-radix-popper-content-wrapper]")) return
       if (panelRef.current && target && !panelRef.current.contains(target)) {
         requestClose()
       }
     }
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
+        const popperOpen = Boolean(document.querySelector("[data-radix-popper-content-wrapper]"))
+        if (popperOpen) return
         e.stopPropagation()
         requestClose()
       }
@@ -951,13 +979,27 @@ function AccountNotePopover({
 
   const vw = typeof window !== "undefined" ? window.innerWidth : 390
   const vh = typeof window !== "undefined" ? window.innerHeight : 844
-  const popW = Math.min(280, vw - 16)
-  const popH = 250
-  const openUp = anchorRect.bottom + popH + 8 > vh && anchorRect.top - popH - 8 >= 8
+  const popW = showWhyStatus ? Math.min(296, vw - 16) : Math.min(280, vw - 16)
+  const maxPopH = Math.min(Math.round(vh * 0.7), showWhyStatus ? 460 : 280)
+  const estPopH = showWhyStatus ? Math.min(maxPopH, 410) : 250
+  const openUp = anchorRect.bottom + estPopH + 8 > vh && anchorRect.top - estPopH - 8 >= 8
   const topPos = openUp
-    ? Math.max(8, anchorRect.top - popH - 6)
-    : Math.max(8, Math.min(anchorRect.bottom + 6, vh - popH - 8))
+    ? Math.max(8, anchorRect.top - estPopH - 6)
+    : Math.max(8, Math.min(anchorRect.bottom + 6, vh - estPopH - 8))
   const leftPos = Math.max(8, Math.min(anchorRect.right - popW, vw - popW - 8))
+
+  const activeAgentInfo = agents.find((a) => a.name === selectedAgent) || agents[0]
+  const activeBadge = activeAgentInfo && getStatusBadge ? getStatusBadge(activeAgentInfo.status) : null
+  const needsReasonPrompt = Boolean(
+    showWhyStatus &&
+      activeAgentInfo &&
+      !activeAgentInfo.statusReason?.trim() &&
+      !activeAgentInfo.statusNote?.trim() &&
+      (rowChangedWithoutNote ||
+        activeAgentInfo.status === "Done" ||
+        activeAgentInfo.status === "Out" ||
+        /quota/i.test(activeAgentInfo.status))
+  )
 
   const cardStyle: React.CSSProperties = isPhoneBottomSheet
     ? {
@@ -965,6 +1007,9 @@ function AccountNotePopover({
         left: 0,
         right: 0,
         bottom: 0,
+        maxHeight: "70dvh",
+        overflowY: "auto",
+        overscrollBehavior: "contain",
         zIndex: 2147483150,
         backgroundColor: "#0f172a",
         borderTop: "1px solid rgba(56, 189, 248, 0.45)",
@@ -980,6 +1025,9 @@ function AccountNotePopover({
         top: `${topPos}px`,
         left: `${leftPos}px`,
         width: `${popW}px`,
+        maxHeight: `${maxPopH}px`,
+        overflowY: "auto",
+        overscrollBehavior: "contain",
         zIndex: 2147483150,
         backgroundColor: "#0f172a",
         border: "1px solid rgba(56, 189, 248, 0.45)",
@@ -1008,11 +1056,12 @@ function AccountNotePopover({
         role="dialog"
         aria-modal={isPhoneBottomSheet ? true : undefined}
         aria-label={`Account note for ${accountLabel}`}
+        data-ag-status-note-popover="true"
         className="journal-root"
         style={cardStyle}
         onClick={(e) => e.stopPropagation()}
       >
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: "6px" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: "8px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
             <StickyNote className="h-3.5 w-3.5 text-amber-400 shrink-0" />
             <span style={{ fontWeight: 700, fontSize: "0.86rem", color: "#f8fafc", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
@@ -1041,6 +1090,103 @@ function AccountNotePopover({
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
+
+        {showWhyStatus && activeAgentInfo && (
+          <div
+            style={{
+              marginBottom: "10px",
+              paddingBottom: "10px",
+              borderBottom: "1px solid rgba(255, 255, 255, 0.12)",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", flexWrap: "wrap", marginBottom: "6px" }}>
+              <span style={{ fontSize: "0.7rem", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.06em", color: "#7dd3fc" }}>
+                Why this status
+              </span>
+              {needsReasonPrompt && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const trigger = document.querySelector("#ag-status-mode-reason-trigger button") as HTMLButtonElement | null
+                    trigger?.focus()
+                    trigger?.click()
+                  }}
+                  aria-label={`Add a reason for ${accountLabel}`}
+                  style={{
+                    fontSize: "0.68rem",
+                    fontWeight: 700,
+                    color: "#fcd34d",
+                    background: "rgba(245, 158, 11, 0.16)",
+                    border: "1px solid rgba(245, 158, 11, 0.4)",
+                    borderRadius: "9999px",
+                    padding: "1px 7px",
+                    cursor: "pointer",
+                  }}
+                >
+                  Add a reason
+                </button>
+              )}
+            </div>
+
+            {agents.length > 1 && (
+              <div role="tablist" aria-label="Select agent for status reason" style={{ display: "flex", alignItems: "center", gap: "4px", flexWrap: "wrap", marginBottom: "6px" }}>
+                {agents.map((ag) => {
+                  const active = ag.name === activeAgentInfo.name
+                  return (
+                    <button
+                      key={`note-ag-${ag.name}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      aria-label={`Switch to ${ag.name}`}
+                      onClick={() => setSelectedAgent(ag.name)}
+                      style={{
+                        fontSize: "0.7rem",
+                        fontWeight: 700,
+                        padding: "3px 8px",
+                        borderRadius: "9999px",
+                        background: active ? "rgba(56, 189, 248, 0.22)" : "rgba(255,255,255,0.05)",
+                        border: active ? "1px solid rgba(56, 189, 248, 0.7)" : "1px solid rgba(255,255,255,0.12)",
+                        color: active ? "#bae6fd" : "#94a3b8",
+                        cursor: "pointer",
+                      }}
+                    >
+                      {ag.name}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: "6px" }}>
+              <span style={{ fontSize: "0.76rem", fontWeight: 700, color: activeAgentInfo.name === "Gemini" ? "#60a5fa" : "#a78bfa" }}>
+                {activeAgentInfo.name}
+              </span>
+              {activeBadge && (
+                <span className={activeBadge.className} style={{ fontSize: "0.68rem", padding: "2px 8px", pointerEvents: "none" }}>
+                  {activeBadge.label}
+                </span>
+              )}
+            </div>
+
+            <AgStatusNoteEditor
+              compact
+              triggerId="ag-status-mode-reason-trigger"
+              accountLabel={accountLabel}
+              reason={activeAgentInfo.statusReason}
+              note={activeAgentInfo.statusNote}
+              updatedAt={activeAgentInfo.statusNoteUpdatedAt}
+              onChange={(next) => onChangeWhyStatus?.(activeAgentInfo.name, next)}
+              onClose={requestClose}
+            />
+          </div>
+        )}
+
+        {showWhyStatus && (
+          <div style={{ fontSize: "0.7rem", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.06em", color: "#fbbf24", marginBottom: "4px" }}>
+            Account note
+          </div>
+        )}
 
         <textarea
           ref={textareaRef}
@@ -5915,7 +6061,7 @@ function AgAccountTrackerModalInner({
     sonnerToast.success("Restored previous agents")
   }
 
-  const handleUpdateRowStatusNote = (rIdx: number, next: { reason: string; note: string }) => {
+  const handleUpdateRowStatusNote = (rIdx: number, next: { reason: string; note: string }, agentName?: string) => {
     const nowIso = new Date().toISOString()
     updateCurrentTracker((tr) => {
       const nextRows = [...tr.rows]
@@ -5923,8 +6069,31 @@ function AgAccountTrackerModalInner({
       if (!target) return tr
       const cleanReason = next.reason.trim()
       const cleanNote = clampStatusNote(next.note)
+      let nextLines = target.lines
+      if (agentName) {
+        const matchingIndices = target.lines
+          .map((l, idx) => (l.agent === agentName ? idx : -1))
+          .filter((idx) => idx >= 0)
+        const latestLineIdx = matchingIndices.sort((a, b) =>
+          (target.lines[b].usedOn || "").localeCompare(target.lines[a].usedOn || "")
+        )[0]
+        if (latestLineIdx !== undefined) {
+          nextLines = target.lines.map((l, idx) =>
+            idx === latestLineIdx
+              ? {
+                  ...l,
+                  statusReason: cleanReason,
+                  statusNote: cleanNote,
+                  statusNoteUpdatedAt: nowIso,
+                  statusChangedWithoutNote: false,
+                }
+              : l
+          )
+        }
+      }
       nextRows[rIdx] = {
         ...target,
+        lines: nextLines,
         statusReason: cleanReason,
         statusNote: cleanNote,
         statusNoteUpdatedAt: nowIso,
@@ -6541,70 +6710,84 @@ function AgAccountTrackerModalInner({
                               )
                             })}
 
-                            {/* Per-account notes icon (38px square, 44px tap area, dot when note exists) */}
-                            <HealthTooltip
-                              content={
-                                row.note && row.note.trim()
-                                  ? `Edit note for ${row.label}`
-                                  : `Add note for ${row.label}`
-                              }
-                            >
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  openAccountNoteEditor(effectiveRIdx, rowKey, row, e.currentTarget)
-                                }}
-                                aria-label={
-                                  row.note && row.note.trim()
-                                    ? `Edit note for ${row.label}`
-                                    : `Add note for ${row.label}`
-                                }
-                                data-ag-status-note-btn={row.id}
-                                style={{
-                                  position: "relative",
-                                  width: "38px",
-                                  height: "38px",
-                                  minWidth: "38px",
-                                  minHeight: "38px",
-                                  margin: "-3px -2px",
-                                  padding: "3px",
-                                  borderRadius: "8px",
-                                  background:
-                                    accountNoteEditor?.rowKey === rowKey
-                                      ? "rgba(56, 189, 248, 0.2)"
-                                      : "rgba(255, 255, 255, 0.04)",
-                                  border:
-                                    accountNoteEditor?.rowKey === rowKey
-                                      ? "1px solid rgba(56, 189, 248, 0.7)"
-                                      : "1px solid rgba(255, 255, 255, 0.12)",
-                                  color: row.note && row.note.trim() ? "#fbbf24" : "#94a3b8",
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  cursor: "pointer",
-                                  boxSizing: "content-box",
-                                }}
-                              >
-                                <StickyNote className="h-4 w-4" />
-                                {row.note && row.note.trim() && (
-                                  <span
-                                    aria-hidden="true"
-                                    data-ag-note-dot={row.id}
-                                    style={{
-                                      position: "absolute",
-                                      top: "6px",
-                                      right: "6px",
-                                      width: "7px",
-                                      height: "7px",
-                                      borderRadius: "9999px",
-                                      backgroundColor: "#fbbf24",
-                                      boxShadow: "0 0 0 1.5px #111827",
+                            {/* Per-account notes icon (38px square, 44px tap area, dot when note or reason exists) */}
+                            {(() => {
+                              const hasNoteOrReason = Boolean(
+                                (row.note && row.note.trim()) ||
+                                  (row.statusReason && row.statusReason.trim()) ||
+                                  (row.statusNote && row.statusNote.trim()) ||
+                                  row.lines.some(
+                                    (l) =>
+                                      (l.statusReason && l.statusReason.trim()) ||
+                                      (l.statusNote && l.statusNote.trim())
+                                  )
+                              )
+                              return (
+                                <HealthTooltip
+                                  content={
+                                    hasNoteOrReason
+                                      ? `Edit note or reason for ${row.label}`
+                                      : `Add note or reason for ${row.label}`
+                                  }
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      openAccountNoteEditor(effectiveRIdx, rowKey, row, e.currentTarget)
                                     }}
-                                  />
-                                )}
-                              </button>
-                            </HealthTooltip>
+                                    aria-label={
+                                      hasNoteOrReason
+                                        ? `Edit note for ${row.label}`
+                                        : `Add note for ${row.label}`
+                                    }
+                                    data-ag-status-note-btn={row.id}
+                                    style={{
+                                      position: "relative",
+                                      width: "38px",
+                                      height: "38px",
+                                      minWidth: "38px",
+                                      minHeight: "38px",
+                                      margin: "-3px -2px",
+                                      padding: "3px",
+                                      borderRadius: "8px",
+                                      background:
+                                        accountNoteEditor?.rowKey === rowKey
+                                          ? "rgba(56, 189, 248, 0.2)"
+                                          : "rgba(255, 255, 255, 0.04)",
+                                      border:
+                                        accountNoteEditor?.rowKey === rowKey
+                                          ? "1px solid rgba(56, 189, 248, 0.7)"
+                                          : "1px solid rgba(255, 255, 255, 0.12)",
+                                      color: hasNoteOrReason ? "#fbbf24" : "#94a3b8",
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      justifyContent: "center",
+                                      cursor: "pointer",
+                                      boxSizing: "content-box",
+                                    }}
+                                  >
+                                    <StickyNote className="h-4 w-4" />
+                                    {hasNoteOrReason && (
+                                      <span
+                                        aria-hidden="true"
+                                        data-ag-note-dot={row.id}
+                                        style={{
+                                          position: "absolute",
+                                          top: "6px",
+                                          right: "6px",
+                                          width: "7px",
+                                          height: "7px",
+                                          borderRadius: "9999px",
+                                          backgroundColor: "#fbbf24",
+                                          boxShadow: "0 0 0 1.5px #111827",
+                                        }}
+                                      />
+                                    )}
+                                  </button>
+                                </HealthTooltip>
+                              )
+                            })()}
                           </div>
                         )
                       })}
@@ -7741,17 +7924,49 @@ function AgAccountTrackerModalInner({
       )}
 
       {/* Account Note Popover / Bottom Sheet */}
-      {accountNoteEditor && (
-        <AccountNotePopover
-          accountLabel={accountNoteEditor.accountLabel}
-          initialNote={accountNoteEditor.initialNote}
-          noteUpdatedAt={accountNoteEditor.noteUpdatedAt}
-          anchorRect={accountNoteEditor.anchorRect}
-          isPhoneBottomSheet={!statusModeOpen && isPhoneViewport}
-          onSave={(nextNote) => handleSaveAccountNote(accountNoteEditor.rIdx, nextNote)}
-          onClose={() => setAccountNoteEditor(null)}
-        />
-      )}
+      {accountNoteEditor && (() => {
+        const liveRow = currentTracker.rows[accountNoteEditor.rIdx]
+        const rowAgents = liveRow ? getRowAgents(liveRow) : []
+        const agentDetails = liveRow
+          ? rowAgents.map((ag) => {
+              const agLines = liveRow.lines.filter((l) => l.agent === ag)
+              const latestLine = [...agLines].sort((a, b) => (b.usedOn || "").localeCompare(a.usedOn || ""))[0]
+              return {
+                name: ag,
+                status: latestLine?.status || "",
+                statusReason:
+                  latestLine?.statusReason !== undefined
+                    ? latestLine.statusReason
+                    : liveRow.statusReason || "",
+                statusNote:
+                  latestLine?.statusNote !== undefined
+                    ? latestLine.statusNote
+                    : liveRow.statusNote || "",
+                statusNoteUpdatedAt:
+                  latestLine?.statusNoteUpdatedAt || liveRow.statusNoteUpdatedAt,
+              }
+            })
+          : []
+
+        return (
+          <AccountNotePopover
+            accountLabel={liveRow?.label || accountNoteEditor.accountLabel}
+            initialNote={liveRow?.note ?? accountNoteEditor.initialNote}
+            noteUpdatedAt={liveRow?.noteUpdatedAt ?? accountNoteEditor.noteUpdatedAt}
+            anchorRect={accountNoteEditor.anchorRect}
+            isPhoneBottomSheet={!statusModeOpen && isPhoneViewport}
+            showWhyStatus={statusModeOpen}
+            rowChangedWithoutNote={Boolean(liveRow?.statusChangedWithoutNote)}
+            agents={agentDetails}
+            getStatusBadge={getStatusBadgeInfo}
+            onChangeWhyStatus={(agName, next) =>
+              handleUpdateRowStatusNote(accountNoteEditor.rIdx, next, agName)
+            }
+            onSave={(nextNote) => handleSaveAccountNote(accountNoteEditor.rIdx, nextNote)}
+            onClose={() => setAccountNoteEditor(null)}
+          />
+        )
+      })()}
 
       {/* Floating Status Popup Menu */}
       {statusMenu && (
