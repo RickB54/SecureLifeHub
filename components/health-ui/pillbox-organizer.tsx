@@ -1338,7 +1338,7 @@ export function PillBoxOrganizer({
       <div
         ref={detailPanelRef}
         data-pillbox-detail="main"
-        className="h-[144px] sm:h-[172px] overflow-y-auto overscroll-contain rounded-xl bg-[#191d2b] border border-white/15 p-3 space-y-2"
+        className="h-[210px] sm:h-[248px] overflow-y-auto overscroll-contain rounded-xl bg-[#191d2b] border border-white/15 p-3 space-y-2"
       >
         {!openDetails ? (
           <div className="h-full flex items-center justify-center text-xs text-slate-400 select-none">
@@ -1978,17 +1978,19 @@ export function PillBoxOrganizer({
         </div>
       )}
 
-      {/* Legend of medications in the pill box (with Low Supply badge & row order) */}
-      <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-          Pill Legend ({legendItems.length})
+      {/* Compact Legend of medications in the pill box (with Low Supply badge & row order) */}
+      <div className="rounded-xl bg-white/[0.03] border border-white/10 px-2.5 py-1.5">
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            Pill Legend ({legendItems.length})
+          </span>
         </div>
         {legendItems.length === 0 ? (
-          <p className="text-xs text-slate-400">
+          <p className="text-[11px] text-slate-400">
             No pills placed yet. Switch to Edit mode, Grid, or Pill Setup to place medications.
           </p>
         ) : (
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-1.5 max-h-[56px] overflow-y-auto pr-0.5">
             {legendItems.map(({ item, slotsUsed }) => {
               const legendFullLabel = `${item.name}${item.strength ? ` ${item.strength}` : ""}`
               return (
@@ -1996,61 +1998,55 @@ export function PillBoxOrganizer({
                 key={`legend-${item.id}`}
                 title={`${legendFullLabel}${item.imprint ? ` — ${item.imprint}` : ""}`}
                 aria-label={legendFullLabel}
-                className="inline-flex items-start gap-2 px-2.5 py-1.5 rounded-lg bg-[#1c2030] border border-white/10 max-w-full"
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#1c2030] border border-white/10 max-w-full"
               >
-                <span className="shrink-0 mt-0.5">
+                <span className="shrink-0">
                   <PillSvg
                     shape={item.shape}
                     primaryColor={item.primaryColor}
                     secondaryColor={item.secondaryColor}
                     imprint={item.imprint}
-                    size={22}
+                    size={14}
                   />
                 </span>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-sm font-bold text-white leading-snug line-clamp-2 break-words">
-                      {item.name}
-                      {item.strength ? (
-                        <span className="text-slate-200 font-semibold ml-1">{item.strength}</span>
-                      ) : null}
-                    </span>
-                    {item.isLowStock && (
+                <span className="text-xs font-semibold text-white leading-tight truncate max-w-[180px] sm:max-w-[220px]">
+                  {item.name}
+                  {item.strength ? (
+                    <span className="text-slate-300 font-normal ml-1">{item.strength}</span>
+                  ) : null}
+                </span>
+                <span className="inline-flex items-center gap-0.5 shrink-0">
+                  {rows
+                    .filter((s) => slotsUsed.has(s))
+                    .map((s) => (
                       <span
-                        className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/40 text-[9px] font-black text-rose-200 uppercase shrink-0"
-                        title={
-                          item.lowStockRemaining !== null && item.lowStockRemaining !== undefined
-                            ? `Low supply: about ${item.lowStockRemaining} left`
-                            : "Low supply"
-                        }
-                      >
-                        Low supply
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400 mt-0.5">
-                    <span className="inline-flex items-center gap-1 shrink-0">
-                      {rows
-                        .filter((s) => slotsUsed.has(s))
-                        .map((s) => (
-                          <span
-                            key={`lg-dot-${item.id}-${s}`}
-                            className={`h-2 w-2 rounded-full ${ROW_META[s].dotBg}`}
-                            title={ROW_META[s].label}
-                          />
-                        ))}
-                    </span>
-                    {item.needsDesignHint && onClickSetDesign && (
-                      <button
-                        type="button"
-                        onClick={() => onClickSetDesign(item.id)}
-                        className="text-amber-300 hover:text-amber-200 underline shrink-0 cursor-pointer"
-                      >
-                        set shape/color
-                      </button>
-                    )}
-                  </div>
-                </div>
+                        key={`lg-dot-${item.id}-${s}`}
+                        className={`h-1.5 w-1.5 rounded-full ${ROW_META[s].dotBg}`}
+                        title={ROW_META[s].label}
+                      />
+                    ))}
+                </span>
+                {item.isLowStock && (
+                  <span
+                    className="px-1 py-0 rounded bg-rose-500/20 border border-rose-400/40 text-[8px] font-black text-rose-200 uppercase shrink-0"
+                    title={
+                      item.lowStockRemaining !== null && item.lowStockRemaining !== undefined
+                        ? `Low supply: about ${item.lowStockRemaining} left`
+                        : "Low supply"
+                    }
+                  >
+                    Low
+                  </span>
+                )}
+                {item.needsDesignHint && onClickSetDesign && (
+                  <button
+                    type="button"
+                    onClick={() => onClickSetDesign(item.id)}
+                    className="text-[10px] text-amber-300 hover:text-amber-200 underline shrink-0 cursor-pointer"
+                  >
+                    set
+                  </button>
+                )}
               </div>
               )
             })}
