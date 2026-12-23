@@ -255,7 +255,7 @@ export default function AgAccountTrackerHelpModal({
                     <span>Clean Top Bar, More ⋯ Menu &amp; Status Mode</span>
                   </div>
                   <p className="text-gray-400">
-                    The tracker uses one 3-item top bar: <strong>Status</strong> (full-screen status-only grid with Exit, agent chips, and More ⋯), <strong>+ Add account</strong>, and <strong>More ⋯</strong> (containing Agents/Bulk Agents, View Filter/Sort/Days, Data/Sync/Reports/Paid/Backup, Quick Log, and Help). Status Mode stays active across refreshes; press <strong>Exit</strong>, <strong>Esc</strong>, or Android <strong>Back</strong> to return.
+                    The tracker uses one 3-item top bar: <strong>Status</strong> (full-screen status-only grid with Exit, agent chips, and More ⋯), <strong>+ Add account</strong>, and <strong>More ⋯</strong> (containing Agents/Bulk Agents, View Filter/Sort/Days, Data/Sync/Reports/Paid/Backup, Quick Log, and Help). Status Mode stays active across refreshes; press <strong>Exit</strong>, <strong>Esc</strong>, or Android <strong>Back</strong> to return. Tap any account&apos;s <strong>Notes</strong> icon in Status Mode or Regular Mode to add or edit that account&apos;s private 1,000-character note (a gold dot marks accounts with a note).
                   </p>
                 </div>
 

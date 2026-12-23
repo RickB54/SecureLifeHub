@@ -22,6 +22,8 @@ export interface AgRowData {
   id: string
   label: string
   lines: AgLineData[]
+  note?: string
+  noteUpdatedAt?: string
   statusReason?: string
   statusNote?: string
   statusNoteUpdatedAt?: string
@@ -64,6 +66,8 @@ export interface AgCloudAccountRow {
   status_note: string
   status_note_updated_at: string | null
   status_changed_without_note: boolean
+  note?: string | null
+  note_updated_at?: string | null
   locked: boolean
   disabled: boolean
   sort_order: number
@@ -150,9 +154,14 @@ export const AG_STATUS_REASON_DEFAULTS = [
 ]
 
 export const AG_STATUS_NOTE_MAX_LEN = 500
+export const AG_ACCOUNT_NOTE_MAX_LEN = 1000
 
 export function clampStatusNote(note: string): string {
   return String(note || "").slice(0, AG_STATUS_NOTE_MAX_LEN)
+}
+
+export function clampAccountNote(note: string): string {
+  return String(note || "").slice(0, AG_ACCOUNT_NOTE_MAX_LEN)
 }
 
 export function extractSupabaseProjectRef(url?: string | null): string {
@@ -244,6 +253,8 @@ export function trackerDataToCloudRecords(
         status_note: clampStatusNote(row.statusNote || ""),
         status_note_updated_at: row.statusNoteUpdatedAt || null,
         status_changed_without_note: Boolean(row.statusChangedWithoutNote),
+        note: row.note ? clampAccountNote(row.note) : null,
+        note_updated_at: row.noteUpdatedAt || null,
         locked: Boolean(row.locked),
         disabled: Boolean(row.disabled),
         sort_order: sortIdx++,
@@ -307,6 +318,8 @@ export function cloudRecordsToTrackerData(
       id: acc.id,
       label: acc.label,
       lines: Array.isArray(acc.lines_json) ? acc.lines_json : [],
+      note: acc.note ? clampAccountNote(acc.note) : "",
+      noteUpdatedAt: acc.note_updated_at || undefined,
       statusReason: acc.status_reason || "",
       statusNote: acc.status_note || "",
       statusNoteUpdatedAt: acc.status_note_updated_at || undefined,
@@ -338,6 +351,7 @@ export function diffAccountRows(
   check("Status", localRow.status, remoteRow.status)
   check("Status Reason", localRow.status_reason, remoteRow.status_reason)
   check("Status Note", localRow.status_note, remoteRow.status_note)
+  check("Account Note", localRow.note || "", remoteRow.note || "")
   check("Locked", localRow.locked ? "Yes" : "No", remoteRow.locked ? "Yes" : "No")
   check("Disabled", localRow.disabled ? "Yes" : "No", remoteRow.disabled ? "Yes" : "No")
 

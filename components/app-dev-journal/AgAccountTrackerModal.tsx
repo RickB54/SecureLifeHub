@@ -44,8 +44,11 @@ import {
 } from "lucide-react"
 import { toast as sonnerToast } from "sonner"
 import { SmartSelect } from "@/components/health-ui/smart-select"
+import { HealthTooltip } from "@/components/health-ui/health-tooltip"
 import {
+  AG_ACCOUNT_NOTE_MAX_LEN,
   applyBulkAgentPlanToRows,
+  clampAccountNote,
   clampStatusNote,
   cloudRecordsToTrackerData,
   computeBrowserMergePlan,
@@ -122,6 +125,8 @@ export interface TrackerRow {
   id: string
   label: string
   lines: TrackerRowLine[]
+  note?: string
+  noteUpdatedAt?: string
   statusReason?: string
   statusNote?: string
   statusNoteUpdatedAt?: string
@@ -856,6 +861,287 @@ function StatusPopupMenu({
   )
 
   return typeof document !== "undefined" ? createPortal(menuNode, document.body) : menuNode
+}
+
+// ============================================================
+// ACCOUNT NOTE POPOVER / BOTTOM SHEET (1 note per Google account)
+// ============================================================
+function AccountNotePopover({
+  accountLabel,
+  initialNote,
+  noteUpdatedAt,
+  anchorRect,
+  isPhoneBottomSheet,
+  onSave,
+  onClose,
+}: {
+  accountLabel: string
+  initialNote: string
+  noteUpdatedAt?: string
+  anchorRect: { top: number; bottom: number; left: number; right: number }
+  isPhoneBottomSheet: boolean
+  onSave: (nextNote: string) => void
+  onClose: () => void
+}) {
+  const [draft, setDraft] = useState<string>(() => clampAccountNote(initialNote))
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(false)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+
+  const isDirty = draft !== clampAccountNote(initialNote)
+
+  useEffect(() => {
+    setDraft(clampAccountNote(initialNote))
+  }, [accountLabel, initialNote])
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+      setPrefersReducedMotion(window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+    }
+    const t = window.setTimeout(() => {
+      textareaRef.current?.focus({ preventScroll: true })
+    }, 10)
+    return () => window.clearTimeout(t)
+  }, [accountLabel])
+
+  const requestClose = useCallback(() => {
+    if (isDirty) {
+      if (typeof window !== "undefined" && !window.confirm("Discard unsaved note changes?")) {
+        return
+      }
+    }
+    onClose()
+  }, [isDirty, onClose])
+
+  useEffect(() => {
+    function handleOutside(e: MouseEvent | TouchEvent) {
+      const target = e.target as Node | null
+      if (panelRef.current && target && !panelRef.current.contains(target)) {
+        requestClose()
+      }
+    }
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        e.stopPropagation()
+        requestClose()
+      }
+    }
+    document.addEventListener("mousedown", handleOutside)
+    document.addEventListener("touchstart", handleOutside, { passive: true })
+    document.addEventListener("keydown", handleKeyDown, true)
+    return () => {
+      document.removeEventListener("mousedown", handleOutside)
+      document.removeEventListener("touchstart", handleOutside)
+      document.removeEventListener("keydown", handleKeyDown, true)
+    }
+  }, [requestClose])
+
+  const formattedLastEdited = useMemo(() => {
+    if (!noteUpdatedAt) return "Not edited yet"
+    const d = new Date(noteUpdatedAt)
+    if (Number.isNaN(d.getTime())) return "Not edited yet"
+    return `Last edited ${d.toLocaleString([], {
+      month: "numeric",
+      day: "numeric",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    })}`
+  }, [noteUpdatedAt])
+
+  const vw = typeof window !== "undefined" ? window.innerWidth : 390
+  const vh = typeof window !== "undefined" ? window.innerHeight : 844
+  const popW = Math.min(280, vw - 16)
+  const popH = 250
+  const openUp = anchorRect.bottom + popH + 8 > vh && anchorRect.top - popH - 8 >= 8
+  const topPos = openUp
+    ? Math.max(8, anchorRect.top - popH - 6)
+    : Math.max(8, Math.min(anchorRect.bottom + 6, vh - popH - 8))
+  const leftPos = Math.max(8, Math.min(anchorRect.right - popW, vw - popW - 8))
+
+  const cardStyle: React.CSSProperties = isPhoneBottomSheet
+    ? {
+        position: "fixed",
+        left: 0,
+        right: 0,
+        bottom: 0,
+        zIndex: 2147483150,
+        backgroundColor: "#0f172a",
+        borderTop: "1px solid rgba(56, 189, 248, 0.45)",
+        borderTopLeftRadius: "16px",
+        borderTopRightRadius: "16px",
+        padding: "14px 14px calc(14px + env(safe-area-inset-bottom, 0px))",
+        boxShadow: "0 -12px 32px rgba(0, 0, 0, 0.65)",
+        color: "#f8fafc",
+        transition: prefersReducedMotion ? "none" : "opacity 120ms ease",
+      }
+    : {
+        position: "fixed",
+        top: `${topPos}px`,
+        left: `${leftPos}px`,
+        width: `${popW}px`,
+        zIndex: 2147483150,
+        backgroundColor: "#0f172a",
+        border: "1px solid rgba(56, 189, 248, 0.45)",
+        borderRadius: "12px",
+        padding: "10px 12px",
+        boxShadow: "0 14px 34px rgba(0, 0, 0, 0.72)",
+        color: "#f8fafc",
+        transition: prefersReducedMotion ? "none" : "opacity 120ms ease",
+      }
+
+  const node = (
+    <>
+      {isPhoneBottomSheet && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 2147483140,
+            backgroundColor: "rgba(2, 6, 23, 0.55)",
+          }}
+        />
+      )}
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal={isPhoneBottomSheet ? true : undefined}
+        aria-label={`Account note for ${accountLabel}`}
+        className="journal-root"
+        style={cardStyle}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: "6px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+            <StickyNote className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+            <span style={{ fontWeight: 700, fontSize: "0.86rem", color: "#f8fafc", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+              {accountLabel}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={requestClose}
+            aria-label="Close note editor"
+            title="Close"
+            style={{
+              width: "28px",
+              height: "28px",
+              borderRadius: "6px",
+              background: "rgba(255,255,255,0.06)",
+              border: "1px solid rgba(255,255,255,0.12)",
+              color: "#cbd5e1",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: "pointer",
+              flexShrink: 0,
+            }}
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <textarea
+          ref={textareaRef}
+          rows={isPhoneBottomSheet ? 4 : 3}
+          maxLength={AG_ACCOUNT_NOTE_MAX_LEN}
+          value={draft}
+          onChange={(e) => setDraft(clampAccountNote(e.target.value))}
+          placeholder="Usage % left or account note..."
+          aria-label={`Note for ${accountLabel}`}
+          style={{
+            width: "100%",
+            boxSizing: "border-box",
+            resize: "none",
+            borderRadius: "8px",
+            border: "1px solid rgba(148, 163, 184, 0.35)",
+            backgroundColor: "#020617",
+            color: "#f8fafc",
+            fontSize: "0.82rem",
+            lineHeight: 1.4,
+            padding: "8px 9px",
+            outline: "none",
+          }}
+        />
+
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginTop: "4px", fontSize: "0.68rem", color: "#94a3b8" }}>
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {formattedLastEdited}
+          </span>
+          <span style={{ fontVariantNumeric: "tabular-nums", flexShrink: 0 }}>
+            {draft.length}/{AG_ACCOUNT_NOTE_MAX_LEN}
+          </span>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: "6px", marginTop: "8px" }}>
+          <button
+            type="button"
+            onClick={() => {
+              setDraft("")
+              textareaRef.current?.focus({ preventScroll: true })
+            }}
+            disabled={draft.length === 0}
+            aria-label={`Clear note for ${accountLabel}`}
+            style={{
+              height: "32px",
+              padding: "0 10px",
+              borderRadius: "7px",
+              background: "rgba(255,255,255,0.06)",
+              border: "1px solid rgba(255,255,255,0.14)",
+              color: draft.length === 0 ? "#64748b" : "#e2e8f0",
+              fontSize: "0.75rem",
+              fontWeight: 600,
+              cursor: draft.length === 0 ? "not-allowed" : "pointer",
+            }}
+          >
+            Clear
+          </button>
+          <button
+            type="button"
+            onClick={requestClose}
+            aria-label="Close"
+            style={{
+              height: "32px",
+              padding: "0 10px",
+              borderRadius: "7px",
+              background: "rgba(255,255,255,0.06)",
+              border: "1px solid rgba(255,255,255,0.14)",
+              color: "#cbd5e1",
+              fontSize: "0.75rem",
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            Close
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onSave(clampAccountNote(draft))
+              onClose()
+            }}
+            aria-label={`Save note for ${accountLabel}`}
+            style={{
+              height: "32px",
+              padding: "0 12px",
+              borderRadius: "7px",
+              background: "#0284c7",
+              border: "1px solid rgba(56, 189, 248, 0.7)",
+              color: "#ffffff",
+              fontSize: "0.75rem",
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            Save
+          </button>
+        </div>
+      </div>
+    </>
+  )
+
+  return typeof document !== "undefined" ? createPortal(node, document.body) : node
 }
 
 // ============================================================
@@ -2997,6 +3283,62 @@ function AgAccountTrackerModalInner({
   const [reasonFilter, setReasonFilter] = useState<string>("")
   const [editingNoteRowId, setEditingNoteRowId] = useState<string | null>(null)
   const [expandedNoteRowIds, setExpandedNoteRowIds] = useState<Set<string>>(new Set())
+  const [expandedAccountNoteKeys, setExpandedAccountNoteKeys] = useState<Set<string>>(new Set())
+  const [accountNoteEditor, setAccountNoteEditor] = useState<{
+    rIdx: number
+    rowKey: string
+    accountLabel: string
+    initialNote: string
+    noteUpdatedAt?: string
+    anchorRect: { top: number; bottom: number; left: number; right: number }
+  } | null>(null)
+
+  const handleSaveAccountNote = useCallback(
+    (rIdx: number, nextNote: string) => {
+      const clamped = clampAccountNote(nextNote)
+      const nowIso = new Date().toISOString()
+      updateData((prev) => {
+        const idx = Math.min(Math.max(0, prev.activeTrackerIndex || 0), prev.trackers.length - 1)
+        const tr = prev.trackers[idx]
+        if (!tr || !tr.rows[rIdx]) return prev
+        const nextRows = tr.rows.map((r, i) =>
+          i === rIdx
+            ? {
+                ...r,
+                note: clamped,
+                noteUpdatedAt: clamped.trim() ? nowIso : undefined,
+                updatedAt: nowIso,
+              }
+            : r
+        )
+        const nextTrackers = prev.trackers.map((t, ti) => (ti === idx ? { ...t, rows: nextRows } : t))
+        return { ...prev, trackers: nextTrackers }
+      })
+    },
+    []
+  )
+
+  const openAccountNoteEditor = useCallback(
+    (rIdx: number, rowKey: string, row: TrackerRow, el: HTMLElement) => {
+      const rect = el.getBoundingClientRect()
+      setStatusMenu(null)
+      setMoreMenuOpen(false)
+      setAccountNoteEditor({
+        rIdx,
+        rowKey,
+        accountLabel: row.label,
+        initialNote: row.note || "",
+        noteUpdatedAt: row.noteUpdatedAt,
+        anchorRect: {
+          top: rect.top,
+          bottom: rect.bottom,
+          left: rect.left,
+          right: rect.right,
+        },
+      })
+    },
+    []
+  )
 
   // Bulk agents undo & previous state snapshot (session-scoped)
   const [previousAgentsByRowId, setPreviousAgentsByRowId] = useState<Record<string, string[]> | null>(null)
@@ -3895,6 +4237,7 @@ function AgAccountTrackerModalInner({
       }
 
       const hasRowNote = Boolean(
+        (row.note && row.note.trim()) ||
         (row.statusReason && row.statusReason.trim()) ||
         (row.statusNote && row.statusNote.trim()) ||
         row.lines.some((l) => l.notes && l.notes.trim())
@@ -3905,6 +4248,7 @@ function AgAccountTrackerModalInner({
       if (q) {
         const hay = [
           row.label,
+          row.note || "",
           row.statusReason || "",
           row.statusNote || "",
           ...row.lines.flatMap((l) => [l.agent || "", l.status || "", l.notes || ""]),
@@ -5315,6 +5659,30 @@ function AgAccountTrackerModalInner({
                 <button
                   type="button"
                   className="ag-tracker-btn"
+                  style={{ fontSize: "0.65rem", padding: "0px 4px", position: "relative" }}
+                  onClick={(e) => openAccountNoteEditor(actualRIdx, rowKey, row, e.currentTarget)}
+                  title={row.note && row.note.trim() ? `Edit note for ${row.label}` : `Add note for ${row.label}`}
+                  aria-label={row.note && row.note.trim() ? `Edit note for ${row.label}` : `Add note for ${row.label}`}
+                >
+                  <StickyNote className={`h-2.5 w-2.5 ${row.note && row.note.trim() ? "text-amber-400" : "text-slate-400"}`} />
+                  {row.note && row.note.trim() && (
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        position: "absolute",
+                        top: "1px",
+                        right: "1px",
+                        width: "5px",
+                        height: "5px",
+                        borderRadius: "9999px",
+                        backgroundColor: "#fbbf24",
+                      }}
+                    />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="ag-tracker-btn"
                   style={{ fontSize: "0.65rem", padding: "0px 4px", marginLeft: "auto" }}
                   onClick={() => toggleRowExpand(rowKey)}
                   title={isExpanded ? "Collapse row editor" : "Expand row editor"}
@@ -5322,6 +5690,62 @@ function AgAccountTrackerModalInner({
                   {isExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
                 </button>
               </div>
+              {row.note && row.note.trim() && (() => {
+                const noteText = row.note.trim()
+                const isNoteExpanded = isExpanded || expandedAccountNoteKeys.has(rowKey)
+                const isLongNote = noteText.length > 90 || noteText.includes("\n")
+                return (
+                  <div style={{ marginTop: "2px", maxWidth: "142px" }}>
+                    <button
+                      type="button"
+                      onClick={(e) => openAccountNoteEditor(actualRIdx, rowKey, row, e.currentTarget)}
+                      title="Edit account note"
+                      aria-label={`Edit note for ${row.label}`}
+                      style={{
+                        display: "block",
+                        width: "100%",
+                        textAlign: "left",
+                        fontSize: "0.64rem",
+                        lineHeight: 1.35,
+                        color: "#fde68a",
+                        background: "rgba(251, 191, 36, 0.08)",
+                        border: "1px solid rgba(251, 191, 36, 0.22)",
+                        borderRadius: "4px",
+                        padding: "3px 5px",
+                        cursor: "pointer",
+                        wordBreak: "break-word",
+                      }}
+                    >
+                      <span className={isNoteExpanded ? "whitespace-pre-wrap" : "line-clamp-3 whitespace-pre-wrap"}>
+                        {noteText}
+                      </span>
+                    </button>
+                    {!isExpanded && isLongNote && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedAccountNoteKeys((prev) => {
+                            const next = new Set(prev)
+                            if (next.has(rowKey)) next.delete(rowKey)
+                            else next.add(rowKey)
+                            return next
+                          })
+                        }
+                        style={{
+                          fontSize: "0.6rem",
+                          color: "#38bdf8",
+                          background: "transparent",
+                          border: "none",
+                          padding: "1px 0 0",
+                          cursor: "pointer",
+                        }}
+                      >
+                        {isNoteExpanded ? "Show less" : "Show more"}
+                      </button>
+                    )}
+                  </div>
+                )
+              })()}
               {(row.statusReason || row.statusNote) && (
                 <button
                   type="button"
@@ -5702,8 +6126,8 @@ function AgAccountTrackerModalInner({
           const allowScroll = visibleRows.length > 10
           const gridCols =
             visibleAgents.length <= 1
-              ? "minmax(0, 1fr) minmax(112px, 152px)"
-              : `minmax(0, 1fr) repeat(${colCount}, minmax(82px, 136px))`
+              ? "minmax(0, 1fr) minmax(96px, 152px) 40px"
+              : `minmax(0, 1fr) repeat(${colCount}, minmax(74px, 136px)) 40px`
 
           return (
             <div
@@ -5996,6 +6420,7 @@ function AgAccountTrackerModalInner({
                           {ag}
                         </span>
                       ))}
+                      <span className="sr-only">Note</span>
                     </div>
 
                     {/* Equal-height rows (<= 10 fit on one phone screen; > 10 scroll) */}
@@ -6115,6 +6540,71 @@ function AgAccountTrackerModalInner({
                                 </button>
                               )
                             })}
+
+                            {/* Per-account notes icon (38px square, 44px tap area, dot when note exists) */}
+                            <HealthTooltip
+                              content={
+                                row.note && row.note.trim()
+                                  ? `Edit note for ${row.label}`
+                                  : `Add note for ${row.label}`
+                              }
+                            >
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  openAccountNoteEditor(effectiveRIdx, rowKey, row, e.currentTarget)
+                                }}
+                                aria-label={
+                                  row.note && row.note.trim()
+                                    ? `Edit note for ${row.label}`
+                                    : `Add note for ${row.label}`
+                                }
+                                data-ag-status-note-btn={row.id}
+                                style={{
+                                  position: "relative",
+                                  width: "38px",
+                                  height: "38px",
+                                  minWidth: "38px",
+                                  minHeight: "38px",
+                                  margin: "-3px -2px",
+                                  padding: "3px",
+                                  borderRadius: "8px",
+                                  background:
+                                    accountNoteEditor?.rowKey === rowKey
+                                      ? "rgba(56, 189, 248, 0.2)"
+                                      : "rgba(255, 255, 255, 0.04)",
+                                  border:
+                                    accountNoteEditor?.rowKey === rowKey
+                                      ? "1px solid rgba(56, 189, 248, 0.7)"
+                                      : "1px solid rgba(255, 255, 255, 0.12)",
+                                  color: row.note && row.note.trim() ? "#fbbf24" : "#94a3b8",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  cursor: "pointer",
+                                  boxSizing: "content-box",
+                                }}
+                              >
+                                <StickyNote className="h-4 w-4" />
+                                {row.note && row.note.trim() && (
+                                  <span
+                                    aria-hidden="true"
+                                    data-ag-note-dot={row.id}
+                                    style={{
+                                      position: "absolute",
+                                      top: "6px",
+                                      right: "6px",
+                                      width: "7px",
+                                      height: "7px",
+                                      borderRadius: "9999px",
+                                      backgroundColor: "#fbbf24",
+                                      boxShadow: "0 0 0 1.5px #111827",
+                                    }}
+                                  />
+                                )}
+                              </button>
+                            </HealthTooltip>
                           </div>
                         )
                       })}
@@ -6367,27 +6857,138 @@ function AgAccountTrackerModalInner({
                         </span>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => toggleRowExpand(rowKey)}
-                      style={{
-                        width: "44px",
-                        height: "44px",
-                        minWidth: "44px",
-                        minHeight: "44px",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        background: "transparent",
-                        border: "none",
-                        color: "#9ca3af",
-                        cursor: "pointer",
-                      }}
-                      title={isExpanded ? "Collapse row editor" : "Expand row editor"}
-                    >
-                      {isExpanded ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
-                    </button>
+                    <div style={{ display: "flex", alignItems: "center", gap: "2px", flexShrink: 0 }}>
+                      <HealthTooltip
+                        content={
+                          row.note && row.note.trim()
+                            ? `Edit note for ${row.label}`
+                            : `Add note for ${row.label}`
+                        }
+                      >
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            openAccountNoteEditor(actualRIdx, rowKey, row, e.currentTarget)
+                          }}
+                          aria-label={
+                            row.note && row.note.trim()
+                              ? `Edit note for ${row.label}`
+                              : `Add note for ${row.label}`
+                          }
+                          style={{
+                            position: "relative",
+                            width: "44px",
+                            height: "44px",
+                            minWidth: "44px",
+                            minHeight: "44px",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            background: "transparent",
+                            border: "none",
+                            color: row.note && row.note.trim() ? "#fbbf24" : "#9ca3af",
+                            cursor: "pointer",
+                          }}
+                        >
+                          <StickyNote className="h-4 w-4" />
+                          {row.note && row.note.trim() && (
+                            <span
+                              aria-hidden="true"
+                              style={{
+                                position: "absolute",
+                                top: "10px",
+                                right: "10px",
+                                width: "7px",
+                                height: "7px",
+                                borderRadius: "9999px",
+                                backgroundColor: "#fbbf24",
+                                boxShadow: "0 0 0 1.5px #111827",
+                              }}
+                            />
+                          )}
+                        </button>
+                      </HealthTooltip>
+                      <button
+                        type="button"
+                        onClick={() => toggleRowExpand(rowKey)}
+                        style={{
+                          width: "44px",
+                          height: "44px",
+                          minWidth: "44px",
+                          minHeight: "44px",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          background: "transparent",
+                          border: "none",
+                          color: "#9ca3af",
+                          cursor: "pointer",
+                        }}
+                        title={isExpanded ? "Collapse row editor" : "Expand row editor"}
+                      >
+                        {isExpanded ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
+                      </button>
+                    </div>
                   </div>
+
+                  {/* Account Note under account name (max 3 lines with Show more/less, or full when expanded) */}
+                  {row.note && row.note.trim() && (() => {
+                    const noteText = row.note.trim()
+                    const isNoteExpanded = isExpanded || expandedAccountNoteKeys.has(rowKey)
+                    const isLongNote = noteText.length > 120 || noteText.split("\n").length > 3
+                    return (
+                      <div style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
+                        <button
+                          type="button"
+                          onClick={(e) => openAccountNoteEditor(actualRIdx, rowKey, row, e.currentTarget)}
+                          aria-label={`Edit note for ${row.label}`}
+                          style={{
+                            width: "100%",
+                            textAlign: "left",
+                            fontSize: "0.78rem",
+                            lineHeight: 1.4,
+                            color: "#fde68a",
+                            background: "rgba(251, 191, 36, 0.08)",
+                            border: "1px solid rgba(251, 191, 36, 0.22)",
+                            borderRadius: "6px",
+                            padding: "6px 8px",
+                            cursor: "pointer",
+                            wordBreak: "break-word",
+                          }}
+                        >
+                          <span className={isNoteExpanded ? "whitespace-pre-wrap" : "line-clamp-3 whitespace-pre-wrap"}>
+                            {noteText}
+                          </span>
+                        </button>
+                        {!isExpanded && isLongNote && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedAccountNoteKeys((prev) => {
+                                const next = new Set(prev)
+                                if (next.has(rowKey)) next.delete(rowKey)
+                                else next.add(rowKey)
+                                return next
+                              })
+                            }
+                            style={{
+                              alignSelf: "flex-start",
+                              fontSize: "0.72rem",
+                              fontWeight: 600,
+                              color: "#38bdf8",
+                              background: "transparent",
+                              border: "none",
+                              padding: "0 2px",
+                              cursor: "pointer",
+                            }}
+                          >
+                            {isNoteExpanded ? "Show less" : "Show more"}
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })()}
 
                   {/* Dynamic agent rows */}
                   {agents.length === 0 ? (
@@ -6904,6 +7505,31 @@ function AgAccountTrackerModalInner({
                 )}
               </div>
 
+              {!statusModeOpen && (
+                <label
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    padding: "6px 10px",
+                    borderRadius: "8px",
+                    background: hasNoteFilter ? "rgba(251, 191, 36, 0.14)" : "rgba(255,255,255,0.04)",
+                    border: hasNoteFilter ? "1px solid rgba(251, 191, 36, 0.45)" : "1px solid rgba(255,255,255,0.08)",
+                    fontSize: "0.78rem",
+                    color: hasNoteFilter ? "#fde68a" : "#cbd5e1",
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={hasNoteFilter}
+                    onChange={(e) => setHasNoteFilter(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-amber-400 cursor-pointer"
+                  />
+                  <span>Has notes</span>
+                </label>
+              )}
+
               {/* Day switcher & day management */}
               <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                 <select
@@ -7112,6 +7738,19 @@ function AgAccountTrackerModalInner({
           />
         </div>,
         document.body
+      )}
+
+      {/* Account Note Popover / Bottom Sheet */}
+      {accountNoteEditor && (
+        <AccountNotePopover
+          accountLabel={accountNoteEditor.accountLabel}
+          initialNote={accountNoteEditor.initialNote}
+          noteUpdatedAt={accountNoteEditor.noteUpdatedAt}
+          anchorRect={accountNoteEditor.anchorRect}
+          isPhoneBottomSheet={!statusModeOpen && isPhoneViewport}
+          onSave={(nextNote) => handleSaveAccountNote(accountNoteEditor.rIdx, nextNote)}
+          onClose={() => setAccountNoteEditor(null)}
+        />
       )}
 
       {/* Floating Status Popup Menu */}

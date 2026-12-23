@@ -12,7 +12,7 @@ import {
 } from "./ag-tracker-sync"
 
 const AG_ACCOUNTS_COLS =
-  "user_id, id, tracker_id, tracker_title, tracker_day, app_name, tracker_notes, label, google_email, status, status_reason, status_note, status_note_updated_at, status_changed_without_note, locked, disabled, sort_order, lines_json, options_json, created_at, updated_at"
+  "user_id, id, tracker_id, tracker_title, tracker_day, app_name, tracker_notes, label, google_email, status, status_reason, status_note, status_note_updated_at, status_changed_without_note, note, note_updated_at, locked, disabled, sort_order, lines_json, options_json, created_at, updated_at"
 const AG_AGENTS_COLS = "user_id, account_id, agent, enabled, updated_at"
 
 const OFFLINE_QUEUE_KEY = "slh-ag-tracker-offline-queue-v1"
