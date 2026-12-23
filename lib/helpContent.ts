@@ -92,6 +92,10 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
         heading: "Symptoms Sort/Filter, Compare & Watchlist",
         body: "Sort listed symptoms by Frequency tier, Body system, A–Z, or Checked first, search within them, toggle 'Show only checked', or expand/collapse groups. Use Compare to view 2–4 conditions side by side with reorderable columns and 'You have N of M listed' counts, and manage your Watchlist (sort by status/name/date + status filter) linked both ways with Health Issues.",
       },
+      {
+        heading: "Product Types, Non-Pill Drawings & Oral-Only Pill Box",
+        body: "Use Product type (Tablet, Capsule, Cream, Ointment, Gel, Lotion, Foam, Drops, Spray, Inhaler, Patch, Pen injector, Syringe, Powder, Suppository, etc.) along with Route, Where applied chips (for skin and eye products), How much per use, Count in units (pills, mL, grams, oz, sprays, pumps, drops, applications, tubes or jars), and optional Expiry / Discard after opening dates. Choose two-tone Body, Lid/Cap, and Label colors on the grouped Product Drawing picker. Non-oral items (creams, sprays, drops, inhalers, patches, injections) are automatically skipped by Pill Box auto-fill and listed under 'Not placed: not an oral product' so only oral items fill your pill box.",
+      },
     ],
   },
   {

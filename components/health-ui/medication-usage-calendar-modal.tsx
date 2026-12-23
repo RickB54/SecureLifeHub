@@ -1,6 +1,7 @@
 "use client"
 
 import React, { useMemo, useState, useEffect } from "react"
+import { formatMedProductSummaryLine } from "@/lib/med-product-types"
 import {
   X,
   ChevronLeft,
@@ -584,9 +585,11 @@ export function MedicationUsageCalendarModal({
               </h3>
             </div>
             <p className="text-xs text-gray-400 mt-0.5">
-              {[medication.item_metadata?.dosage, medication.item_metadata?.frequency]
-                .filter(Boolean)
-                .join(" • ") || "Dose adherence history"}
+              {formatMedProductSummaryLine(medication) ||
+                [medication.item_metadata?.dosage, medication.item_metadata?.frequency]
+                  .filter(Boolean)
+                  .join(" • ") ||
+                "Dose adherence history"}
             </p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">

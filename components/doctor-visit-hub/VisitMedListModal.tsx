@@ -20,6 +20,8 @@ import { toast } from "sonner"
 import { supabase } from "@/lib/supabase"
 import { upsertSharedHealthRecord } from "@/lib/health-store"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
+import { PillSvg } from "@/components/health-ui/pill-svg"
+import { formatMedProductSummaryLine } from "@/lib/med-product-types"
 import {
   computeMedLastTaken,
   formatVisitMedListPlainText,
@@ -124,8 +126,8 @@ export function VisitMedListModal({
         prescriber: String(meta.prescriber || meta.doctor || ""),
         startDate: String(meta.start_date || meta.startDate || "").slice(0, 10),
         lastTaken: computeMedLastTaken(m),
-        pillColor: String(meta.pill_color || meta.color || ""),
-        pillShape: String(meta.pill_shape || meta.shape || ""),
+        pillColor: String(meta.pill_color || meta.pillColor || meta.color || "#FFFFFF"),
+        pillShape: String(meta.pill_shape || meta.pillShape || meta.shape || "round"),
       }
     }
     setSelections(nextSel)
@@ -531,8 +533,21 @@ export function VisitMedListModal({
                           }
                           className="h-4 w-4 accent-emerald-500 shrink-0"
                         />
-                        <PillSwatch color={row.pillColor} shape={row.pillShape} />
-                        <span className="font-bold text-white truncate">{row.name}</span>
+                        <PillSvg
+                          shape={row.pillShape}
+                          primaryColor={row.pillColor}
+                          secondaryColor={(m.item_metadata?.pillSecondaryColor as string | null) || null}
+                          labelColor={(m.item_metadata?.pillLabelColor as string | null) || null}
+                          size={22}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <span className="font-bold text-white truncate block">{row.name}</span>
+                          {formatMedProductSummaryLine(m) && (
+                            <span className="text-[10px] text-purple-200/80 truncate block">
+                              {formatMedProductSummaryLine(m)}
+                            </span>
+                          )}
+                        </div>
                         {row.strength && <span className="text-slate-400 shrink-0">{row.strength}</span>}
                       </label>
 

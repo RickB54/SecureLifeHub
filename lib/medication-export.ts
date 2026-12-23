@@ -15,6 +15,11 @@ import {
   isMedTracked,
   type PillCountEstimate,
 } from "@/lib/pill-count"
+import {
+  getCountUnitLabel,
+  isNonOralProductMeta,
+  mapLegacyProductType,
+} from "@/lib/med-product-types"
 
 export const DEFAULT_MED_CATEGORIES = [
   "Every Day Usage",
@@ -272,7 +277,21 @@ export function extractNormalizedMedicationData(
 
   const rawShape = String(meta.pillShape || "").toLowerCase().trim()
   const pillShapeLabel = SHAPE_LABELS[rawShape] || (rawShape ? rawShape : "")
-  const form = String(meta.dosageForm || "").trim() || pillShapeLabel
+  const form = mapLegacyProductType(String(meta.dosageForm || meta.productType || "").trim()) || pillShapeLabel
+  const route = String(meta.route || "").trim()
+  const whereAppliedList: string[] = Array.isArray(meta.whereApplied)
+    ? meta.whereApplied.map((x: any) => String(x).trim()).filter(Boolean)
+    : typeof meta.whereApplied === "string" && meta.whereApplied.trim()
+      ? [meta.whereApplied.trim()]
+      : []
+  const whereAppliedText = whereAppliedList.join(", ")
+  const amountPerUse = String(meta.amountPerUse || "").trim()
+  const countUnit = getCountUnitLabel(meta)
+  const isNonOral = isNonOralProductMeta(meta)
+  const packageSize = String(meta.packageSize || "").trim()
+  const expiryDateFormatted = formatMedDateOnly(meta.expiryDate)
+  const discardAfterOpeningFormatted = formatMedDateOnly(meta.discardAfterOpeningDate)
+  const directionsNote = String(meta.labelDirectionsNote || "").trim()
 
   const name = String(med?.title || meta.name || "Untitled Medication").trim()
   const genericName = String(meta.genericName || "").trim()
@@ -413,7 +432,11 @@ export function extractNormalizedMedicationData(
   pushIf(overviewRows, "genericName", "Generic Name", genericName)
   pushIf(overviewRows, "drugClass", "Drug Class", drugClass)
   pushIf(overviewRows, "dosage", "Strength / Dosage", dosage)
-  pushIf(overviewRows, "form", "Dosage Form", form)
+  pushIf(overviewRows, "form", "Product type", form)
+  pushIf(overviewRows, "route", "Route", route)
+  pushIf(overviewRows, "whereApplied", "Where applied", whereAppliedText)
+  pushIf(overviewRows, "amountPerUse", "Amount per use", amountPerUse)
+  pushIf(overviewRows, "packageSize", "Size / Package", packageSize)
   pushIf(overviewRows, "category", "Category", category !== UNCATEGORIZED_MED_CATEGORY ? category : "")
   pushIf(overviewRows, "purpose", "Purpose", purpose)
 
@@ -449,7 +472,7 @@ export function extractNormalizedMedicationData(
       inventoryRows,
       "estimatedRemaining",
       "Estimated Remaining",
-      `Est. ${pillEstimate?.remaining ?? meta.quantity ?? 0} left${lowStock ? " (Low Stock)" : ""}`
+      `Est. ${pillEstimate?.remaining ?? meta.quantity ?? 0} ${countUnit} left${lowStock ? " (Low Stock)" : ""}`
     )
     pushIf(
       inventoryRows,
@@ -457,14 +480,22 @@ export function extractNormalizedMedicationData(
       "Estimated Run-Out",
       pillEstimate?.runOutDateStr ? `Runs out about ${pillEstimate.runOutDateStr}` : ""
     )
-    pushIf(inventoryRows, "pillsPerDose", "Pills per Dose", pillsPerDose)
-    pushIf(inventoryRows, "totalQuantity", "Total Quantity (Bottle)", totalQuantityRaw)
-    pushIf(inventoryRows, "lowStockThreshold", "Low-Stock Alert At", `<= ${lowStockThreshold}`)
+    pushIf(
+      inventoryRows,
+      "pillsPerDose",
+      isNonOral ? `Amount per use (${countUnit})` : "Pills per Dose",
+      `${pillsPerDose} ${countUnit}`
+    )
+    pushIf(inventoryRows, "totalQuantity", `Total Quantity (${countUnit})`, totalQuantityRaw)
+    pushIf(inventoryRows, "lowStockThreshold", "Low-Stock Alert At", `<= ${lowStockThreshold} ${countUnit}`)
     pushIf(inventoryRows, "refillDate", "Refill Date", refillDateFormatted)
   }
+  pushIf(inventoryRows, "expiryDate", "Expiry Date", expiryDateFormatted)
+  pushIf(inventoryRows, "discardAfterOpeningDate", "Discard After Opening", discardAfterOpeningFormatted)
 
   const safetyRows = (includePrivateNotes: boolean): LabelValueField[] => {
     const list: LabelValueField[] = []
+    pushIf(list, "labelDirectionsNote", "Label Directions Note", directionsNote)
     pushIf(list, "rxInstructions", "RX Label Instructions", rxInstructions)
     pushIf(list, "sideEffects", "Common Side Effects", sideEffects)
     pushIf(list, "interactions", "Drug Interactions", interactions)
@@ -718,14 +749,20 @@ function appendInteractionSectionPdf(
 }
 
 function buildQuickRefCells(item: NormalizedMedicationData) {
+  const formRow = item.overviewRows.find((r) => r.key === "form")?.value || item.form
+  const routeRow = item.overviewRows.find((r) => r.key === "route")?.value || ""
+  const whereRow = item.overviewRows.find((r) => r.key === "whereApplied")?.value || ""
+  const amountRow = item.overviewRows.find((r) => r.key === "amountPerUse")?.value || ""
+
   const medParts = [
     item.name,
     item.genericName ? `Generic: ${item.genericName}` : "",
-    [item.dosage, item.form].filter(Boolean).join(" • "),
+    [formRow, item.dosage, routeRow].filter(Boolean).join(" • "),
+    whereRow ? `Where applied: ${whereRow}` : "",
   ].filter(Boolean)
 
   const dirParts = [
-    item.frequency,
+    [amountRow, item.frequency].filter(Boolean).join(" "),
     item.rxInstructions ? `RX: ${item.rxInstructions}` : "",
     item.purpose ? `For: ${item.purpose}` : "",
   ].filter(Boolean)
@@ -779,6 +816,9 @@ export function buildMedicationPlainText(
         lines.push(`\n[${grp.category.toUpperCase()}]`)
       }
       for (const m of grp.items) {
+        const routeVal = m.overviewRows.find((r) => r.key === "route")?.value || ""
+        const whereVal = m.overviewRows.find((r) => r.key === "whereApplied")?.value || ""
+        const amountVal = m.overviewRows.find((r) => r.key === "amountPerUse")?.value || ""
         const header = [
           m.name,
           m.genericName ? `(${m.genericName})` : "",
@@ -788,8 +828,11 @@ export function buildMedicationPlainText(
           .filter(Boolean)
           .join(" ")
         lines.push(`• ${header}`)
-        if (m.frequency || m.rxInstructions) {
-          lines.push(`  Directions: ${[m.frequency, m.rxInstructions].filter(Boolean).join(" — ")}`)
+        if (routeVal || whereVal) {
+          lines.push(`  Route / Where: ${[routeVal, whereVal ? `Where applied: ${whereVal}` : ""].filter(Boolean).join(" — ")}`)
+        }
+        if (amountVal || m.frequency || m.rxInstructions) {
+          lines.push(`  Directions: ${[[amountVal, m.frequency].filter(Boolean).join(" "), m.rxInstructions].filter(Boolean).join(" — ")}`)
         }
         if (m.purpose) lines.push(`  Purpose: ${m.purpose}`)
         if (m.doctorName || m.doctorPhone) {

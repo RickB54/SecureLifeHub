@@ -1,4 +1,5 @@
 import { getDoseStatusForMedDateSlot } from "./med-dose-status"
+import { isOralProductMed } from "./med-product-types"
 
 // Pure Pill Box domain model, pill shape/color catalog, row ordering,
 // medication grouping, schedule auto-fill, sync diff, mismatch warnings,
@@ -21,6 +22,20 @@ export type PillShapeId =
   | "inhaler"
   | "hexagon"
   | "star"
+  | "jar"
+  | "tube"
+  | "tin"
+  | "pump-bottle"
+  | "foam-can"
+  | "spray-bottle"
+  | "nasal-spray"
+  | "dropper-bottle"
+  | "liquid-bottle"
+  | "patch"
+  | "pen-injector"
+  | "syringe"
+  | "suppository"
+  | "powder-packet"
 
 export type PillBoxTimeSlot = "morning" | "afternoon" | "night"
 
@@ -101,6 +116,7 @@ export interface PillVisual {
   shape: PillShapeId
   primaryColor: string
   secondaryColor?: string | null
+  labelColor?: string | null
   imprint?: string | null
   needsDesignHint?: boolean
 }
@@ -217,6 +233,20 @@ export function normalizePillShapeId(shape?: string | null): PillShapeId {
     "inhaler",
     "hexagon",
     "star",
+    "jar",
+    "tube",
+    "tin",
+    "pump-bottle",
+    "foam-can",
+    "spray-bottle",
+    "nasal-spray",
+    "dropper-bottle",
+    "liquid-bottle",
+    "patch",
+    "pen-injector",
+    "syringe",
+    "suppository",
+    "powder-packet",
   ]
   return valid.includes(raw as PillShapeId) ? (raw as PillShapeId) : "other"
 }
@@ -226,6 +256,7 @@ export function getPillVisualFromMed(med: any): PillVisual {
   const rawShape = typeof meta.pillShape === "string" ? meta.pillShape.trim() : ""
   const rawColor = typeof meta.pillColor === "string" ? meta.pillColor.trim() : ""
   const rawSecondary = typeof meta.pillSecondaryColor === "string" ? meta.pillSecondaryColor.trim() : ""
+  const rawLabelColor = typeof meta.pillLabelColor === "string" ? meta.pillLabelColor.trim() : ""
   const rawImprint = typeof meta.pillImprint === "string" ? meta.pillImprint.trim() : ""
 
   const needsDesignHint = !rawShape && !rawColor
@@ -233,6 +264,7 @@ export function getPillVisualFromMed(med: any): PillVisual {
     shape: normalizePillShapeId(rawShape || "round"),
     primaryColor: rawColor || "#FFFFFF",
     secondaryColor: rawSecondary || null,
+    labelColor: rawLabelColor || null,
     imprint: rawImprint || null,
     needsDesignHint,
   }
@@ -398,6 +430,17 @@ export function autoFillFromSchedules(
     const lower = freq.toLowerCase()
     const qtyNum = Number(meta.pillsPerDose)
     const qty = Number.isFinite(qtyNum) && qtyNum > 0 ? String(qtyNum) : "1"
+
+    // Non-oral products (topical, eye, ear, nose, inhaled, injected, patch, etc.) are never auto-placed in Pill Box
+    if (!isOralProductMed(med)) {
+      notPlaced.push({
+        medicationId: medId,
+        name,
+        strength,
+        reason: "Not placed: not an oral product",
+      })
+      continue
+    }
 
     if (!lower || lower.includes("as needed") || lower === "prn") {
       notPlaced.push({

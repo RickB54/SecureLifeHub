@@ -7,11 +7,13 @@ import {
   normalizePillShapeId,
   type PillShapeId,
 } from "@/lib/pillbox"
+import { PRODUCT_DRAWING_GROUPS } from "@/lib/med-product-types"
 
 export interface PillSvgProps {
   shape?: string | null
   primaryColor?: string | null
   secondaryColor?: string | null
+  labelColor?: string | null
   imprint?: string | null
   size?: number
   className?: string
@@ -36,6 +38,7 @@ export function PillSvg({
   shape,
   primaryColor,
   secondaryColor,
+  labelColor,
   imprint,
   size = 32,
   className = "",
@@ -45,7 +48,10 @@ export function PillSvg({
   const normShape: PillShapeId = normalizePillShapeId(shape)
   const c1 = (primaryColor || "#FFFFFF").trim() || "#FFFFFF"
   const c2 = secondaryColor && secondaryColor.trim() ? secondaryColor.trim() : null
-  const stroke = isDarkHex(c1) ? "rgba(255,255,255,0.45)" : "rgba(15,23,42,0.48)"
+  const capColor = c2 || "#94A3B8"
+  const lblColor = labelColor && labelColor.trim() ? labelColor.trim() : "#F8FAFC"
+  const stroke = isDarkHex(c1) ? "rgba(255,255,255,0.52)" : "rgba(15,23,42,0.52)"
+  const capStroke = isDarkHex(capColor) ? "rgba(255,255,255,0.48)" : "rgba(15,23,42,0.52)"
   const scoreStroke = isDarkHex(c1) ? "rgba(255,255,255,0.42)" : "rgba(15,23,42,0.38)"
   const imprintFill = isDarkHex(c1) ? "rgba(255,255,255,0.82)" : "rgba(15,23,42,0.75)"
   const gradId = `pill-grad-${uid}`
@@ -53,6 +59,23 @@ export function PillSvg({
   const shineId = `pill-shine-${uid}`
 
   const fillRef = c2 ? `url(#${gradId})` : c1
+
+  const isNonOralProductDrawing = new Set<PillShapeId>([
+    "jar",
+    "tube",
+    "tin",
+    "pump-bottle",
+    "foam-can",
+    "spray-bottle",
+    "nasal-spray",
+    "dropper-bottle",
+    "liquid-bottle",
+    "patch",
+    "pen-injector",
+    "syringe",
+    "suppository",
+    "powder-packet",
+  ]).has(normShape)
 
   const renderShapePath = () => {
     switch (normShape) {
@@ -209,6 +232,151 @@ export function PillSvg({
             strokeLinejoin="round"
           />
         )
+      case "jar":
+        return (
+          <g>
+            {/* Covered cream jar body + lid + optional label */}
+            <rect x="8" y="19" width="32" height="21" rx="6" fill={c1} stroke={stroke} strokeWidth="1.8" />
+            <rect x="7" y="11" width="34" height="9" rx="3.5" fill={capColor} stroke={capStroke} strokeWidth="1.8" />
+            <line x1="12" y1="15.5" x2="36" y2="15.5" stroke="rgba(255,255,255,0.35)" strokeWidth="1.2" />
+            <rect x="13" y="25" width="22" height="9" rx="2" fill={lblColor} stroke="rgba(15,23,42,0.28)" strokeWidth="1" />
+          </g>
+        )
+      case "tube":
+        return (
+          <g>
+            {/* Squeezable cream tube with crimped end & cap */}
+            <path d="M12 7 H36 L30 33 H18 Z" fill={c1} stroke={stroke} strokeWidth="1.8" strokeLinejoin="round" />
+            <rect x="11" y="6" width="26" height="4" rx="1.5" fill={capColor} stroke={capStroke} strokeWidth="1.4" />
+            <rect x="18.5" y="33" width="11" height="8" rx="2" fill={capColor} stroke={capStroke} strokeWidth="1.8" />
+            <rect x="16.5" y="16" width="15" height="10" rx="1.8" fill={lblColor} stroke="rgba(15,23,42,0.28)" strokeWidth="1" />
+          </g>
+        )
+      case "tin":
+        return (
+          <g>
+            {/* Ointment tin / flat wide jar */}
+            <ellipse cx="24" cy="31" rx="17" ry="8" fill={c1} stroke={stroke} strokeWidth="1.8" />
+            <rect x="7" y="21" width="34" height="10" fill={c1} stroke={stroke} strokeWidth="1.8" />
+            <ellipse cx="24" cy="21" rx="17" ry="7.5" fill={capColor} stroke={capStroke} strokeWidth="1.8" />
+            <ellipse cx="24" cy="21" rx="10" ry="4" fill={lblColor} stroke="rgba(15,23,42,0.3)" strokeWidth="1" />
+          </g>
+        )
+      case "pump-bottle":
+        return (
+          <g>
+            {/* Lotion / cream pump bottle */}
+            <rect x="13" y="18" width="22" height="24" rx="5" fill={c1} stroke={stroke} strokeWidth="1.8" />
+            <rect x="20" y="12" width="8" height="6" rx="1" fill={capColor} stroke={capStroke} strokeWidth="1.5" />
+            <path d="M17 9 H31 L34 11 H26 V12 H22 V9 Z" fill={capColor} stroke={capStroke} strokeWidth="1.4" strokeLinejoin="round" />
+            <rect x="17" y="24" width="14" height="11" rx="2" fill={lblColor} stroke="rgba(15,23,42,0.28)" strokeWidth="1" />
+          </g>
+        )
+      case "foam-can":
+        return (
+          <g>
+            {/* Pressurized foam canister */}
+            <rect x="14" y="14" width="20" height="28" rx="4" fill={c1} stroke={stroke} strokeWidth="1.8" />
+            <path d="M15 14 Q24 7 33 14 Z" fill={capColor} stroke={capStroke} strokeWidth="1.6" />
+            <rect x="21" y="5" width="6" height="5" rx="1.5" fill={capColor} stroke={capStroke} strokeWidth="1.4" />
+            <rect x="17" y="21" width="14" height="13" rx="2" fill={lblColor} stroke="rgba(15,23,42,0.28)" strokeWidth="1" />
+          </g>
+        )
+      case "spray-bottle":
+        return (
+          <g>
+            {/* Pump / trigger spray bottle */}
+            <rect x="13" y="20" width="22" height="22" rx="5" fill={c1} stroke={stroke} strokeWidth="1.8" />
+            <path d="M19 20 V13 H29 V20 Z" fill={capColor} stroke={capStroke} strokeWidth="1.5" />
+            <path d="M17 13 V9 H31 L36 11.5 L31 14 H17 Z" fill={capColor} stroke={capStroke} strokeWidth="1.5" strokeLinejoin="round" />
+            <rect x="17" y="26" width="14" height="10" rx="2" fill={lblColor} stroke="rgba(15,23,42,0.28)" strokeWidth="1" />
+          </g>
+        )
+      case "nasal-spray":
+        return (
+          <g>
+            {/* Tapered nasal spray bottle */}
+            <path d="M15 22 L19 15 H29 L33 22 V39 A3 3 0 0 1 30 42 H18 A3 3 0 0 1 15 39 Z" fill={c1} stroke={stroke} strokeWidth="1.8" strokeLinejoin="round" />
+            <rect x="16" y="15" width="16" height="3.5" rx="1.5" fill={capColor} stroke={capStroke} strokeWidth="1.4" />
+            <path d="M21 15 L22.5 5 H25.5 L27 15 Z" fill={capColor} stroke={capStroke} strokeWidth="1.5" strokeLinejoin="round" />
+            <rect x="18" y="26" width="12" height="10" rx="1.8" fill={lblColor} stroke="rgba(15,23,42,0.28)" strokeWidth="1" />
+          </g>
+        )
+      case "dropper-bottle":
+        return (
+          <g>
+            {/* Eye / ear dropper bottle */}
+            <path d="M14 22 Q14 17 19 16 H29 Q34 17 34 22 V38 A4 4 0 0 1 30 42 H18 A4 4 0 0 1 14 38 Z" fill={c1} stroke={stroke} strokeWidth="1.8" strokeLinejoin="round" />
+            <rect x="18.5" y="11" width="11" height="5.5" rx="1.5" fill={capColor} stroke={capStroke} strokeWidth="1.5" />
+            <path d="M21.5 11 L24 4.5 L26.5 11 Z" fill={capColor} stroke={capStroke} strokeWidth="1.4" strokeLinejoin="round" />
+            <rect x="17" y="25" width="14" height="11" rx="2" fill={lblColor} stroke="rgba(15,23,42,0.28)" strokeWidth="1" />
+          </g>
+        )
+      case "liquid-bottle":
+        return (
+          <g>
+            {/* Medicine bottle with cap & label */}
+            <rect x="13" y="15" width="22" height="27" rx="4.5" fill={c1} stroke={stroke} strokeWidth="1.8" />
+            <rect x="16" y="7" width="16" height="8" rx="2" fill={capColor} stroke={capStroke} strokeWidth="1.8" />
+            <rect x="16" y="22" width="16" height="13" rx="2" fill={lblColor} stroke="rgba(15,23,42,0.28)" strokeWidth="1" />
+            <line x1="19" y1="26.5" x2="29" y2="26.5" stroke="rgba(15,23,42,0.4)" strokeWidth="1.3" />
+            <line x1="19" y1="30.5" x2="26" y2="30.5" stroke="rgba(15,23,42,0.3)" strokeWidth="1.3" />
+          </g>
+        )
+      case "patch":
+        return (
+          <g>
+            {/* Rounded adhesive patch with center med pad */}
+            <rect x="6" y="13" width="36" height="22" rx="6" fill={c1} stroke={stroke} strokeWidth="1.8" />
+            <rect x="14" y="17" width="20" height="14" rx="3" fill={lblColor} stroke={capColor} strokeWidth="1.6" />
+          </g>
+        )
+      case "pen-injector":
+        return (
+          <g>
+            {/* Diagonal injector pen */}
+            <g transform="rotate(-38 24 24)">
+              <rect x="6" y="19" width="32" height="10" rx="3" fill={c1} stroke={stroke} strokeWidth="1.7" />
+              <rect x="6" y="18.5" width="11" height="11" rx="2.5" fill={capColor} stroke={capStroke} strokeWidth="1.7" />
+              <rect x="21" y="21" width="9" height="6" rx="1" fill={lblColor} stroke="rgba(15,23,42,0.3)" strokeWidth="1" />
+              <line x1="38" y1="24" x2="43" y2="24" stroke="#E2E8F0" strokeWidth="1.8" strokeLinecap="round" />
+            </g>
+          </g>
+        )
+      case "syringe":
+        return (
+          <g>
+            <g transform="rotate(-38 24 24)">
+              <rect x="12" y="19" width="21" height="10" rx="1.5" fill={c1} stroke={stroke} strokeWidth="1.7" />
+              <line x1="6" y1="24" x2="12" y2="24" stroke={capColor} strokeWidth="2.6" />
+              <line x1="6" y1="18.5" x2="6" y2="29.5" stroke={capColor} strokeWidth="2.6" strokeLinecap="round" />
+              <rect x="19" y="21" width="11" height="6" fill={lblColor} opacity="0.7" />
+              <line x1="33" y1="24" x2="44" y2="24" stroke="#E2E8F0" strokeWidth="1.7" strokeLinecap="round" />
+              <line x1="16" y1="19" x2="16" y2="23" stroke="rgba(15,23,42,0.5)" strokeWidth="1.2" />
+              <line x1="21" y1="19" x2="21" y2="23" stroke="rgba(15,23,42,0.5)" strokeWidth="1.2" />
+              <line x1="26" y1="19" x2="26" y2="23" stroke="rgba(15,23,42,0.5)" strokeWidth="1.2" />
+            </g>
+          </g>
+        )
+      case "suppository":
+        return (
+          <path
+            d="M24 7 C32 14 34 26 32 39 A2 2 0 0 1 30 41 H18 A2 2 0 0 1 16 39 C14 26 16 14 24 7 Z"
+            fill={fillRef}
+            stroke={stroke}
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+          />
+        )
+      case "powder-packet":
+        return (
+          <g>
+            {/* Tear-top powder packet */}
+            <rect x="11" y="9" width="26" height="31" rx="2.5" fill={c1} stroke={stroke} strokeWidth="1.8" />
+            <line x1="11" y1="15" x2="37" y2="15" stroke={capColor} strokeWidth="2" strokeDasharray="3 2" />
+            <rect x="15" y="21" width="18" height="12" rx="1.5" fill={lblColor} stroke="rgba(15,23,42,0.28)" strokeWidth="1" />
+          </g>
+        )
       case "other":
       default:
         return (
@@ -252,8 +420,10 @@ export function PillSvg({
 
       {renderShapePath()}
 
-      {/* Subtle 3D glossy sheen */}
-      <rect x="0" y="0" width="48" height="48" fill={`url(#${shineId})`} clipPath={`url(#${clipId})`} />
+      {/* Subtle 3D glossy sheen (oral pill shapes only so product labels stay crisp) */}
+      {!isNonOralProductDrawing && (
+        <rect x="0" y="0" width="48" height="48" fill={`url(#${shineId})`} clipPath={`url(#${clipId})`} />
+      )}
 
       {/* Optional Imprint label */}
       {showImprint && imprint && imprint.trim() && (
@@ -278,24 +448,27 @@ export interface PillDesignPickerProps {
   shape: string
   primaryColor: string
   secondaryColor: string | null
+  labelColor?: string | null
   imprint: string
   onChange: (next: {
     shape: PillShapeId
     primaryColor: string
     secondaryColor: string | null
+    labelColor?: string | null
     imprint: string
   }) => void
   compact?: boolean
 }
 
 /**
- * Reusable pill appearance editor used in both MedicationModal and the
- * isolated "Another Person" pill form.
+ * Reusable pill & non-oral product appearance editor used in both MedicationModal
+ * and the isolated "Another Person" pill form.
  */
 export function PillDesignPicker({
   shape,
   primaryColor,
   secondaryColor,
+  labelColor = null,
   imprint,
   onChange,
   compact = false,
@@ -303,12 +476,14 @@ export function PillDesignPicker({
   const normShape = normalizePillShapeId(shape)
   const pColor = primaryColor || "#FFFFFF"
   const sColor = secondaryColor || null
+  const lColor = labelColor || "#F8FAFC"
 
   const update = (
     partial: Partial<{
       shape: PillShapeId
       primaryColor: string
       secondaryColor: string | null
+      labelColor: string | null
       imprint: string
     }>
   ) => {
@@ -316,16 +491,21 @@ export function PillDesignPicker({
       shape: partial.shape ?? normShape,
       primaryColor: partial.primaryColor ?? pColor,
       secondaryColor: partial.secondaryColor !== undefined ? partial.secondaryColor : sColor,
+      labelColor: partial.labelColor !== undefined ? partial.labelColor : lColor,
       imprint: partial.imprint !== undefined ? partial.imprint : imprint,
     })
   }
 
+  const allGroupedShapes = PRODUCT_DRAWING_GROUPS.flatMap((g) => g.shapes)
   const primaryLabel =
     PILLBOX_COLOR_PALETTE.find((c) => c.hex.toLowerCase() === pColor.toLowerCase())?.label || pColor
   const secondaryLabel = sColor
     ? PILLBOX_COLOR_PALETTE.find((c) => c.hex.toLowerCase() === sColor.toLowerCase())?.label || sColor
     : null
-  const shapeLabel = PILLBOX_SHAPES.find((s) => s.id === normShape)?.label || normShape
+  const shapeLabel =
+    allGroupedShapes.find((s) => s.id === normShape)?.label ||
+    PILLBOX_SHAPES.find((s) => s.id === normShape)?.label ||
+    normShape
 
   return (
     <div className="space-y-4">
@@ -336,13 +516,14 @@ export function PillDesignPicker({
             shape={normShape}
             primaryColor={pColor}
             secondaryColor={sColor}
+            labelColor={lColor}
             imprint={imprint}
             size={46}
             showImprint
           />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-purple-300">Live Pill Preview</div>
+          <div className="text-[11px] font-bold uppercase tracking-wider text-purple-300">Live Preview</div>
           <div className="text-sm font-semibold text-white truncate">
             {primaryLabel}
             {secondaryLabel ? ` / ${secondaryLabel}` : ""} {shapeLabel}
@@ -350,43 +531,54 @@ export function PillDesignPicker({
           {imprint.trim() ? (
             <div className="text-xs text-slate-400 truncate">Imprint / notes: {imprint.trim()}</div>
           ) : (
-            <div className="text-xs text-slate-500">Optional imprint or visual notes below</div>
+            <div className="text-xs text-slate-500">Body, cap/lid, and optional label colors below</div>
           )}
         </div>
       </div>
 
-      {/* Shape grid */}
-      <div>
-        <label className="text-[10px] font-black text-purple-400 uppercase mb-2 block tracking-widest">
-          Pill Shape
-        </label>
-        <div className={`grid gap-2 ${compact ? "grid-cols-5" : "grid-cols-2 sm:grid-cols-5"}`}>
-          {PILLBOX_SHAPES.map((s) => {
-            const active = normShape === s.id
-            return (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => update({ shape: s.id })}
-                className={`p-2 rounded-xl border-2 transition-all flex flex-col items-center gap-1 cursor-pointer ${
-                  active
-                    ? "border-purple-500 bg-purple-500/20 text-white"
-                    : "border-gray-700 bg-white/[0.02] text-gray-300 hover:border-gray-500"
-                }`}
-              >
-                <PillSvg shape={s.id} primaryColor={pColor} secondaryColor={sColor} size={26} />
-                <span className="text-[10px] font-semibold text-center leading-tight">{s.label}</span>
-              </button>
-            )
-          })}
-        </div>
+      {/* Grouped Shape & Product Drawing Picker */}
+      <div className="space-y-3">
+        {PRODUCT_DRAWING_GROUPS.map((group) => (
+          <div key={group.id}>
+            <label className="text-[10px] font-black text-purple-400 uppercase mb-1.5 block tracking-widest">
+              {group.label}
+            </label>
+            <div className={`grid gap-2 ${compact ? "grid-cols-4" : "grid-cols-3 sm:grid-cols-6"}`}>
+              {group.shapes.map((s) => {
+                const active = normShape === s.id
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    aria-label={`Drawing: ${s.label}`}
+                    onClick={() => update({ shape: s.id as PillShapeId })}
+                    className={`p-2 rounded-xl border-2 transition-all flex flex-col items-center gap-1 cursor-pointer ${
+                      active
+                        ? "border-purple-500 bg-purple-500/20 text-white"
+                        : "border-gray-700 bg-white/[0.02] text-gray-300 hover:border-gray-500"
+                    }`}
+                  >
+                    <PillSvg
+                      shape={s.id}
+                      primaryColor={pColor}
+                      secondaryColor={sColor}
+                      labelColor={lColor}
+                      size={28}
+                    />
+                    <span className="text-[10px] font-semibold text-center leading-tight">{s.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ))}
       </div>
 
-      {/* Primary Color */}
+      {/* Body / Primary Color */}
       <div>
         <div className="flex items-center justify-between mb-2">
           <label className="text-[10px] font-black text-purple-400 uppercase tracking-widest">
-            Primary Color
+            Body / Primary Color
           </label>
           <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
             <span>Custom:</span>
@@ -395,7 +587,7 @@ export function PillDesignPicker({
               value={pColor.startsWith("#") && pColor.length === 7 ? pColor : "#FFFFFF"}
               onChange={(e) => update({ primaryColor: e.target.value })}
               className="h-6 w-8 rounded border border-gray-600 bg-transparent cursor-pointer"
-              aria-label="Custom primary pill color"
+              aria-label="Custom body color"
             />
           </label>
         </div>
@@ -426,11 +618,11 @@ export function PillDesignPicker({
         </div>
       </div>
 
-      {/* Secondary Color (optional two-tone) */}
+      {/* Lid / Cap / Secondary Color (optional two-tone) */}
       <div>
         <div className="flex items-center justify-between mb-2">
           <label className="text-[10px] font-black text-purple-400 uppercase tracking-widest">
-            Secondary Color (Optional Two-Tone)
+            Lid / Cap / Secondary Color
           </label>
           <div className="flex items-center gap-2">
             {sColor && (
@@ -439,7 +631,7 @@ export function PillDesignPicker({
                 onClick={() => update({ secondaryColor: null })}
                 className="text-[11px] text-rose-300 hover:text-rose-200 underline cursor-pointer"
               >
-                Clear second color
+                Clear
               </button>
             )}
             <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
@@ -449,7 +641,7 @@ export function PillDesignPicker({
                 value={sColor && sColor.startsWith("#") && sColor.length === 7 ? sColor : "#2563EB"}
                 onChange={(e) => update({ secondaryColor: e.target.value })}
                 className="h-6 w-8 rounded border border-gray-600 bg-transparent cursor-pointer"
-                aria-label="Custom secondary pill color"
+                aria-label="Custom lid or cap color"
               />
             </label>
           </div>
@@ -478,6 +670,25 @@ export function PillDesignPicker({
               </button>
             )
           })}
+        </div>
+      </div>
+
+      {/* Optional Label Color (for jars, tubes, bottles, cans, patches) */}
+      <div>
+        <div className="flex items-center justify-between mb-1.5">
+          <label className="text-[10px] font-black text-purple-400 uppercase tracking-widest">
+            Label Color (Optional for bottles/jars/tubes)
+          </label>
+          <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+            <span>Pick:</span>
+            <input
+              type="color"
+              value={lColor.startsWith("#") && lColor.length === 7 ? lColor : "#F8FAFC"}
+              onChange={(e) => update({ labelColor: e.target.value })}
+              className="h-6 w-8 rounded border border-gray-600 bg-transparent cursor-pointer"
+              aria-label="Custom label color"
+            />
+          </label>
         </div>
       </div>
 

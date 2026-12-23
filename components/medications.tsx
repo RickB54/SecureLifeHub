@@ -83,6 +83,19 @@ import {
     isMedActiveForPillBox,
     normalizePillShapeId,
 } from '@/lib/pillbox'
+import {
+    COUNT_IN_UNITS,
+    WHERE_APPLIED_CHIPS,
+    formatMedProductSummaryLine,
+    getCountUnitLabel,
+    getDefaultDrawingForProductType,
+    getDefaultRouteForProductType,
+    getDefaultUnitForProductType,
+    getExpiryStatusBadges,
+    isNonOralProductMeta,
+    mapLegacyProductType,
+    shouldShowWhereApplied,
+} from '@/lib/med-product-types'
 import { removeMedicationsFromPillBox } from '@/lib/pillbox-api'
 import { executeMedSkipDose, executeMedTakeDose, executeMedUndoDose } from '@/lib/med-dose-runner'
 import {
@@ -1460,7 +1473,15 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
                 genericName: meta.genericName || "",
                 drugClass: meta.drugClass || "",
                 dosage: meta.dosage || "",
-                dosageForm: meta.dosageForm || "",
+                dosageForm: mapLegacyProductType(meta.dosageForm || ""),
+                route: meta.route || getDefaultRouteForProductType(meta.dosageForm),
+                whereApplied: Array.isArray(meta.whereApplied) ? meta.whereApplied : [],
+                amountPerUse: meta.amountPerUse || "",
+                countUnit: getCountUnitLabel(meta),
+                packageSize: meta.packageSize || "",
+                expiryDate: meta.expiryDate || "",
+                discardAfterOpeningDate: meta.discardAfterOpeningDate || "",
+                labelDirectionsNote: meta.labelDirectionsNote || "",
                 frequency: meta.frequency || "",
                 prescriptionType: rxType,
                 prescribedBy: rxType === "otc" ? "" : (meta.prescribedBy || ""),
@@ -1482,6 +1503,9 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
                 nextDose: "",
                 pillShape: normalizePillShape(meta.pillShape),
                 pillColor: meta.pillColor || "#FFFFFF",
+                pillSecondaryColor: meta.pillSecondaryColor || null,
+                pillLabelColor: meta.pillLabelColor || null,
+                pillImprint: meta.pillImprint || "",
                 trackInventory: isMedTracked(meta),
                 pillsPerDose: String(Number(meta.pillsPerDose ?? 1) || 1),
                 lowStockThreshold: String(isNaN(Number(meta.lowStockThreshold)) ? 5 : Number(meta.lowStockThreshold)),
@@ -1523,7 +1547,15 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
                     is_medication: true,
                     category: formData.category?.trim() || "",
                     dosage: formData.dosage || "As directed",
-                    dosageForm: formData.dosageForm?.trim() || "",
+                    dosageForm: mapLegacyProductType(formData.dosageForm?.trim() || ""),
+                    route: formData.route?.trim() || "",
+                    whereApplied: Array.isArray(formData.whereApplied) ? formData.whereApplied : [],
+                    amountPerUse: formData.amountPerUse?.trim() || "",
+                    countUnit: formData.countUnit?.trim() || "pills",
+                    packageSize: formData.packageSize?.trim() || "",
+                    expiryDate: formData.expiryDate?.trim() || "",
+                    discardAfterOpeningDate: formData.discardAfterOpeningDate?.trim() || "",
+                    labelDirectionsNote: formData.labelDirectionsNote?.trim() || "",
                     frequency: formData.frequency || "",
                     replacesMedId: formData.replacesMedId || null,
                     replacesMedName: formData.replacesMedName || "",
@@ -1550,6 +1582,7 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
                     pillShape: normalizePillShape(formData.pillShape),
                     pillColor: formData.pillColor || "#FFFFFF",
                     pillSecondaryColor: formData.pillSecondaryColor || null,
+                    pillLabelColor: formData.pillLabelColor || null,
                     pillImprint: formData.pillImprint?.trim() || null,
                     trackInventory: Boolean(formData.trackInventory),
                     pillsPerDose: parseFloat(formData.pillsPerDose) || 1,
@@ -1615,7 +1648,15 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             is_medication: true,
             category: formData.category?.trim() || "",
             dosage: formData.dosage || "As directed",
-            dosageForm: formData.dosageForm?.trim() || "",
+            dosageForm: mapLegacyProductType(formData.dosageForm?.trim() || ""),
+            route: formData.route?.trim() || "",
+            whereApplied: Array.isArray(formData.whereApplied) ? formData.whereApplied : [],
+            amountPerUse: formData.amountPerUse?.trim() || "",
+            countUnit: formData.countUnit?.trim() || "pills",
+            packageSize: formData.packageSize?.trim() || "",
+            expiryDate: formData.expiryDate?.trim() || "",
+            discardAfterOpeningDate: formData.discardAfterOpeningDate?.trim() || "",
+            labelDirectionsNote: formData.labelDirectionsNote?.trim() || "",
             frequency: formData.frequency || "",
             replacesMedId: formData.replacesMedId || null,
             replacesMedName: formData.replacesMedName || "",
@@ -1642,6 +1683,7 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             pillShape: normalizePillShape(formData.pillShape),
             pillColor: formData.pillColor || "#FFFFFF",
             pillSecondaryColor: formData.pillSecondaryColor || null,
+            pillLabelColor: formData.pillLabelColor || null,
             pillImprint: formData.pillImprint?.trim() || null,
             trackInventory: Boolean(formData.trackInventory),
             pillsPerDose: parseFloat(String(formData.pillsPerDose)) || 1,
@@ -2206,6 +2248,7 @@ ${selectedMed ? `
                     shape={visual.shape}
                     primaryColor={visual.primaryColor}
                     secondaryColor={visual.secondaryColor}
+                    labelColor={visual.labelColor}
                     imprint={visual.imprint}
                     size={px}
                 />
@@ -4902,11 +4945,39 @@ ${selectedMed ? `
                                         </div>
                                     )}
 
+                                    {/* Product summary line (e.g. "Cream 1% - On the skin - Eyelids - thin layer twice daily") & Expiry badges */}
+                                    {(() => {
+                                        const prodSummary = formatMedProductSummaryLine(med)
+                                        const expBadges = getExpiryStatusBadges(med.item_metadata)
+                                        if (!prodSummary && expBadges.length === 0) return null
+                                        return (
+                                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                                {prodSummary && (
+                                                    <span className="text-purple-200/90 font-medium [overflow-wrap:anywhere]">
+                                                        {prodSummary}
+                                                    </span>
+                                                )}
+                                                {expBadges.map((b, bi) => (
+                                                    <span
+                                                        key={bi}
+                                                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border ${
+                                                            b.tone === "danger"
+                                                                ? "bg-rose-500/20 text-rose-300 border-rose-500/40"
+                                                                : "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                                                        }`}
+                                                    >
+                                                        {b.label}
+                                                    </span>
+                                                ))}
+                                            </div>
+                                        )
+                                    })()}
+
                                     {/* Line 2: Frequency + Est. left + Count Method + Status chips inline */}
                                     <div className="flex items-center gap-1.5 flex-wrap text-xs text-gray-300">
                                         <span>
                                             {med.item_metadata?.frequency || "As needed"}
-                                            {tracked && estimate ? ` • Est. ${estimate.remaining} left` : ""}
+                                            {tracked && estimate ? ` • Est. ${estimate.remaining} ${getCountUnitLabel(med.item_metadata)} left` : ""}
                                         </span>
                                         {tracked && estimate && (
                                             <HealthTooltip
@@ -6949,7 +7020,15 @@ function MedicationModal({
         genericName: medication?.item_metadata?.genericName || "",
         drugClass: medication?.item_metadata?.drugClass || "",
         dosage: medication?.item_metadata?.dosage || "",
-        dosageForm: medication?.item_metadata?.dosageForm || "",
+        dosageForm: mapLegacyProductType(medication?.item_metadata?.dosageForm || ""),
+        route: medication?.item_metadata?.route || (medication?.item_metadata?.dosageForm ? getDefaultRouteForProductType(medication?.item_metadata?.dosageForm) : ""),
+        whereApplied: Array.isArray(medication?.item_metadata?.whereApplied) ? medication.item_metadata.whereApplied as string[] : [],
+        amountPerUse: medication?.item_metadata?.amountPerUse || "",
+        countUnit: getCountUnitLabel(medication?.item_metadata),
+        packageSize: medication?.item_metadata?.packageSize || "",
+        expiryDate: medication?.item_metadata?.expiryDate || "",
+        discardAfterOpeningDate: medication?.item_metadata?.discardAfterOpeningDate || "",
+        labelDirectionsNote: medication?.item_metadata?.labelDirectionsNote || "",
         frequency: medication?.item_metadata?.frequency || "",
         replacesMedId: medication?.item_metadata?.replacesMedId || "",
         replacesMedName: medication?.item_metadata?.replacesMedName || "",
@@ -6974,6 +7053,7 @@ function MedicationModal({
         pillShape: normalizePillShape(medication?.item_metadata?.pillShape),
         pillColor: medication?.item_metadata?.pillColor || "#FFFFFF",
         pillSecondaryColor: (medication?.item_metadata?.pillSecondaryColor as string | null) || null,
+        pillLabelColor: (medication?.item_metadata?.pillLabelColor as string | null) || null,
         pillImprint: medication?.item_metadata?.pillImprint || "",
         trackInventory: medication ? isMedTracked(medication.item_metadata) : false,
         pillsPerDose: String(Number(medication?.item_metadata?.pillsPerDose ?? 1) || 1),
@@ -7366,14 +7446,130 @@ function MedicationModal({
                         <div>
                             <SmartSelect
                                 fieldKey="medication_form"
-                                label="Form (Optional)"
+                                label="Product type"
                                 value={formData.dosageForm}
-                                onChange={(val) => setFormData({ ...formData, dosageForm: val })}
-                                placeholder="e.g., Tablet, Capsule, Liquid, Inhaler..."
+                                onChange={(val) => {
+                                    const mapped = mapLegacyProductType(val)
+                                    const nextRoute = getDefaultRouteForProductType(mapped)
+                                    const nextShape = getDefaultDrawingForProductType(mapped)
+                                    const nextUnit = getDefaultUnitForProductType(mapped)
+                                    setFormData((prev) => ({
+                                        ...prev,
+                                        dosageForm: mapped,
+                                        route: prev.route || nextRoute,
+                                        pillShape: nextShape,
+                                        countUnit: prev.countUnit === "pills" || !prev.countUnit ? nextUnit : prev.countUnit,
+                                    }))
+                                }}
+                                placeholder="e.g., Tablet, Cream, Spray (nasal), Drops (eye)..."
+                                tooltip="Choose Tablet, Cream, Ointment, Drops, Spray, Inhaler, Patch, Injection, etc. Preselects a matching route and drawing."
                                 triggerClassName="w-full px-4 py-3 bg-[#2a2a2a] border border-gray-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm text-white flex items-center justify-between gap-2 text-left"
                             />
                         </div>
                     </div>
+
+                    {/* Route, Amount per use & Count in */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div>
+                            <SmartSelect
+                                fieldKey="medication_route"
+                                label="Route"
+                                value={formData.route}
+                                onChange={(val) => setFormData({ ...formData, route: val })}
+                                placeholder="e.g., By mouth, On the skin..."
+                                tooltip="How this product is taken or applied (By mouth, On the skin, In the eye, Inhaled, etc.)"
+                                triggerClassName="w-full px-4 py-3 bg-[#2a2a2a] border border-gray-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm text-white flex items-center justify-between gap-2 text-left"
+                            />
+                        </div>
+                        <div>
+                            <SmartSelect
+                                fieldKey="medication_amount_per_use"
+                                label="How much per use"
+                                value={formData.amountPerUse}
+                                onChange={(val) => setFormData({ ...formData, amountPerUse: val })}
+                                placeholder="e.g., thin layer, 1 pump, 2 drops..."
+                                tooltip="Free text or preset describing how much you use each time (e.g., thin layer, fingertip amount, 2 sprays)"
+                                triggerClassName="w-full px-4 py-3 bg-[#2a2a2a] border border-gray-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm text-white flex items-center justify-between gap-2 text-left"
+                            />
+                        </div>
+                        <div>
+                            <SmartSelect
+                                fieldKey="medication_count_unit"
+                                label="Count in"
+                                value={formData.countUnit}
+                                defaults={COUNT_IN_UNITS.map((u) => u.label)}
+                                onChange={(val) => setFormData({ ...formData, countUnit: val || "pills" })}
+                                placeholder="pills, mL, grams, sprays..."
+                                tooltip="Unit used for Track amount, Est. left, and Refill (default pills)"
+                                triggerClassName="w-full px-4 py-3 bg-[#2a2a2a] border border-gray-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm text-white flex items-center justify-between gap-2 text-left"
+                            />
+                        </div>
+                    </div>
+
+                    {/* Where Applied (multi-select chips for skin & eye products) */}
+                    {shouldShowWhereApplied(formData.dosageForm, formData.route) && (
+                        <div className="p-4 rounded-xl bg-teal-500/5 border border-teal-500/25 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <label className="text-xs font-bold uppercase tracking-wider text-teal-300">
+                                    Where applied (select all that apply)
+                                </label>
+                                {formData.whereApplied.length > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setFormData({ ...formData, whereApplied: [] })}
+                                        className="text-[11px] text-gray-400 hover:text-white underline cursor-pointer"
+                                    >
+                                        Clear
+                                    </button>
+                                )}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                                {Array.from(new Set([...WHERE_APPLIED_CHIPS, ...formData.whereApplied])).map((area) => {
+                                    const active = formData.whereApplied.includes(area)
+                                    return (
+                                        <button
+                                            key={area}
+                                            type="button"
+                                            aria-pressed={active}
+                                            onClick={() =>
+                                                setFormData((prev) => ({
+                                                    ...prev,
+                                                    whereApplied: active
+                                                        ? prev.whereApplied.filter((x) => x !== area)
+                                                        : [...prev.whereApplied, area],
+                                                }))
+                                            }
+                                            className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                                                active
+                                                    ? "bg-teal-600 text-white border-teal-400"
+                                                    : "bg-black/30 text-gray-300 border-white/10 hover:border-teal-400/50"
+                                            }`}
+                                        >
+                                            {area}
+                                        </button>
+                                    )
+                                })}
+                            </div>
+                            <div className="flex items-center gap-2 pt-1">
+                                <input
+                                    type="text"
+                                    placeholder="+ Custom body area..."
+                                    aria-label="Custom body area"
+                                    onKeyDown={(e) => {
+                                        if (e.key === "Enter") {
+                                            e.preventDefault()
+                                            const val = (e.currentTarget.value || "").trim()
+                                            if (val && !formData.whereApplied.includes(val)) {
+                                                setFormData((prev) => ({ ...prev, whereApplied: [...prev.whereApplied, val] }))
+                                                e.currentTarget.value = ""
+                                            }
+                                        }
+                                    }}
+                                    className="flex-1 px-3 py-1.5 rounded-xl bg-[#2a2a2a] border border-gray-700 text-xs text-white focus:outline-none focus:ring-1 focus:ring-teal-400"
+                                />
+                            </div>
+                        </div>
+                    )}
 
                     {/* Generic Name & Drug Class */}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -7410,12 +7606,13 @@ function MedicationModal({
                                         shape={formData.pillShape}
                                         primaryColor={formData.pillColor}
                                         secondaryColor={formData.pillSecondaryColor}
+                                        labelColor={formData.pillLabelColor}
                                         imprint={formData.pillImprint}
                                         size={28}
                                     />
                                 </div>
                                 <div className="text-left">
-                                    <div className="text-sm font-bold text-white">Pill Shape, Color &amp; Imprint</div>
+                                    <div className="text-sm font-bold text-white">Product Drawing, Colors &amp; Imprint</div>
                                     {!isStyleExpanded && (
                                         <div className="text-xs text-gray-400">
                                             {PILLBOX_COLOR_PALETTE.find(c => c.hex.toLowerCase() === (formData.pillColor || '').toLowerCase())?.label || formData.pillColor || 'White'}
@@ -7435,6 +7632,7 @@ function MedicationModal({
                                     shape={formData.pillShape}
                                     primaryColor={formData.pillColor}
                                     secondaryColor={formData.pillSecondaryColor}
+                                    labelColor={formData.pillLabelColor}
                                     imprint={formData.pillImprint}
                                     onChange={(next) =>
                                         setFormData({
@@ -7442,6 +7640,7 @@ function MedicationModal({
                                             pillShape: next.shape,
                                             pillColor: next.primaryColor,
                                             pillSecondaryColor: next.secondaryColor,
+                                            pillLabelColor: next.labelColor ?? null,
                                             pillImprint: next.imprint,
                                         })
                                     }
@@ -7462,14 +7661,18 @@ function MedicationModal({
                                         className="h-4 w-4 rounded border-gray-600 text-purple-600 focus:ring-purple-500 cursor-pointer"
                                     />
                                     <div>
-                                        <span className="text-sm font-bold text-white">Track pill count</span>
-                                        <p className="text-xs text-gray-400">Optional — enable to count remaining pills and show low-stock alerts</p>
+                                        <span className="text-sm font-bold text-white">
+                                            {isNonOralProductMeta(formData) ? `Track amount (${formData.countUnit || "units"})` : "Track pill count"}
+                                        </span>
+                                        <p className="text-xs text-gray-400">
+                                            Optional — enable to count remaining {formData.countUnit || "pills"} and show low-stock alerts
+                                        </p>
                                     </div>
                                 </label>
                             </HealthTooltip>
                             <FieldHelpPopover
-                                title="Track Pill Count"
-                                content="Estimates your remaining pills automatically at each scheduled reminder time (or when you tap Take for As-Needed meds) with zero daily background database writes."
+                                title="Track Pill / Amount Count"
+                                content="Estimates your remaining amount automatically at each scheduled reminder time (or when you tap Take for As-Needed meds) with zero daily background database writes."
                             />
                         </div>
 
@@ -7478,10 +7681,12 @@ function MedicationModal({
                                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                                     <div>
                                         <div className="flex items-center gap-1 mb-1.5">
-                                            <label className="text-[11px] font-bold text-gray-400 uppercase">Pills per Dose</label>
+                                            <label className="text-[11px] font-bold text-gray-400 uppercase">
+                                                {isNonOralProductMeta(formData) ? `Amount per use (${formData.countUnit || "units"})` : "Pills per Dose"}
+                                            </label>
                                             <FieldHelpPopover
-                                                title="Pills per Dose"
-                                                content="How many tablets, capsules, or units are subtracted each time one scheduled dose occurs (e.g. 1, 0.5, or 2)."
+                                                title={isNonOralProductMeta(formData) ? "Amount per use" : "Pills per Dose"}
+                                                content="How many units (pills, sprays, pumps, drops, mL, grams) are subtracted each time one scheduled dose occurs."
                                             />
                                         </div>
                                         <input
@@ -7588,6 +7793,55 @@ function MedicationModal({
                                 </div>
                             </div>
                         )}
+                    </div>
+
+                    {/* Optional Label & Package Details */}
+                    <div className="p-4 rounded-xl bg-white/[0.03] border border-white/10 space-y-3">
+                        <div className="text-xs font-bold uppercase tracking-wider text-gray-300">
+                            Package, Expiry &amp; Label Directions (Optional)
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                            <div>
+                                <label className="text-[11px] font-bold text-gray-400 uppercase mb-1 block">Size / Package</label>
+                                <input
+                                    placeholder="e.g., 30 g tube, 15 mL bottle"
+                                    value={formData.packageSize}
+                                    onChange={(e) => setFormData({ ...formData, packageSize: e.target.value })}
+                                    className="w-full px-3 py-2.5 bg-[#2a2a2a] border border-gray-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm text-white"
+                                />
+                            </div>
+                            <div>
+                                <label className="text-[11px] font-bold text-gray-400 uppercase mb-1 block">Expiry Date</label>
+                                <input
+                                    type="date"
+                                    value={formData.expiryDate}
+                                    onChange={(e) => setFormData({ ...formData, expiryDate: e.target.value })}
+                                    className="w-full px-3 py-2.5 bg-[#2a2a2a] border border-gray-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm text-white"
+                                    style={{ colorScheme: 'dark' }}
+                                />
+                            </div>
+                            <div>
+                                <label className="text-[11px] font-bold text-gray-400 uppercase mb-1 block">Discard After Opening</label>
+                                <input
+                                    type="date"
+                                    value={formData.discardAfterOpeningDate}
+                                    onChange={(e) => setFormData({ ...formData, discardAfterOpeningDate: e.target.value })}
+                                    className="w-full px-3 py-2.5 bg-[#2a2a2a] border border-gray-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm text-white"
+                                    style={{ colorScheme: 'dark' }}
+                                />
+                            </div>
+                        </div>
+                        <div>
+                            <label className="text-[11px] font-bold text-gray-400 uppercase mb-1 block">
+                                Label Directions / Precautions Note
+                            </label>
+                            <input
+                                placeholder="e.g., Keep away from eyes, shake well, follow label directions..."
+                                value={formData.labelDirectionsNote}
+                                onChange={(e) => setFormData({ ...formData, labelDirectionsNote: e.target.value })}
+                                className="w-full px-3 py-2.5 bg-[#2a2a2a] border border-gray-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm text-white"
+                            />
+                        </div>
                     </div>
 
                     {/* Rest of form fields */}
