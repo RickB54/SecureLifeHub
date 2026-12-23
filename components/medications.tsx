@@ -4900,22 +4900,25 @@ ${selectedMed ? `
                                     }`}
                                 >
                                     <div className={`pointer-events-none absolute left-0 top-0 bottom-0 w-1.5 ${leftAccentColor}`} aria-hidden="true" />
-                                    {/* Line 1: [icon] Name + Dosage + Rx/OTC badge + Category badge */}
-                                    <div className="flex items-start justify-between gap-2 min-w-0">
-                                        <div className="flex items-start gap-2 min-w-0 flex-1">
+                                    {/* Line 1: [icon] Name + Dosage (max 2 lines) + Badges below */}
+                                    <div className="space-y-1.5 min-w-0">
+                                        <div className="flex items-start gap-2 min-w-0">
                                             {getPillIcon(med, "h-7 w-7")}
-                                            <div className="flex items-baseline gap-1.5 min-w-0 flex-wrap flex-1">
-                                                <h3 className="text-sm font-bold text-white leading-tight break-words [overflow-wrap:anywhere]">
+                                            <div className="min-w-0 flex-1">
+                                                <h3
+                                                    className="text-sm font-bold text-white leading-snug break-words line-clamp-2"
+                                                    title={med.title}
+                                                >
                                                     {med.title}
                                                 </h3>
                                                 {med.item_metadata?.dosage && (
-                                                    <span className="text-xs text-gray-400 font-medium break-words">
+                                                    <span className="text-xs text-gray-400 font-medium break-words block">
                                                         {med.item_metadata.dosage}
                                                     </span>
                                                 )}
                                             </div>
                                         </div>
-                                        <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
                                             {rxType === "otc" ? (
                                                 <HealthTooltip content="Over-the-Counter medication (no prescription required)">
                                                     <span className="px-2 py-0.5 rounded-full bg-teal-500/15 border border-teal-500/35 text-teal-300 text-[10px] font-bold">
