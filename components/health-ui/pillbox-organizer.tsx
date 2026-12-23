@@ -223,7 +223,14 @@ export function PillBoxOrganizer({
   const [isPortraitOrientation, setIsPortraitOrientation] = useState(false)
   const [mountedClient, setMountedClient] = useState(false)
   const animHelpRef = useRef<HTMLDivElement | null>(null)
+  const detailPanelRef = useRef<HTMLDivElement | null>(null)
   const replayTimersRef = useRef<number[]>([])
+
+  useEffect(() => {
+    if (selectedPillId && detailPanelRef.current) {
+      detailPanelRef.current.scrollTo({ top: 0, behavior: "smooth" })
+    }
+  }, [selectedPillId])
 
   useEffect(() => {
     setMountedClient(true)
@@ -1329,6 +1336,7 @@ export function PillBoxOrganizer({
 
       {/* Fixed-Height Detail Panel & Editor (ALWAYS mounted — 0px layout shift) */}
       <div
+        ref={detailPanelRef}
         data-pillbox-detail="main"
         className="h-[144px] sm:h-[172px] overflow-y-auto overscroll-contain rounded-xl bg-[#191d2b] border border-white/15 p-3 space-y-2"
       >
@@ -1533,7 +1541,18 @@ export function PillBoxOrganizer({
             </p>
           ) : (
             <div className="space-y-1.5">
-              {openDetails.items.map((item) => {
+              {[...openDetails.items]
+                .sort((a, b) => {
+                  const aHighlighted =
+                    selectedPillId === a.id ||
+                    Boolean(activeTooltipPillKey?.startsWith(`${openDoorKey}:${a.id}-`))
+                  const bHighlighted =
+                    selectedPillId === b.id ||
+                    Boolean(activeTooltipPillKey?.startsWith(`${openDoorKey}:${b.id}-`))
+                  if (aHighlighted === bHighlighted) return 0
+                  return aHighlighted ? -1 : 1
+                })
+                .map((item) => {
                 const isSelectedTip =
                   selectedPillId === item.id ||
                   activeTooltipPillKey?.startsWith(`${openDoorKey}:${item.id}-`)
