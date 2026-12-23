@@ -579,71 +579,15 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         return `${(spaceIdx > maxLen * 0.6 ? slice.slice(0, spaceIdx) : slice).trim()}…`
     }
 
-    const buildFdaSummaryText = (label: OfficialDrugLabel): string => {
-        const parts: string[] = []
-        if (label.title) parts.push(label.title)
-        if (label.genericName) parts.push(`Generic Name: ${label.genericName}`)
-        if (label.drugClass) parts.push(`Drug Class: ${label.drugClass}`)
-        if (label.brandNames?.length) parts.push(`Brand Names: ${label.brandNames.join(", ")}`)
-        if (label.usesText) parts.push(`\nUses & Indications:\n${getCondensedFieldSnippet(label.usesText, 500)}`)
-        if (label.mechanismText) parts.push(`\nHow It Works:\n${getCondensedFieldSnippet(label.mechanismText, 400)}`)
-        if (label.sideEffectsText) parts.push(`\nSide Effects:\n${getCondensedFieldSnippet(label.sideEffectsText, 600)}`)
-        if (label.warningsText) parts.push(`\nImportant Warnings:\n${getCondensedFieldSnippet(label.warningsText, 500)}`)
-        if (label.interactionsText) parts.push(`\nDrug Interactions:\n${getCondensedFieldSnippet(label.interactionsText, 600)}`)
-        return parts.join("\n").trim()
-    }
-
-    const openFillFieldsPreview = async (label: OfficialDrugLabel) => {
-        const filledFields: Record<string, string> = {}
-        if (label.genericName) filledFields.genericName = label.genericName
-        if (label.drugClass) filledFields.drugClass = label.drugClass
-        if (label.usesText) filledFields.purpose = getCondensedFieldSnippet(label.usesText, 380)
-        if (label.sideEffectsText) filledFields.sideEffects = getCondensedFieldSnippet(label.sideEffectsText, 600)
-        if (label.interactionsText) filledFields.interactions = getCondensedFieldSnippet(label.interactionsText, 600)
-        const aiSummary = buildFdaSummaryText(label)
-        if (aiSummary) filledFields.aiDrugInfo = aiSummary
-
-        if (Object.keys(filledFields).length === 0) {
-            toast.error("No label fields available to fill.")
-            return
-        }
-
-        // If opened from an existing medication card or Detail screen, save to that med right away
-        // so both the Edit modal and the "i" Info detail view show all FDA fields immediately.
-        if (!showAddModal && !showEditModal) {
-            const activeDetailMed = activeMedId ? medRecords.find((m) => m.id === activeMedId) : undefined
-            const targetExisting = drugLookupSourceMed || selectedMed || activeDetailMed
-            if (targetExisting?.id) {
-                const nextMeta = {
-                    ...(targetExisting.item_metadata || {}),
-                    ...filledFields,
-                    lastModified: new Date().toISOString(),
-                }
-                try {
-                    await updateItem(targetExisting.id, {
-                        title: targetExisting.title,
-                        item_metadata: nextMeta,
-                    })
-                    const updatedMed = { ...targetExisting, item_metadata: nextMeta }
-                    upsertSharedHealthRecord(updatedMed)
-                    setSelectedMed(updatedMed)
-                    setShowEditModal(true)
-                } catch {
-                    setSelectedMed(targetExisting)
-                    setShowEditModal(true)
-                }
-            } else {
-                setShowAddModal(true)
-            }
-        }
-
-        setPrefillTarget({
-            token: Date.now(),
-            fields: filledFields,
+    const openFillFieldsPreview = (label: OfficialDrugLabel) => {
+        setFillChecked({
+            genericName: Boolean(label.genericName),
+            drugClass: Boolean(label.drugClass),
+            purpose: Boolean(label.usesText),
+            sideEffects: Boolean(label.sideEffectsText),
+            interactions: Boolean(label.interactionsText),
         })
-        setShowFillPreview(false)
-        setShowDrugInfo(false)
-        toast.success("FDA drug info filled — review or edit any field below.")
+        setShowFillPreview(true)
     }
 
     const handleApproveFillFields = () => {
@@ -1632,7 +1576,6 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
                     drugClass: formData.drugClass || "",
                     sideEffects: formData.sideEffects || "",
                     interactions: formData.interactions || "",
-                    aiDrugInfo: (formData as any).aiDrugInfo || "",
                     rxInstructions: formData.rxInstructions || "",
                     refillDate: formData.refillDate || "",
                     nextDose: calculateNextDose({ item_metadata: formData }),
@@ -1734,7 +1677,6 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             drugClass: formData.drugClass || "",
             sideEffects: formData.sideEffects || "",
             interactions: formData.interactions || "",
-            aiDrugInfo: (formData as any).aiDrugInfo || selectedMed?.item_metadata?.aiDrugInfo || "",
             rxInstructions: formData.rxInstructions || "",
             refillDate: formData.refillDate || "",
             nextDose: calculateNextDose({ item_metadata: formData }),
@@ -7108,7 +7050,6 @@ function MedicationModal({
         purpose: medication?.item_metadata?.purpose || "",
         sideEffects: medication?.item_metadata?.sideEffects || "",
         interactions: medication?.item_metadata?.interactions || "",
-        aiDrugInfo: medication?.item_metadata?.aiDrugInfo || "",
         rxInstructions: medication?.item_metadata?.rxInstructions || "",
         refillDate: medication?.item_metadata?.refillDate || "",
         nextDose: medication?.item_metadata?.nextDose || "",
@@ -7181,7 +7122,6 @@ function MedicationModal({
                 ...(f.purpose !== undefined ? { purpose: f.purpose } : {}),
                 ...(f.sideEffects !== undefined ? { sideEffects: f.sideEffects } : {}),
                 ...(f.interactions !== undefined ? { interactions: f.interactions } : {}),
-                ...(f.aiDrugInfo !== undefined ? { aiDrugInfo: f.aiDrugInfo } : {}),
                 ...(prefillData.mode === "preset_add"
                     ? {
                         ...(f.dosage !== undefined ? { dosage: f.dosage } : {}),
