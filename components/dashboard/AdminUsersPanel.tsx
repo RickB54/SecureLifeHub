@@ -44,6 +44,7 @@ import {
   computeUserStatus,
   computeUserWarnings,
   dedupeAppsByOpens,
+  isDisplayableAdminAppId,
   fetchAdminAuditLogOnce,
   fetchAdminPanelSettings,
   fetchAdminRecentActivity,
@@ -988,7 +989,9 @@ export function AdminUsersPanel({
                 const egressPct = Math.min(100, (u.est_egress_30d_kb / 1024 / limits.egressMb) * 100)
                 const isExpanded = expandedUserId === u.user_id
                 const dedupedApps = detail ? dedupeAppsByOpens(detail.opens_by_app) : []
-                const uniqueTopApps = Array.from(new Set(u.top_apps || [])).slice(0, 3)
+                const uniqueTopApps = Array.from(
+                  new Set((u.top_apps || []).filter((id) => isDisplayableAdminAppId(id)))
+                ).slice(0, 3)
                 const statusTone =
                   status === "Active"
                     ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
@@ -1698,7 +1701,9 @@ export function AdminUsersPanel({
               <div className="text-[11px] text-slate-400 py-4">Loading...</div>
             ) : (
               <div className="space-y-1 text-[10px]">
-                {feedRows.map((r, i) => {
+                {feedRows
+                  .filter((r) => isDisplayableAdminAppId(r.app_id))
+                  .map((r, i) => {
                   const who = rows.find((u) => u.user_id === r.user_id)?.email || r.user_id.slice(0, 8)
                   return (
                     <div key={i} className="flex items-center justify-between gap-2 py-1 border-b border-white/5">

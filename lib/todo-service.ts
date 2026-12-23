@@ -1,4 +1,5 @@
 import { supabase } from "./supabase"
+import { recordSyncStatus } from "./sync-status-registry"
 import {
   computeNextRecurrenceDate,
   type TodoDraft,
@@ -218,7 +219,11 @@ export async function listTodoItems(
   const { data, error } = await q
     .order("sort_order", { ascending: true })
     .order("created_at", { ascending: false })
-  if (error) throw new Error(error.message)
+  if (error) {
+    recordSyncStatus("todo", { ok: false, error: error.message, table: "todo_items" })
+    throw new Error(error.message)
+  }
+  recordSyncStatus("todo", { ok: true, table: "todo_items" })
 
   const items = ((data || []) as unknown as TodoItem[]).map((t) => ({
     ...t,
@@ -271,7 +276,11 @@ export async function createTodoItem(userId: string, draft: TodoDraft): Promise<
     .insert(payload)
     .select(TODO_ITEM_COLS)
     .single()
-  if (error) throw new Error(error.message)
+  if (error) {
+    recordSyncStatus("todo", { ok: false, error: error.message, table: "todo_items" })
+    throw new Error(error.message)
+  }
+  recordSyncStatus("todo", { ok: true, table: "todo_items" })
   invalidateItemsCache(userId)
   notifyTodoCountChanged()
   return data as unknown as TodoItem
@@ -316,7 +325,11 @@ export async function updateTodoItem(
     .eq("id", id)
     .select(TODO_ITEM_COLS)
     .single()
-  if (error) throw new Error(error.message)
+  if (error) {
+    recordSyncStatus("todo", { ok: false, error: error.message, table: "todo_items" })
+    throw new Error(error.message)
+  }
+  recordSyncStatus("todo", { ok: true, table: "todo_items" })
   invalidateItemsCache(userId)
   notifyTodoCountChanged()
   return data as unknown as TodoItem

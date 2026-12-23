@@ -1,6 +1,7 @@
 "use client"
 
 import { supabase } from "@/lib/supabase"
+import { recordSyncStatus } from "@/lib/sync-status-registry"
 import {
   LOCAL_CALENDAR_COLOR,
   type LocalCalendarEvent,
@@ -58,11 +59,13 @@ export async function fetchLocalCalendarEvents(
       .limit(500)
 
     if (error) {
+      recordSyncStatus("calendar", { ok: false, error: error.message, table: "calendar_local_events" })
       const cached = readCachedLocalCalendarEvents(userId)
       return { events: cached, error: error.message }
     }
 
     const rows = (data || []) as LocalCalendarEvent[]
+    recordSyncStatus("calendar", { ok: true, table: "calendar_local_events" })
     memoryLocalCache = { userId, rangeKey, events: rows }
     writeCachedLocalCalendarEvents(userId, rows)
     return { events: rows }
@@ -109,8 +112,10 @@ export async function createLocalCalendarEvent(
     // Minimal egress: no .select() after insert
     const { error } = await supabase.from("calendar_local_events").insert(row)
     if (error) {
+      recordSyncStatus("calendar", { ok: false, error: error.message, table: "calendar_local_events" })
       return { ok: false, error: error.message || "Failed to save Local Calendar event." }
     }
+    recordSyncStatus("calendar", { ok: true, table: "calendar_local_events" })
     const existing = readCachedLocalCalendarEvents(userId)
     const next = [...existing.filter((e) => e.id !== row.id), row].sort((a, b) =>
       a.start_at.localeCompare(b.start_at)
@@ -162,8 +167,10 @@ export async function updateLocalCalendarEvent(
       .eq("user_id", userId)
 
     if (error) {
+      recordSyncStatus("calendar", { ok: false, error: error.message, table: "calendar_local_events" })
       return { ok: false, error: error.message || "Failed to update Local Calendar event." }
     }
+    recordSyncStatus("calendar", { ok: true, table: "calendar_local_events" })
     const existing = readCachedLocalCalendarEvents(userId)
     const next = existing.map((e) => (e.id === eventId ? { ...e, ...payload } : e))
     writeCachedLocalCalendarEvents(userId, next)

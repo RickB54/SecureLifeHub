@@ -506,13 +506,20 @@ export function computeEgressWarning(
   return { level, pct, projected30dPct, messages }
 }
 
+export function isDisplayableAdminAppId(appId?: string | null): boolean {
+  const key = String(appId || "").trim().toLowerCase()
+  if (!key) return false
+  if (key.startsWith("admin_") || key === "admin") return false
+  return true
+}
+
 export function dedupeAppsByOpens(
   list: { app_id: string; opens: number; egress_kb: number; last_day: string }[]
 ): { app_id: string; opens: number; egress_kb: number; last_day: string }[] {
   const map = new Map<string, { app_id: string; opens: number; egress_kb: number; last_day: string }>()
   for (const row of list || []) {
     const key = String(row.app_id || "").trim().toLowerCase()
-    if (!key) continue
+    if (!isDisplayableAdminAppId(key)) continue
     const prev = map.get(key)
     if (!prev) {
       map.set(key, { ...row })
