@@ -108,7 +108,7 @@ const ACTIVE_TAB_KEY = "slh-ag-tracker-activetab"
 
 const DEFAULT_AGENTS = ["Gemini", "Claude"]
 
-export type LineStatus = "In use" | "Low" | "Out" | "Done" | ""
+export type LineStatus = "In use" | "Low" | "Out" | "Done" | "Verify Error" | (string & {}) | ""
 
 export interface TrackerRowLine {
   id: string
@@ -784,7 +784,34 @@ function getStatusBadgeInfo(status: string | undefined): { className: string; la
   if (lower === "done" || lower === "out") {
     return { className: "ag-status-badge ag-status-done", label: "Done" }
   }
-  return { className: "ag-status-badge ag-status-inuse", label: raw }
+  if (lower === "verify error") {
+    return { className: "ag-status-badge ag-status-done", label: "Verify Error" }
+  }
+  return { className: "ag-status-badge ag-status-low", label: raw }
+}
+
+const CUSTOM_STATUSES_STORAGE_KEY = "slh_ag_custom_statuses_v1"
+
+function loadCustomStatuses(): string[] {
+  if (typeof window === "undefined") return []
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_STATUSES_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed)
+      ? Array.from(new Set(parsed.map((x) => String(x || "").trim()).filter(Boolean)))
+      : []
+  } catch {
+    return []
+  }
+}
+
+function saveCustomStatuses(list: string[]) {
+  if (typeof window === "undefined") return
+  try {
+    window.localStorage.setItem(CUSTOM_STATUSES_STORAGE_KEY, JSON.stringify(list))
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 function renderStatusBadge(status: string | undefined) {
@@ -807,6 +834,9 @@ function StatusPopupMenu({
   onClose: () => void
 }) {
   const menuRef = useRef<HTMLDivElement>(null)
+  const [customStatuses, setCustomStatuses] = useState<string[]>(loadCustomStatuses)
+  const [addingCustom, setAddingCustom] = useState(false)
+  const [customDraft, setCustomDraft] = useState("")
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -825,12 +855,35 @@ function StatusPopupMenu({
     }
   }, [onClose])
 
-  const options: { label: string; value: string; color: string }[] = [
+  const builtInOptions: { label: string; value: string; color: string }[] = [
     { label: "In use", value: "In use", color: "#34d399" },
     { label: "Low", value: "Low", color: "#fbbf24" },
     { label: "Done", value: "Done", color: "#f87171" },
+    { label: "Verify Error", value: "Verify Error", color: "#fb7185" },
     { label: "Clear", value: "", color: "#9ca3af" },
   ]
+
+  const handleAddCustomStatus = () => {
+    const clean = customDraft.trim()
+    if (!clean) return
+    const isBuiltIn = builtInOptions.some((o) => o.value.toLowerCase() === clean.toLowerCase())
+    if (!isBuiltIn && !customStatuses.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+      const next = [...customStatuses, clean]
+      setCustomStatuses(next)
+      saveCustomStatuses(next)
+    }
+    onSelect(clean)
+    onClose()
+  }
+
+  const handleDeleteCustomStatus = (target: string) => {
+    const next = customStatuses.filter((s) => s.toLowerCase() !== target.toLowerCase())
+    setCustomStatuses(next)
+    saveCustomStatuses(next)
+    if (currentStatus.toLowerCase() === target.toLowerCase()) {
+      onSelect("")
+    }
+  }
 
   const menuNode = (
     <div
@@ -838,12 +891,14 @@ function StatusPopupMenu({
       className="ag-status-popup-menu journal-root"
       style={{
         position: "fixed",
-        top: Math.max(8, Math.min(pos.top, (typeof window !== "undefined" ? window.innerHeight : 800) - 180)),
-        left: Math.max(8, Math.min(pos.left, (typeof window !== "undefined" ? window.innerWidth : 400) - 140)),
+        top: Math.max(8, Math.min(pos.top, (typeof window !== "undefined" ? window.innerHeight : 800) - 290)),
+        left: Math.max(8, Math.min(pos.left, (typeof window !== "undefined" ? window.innerWidth : 400) - 180)),
+        minWidth: "165px",
         zIndex: 2147483100,
       }}
+      onClick={(e) => e.stopPropagation()}
     >
-      {options.map((opt) => (
+      {builtInOptions.map((opt) => (
         <button
           key={opt.label}
           type="button"
@@ -853,10 +908,97 @@ function StatusPopupMenu({
             onClose()
           }}
         >
-          <span className="h-2 w-2 rounded-full" style={{ backgroundColor: opt.color }} />
+          <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: opt.color }} />
           <span>{opt.label}</span>
         </button>
       ))}
+
+      {customStatuses.length > 0 && (
+        <div className="my-1 border-t border-slate-200/20 pt-1">
+          {customStatuses.map((st) => (
+            <div
+              key={`custom-st-${st}`}
+              className={`ag-status-popup-item flex items-center justify-between gap-1.5 ${
+                currentStatus.toLowerCase() === st.toLowerCase() ? "active" : ""
+              }`}
+              style={{ paddingRight: "4px" }}
+            >
+              <button
+                type="button"
+                className="flex-1 min-w-0 flex items-center gap-2 text-left truncate cursor-pointer"
+                onClick={() => {
+                  onSelect(st)
+                  onClose()
+                }}
+              >
+                <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: "#a78bfa" }} />
+                <span className="truncate">{st}</span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  handleDeleteCustomStatus(st)
+                }}
+                aria-label={`Delete custom status ${st}`}
+                title={`Delete "${st}"`}
+                className="p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 cursor-pointer shrink-0"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="mt-1 border-t border-slate-200/20 pt-1">
+        {!addingCustom ? (
+          <button
+            type="button"
+            className="ag-status-popup-item text-sky-400 font-semibold"
+            onClick={() => setAddingCustom(true)}
+            aria-label="Add custom status"
+          >
+            <Plus className="h-3 w-3 shrink-0" />
+            <span>Custom...</span>
+          </button>
+        ) : (
+          <div className="p-1.5 space-y-1.5">
+            <input
+              type="text"
+              value={customDraft}
+              onChange={(e) => setCustomDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleAddCustomStatus()
+              }}
+              placeholder="New status..."
+              aria-label="Custom status name"
+              autoFocus
+              className="w-full h-7 px-2 rounded bg-slate-900/90 border border-slate-500/50 text-xs text-white focus:outline-none focus:border-sky-400"
+            />
+            <div className="flex items-center justify-end gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setAddingCustom(false)
+                  setCustomDraft("")
+                }}
+                className="px-2 py-0.5 rounded bg-slate-700/60 hover:bg-slate-700 text-[11px] text-slate-200 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!customDraft.trim()}
+                onClick={handleAddCustomStatus}
+                className="px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-500 disabled:opacity-45 text-[11px] font-bold text-white cursor-pointer"
+              >
+                Add
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   )
 
