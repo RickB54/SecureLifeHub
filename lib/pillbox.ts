@@ -1,5 +1,5 @@
 import { getDoseStatusForMedDateSlot } from "./med-dose-status"
-import { isOralProductMed } from "./med-product-types"
+import { getProductTypeInfo, isOralProductMed } from "./med-product-types"
 
 // Pure Pill Box domain model, pill shape/color catalog, row ordering,
 // medication grouping, schedule auto-fill, sync diff, mismatch warnings,
@@ -137,7 +137,10 @@ export interface PillBoxDisplayItem {
   shape: PillShapeId
   primaryColor: string
   secondaryColor?: string | null
+  labelColor?: string | null
   imprint?: string | null
+  route?: string | null
+  photoUrl?: string | null
   notes?: string | null
   needsDesignHint?: boolean
   isLowStock?: boolean
@@ -258,10 +261,12 @@ export function getPillVisualFromMed(med: any): PillVisual {
   const rawSecondary = typeof meta.pillSecondaryColor === "string" ? meta.pillSecondaryColor.trim() : ""
   const rawLabelColor = typeof meta.pillLabelColor === "string" ? meta.pillLabelColor.trim() : ""
   const rawImprint = typeof meta.pillImprint === "string" ? meta.pillImprint.trim() : ""
+  const prodInfo = getProductTypeInfo(meta.dosageForm || meta.productType)
 
-  const needsDesignHint = !rawShape && !rawColor
+  const resolvedShape = rawShape || prodInfo?.defaultDrawing || "round"
+  const needsDesignHint = !rawShape && !prodInfo?.defaultDrawing && !rawColor
   return {
-    shape: normalizePillShapeId(rawShape || "round"),
+    shape: normalizePillShapeId(resolvedShape),
     primaryColor: rawColor || "#FFFFFF",
     secondaryColor: rawSecondary || null,
     labelColor: rawLabelColor || null,

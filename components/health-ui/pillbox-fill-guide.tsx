@@ -143,7 +143,9 @@ export function PillBoxFillGuide({
                                     shape={item.shape}
                                     primaryColor={item.primaryColor}
                                     secondaryColor={item.secondaryColor}
-                                    size={20}
+                                    labelColor={item.labelColor}
+                                    imprint={item.imprint}
+                                    size={24}
                                   />
                                 </span>
                                 <span
@@ -154,6 +156,11 @@ export function PillBoxFillGuide({
                                   {item.name}
                                   {item.strength && (
                                     <span className="text-slate-600 font-semibold ml-1">{item.strength}</span>
+                                  )}
+                                  {item.route && (
+                                    <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded bg-slate-100 border border-slate-300 text-[10px] font-semibold text-slate-700 align-middle">
+                                      {item.route}
+                                    </span>
                                   )}
                                 </span>
                                 <span className="ml-auto font-black text-slate-900 shrink-0 text-xs mt-0.5">

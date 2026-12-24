@@ -792,7 +792,16 @@ export function PillBoxModal({
         shape: visual.shape,
         primaryColor: visual.primaryColor,
         secondaryColor: visual.secondaryColor,
+        labelColor: visual.labelColor,
         imprint: visual.imprint,
+        route: String(med.item_metadata?.route || "").trim() || null,
+        photoUrl:
+          String(
+            med.item_metadata?.photoUrl ||
+              med.item_metadata?.pillPhoto ||
+              med.item_metadata?.imageUrl ||
+              ""
+          ).trim() || null,
         notes:
           String(med.item_metadata?.rxInstructions || med.item_metadata?.notes || "").trim() || null,
         needsDesignHint: visual.needsDesignHint,
@@ -891,6 +900,7 @@ export function PillBoxModal({
         shape: visual.shape,
         primaryColor: visual.primaryColor,
         secondaryColor: visual.secondaryColor,
+        labelColor: visual.labelColor,
         imprint: visual.imprint,
         statusChip,
         defaultQuantity: Number.isFinite(qtyNum) && qtyNum > 0 ? String(qtyNum) : "1",

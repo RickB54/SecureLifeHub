@@ -41,6 +41,47 @@ import {
   type PillBoxTimeSlot,
 } from "@/lib/pillbox"
 import { PillSvg } from "./pill-svg"
+import { HealthTooltip } from "./health-tooltip"
+
+function MedVisualThumb({
+  item,
+  size,
+}: {
+  item: {
+    shape?: string | null
+    primaryColor?: string | null
+    secondaryColor?: string | null
+    labelColor?: string | null
+    imprint?: string | null
+    photoUrl?: string | null
+    name?: string
+  }
+  size: number
+}) {
+  const [imgFailed, setImgFailed] = useState(false)
+  if (item.photoUrl && !imgFailed) {
+    return (
+      <img
+        src={item.photoUrl}
+        alt={item.name || "Medication"}
+        loading="lazy"
+        onError={() => setImgFailed(true)}
+        style={{ width: size, height: size }}
+        className="rounded-md object-cover border border-white/15 bg-slate-900 shrink-0"
+      />
+    )
+  }
+  return (
+    <PillSvg
+      shape={item.shape || "round"}
+      primaryColor={item.primaryColor}
+      secondaryColor={item.secondaryColor}
+      labelColor={item.labelColor}
+      imprint={item.imprint}
+      size={size}
+    />
+  )
+}
 
 export interface AddableMedOption {
   id: string
@@ -50,6 +91,7 @@ export interface AddableMedOption {
   shape: string
   primaryColor: string
   secondaryColor?: string | null
+  labelColor?: string | null
   imprint?: string | null
   statusChip?: string
   defaultQuantity: string
@@ -591,66 +633,88 @@ export function PillBoxOrganizer({
                 const medDoseState = enableRealDoseActions ? slotDoseStates[p.item.id] : undefined
                 const isPillSelected = isOpen && selectedPillId === p.item.id
                 return (
-                  <button
+                  <HealthTooltip
                     key={p.renderKey}
-                    type="button"
-                    style={{
-                      transitionDelay: isOpen ? `${pillIdx * 40}ms` : "0ms",
-                    }}
-                    draggable={editMode && Boolean(onDropMedOnDoor)}
-                    onDragStart={(e) => {
-                      if (!editMode) return
-                      e.dataTransfer.setData(
-                        "application/json",
-                        JSON.stringify({
-                          medId: p.item.id,
-                          fromDay: day.index,
-                          fromSlot: slot,
-                        })
-                      )
-                      e.dataTransfer.effectAllowed = "copyMove"
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setActiveTooltipPillKey((prev) => (prev === tipKey ? null : tipKey))
-                      setSelectedPillId((prev) => (prev === p.item.id ? null : p.item.id))
-                    }}
-                    title={`${p.item.name}${p.item.strength ? ` ${p.item.strength}` : ""} • Qty: ${p.item.quantity}${p.item.imprint ? ` • ${p.item.imprint}` : ""}`}
-                    className={`pillbox-pill-reveal relative group/pill rounded-full p-0.5 hover:scale-110 focus:outline-none focus:ring-2 focus:ring-white ${
-                      isPillSelected ? "ring-2 ring-emerald-300 bg-emerald-500/20 scale-105" : ""
-                    } ${editMode ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`}
-                    aria-label={`${p.item.name} ${p.item.strength}, quantity ${p.item.quantity}${medDoseState?.status === "taken" ? ", taken" : medDoseState?.status === "skipped" ? ", skipped" : ""}`}
-                    aria-pressed={isPillSelected}
+                    content={
+                      <span className="inline-flex items-center gap-2">
+                        <PillSvg
+                          shape={p.item.shape || "round"}
+                          primaryColor={p.item.primaryColor}
+                          secondaryColor={p.item.secondaryColor}
+                          labelColor={p.item.labelColor}
+                          imprint={p.item.imprint}
+                          size={20}
+                        />
+                        <span>
+                          {p.item.name}
+                          {p.item.strength ? ` ${p.item.strength}` : ""}
+                          {p.item.route ? ` • ${p.item.route}` : ""}
+                          {` • Qty: ${p.item.quantity}`}
+                        </span>
+                      </span>
+                    }
                   >
-                    <PillSvg
-                      shape={p.item.shape}
-                      primaryColor={p.item.primaryColor}
-                      secondaryColor={p.item.secondaryColor}
-                      imprint={p.item.imprint}
-                      size={compactPortrait ? 18 : visiblePills.length > 4 ? 20 : 24}
-                    />
-                    {p.isFraction && (
-                      <span className="absolute -bottom-1 -right-1 px-1 rounded bg-slate-950/90 border border-white/25 text-[8px] font-black text-amber-300 leading-tight">
-                        {p.item.quantity}
-                      </span>
-                    )}
-                    {enableRealDoseActions && medDoseState?.status === "taken" && (
-                      <span
-                        className="absolute -top-1 -right-1 h-3.5 w-3.5 rounded-full bg-emerald-500 text-white border border-slate-950 inline-flex items-center justify-center shadow"
-                        title={`Taken${medDoseState.timeLabel ? ` at ${medDoseState.timeLabel}` : ""}`}
-                      >
-                        <Check className="h-2.5 w-2.5 stroke-[3]" />
-                      </span>
-                    )}
-                    {enableRealDoseActions && medDoseState?.status === "skipped" && (
-                      <span
-                        className="absolute -top-1 -right-1 h-3.5 w-3.5 rounded-full bg-slate-500 text-white border border-slate-950 inline-flex items-center justify-center shadow"
-                        title="Skipped"
-                      >
-                        <SkipForward className="h-2 w-2" />
-                      </span>
-                    )}
-                  </button>
+                    <button
+                      type="button"
+                      style={{
+                        transitionDelay: isOpen ? `${pillIdx * 40}ms` : "0ms",
+                      }}
+                      draggable={editMode && Boolean(onDropMedOnDoor)}
+                      onDragStart={(e) => {
+                        if (!editMode) return
+                        e.dataTransfer.setData(
+                          "application/json",
+                          JSON.stringify({
+                            medId: p.item.id,
+                            fromDay: day.index,
+                            fromSlot: slot,
+                          })
+                        )
+                        e.dataTransfer.effectAllowed = "copyMove"
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setActiveTooltipPillKey((prev) => (prev === tipKey ? null : tipKey))
+                        setSelectedPillId((prev) => (prev === p.item.id ? null : p.item.id))
+                      }}
+                      title={`${p.item.name}${p.item.strength ? ` ${p.item.strength}` : ""}${p.item.route ? ` • ${p.item.route}` : ""} • Qty: ${p.item.quantity}${p.item.imprint ? ` • ${p.item.imprint}` : ""}`}
+                      className={`pillbox-pill-reveal relative group/pill rounded-full p-0.5 hover:scale-110 focus:outline-none focus:ring-2 focus:ring-white ${
+                        isPillSelected ? "ring-2 ring-emerald-300 bg-emerald-500/20 scale-105" : ""
+                      } ${editMode ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`}
+                      aria-label={`${p.item.name} ${p.item.strength}, quantity ${p.item.quantity}${p.item.route ? `, ${p.item.route}` : ""}${medDoseState?.status === "taken" ? ", taken" : medDoseState?.status === "skipped" ? ", skipped" : ""}`}
+                      aria-pressed={isPillSelected}
+                    >
+                      <PillSvg
+                        shape={p.item.shape || "round"}
+                        primaryColor={p.item.primaryColor}
+                        secondaryColor={p.item.secondaryColor}
+                        labelColor={p.item.labelColor}
+                        imprint={p.item.imprint}
+                        size={compactPortrait ? 18 : visiblePills.length > 4 ? 20 : 24}
+                      />
+                      {p.isFraction && (
+                        <span className="absolute -bottom-1 -right-1 px-1 rounded bg-slate-950/90 border border-white/25 text-[8px] font-black text-amber-300 leading-tight">
+                          {p.item.quantity}
+                        </span>
+                      )}
+                      {enableRealDoseActions && medDoseState?.status === "taken" && (
+                        <span
+                          className="absolute -top-1 -right-1 h-3.5 w-3.5 rounded-full bg-emerald-500 text-white border border-slate-950 inline-flex items-center justify-center shadow"
+                          title={`Taken${medDoseState.timeLabel ? ` at ${medDoseState.timeLabel}` : ""}`}
+                        >
+                          <Check className="h-2.5 w-2.5 stroke-[3]" />
+                        </span>
+                      )}
+                      {enableRealDoseActions && medDoseState?.status === "skipped" && (
+                        <span
+                          className="absolute -top-1 -right-1 h-3.5 w-3.5 rounded-full bg-slate-500 text-white border border-slate-950 inline-flex items-center justify-center shadow"
+                          title="Skipped"
+                        >
+                          <SkipForward className="h-2 w-2" />
+                        </span>
+                      )}
+                    </button>
+                  </HealthTooltip>
                 )
               })}
               {overflowCount > 0 && (
@@ -1254,15 +1318,10 @@ export function PillBoxOrganizer({
                               data-pillbox-med-card="landscape"
                               className="w-full flex flex-col gap-1.5 px-2.5 py-2 rounded-lg bg-white/5 border border-white/10"
                             >
-                              {/* Row 1: Pill icon + full readable name & strength (wraps up to 2 lines) */}
-                              <div className="flex items-start gap-2 min-w-0">
+                              {/* Row 1: Pill/product drawing + full readable name & strength (wraps up to 2 lines) */}
+                              <div className="flex items-start gap-2.5 min-w-0">
                                 <span className="shrink-0 mt-0.5">
-                                  <PillSvg
-                                    shape={item.shape}
-                                    primaryColor={item.primaryColor}
-                                    secondaryColor={item.secondaryColor}
-                                    size={20}
-                                  />
+                                  <MedVisualThumb item={item} size={36} />
                                 </span>
                                 <span
                                   title={medFullLabel}
@@ -1275,11 +1334,16 @@ export function PillBoxOrganizer({
                                   ) : null}
                                 </span>
                               </div>
-                              {/* Row 2: Qty badge + status + Take/Skip/Undo */}
+                              {/* Row 2: Qty badge + route badge + status + Take/Skip/Undo */}
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/30 text-[11px] font-bold text-sky-200 leading-none">
                                   Qty {item.quantity}
                                 </span>
+                                {item.route && (
+                                  <span className="px-1.5 py-0.5 rounded bg-purple-500/15 border border-purple-400/30 text-[10px] font-semibold text-purple-200 leading-none">
+                                    {item.route}
+                                  </span>
+                                )}
                                 {enableRealDoseActions && (
                                   doseState?.status === "taken" ? (
                                     <button
@@ -1506,7 +1570,9 @@ export function PillBoxOrganizer({
                           shape={med.shape}
                           primaryColor={med.primaryColor}
                           secondaryColor={med.secondaryColor}
-                          size={22}
+                          labelColor={med.labelColor}
+                          imprint={med.imprint}
+                          size={24}
                         />
                         <div className="min-w-0 flex-1">
                           <div
@@ -1579,16 +1645,10 @@ export function PillBoxOrganizer({
                             : "bg-white/[0.03] border-white/10"
                     }`}
                   >
-                    {/* Row 1: Pill icon + full readable name & strength (at least 14px bold, wraps up to 2 lines) */}
+                    {/* Row 1: Pill/product drawing (~40px) + full readable name & strength */}
                     <div className="flex items-start gap-2.5 min-w-0">
                       <span className="shrink-0 mt-0.5">
-                        <PillSvg
-                          shape={item.shape}
-                          primaryColor={item.primaryColor}
-                          secondaryColor={item.secondaryColor}
-                          imprint={item.imprint}
-                          size={22}
-                        />
+                        <MedVisualThumb item={item} size={40} />
                       </span>
                       <div className="min-w-0 flex-1">
                         <div
@@ -1614,12 +1674,17 @@ export function PillBoxOrganizer({
                       </div>
                     </div>
 
-                    {/* Row 2: Qty badge + status (Taken time / Skipped) + Take / Skip / Undo buttons */}
+                    {/* Row 2: Qty badge + route badge + status (Taken time / Skipped) + Take / Skip / Undo buttons */}
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="shrink-0 px-2 py-0.5 rounded bg-sky-500/20 border border-sky-400/30 text-[11px] font-bold text-sky-200 leading-tight">
                           Qty {item.quantity}
                         </span>
+                        {item.route && (
+                          <span className="shrink-0 px-2 py-0.5 rounded bg-purple-500/15 border border-purple-400/30 text-[11px] font-semibold text-purple-200 leading-tight">
+                            {item.route}
+                          </span>
+                        )}
                         {enableRealDoseActions && doseState?.status === "taken" && (
                           <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-300">
                             <Check className="h-3.5 w-3.5 shrink-0" />
@@ -2002,11 +2067,12 @@ export function PillBoxOrganizer({
               >
                 <span className="shrink-0">
                   <PillSvg
-                    shape={item.shape}
+                    shape={item.shape || "round"}
                     primaryColor={item.primaryColor}
                     secondaryColor={item.secondaryColor}
+                    labelColor={item.labelColor}
                     imprint={item.imprint}
-                    size={14}
+                    size={16}
                   />
                 </span>
                 <span className="text-xs font-semibold text-white leading-tight truncate max-w-[180px] sm:max-w-[220px]">
