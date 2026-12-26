@@ -58,9 +58,12 @@ export function visibleRecords(projects: Project[], sort: RecordSort, value: str
   const wanted = (Array.isArray(value) ? value : [value]).filter(Boolean);
   return sortRecords(projects.filter(project => {
     if (wanted.length && !recordValues(project, sort).some(item => wanted.includes(item))) return false;
+    const subAppText = Array.isArray(project.subApps)
+      ? project.subApps.flatMap(s => [s.name || '', s.route || '', s.notes || '', s.issues || '', s.todo || ''])
+      : [];
     const searchable = [project.appName, ...project.platforms, ...project.aiAgents, ...(project.aiTools || []), ...project.userNames,
       ...project.cloudServices, ...(project.googleKeepAccounts || []), project.initialRequestNotes.content,
-      project.currentRequestNotes.content, project.whatWasDone.content, project.whatNeedsFixed.content];
+      project.currentRequestNotes.content, project.whatWasDone.content, project.whatNeedsFixed.content, ...subAppText];
     return searchable.some(text => text.toLowerCase().includes(term));
   }), sort, direction);
 }

@@ -24,6 +24,7 @@ import { journalHelpSections } from './helpSections';
 import { useAuth } from '@/components/auth-provider';
 import { isPrimaryOwnerEmail, userScopedKey } from '@/lib/user-storage';
 import { checkIsSlhAdmin } from '@/lib/slh-app-map-api';
+import { buildAllSlhAppsForJournal, normalizeSlhAppName } from '@/lib/slh-app-map';
 import SlhAppMapTab from '../SlhAppMapTab';
 
 function App() {
@@ -238,6 +239,119 @@ function App() {
     () => new Set(projects.map((p) => String(p.appName || '').trim().toLowerCase()).filter(Boolean)),
     [projects]
   );
+
+  const SLH_IMPORT_BACKUP_KEY = k('slh-import-backup-v1');
+  const [slhBackupExists, setSlhBackupExists] = useState(false);
+
+  useEffect(() => {
+    try {
+      setSlhBackupExists(Boolean(localStorage.getItem(SLH_IMPORT_BACKUP_KEY)));
+    } catch {
+      setSlhBackupExists(false);
+    }
+  }, [SLH_IMPORT_BACKUP_KEY]);
+
+  const computeSlhImportPreview = () => {
+    const { apps, totalMain, totalSubApps } = buildAllSlhAppsForJournal();
+    let toAdd = 0;
+    let toMerge = 0;
+    const simulated = [...projects];
+    for (const def of apps) {
+      const norm = normalizeSlhAppName(def.name);
+      const idx = simulated.findIndex(
+        (p) => p.slhAppId === def.id || normalizeSlhAppName(p.appName) === norm
+      );
+      if (idx >= 0) {
+        toMerge++;
+        const existing = simulated[idx];
+        const existingSubs = Array.isArray(existing.subApps) ? existing.subApps : [];
+        const existingSubIds = new Set(existingSubs.map((s) => s.id));
+        const mergedSubs = [
+          ...existingSubs,
+          ...def.subApps
+            .filter((s) => !existingSubIds.has(s.id))
+            .map((s) => ({ ...s, notes: '', issues: '', todo: '' })),
+        ];
+        simulated[idx] = {
+          ...existing,
+          isSlhApp: true,
+          slhAppId: existing.slhAppId || def.id,
+          slhGroup: existing.slhGroup || def.group,
+          subApps: mergedSubs,
+        };
+      } else {
+        toAdd++;
+        simulated.push({
+          id: `slh-${def.id}`,
+          appName: def.name,
+          isSlhApp: true,
+          slhAppId: def.id,
+          slhGroup: def.group,
+          subApps: def.subApps.map((s) => ({ ...s, notes: '', issues: '', todo: '' })),
+          platforms: ['Antigravity'],
+          aiAgents: [],
+          googleKeepAccounts: [],
+          aiTools: [],
+          cloudServices: [],
+          userNames: [],
+          initialRequestDate: '',
+          currentRequestDate: '',
+          lastGoodRestorePoint: '',
+          currentRestorePoint: '',
+          initialRequestNotes: { content: '', lastUpdated: '', isChecked: false },
+          currentRequestNotes: { content: '', lastUpdated: '', isChecked: false },
+          whatWasDone: { content: '', lastUpdated: '', isChecked: false },
+          whatNeedsFixed: { content: '', lastUpdated: '', isChecked: false },
+          previewUrl: '',
+          publishedUrl: '',
+          order: simulated.length,
+          isFavorite: false,
+          isDeployed: false,
+          deployedDate: '',
+          deployedFrom: '',
+          publishedFrom: '',
+        });
+      }
+    }
+    const sizeBytes = new Blob([JSON.stringify(simulated)]).size;
+    return { totalMain, totalSubApps, toAdd, toMerge, sizeKb: Math.round(sizeBytes / 1024), sizeBytes, simulated };
+  };
+
+  const handleImportAllSlhApps = () => {
+    const preview = computeSlhImportPreview();
+    if (preview.sizeBytes > 3 * 1024 * 1024) {
+      window.alert(`Import blocked: Dev Journal data would be ~${preview.sizeKb} KB (exceeds the 3 MB safety limit).`);
+      return;
+    }
+    const ok = window.confirm(
+      `Will add ${preview.toAdd} new main records, merge ${preview.toMerge} existing, with ${preview.totalSubApps} sub-apps; Dev Journal data about ${preview.sizeKb} KB.\n\nProceed?`
+    );
+    if (!ok) return;
+    try {
+      localStorage.setItem(SLH_IMPORT_BACKUP_KEY, JSON.stringify(projects));
+      setSlhBackupExists(true);
+    } catch {
+      // ignore backup quota error
+    }
+    setProjects(preview.simulated);
+    setCurrentView('slh');
+  };
+
+  const handleUndoSlhImport = () => {
+    try {
+      const raw = localStorage.getItem(SLH_IMPORT_BACKUP_KEY);
+      if (!raw) return;
+      if (!window.confirm('Undo last SLH import and restore your previous Dev Journal records?')) return;
+      const restored = JSON.parse(raw);
+      if (Array.isArray(restored)) {
+        setProjects(restored);
+        localStorage.removeItem(SLH_IMPORT_BACKUP_KEY);
+        setSlhBackupExists(false);
+      }
+    } catch {
+      // ignore
+    }
+  };
 
   const openOrCreateSlhJournalRecord = (appName: string) => {
     const cleanName = String(appName || '').trim();
@@ -532,6 +646,8 @@ function App() {
                   <SlhAppMapTab
                     existingJournalNames={existingJournalNames}
                     onOpenJournalRecord={openOrCreateSlhJournalRecord}
+                    onImportAllSlhApps={handleImportAllSlhApps}
+                    onUndoSlhImport={slhBackupExists ? handleUndoSlhImport : undefined}
                   />
                 </div>
               )}

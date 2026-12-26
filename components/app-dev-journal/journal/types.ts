@@ -5,11 +5,25 @@ export interface Note {
   isChecked: boolean;
 }
 
+export interface ProjectSubApp {
+  id: string;
+  name: string;
+  route: string;
+  status: string;
+  notes: string;
+  issues: string;
+  todo: string;
+  updatedAt?: string;
+}
+
 export interface Project {
   modifiedAt?: string;
   isHidden?: boolean;
   id: string;
   appName: string;
+  slhAppId?: string;
+  slhGroup?: 'Core' | 'Quick Tools';
+  subApps?: ProjectSubApp[];
   platforms: string[];
   aiAgents: string[];
   googleKeepAccounts?: string[];

@@ -324,6 +324,121 @@ export function buildAppMapTree(
 /**
  * Computes an idempotent preview diff between existing DB records and the registry catalog.
  */
+export interface SlhJournalSubAppDef {
+  id: string
+  name: string
+  route: string
+  status: string
+}
+
+export interface SlhJournalMainAppDef {
+  id: string
+  name: string // e.g. "SLH-Health"
+  appLabel: string // e.g. "Health"
+  group: "Core" | "Quick Tools"
+  route: string
+  subApps: SlhJournalSubAppDef[]
+}
+
+const CORE_MAIN_IDS: Array<{ id: string; label: string; route: string }> = [
+  { id: "type-health-records", label: "Health", route: "/?page=type-health-records&tab=dashboard" },
+  { id: "calendar", label: "Calendar", route: "/calendar" },
+  { id: "type-social-security", label: "Social Security & Medicare", route: "/?page=type-social-security" },
+  { id: "secure-database", label: "Database", route: "/?page=secure-database" },
+  { id: "type-app-dev-journal", label: "App Dev Journal", route: "/?page=type-app-dev-journal" },
+  { id: "type-ag-tracker", label: "AG Account Tracker", route: "/?page=type-ag-tracker" },
+  { id: "type-gdft", label: "Gym Day Fit Tracker", route: "/?page=type-gdft" },
+  { id: "type-sticky-notes", label: "Sticky Notes", route: "/?page=type-sticky-notes" },
+  { id: "passwords", label: "Vault", route: "/?page=passwords" },
+  { id: "type-business", label: "Business", route: "/?page=type-business" },
+  { id: "type-goals", label: "Goals", route: "/?page=type-goals" },
+  { id: "type-budget", label: "Budget Manager", route: "/?page=type-budget" },
+]
+
+const QUICK_TOOL_MAIN_IDS: Array<{ id: string; label: string; route: string }> = [
+  { id: "financial-cards", label: "Financial Cards", route: "/?page=financial-cards" },
+  { id: "type-subscriptions", label: "Subscriptions", route: "/?page=type-subscriptions" },
+  { id: "type-digital-life", label: "Social", route: "/?page=type-digital-life" },
+  { id: "type-diary", label: "Diary", route: "/?page=type-diary" },
+  { id: "type-media", label: "Media", route: "/?page=type-media" },
+  { id: "type-travel", label: "Travel", route: "/?page=type-travel" },
+  { id: "contacts", label: "Contacts", route: "/?page=contacts" },
+  { id: "todo", label: "ToDo", route: "/?page=todo" },
+  { id: "type-vehicles", label: "Auto", route: "/?page=type-vehicles" },
+  { id: "home-automation", label: "Home Automation", route: "/?page=home-automation" },
+  { id: "memories", label: "Memories", route: "/memories" },
+  { id: "paintings", label: "Paintings", route: "/paintings" },
+]
+
+export function normalizeSlhAppName(name: string): string {
+  return String(name || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^slh[\s\-_]+/i, "")
+    .replace(/\s+/g, " ")
+}
+
+/**
+ * Builds the merged, deduplicated list of all 24 main SLH apps (12 Core + 12 Quick Tools)
+ * and their sub-apps directly from the SLH App Map registry catalog.
+ */
+export function buildAllSlhAppsForJournal(): {
+  apps: SlhJournalMainAppDef[]
+  totalMain: number
+  totalSubApps: number
+} {
+  const catalog = buildSlhRegistryCatalog()
+  const subsByParent = new Map<string, SlhRegistryCatalogItem[]>()
+  for (const item of catalog) {
+    if (item.parent_registry_id) {
+      const arr = subsByParent.get(item.parent_registry_id) || []
+      arr.push(item)
+      subsByParent.set(item.parent_registry_id, arr)
+    }
+  }
+
+  const buildMain = (
+    def: { id: string; label: string; route: string },
+    group: "Core" | "Quick Tools"
+  ): SlhJournalMainAppDef => {
+    const rawSubs = subsByParent.get(def.id) || []
+    const seenRoutes = new Set<string>([def.route.toLowerCase()])
+    const seenIds = new Set<string>([def.id.toLowerCase()])
+    const subApps: SlhJournalSubAppDef[] = []
+    for (const s of rawSubs) {
+      const rKey = String(s.route || "").trim().toLowerCase()
+      const idKey = String(s.registry_id || "").trim().toLowerCase()
+      if ((rKey && seenRoutes.has(rKey)) || (idKey && seenIds.has(idKey))) {
+        continue
+      }
+      if (rKey) seenRoutes.add(rKey)
+      if (idKey) seenIds.add(idKey)
+      subApps.push({
+        id: s.registry_id,
+        name: s.subLabel || s.name.replace(/^SLH-[^›]+›\s*/i, "").trim(),
+        route: s.route,
+        status: "Stable",
+      })
+    }
+    return {
+      id: def.id,
+      name: formatSlhAppMapName(def.label),
+      appLabel: def.label,
+      group,
+      route: def.route,
+      subApps,
+    }
+  }
+
+  const apps: SlhJournalMainAppDef[] = [
+    ...CORE_MAIN_IDS.map((d) => buildMain(d, "Core")),
+    ...QUICK_TOOL_MAIN_IDS.map((d) => buildMain(d, "Quick Tools")),
+  ].sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }))
+
+  const totalSubApps = apps.reduce((sum, a) => sum + a.subApps.length, 0)
+  return { apps, totalMain: apps.length, totalSubApps }
+}
+
 export function computeRegistrySyncPreview(
   existingRecords: SlhAppMapRecord[],
   catalog: SlhRegistryCatalogItem[] = buildSlhRegistryCatalog()

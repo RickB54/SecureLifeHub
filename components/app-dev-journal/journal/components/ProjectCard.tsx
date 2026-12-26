@@ -67,6 +67,30 @@ function ProjectCard({
   const cardRef = React.useRef<HTMLDivElement>(null);
   const [jumpTarget, setJumpTarget] = useState<string | null>(null);
   const [coverCollapsed, setCoverCollapsed] = useState(false);
+  const [subAppsOpen, setSubAppsOpen] = useState(false);
+  const [activeSubAppId, setActiveSubAppId] = useState<string | null>(null);
+  const [highlightedSubId, setHighlightedSubId] = useState<string | null>(null);
+  const subRecordRef = useRef<HTMLDivElement | null>(null);
+  const subAppList = Array.isArray(editedProject.subApps) ? editedProject.subApps : [];
+
+  const handleOpenSubApp = (subId: string) => {
+    setActiveSubAppId((prev) => (prev === subId ? null : subId));
+    setHighlightedSubId(subId);
+    window.setTimeout(() => {
+      subRecordRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 30);
+    window.setTimeout(() => {
+      setHighlightedSubId((prev) => (prev === subId ? null : prev));
+    }, 2000);
+  };
+
+  const handleUpdateSubApp = (subId: string, patch: Record<string, string>) => {
+    const nowIso = new Date().toISOString();
+    const nextSubs = subAppList.map((s) =>
+      s.id === subId ? { ...s, ...patch, updatedAt: nowIso } : s
+    );
+    handleChange('subApps', nextSubs);
+  };
   const topCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const [showFloatingClose, setShowFloatingClose] = useState(false);
 
@@ -352,14 +376,35 @@ function ProjectCard({
         onClick={() => onToggleExpand(true)}
         className={`rounded-lg border border-gray-700 ${color} px-3 py-2 cursor-pointer hover:border-gray-500 transition-colors`}
       >
-        {/* Line 1: App Name + compact Open button */}
+        {/* Line 1: App Name + Core/Quick Tools + Sub-apps count + compact Open button */}
         <div className="flex items-center justify-between gap-2 min-w-0">
-          <span
-            className="text-sm sm:text-base font-bold text-white truncate min-w-0 flex-1 leading-tight"
-            title={editedProject.appName || 'Untitled Project'}
-          >
-            {editedProject.appName || 'Untitled Project'}
-          </span>
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <span
+              className="text-sm sm:text-base font-bold text-white truncate min-w-0 leading-tight"
+              title={editedProject.appName || 'Untitled Project'}
+            >
+              {editedProject.appName || 'Untitled Project'}
+            </span>
+            {editedProject.slhGroup && (
+              <span
+                className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide border ${
+                  editedProject.slhGroup === 'Core'
+                    ? 'bg-sky-500/15 border-sky-400/35 text-sky-200'
+                    : 'bg-violet-500/15 border-violet-400/35 text-violet-200'
+                }`}
+              >
+                {editedProject.slhGroup}
+              </span>
+            )}
+            {subAppList.length > 0 && (
+              <span
+                className="shrink-0 px-1.5 py-0.5 rounded-full bg-white/10 text-[9px] font-bold text-slate-200"
+                title={`${subAppList.length} sub-apps inside this record`}
+              >
+                {subAppList.length} sub
+              </span>
+            )}
+          </div>
           <button
             ref={topCloseBtnRef}
             type="button"
@@ -582,6 +627,128 @@ function ProjectCard({
           </button>
         </div>
       </div>
+
+      {/* Collapsible Sub-apps (N) chip list & single open sub-record */}
+      {isExpanded && subAppList.length > 0 && (
+        <div className="px-4 py-2.5 border-b border-gray-700 bg-slate-950/40 space-y-2">
+          <button
+            type="button"
+            onClick={() => setSubAppsOpen((v) => !v)}
+            aria-expanded={subAppsOpen}
+            className="w-full flex items-center justify-between gap-2 text-xs font-bold text-sky-200 hover:text-white cursor-pointer"
+          >
+            <span>Sub-apps ({subAppList.length})</span>
+            <ChevronDown size={14} className={subAppsOpen ? 'rotate-180 transition-transform' : 'transition-transform'} />
+          </button>
+
+          {subAppsOpen && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-1.5">
+                {subAppList.map((sub) => {
+                  const isActive = activeSubAppId === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => handleOpenSubApp(sub.id)}
+                      aria-pressed={isActive}
+                      title={`Open sub-record: ${sub.name}`}
+                      className={`px-2 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
+                        isActive
+                          ? 'bg-sky-600/35 border-sky-400 text-white'
+                          : 'bg-white/5 hover:bg-white/10 border-white/15 text-slate-200'
+                      }`}
+                    >
+                      {sub.name}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {activeSubAppId && (() => {
+                const activeSub = subAppList.find((s) => s.id === activeSubAppId);
+                if (!activeSub) return null;
+                return (
+                  <div
+                    ref={subRecordRef}
+                    className={`rounded-xl border p-3 space-y-2 text-xs transition-colors ${
+                      highlightedSubId === activeSub.id
+                        ? 'bg-sky-950/50 border-sky-400 ring-2 ring-sky-400/50'
+                        : 'bg-[#121622] border-white/15'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span className="font-bold text-sky-200">
+                          {editedProject.appName} &rsaquo; {activeSub.name}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-[10px] font-bold text-emerald-200">
+                          {activeSub.status || 'Stable'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {activeSub.route && (
+                          <a
+                            href={activeSub.route}
+                            className="px-2 py-0.5 rounded bg-sky-600/25 hover:bg-sky-600/40 border border-sky-400/40 text-[11px] font-semibold text-sky-100"
+                          >
+                            Open page
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setActiveSubAppId(null)}
+                          className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[11px] text-slate-200 cursor-pointer"
+                        >
+                          Close
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <label className="space-y-1">
+                        <span className="text-[10px] font-bold uppercase text-slate-400">Notes</span>
+                        <textarea
+                          rows={2}
+                          value={activeSub.notes || ''}
+                          onChange={(e) => handleUpdateSubApp(activeSub.id, { notes: e.target.value })}
+                          placeholder="Sub-app notes..."
+                          className="w-full rounded bg-black/40 border border-white/15 px-2 py-1 text-xs text-white"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[10px] font-bold uppercase text-slate-400">Issues</span>
+                        <textarea
+                          rows={2}
+                          value={activeSub.issues || ''}
+                          onChange={(e) => handleUpdateSubApp(activeSub.id, { issues: e.target.value })}
+                          placeholder="Known issues..."
+                          className="w-full rounded bg-black/40 border border-white/15 px-2 py-1 text-xs text-white"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[10px] font-bold uppercase text-slate-400">To-Do</span>
+                        <textarea
+                          rows={2}
+                          value={activeSub.todo || ''}
+                          onChange={(e) => handleUpdateSubApp(activeSub.id, { todo: e.target.value })}
+                          placeholder="To-do items..."
+                          className="w-full rounded bg-black/40 border border-white/15 px-2 py-1 text-xs text-white"
+                        />
+                      </label>
+                    </div>
+                    {activeSub.updatedAt && (
+                      <div className="text-[10px] text-slate-400">
+                        Last changed: {new Date(activeSub.updatedAt).toLocaleString()}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+        </div>
+      )}
 
       {isExpanded && (
         <div className="p-4 space-y-6 bg-gray-900">
