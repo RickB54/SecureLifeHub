@@ -211,7 +211,8 @@ const ROW_META: Record<
   },
 }
 
-const MAX_PILLS_DRAWN = 6
+/** Maximum pill drawings rendered inside an open compartment (4 cols × 2 rows). */
+export const MAX_VISIBLE_PILLS = 8
 
 export function PillBoxOrganizer({
   includeAfternoon,
@@ -257,6 +258,7 @@ export function PillBoxOrganizer({
   })
   const [activeTooltipPillKey, setActiveTooltipPillKey] = useState<string | null>(null)
   const [selectedPillId, setSelectedPillId] = useState<string | null>(null)
+  const [overflowPopoverDoorKey, setOverflowPopoverDoorKey] = useState<string | null>(null)
   const [dragOverKey, setDragOverKey] = useState<string | null>(null)
   const [animHelpOpen, setAnimHelpOpen] = useState(false)
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false)
@@ -544,12 +546,20 @@ export function PillBoxOrganizer({
       }
     }
 
-    const visiblePills = pillIcons.slice(0, compactPortrait ? 4 : MAX_PILLS_DRAWN)
-    const overflowCount = Math.max(0, pillIcons.length - visiblePills.length)
+    const visiblePills = pillIcons.slice(0, MAX_VISIBLE_PILLS)
+    const overflowPills = pillIcons.slice(MAX_VISIBLE_PILLS)
+    const overflowCount = overflowPills.length
     const totalPillUnits = pillIcons.length
     const ariaLabel = getPillSlotAriaLabel(day.index, slot, totalPillUnits, isOpen, isTaken)
     const isDragTarget = dragOverKey === key
     const allTakenGreen = Boolean(enableRealDoseActions && doorProgress?.allTaken)
+    const isBottomRow = compactPortrait
+      ? day.index >= 5
+      : slot === rows[rows.length - 1]
+    const isRightEdge = compactPortrait
+      ? slot === rows[rows.length - 1]
+      : day.index >= 5
+    const showOverflowPopover = isOpen && overflowPopoverDoorKey === key && overflowCount > 0
 
     return (
       <div
@@ -598,11 +608,23 @@ export function PillBoxOrganizer({
                 : ""
         }`}
       >
-        {/* Recessed Compartment Tray (always mounted beneath the hinged lid) */}
+        {/* Recessed Compartment Tray (always mounted beneath the hinged lid; expands as overlay when open) */}
         <div
-          className={`pillbox-tray absolute inset-0 rounded-xl border-2 ${
+          data-open-tray={isOpen ? "true" : "false"}
+          data-flip-up={isOpen && isBottomRow ? "true" : "false"}
+          className={`pillbox-tray absolute rounded-xl border-2 ${
             compactPortrait ? "p-1" : "p-1.5"
-          } flex flex-col justify-between ${meta.trayBg} shadow-inner`}
+          } flex flex-col justify-between ${meta.trayBg} ${
+            isOpen
+              ? `z-40 shadow-2xl ${isBottomRow ? "bottom-0" : "top-0"} ${
+                  isRightEdge ? "right-0" : "left-0"
+                } ${
+                  compactPortrait
+                    ? "min-w-[132px] min-h-[96px]"
+                    : "min-w-full min-h-full"
+                }`
+              : "inset-0 shadow-inner"
+          }`}
         >
           {/* Subtle interior brightness boost while lid is open */}
           <div
@@ -627,7 +649,10 @@ export function PillBoxOrganizer({
               )}
             </div>
           ) : (
-            <div className="relative z-10 flex-1 flex flex-wrap items-center justify-center content-center gap-1 p-0.5">
+            <div
+              data-pillbox-pill-grid="true"
+              className="relative z-10 flex-1 grid grid-cols-4 gap-1 items-center justify-items-center content-center p-0.5"
+            >
               {visiblePills.map((p, pillIdx) => {
                 const tipKey = `${key}:${p.renderKey}`
                 const medDoseState = enableRealDoseActions ? slotDoseStates[p.item.id] : undefined
@@ -690,7 +715,7 @@ export function PillBoxOrganizer({
                         secondaryColor={p.item.secondaryColor}
                         labelColor={p.item.labelColor}
                         imprint={p.item.imprint}
-                        size={compactPortrait ? 18 : visiblePills.length > 4 ? 20 : 24}
+                        size={compactPortrait ? 22 : 24}
                       />
                       {p.isFraction && (
                         <span className="absolute -bottom-1 -right-1 px-1 rounded bg-slate-950/90 border border-white/25 text-[8px] font-black text-amber-300 leading-tight">
@@ -717,11 +742,59 @@ export function PillBoxOrganizer({
                   </HealthTooltip>
                 )
               })}
-              {overflowCount > 0 && (
-                <span className="pillbox-pill-reveal px-1.5 py-0.5 rounded-full bg-white/15 border border-white/25 text-[10px] font-black text-white">
-                  +{overflowCount}
-                </span>
-              )}
+            </div>
+          )}
+
+          {/* Overflow popover (when tapping +N) */}
+          {showOverflowPopover && (
+            <div
+              data-pillbox-overflow-popover="true"
+              onClick={(e) => e.stopPropagation()}
+              className={`absolute ${isBottomRow ? "bottom-full mb-1" : "top-full mt-1"} ${
+                isRightEdge ? "right-0" : "left-0"
+              } z-50 w-52 max-w-[85vw] rounded-lg bg-slate-950/95 border border-white/25 shadow-2xl p-2 space-y-1`}
+            >
+              <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-300 pb-0.5 border-b border-white/10">
+                <span>More pills ({overflowCount})</span>
+                <button
+                  type="button"
+                  onClick={() => setOverflowPopoverDoorKey(null)}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                  aria-label="Close more pills list"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+              <div className="max-h-40 overflow-y-auto space-y-1">
+                {overflowPills.map((op) => (
+                  <button
+                    key={`ov-${op.renderKey}`}
+                    type="button"
+                    onClick={() => {
+                      setSelectedPillId(op.item.id)
+                      setOverflowPopoverDoorKey(null)
+                    }}
+                    className="w-full flex items-center gap-1.5 px-1.5 py-1 rounded hover:bg-white/10 text-left cursor-pointer"
+                    title={`${op.item.name}${op.item.strength ? ` ${op.item.strength}` : ""} • Qty: ${op.item.quantity}`}
+                  >
+                    <PillSvg
+                      shape={op.item.shape || "round"}
+                      primaryColor={op.item.primaryColor}
+                      secondaryColor={op.item.secondaryColor}
+                      labelColor={op.item.labelColor}
+                      imprint={op.item.imprint}
+                      size={18}
+                    />
+                    <span className="text-[11px] font-semibold text-white truncate flex-1">
+                      {op.item.name}
+                      {op.item.strength ? ` ${op.item.strength}` : ""}
+                    </span>
+                    <span className="text-[10px] text-sky-300 font-bold shrink-0">
+                      ×{op.item.quantity}
+                    </span>
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -739,11 +812,29 @@ export function PillBoxOrganizer({
                 setOpenDoorKey(null)
                 setActiveTooltipPillKey(null)
                 setSelectedPillId(null)
+                setOverflowPopoverDoorKey(null)
               }}
               className="text-[10px] font-bold text-slate-300 hover:text-white px-1 py-0.5 rounded hover:bg-white/10 cursor-pointer"
             >
               Close
             </button>
+            {overflowCount > 0 && (
+              <HealthTooltip content={`Show ${overflowCount} more ${overflowCount === 1 ? "pill" : "pills"} in this compartment`}>
+                <button
+                  type="button"
+                  tabIndex={isOpen ? 0 : -1}
+                  data-pillbox-overflow-chip="true"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setOverflowPopoverDoorKey((prev) => (prev === key ? null : key))
+                  }}
+                  aria-label={`Show ${overflowCount} more pills`}
+                  className="px-1.5 py-0.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 text-[10px] font-black text-white leading-none cursor-pointer"
+                >
+                  +{overflowCount}
+                </button>
+              </HealthTooltip>
+            )}
             {enableRealDoseActions && doorProgress && doorProgress.totalCount > 0 ? (
               <span
                 className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border ${
