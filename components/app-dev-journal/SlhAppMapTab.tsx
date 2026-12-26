@@ -18,9 +18,11 @@ import {
   Lock,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   Upload,
   X,
@@ -43,6 +45,7 @@ import {
   detectSecretLikeContent,
   exportAppMapAsJson,
   exportAppMapAsMarkdown,
+  type AppMapSortMode,
   type ScanModulePayload,
   type SlhAppMapKind,
   type SlhAppMapLogEntry,
@@ -62,7 +65,11 @@ import {
   saveSlhAppMapRecord,
 } from "@/lib/slh-app-map-api"
 
-type SortMode = "custom" | "az" | "status" | "updated"
+type SortMode = AppMapSortMode
+
+const MANUAL_ORDER_STORAGE_KEY = "slh_app_map_manual_order_v1"
+const FILTERS_OPEN_STORAGE_KEY = "slh_app_map_filters_open_v1"
+const ADMIN_CARD_OPEN_STORAGE_KEY = "slh_app_map_admin_card_open_v1"
 
 interface UiPrefs {
   sortBy: SortMode
@@ -73,7 +80,7 @@ interface UiPrefs {
 }
 
 const DEFAULT_UI_PREFS: UiPrefs = {
-  sortBy: "custom",
+  sortBy: "az",
   statusFilter: "ALL",
   showRetired: false,
   onlyIssues: false,
@@ -175,24 +182,94 @@ export default function SlhAppMapTab({
   const [newLogCommit, setNewLogCommit] = useState("")
   const [addingLog, setAddingLog] = useState(false)
 
-  // Hydrate UI prefs in useEffect (hydration-safe, never stores record data)
+  const [manualOrderIds, setManualOrderIds] = useState<string[]>([])
+  const [filtersOpen, setFiltersOpen] = useState<boolean>(false)
+  const [adminCardOpen, setAdminCardOpen] = useState<boolean>(false)
+
+  // Hydrate UI prefs & manual order in useEffect (hydration-safe, never stores record data)
   useEffect(() => {
+    const isPhone = typeof window !== "undefined" && window.innerWidth < 768
     try {
       const raw = window.localStorage.getItem(SLH_APP_MAP_PREFS_STORAGE_KEY)
       if (raw) {
         const parsed = JSON.parse(raw)
+        const mappedSort: SortMode =
+          parsed.sortBy === "custom"
+            ? "manual"
+            : parsed.sortBy === "updated"
+              ? "newest"
+              : ["manual", "az", "za", "newest", "oldest", "status"].includes(parsed.sortBy)
+                ? parsed.sortBy
+                : "az"
         setPrefs({
-          sortBy: ["custom", "az", "status", "updated"].includes(parsed.sortBy) ? parsed.sortBy : "custom",
+          sortBy: mappedSort,
           statusFilter: typeof parsed.statusFilter === "string" ? parsed.statusFilter : "ALL",
           showRetired: Boolean(parsed.showRetired),
           onlyIssues: Boolean(parsed.onlyIssues),
           onlyTodo: Boolean(parsed.onlyTodo),
         })
       }
+      const rawOrder = window.localStorage.getItem(MANUAL_ORDER_STORAGE_KEY)
+      if (rawOrder) {
+        const parsedOrder = JSON.parse(rawOrder)
+        if (Array.isArray(parsedOrder)) {
+          setManualOrderIds(parsedOrder.map((x) => String(x || "")).filter(Boolean))
+        }
+      }
+      const rawFilters = window.localStorage.getItem(FILTERS_OPEN_STORAGE_KEY)
+      setFiltersOpen(rawFilters === null ? !isPhone : rawFilters === "1")
+      const rawAdmin = window.localStorage.getItem(ADMIN_CARD_OPEN_STORAGE_KEY)
+      setAdminCardOpen(rawAdmin === null ? !isPhone : rawAdmin === "1")
     } catch {
       // ignore storage errors
     }
   }, [])
+
+  const saveManualOrder = useCallback((nextOrder: string[]) => {
+    const deduped = Array.from(new Set(nextOrder.filter(Boolean)))
+    setManualOrderIds(deduped)
+    try {
+      if (deduped.length === 0) window.localStorage.removeItem(MANUAL_ORDER_STORAGE_KEY)
+      else window.localStorage.setItem(MANUAL_ORDER_STORAGE_KEY, JSON.stringify(deduped))
+    } catch {
+      // ignore
+    }
+  }, [])
+
+  const toggleFiltersOpen = () => {
+    setFiltersOpen((prev) => {
+      const next = !prev
+      try {
+        window.localStorage.setItem(FILTERS_OPEN_STORAGE_KEY, next ? "1" : "0")
+      } catch {
+        // ignore
+      }
+      return next
+    })
+  }
+
+  const toggleAdminCardOpen = () => {
+    setAdminCardOpen((prev) => {
+      const next = !prev
+      try {
+        window.localStorage.setItem(ADMIN_CARD_OPEN_STORAGE_KEY, next ? "1" : "0")
+      } catch {
+        // ignore
+      }
+      return next
+    })
+  }
+
+  const manualOrderSet = useMemo(() => new Set(manualOrderIds), [manualOrderIds])
+
+  const activeFilterCount = useMemo(() => {
+    let c = 0
+    if (prefs.statusFilter !== "ALL") c++
+    if (prefs.showRetired) c++
+    if (prefs.onlyIssues) c++
+    if (prefs.onlyTodo) c++
+    return c
+  }, [prefs])
 
   const updatePrefs = (patch: Partial<UiPrefs>) => {
     setPrefs((prev) => {
@@ -253,7 +330,7 @@ export default function SlhAppMapTab({
       )
     }
 
-    const fullTree = buildAppMapTree(records, prefs.sortBy)
+    const fullTree = buildAppMapTree(records, prefs.sortBy, manualOrderIds)
     const filterNodes = (nodes: SlhAppMapTreeNode[]): SlhAppMapTreeNode[] => {
       const out: SlhAppMapTreeNode[] = []
       for (const node of nodes) {
@@ -265,7 +342,61 @@ export default function SlhAppMapTab({
       return out
     }
     return filterNodes(fullTree)
-  }, [records, search, prefs])
+  }, [records, search, prefs, manualOrderIds])
+
+  const handleReorderInSingleList = useCallback(
+    (dragId: string, targetId: string) => {
+      if (!dragId || !targetId || dragId === targetId) return
+      const currentTopIds = filteredTree.map((n) => n.record.id)
+      const fromIdx = currentTopIds.indexOf(dragId)
+      const toIdx = currentTopIds.indexOf(targetId)
+      if (fromIdx === -1 || toIdx === -1) return
+      const reordered = [...currentTopIds]
+      const [moved] = reordered.splice(fromIdx, 1)
+      reordered.splice(toIdx, 0, moved)
+
+      // Keep the moved item + all already-manual items at their new relative positions
+      const nextManual = new Set(manualOrderIds)
+      nextManual.add(dragId)
+      const finalManualIds = reordered.filter((id) => nextManual.has(id))
+      saveManualOrder(finalManualIds)
+      if (prefs.sortBy !== "manual") {
+        updatePrefs({ sortBy: "manual" })
+      }
+      toast.success("Moved app in manual order")
+    },
+    [filteredTree, manualOrderIds, prefs.sortBy, saveManualOrder]
+  )
+
+  const handleClearManualPosition = useCallback(
+    (id: string) => {
+      saveManualOrder(manualOrderIds.filter((x) => x !== id))
+      toast.success("Cleared manual position")
+    },
+    [manualOrderIds, saveManualOrder]
+  )
+
+  const handleResetManualOrder = useCallback(() => {
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm("Forget all manual moves and return to the default order?")
+    ) {
+      return
+    }
+    saveManualOrder([])
+    if (prefs.sortBy === "manual" || prefs.sortBy === "custom") {
+      updatePrefs({ sortBy: "az" })
+    }
+    toast.success("Manual order reset")
+  }, [prefs.sortBy, saveManualOrder])
+
+  const handleCleanupSavedMoves = useCallback(() => {
+    saveManualOrder([])
+    if (prefs.sortBy === "manual" || prefs.sortBy === "custom") {
+      updatePrefs({ sortBy: "az" })
+    }
+    toast.success("Cleaned up saved manual moves")
+  }, [prefs.sortBy, saveManualOrder])
 
   const expandAll = () => {
     const next: Record<string, boolean> = {}
@@ -614,7 +745,11 @@ export default function SlhAppMapTab({
           }}
           onDrop={(e) => {
             e.preventDefault()
-            if (depth === 0) void handleDropReparent(r.id)
+            if (depth === 0 && draggedId) {
+              handleReorderInSingleList(draggedId, r.id)
+              setDraggedId(null)
+              setDropTargetId(null)
+            }
           }}
           className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border transition-colors ${
             isDropOver
@@ -632,7 +767,7 @@ export default function SlhAppMapTab({
               aria-label={`Select ${r.name}`}
               className="h-3.5 w-3.5 rounded border-slate-500 cursor-pointer shrink-0"
             />
-            <span className="text-slate-500 cursor-grab shrink-0" title="Drag onto a main app to re-parent">
+            <span className="text-slate-500 cursor-grab shrink-0" title="Drag to reorder in list">
               <GripVertical className="h-3.5 w-3.5" />
             </span>
             {hasChildren ? (
@@ -678,6 +813,28 @@ export default function SlhAppMapTab({
               <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${statusBadgeCls(r.status, r.retired)}`}>
                 {r.status}
               </span>
+              {depth === 0 && manualOrderSet.has(r.id) && (
+                <HealthTooltip content="Manually positioned — click X to clear manual position">
+                  <span
+                    data-slh-manual-tag="true"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-fuchsia-500/20 border border-fuchsia-400/40 text-[10px] font-bold text-fuchsia-200"
+                  >
+                    <span>Manual</span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        handleClearManualPosition(r.id)
+                      }}
+                      aria-label={`Clear manual position for ${r.name}`}
+                      title="Clear manual position"
+                      className="hover:text-white cursor-pointer"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  </span>
+                </HealthTooltip>
+              )}
               {r.retired && (
                 <span className="px-1.5 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-[10px] font-bold text-rose-200">
                   Retired
@@ -752,174 +909,154 @@ export default function SlhAppMapTab({
   }
 
   return (
-    <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4 text-white">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-[#171b29] border border-white/15">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-violet-600 to-sky-600 flex items-center justify-center shrink-0">
-            <FolderTree className="h-5 w-5 text-white" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-base sm:text-lg font-black text-white">SLH App Map</h2>
+    <div className="p-2 sm:p-4 max-w-6xl mx-auto space-y-3 text-white">
+      {/* Search box (always visible outside Filters & Sort panel) */}
+      <div className="relative">
+        <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search apps, sub-apps, routes, issues, to-do..."
+          aria-label="Search SLH App Map"
+          className="w-full h-9 pl-8 pr-3 rounded-xl bg-[#181c2a] border border-white/15 text-xs text-white focus:outline-none focus:ring-2 focus:ring-violet-500"
+        />
+      </div>
+
+      {/* Collapsible Filters & Sort panel (scrolls away with page, NOT sticky) */}
+      <div
+        data-slh-filters-panel="true"
+        className="rounded-xl bg-[#171b29] border border-white/12 overflow-hidden"
+      >
+        <button
+          type="button"
+          onClick={toggleFiltersOpen}
+          aria-expanded={filtersOpen}
+          aria-label="Toggle Filters and Sort"
+          className="w-full h-9 px-3 flex items-center justify-between gap-2 text-xs font-bold text-slate-100 hover:bg-white/5 cursor-pointer"
+        >
+          <span className="inline-flex items-center gap-2 min-w-0">
+            <SlidersHorizontal className="h-3.5 w-3.5 text-violet-400 shrink-0" />
+            <span>Filters &amp; Sort</span>
+            {activeFilterCount > 0 && (
               <span
-                data-slh-admin-status="on"
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold"
+                data-slh-active-filter-count="true"
+                className="px-1.5 py-0.5 rounded-full bg-violet-500/25 border border-violet-400/45 text-[10px] font-bold text-violet-200 leading-none"
               >
-                <ShieldCheck className="h-3 w-3" />
-                <span>Admin access: on</span>
+                {activeFilterCount}
               </span>
+            )}
+          </span>
+          {filtersOpen ? (
+            <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />
+          ) : (
+            <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />
+          )}
+        </button>
+
+        {filtersOpen && (
+          <div className="p-2.5 pt-2 border-t border-white/10 space-y-2">
+            {/* Sort menu FIRST at the top */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <label htmlFor="slh-app-map-sort" className="text-[11px] font-semibold text-slate-400 shrink-0">
+                Sort:
+              </label>
+              <select
+                id="slh-app-map-sort"
+                aria-label="Sort SLH App Map"
+                value={prefs.sortBy === "custom" ? "manual" : prefs.sortBy === "updated" ? "newest" : prefs.sortBy}
+                onChange={(e) => updatePrefs({ sortBy: e.target.value as SortMode })}
+                className="flex-1 min-w-[140px] h-9 px-2.5 rounded-lg bg-[#121622] border border-white/15 text-xs text-white"
+              >
+                <option value="manual">Manually set</option>
+                <option value="az">A–Z</option>
+                <option value="za">Z–A</option>
+                <option value="newest">Newest</option>
+                <option value="oldest">Oldest</option>
+                <option value="status">Status</option>
+              </select>
+
+              <select
+                aria-label="Filter by status"
+                value={prefs.statusFilter}
+                onChange={(e) => updatePrefs({ statusFilter: e.target.value })}
+                className="flex-1 min-w-[130px] h-9 px-2.5 rounded-lg bg-[#121622] border border-white/15 text-xs text-white"
+              >
+                <option value="ALL">All statuses</option>
+                {allStatuses.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
             </div>
-            <p className="text-xs text-slate-400">
-              Isolated architecture inventory for SecureLifeHub apps, sub-pages, files, tables, and changelogs.
-            </p>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <label className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg bg-white/5 border border-white/10 text-xs text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={prefs.showRetired}
+                  onChange={(e) => updatePrefs({ showRetired: e.target.checked })}
+                />
+                <span>Retired</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg bg-white/5 border border-white/10 text-xs text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={prefs.onlyIssues}
+                  onChange={(e) => updatePrefs({ onlyIssues: e.target.checked })}
+                />
+                <span>Has issues</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg bg-white/5 border border-white/10 text-xs text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={prefs.onlyTodo}
+                  onChange={(e) => updatePrefs({ onlyTodo: e.target.checked })}
+                />
+                <span>Has to-do</span>
+              </label>
+
+              <button
+                type="button"
+                onClick={expandAll}
+                className="h-9 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-slate-200 cursor-pointer"
+              >
+                Expand all
+              </button>
+              <button
+                type="button"
+                onClick={collapseAll}
+                className="h-9 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-slate-200 cursor-pointer"
+              >
+                Collapse all
+              </button>
+
+              {manualOrderIds.length > 0 && (
+                <HealthTooltip content="Forget all manual moves and return to the default order">
+                  <button
+                    type="button"
+                    onClick={handleResetManualOrder}
+                    className="h-9 px-2.5 rounded-lg bg-fuchsia-500/15 hover:bg-fuchsia-500/25 border border-fuchsia-400/35 text-xs font-semibold text-fuchsia-200 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>Reset manual order</span>
+                  </button>
+                </HealthTooltip>
+              )}
+
+              <HealthTooltip content="Clear any leftover saved manual moves">
+                <button
+                  type="button"
+                  onClick={handleCleanupSavedMoves}
+                  className="h-9 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-slate-300 cursor-pointer"
+                >
+                  Clean up saved moves
+                </button>
+              </HealthTooltip>
+            </div>
           </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <HealthTooltip content="Preview and sync apps and sub-apps from the SLH registry (never overwrites edited fields)">
-            <button
-              type="button"
-              onClick={openSyncPreview}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold cursor-pointer"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              <span>Sync from registry</span>
-            </button>
-          </HealthTooltip>
-
-          <HealthTooltip content="Import .slh-app-map-scan.json generated by npm run slh-map:scan (fills empty files/tables only)">
-            <button
-              type="button"
-              onClick={() => scanFileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-semibold cursor-pointer"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              <span>Import scan</span>
-            </button>
-          </HealthTooltip>
-          <input
-            ref={scanFileInputRef}
-            type="file"
-            accept="application/json,.json"
-            className="hidden"
-            onChange={(e) => void handleScanFileChosen(e)}
-          />
-
-          <button
-            type="button"
-            onClick={handleOpenAddCustom}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-600/25 hover:bg-sky-600/40 border border-sky-400/40 text-sky-100 text-xs font-bold cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Add custom</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleExport("json")}
-            title="Download SLH App Map as JSON (local download only)"
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-200 text-xs font-semibold cursor-pointer"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>JSON</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleExport("md")}
-            title="Download SLH App Map as Markdown (local download only)"
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-200 text-xs font-semibold cursor-pointer"
-          >
-            <FileText className="h-3.5 w-3.5" />
-            <span>MD</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Secret hygiene reminder */}
-      <div className="px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-400/25 text-[11px] text-amber-200 flex items-center gap-2">
-        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-        <span>{SLH_APP_MAP_SECRET_HINT}</span>
-      </div>
-
-      {/* Controls: Search, Sort, Filters, Expand/Collapse */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search apps, sub-apps, routes, issues, to-do..."
-            className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-[#181c2a] border border-white/15 text-xs text-white focus:outline-none focus:ring-2 focus:ring-violet-500"
-          />
-        </div>
-
-        <select
-          aria-label="Sort SLH App Map"
-          value={prefs.sortBy}
-          onChange={(e) => updatePrefs({ sortBy: e.target.value as SortMode })}
-          className="px-2.5 py-1.5 rounded-xl bg-[#181c2a] border border-white/15 text-xs text-white"
-        >
-          <option value="custom">Sort: Custom</option>
-          <option value="az">Sort: A–Z</option>
-          <option value="status">Sort: Status</option>
-          <option value="updated">Sort: Updated</option>
-        </select>
-
-        <select
-          aria-label="Filter by status"
-          value={prefs.statusFilter}
-          onChange={(e) => updatePrefs({ statusFilter: e.target.value })}
-          className="px-2.5 py-1.5 rounded-xl bg-[#181c2a] border border-white/15 text-xs text-white"
-        >
-          <option value="ALL">All statuses</option>
-          {allStatuses.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
-
-        <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-slate-200 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={prefs.showRetired}
-            onChange={(e) => updatePrefs({ showRetired: e.target.checked })}
-          />
-          <span>Retired</span>
-        </label>
-        <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-slate-200 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={prefs.onlyIssues}
-            onChange={(e) => updatePrefs({ onlyIssues: e.target.checked })}
-          />
-          <span>Has issues</span>
-        </label>
-        <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-slate-200 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={prefs.onlyTodo}
-            onChange={(e) => updatePrefs({ onlyTodo: e.target.checked })}
-          />
-          <span>Has to-do</span>
-        </label>
-
-        <button
-          type="button"
-          onClick={expandAll}
-          className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-slate-200 cursor-pointer"
-        >
-          Expand all
-        </button>
-        <button
-          type="button"
-          onClick={collapseAll}
-          className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-slate-200 cursor-pointer"
-        >
-          Collapse all
-        </button>
+        )}
       </div>
 
       {/* Bulk actions bar */}
@@ -954,20 +1091,6 @@ export default function SlhAppMapTab({
               Clear
             </button>
           </div>
-        </div>
-      )}
-
-      {/* Drop zone to move dragged sub-app to top level */}
-      {draggedId && (
-        <div
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault()
-            void handleDropReparent(null)
-          }}
-          className="px-3 py-2 rounded-xl border-2 border-dashed border-sky-400/60 bg-sky-500/10 text-center text-xs font-semibold text-sky-200"
-        >
-          Drop here to make top-level app
         </div>
       )}
 
@@ -1025,6 +1148,113 @@ export default function SlhAppMapTab({
           {filteredTree.map((node) => renderNodeRow(node, 0))}
         </div>
       )}
+
+      {/* Collapsible SLH App Map Admin Card — ALWAYS pinned at the BOTTOM after the app list */}
+      <div
+        data-slh-app-map-card="bottom"
+        className="rounded-2xl bg-[#171b29] border border-white/15 overflow-hidden"
+      >
+        <button
+          type="button"
+          onClick={toggleAdminCardOpen}
+          aria-expanded={adminCardOpen}
+          aria-label="Toggle SLH App Map admin tools"
+          className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-white/5 cursor-pointer"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="h-7 w-7 rounded-lg bg-gradient-to-br from-violet-600 to-sky-600 flex items-center justify-center shrink-0">
+              <FolderTree className="h-3.5 w-3.5 text-white" />
+            </div>
+            <span className="text-sm font-black text-white truncate">SLH App Map</span>
+            <span className="px-1.5 py-0.5 rounded-full bg-white/10 text-[10px] font-bold text-slate-200 shrink-0">
+              {filteredTree.length} apps
+            </span>
+            <span
+              data-slh-admin-status="on"
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold shrink-0"
+            >
+              <ShieldCheck className="h-3 w-3" />
+              <span>Admin access: on</span>
+            </span>
+          </div>
+          {adminCardOpen ? (
+            <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />
+          ) : (
+            <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />
+          )}
+        </button>
+
+        {adminCardOpen && (
+          <div className="px-3 pb-3 pt-2 border-t border-white/10 space-y-2.5">
+            <p className="text-xs text-slate-400">
+              Isolated architecture inventory for SecureLifeHub apps, sub-pages, files, tables, and changelogs.
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <HealthTooltip content="Preview and sync apps and sub-apps from the SLH registry (never overwrites edited fields)">
+                <button
+                  type="button"
+                  onClick={openSyncPreview}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Sync from registry</span>
+                </button>
+              </HealthTooltip>
+
+              <HealthTooltip content="Import .slh-app-map-scan.json generated by npm run slh-map:scan (fills empty files/tables only)">
+                <button
+                  type="button"
+                  onClick={() => scanFileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-semibold cursor-pointer"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>Import scan</span>
+                </button>
+              </HealthTooltip>
+              <input
+                ref={scanFileInputRef}
+                type="file"
+                accept="application/json,.json"
+                className="hidden"
+                onChange={(e) => void handleScanFileChosen(e)}
+              />
+
+              <button
+                type="button"
+                onClick={handleOpenAddCustom}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-600/25 hover:bg-sky-600/40 border border-sky-400/40 text-sky-100 text-xs font-bold cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add custom</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleExport("json")}
+                title="Download SLH App Map as JSON (local download only)"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-200 text-xs font-semibold cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>JSON</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleExport("md")}
+                title="Download SLH App Map as Markdown (local download only)"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-slate-200 text-xs font-semibold cursor-pointer"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                <span>MD</span>
+              </button>
+            </div>
+
+            <div className="px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-400/25 text-[11px] text-amber-200 flex items-center gap-2">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <span>{SLH_APP_MAP_SECRET_HINT}</span>
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Sync from Registry Preview Modal (portaled to document.body above headers/bottom nav) */}
       {syncPreview && typeof document !== "undefined" && createPortal(

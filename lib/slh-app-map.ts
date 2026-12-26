@@ -238,9 +238,12 @@ export function buildSlhRegistryCatalog(): SlhRegistryCatalogItem[] {
  * Builds a nested parent -> children tree from flat records.
  * Orphaned sub-apps (missing parent) are promoted to top-level so nothing is lost.
  */
+export type AppMapSortMode = "custom" | "manual" | "az" | "za" | "newest" | "oldest" | "status" | "updated"
+
 export function buildAppMapTree(
   records: SlhAppMapRecord[],
-  sortBy: "custom" | "az" | "status" | "updated" = "custom"
+  sortBy: AppMapSortMode = "az",
+  manualOrderIds: string[] = []
 ): SlhAppMapTreeNode[] {
   const byId = new Map<string, SlhAppMapTreeNode>()
   const idByRegistry = new Map<string, string>()
@@ -273,9 +276,15 @@ export function buildAppMapTree(
     }
   }
 
+  const manualIndex = new Map<string, number>()
+  manualOrderIds.forEach((id, idx) => manualIndex.set(id, idx))
+
   const compare = (a: SlhAppMapTreeNode, b: SlhAppMapTreeNode): number => {
     if (sortBy === "az") {
       return a.record.name.localeCompare(b.record.name)
+    }
+    if (sortBy === "za") {
+      return b.record.name.localeCompare(a.record.name)
     }
     if (sortBy === "status") {
       return (
@@ -283,15 +292,23 @@ export function buildAppMapTree(
         a.record.name.localeCompare(b.record.name)
       )
     }
-    if (sortBy === "updated") {
+    if (sortBy === "updated" || sortBy === "newest") {
       const ta = Date.parse(a.record.updated_at || "") || 0
       const tb = Date.parse(b.record.updated_at || "") || 0
       return tb - ta || a.record.name.localeCompare(b.record.name)
     }
-    return (
-      (a.record.sort_order ?? 0) - (b.record.sort_order ?? 0) ||
-      a.record.name.localeCompare(b.record.name)
-    )
+    if (sortBy === "oldest") {
+      const ta = Date.parse(a.record.updated_at || "") || 0
+      const tb = Date.parse(b.record.updated_at || "") || 0
+      return ta - tb || a.record.name.localeCompare(b.record.name)
+    }
+    if (sortBy === "manual" || sortBy === "custom") {
+      const ai = manualIndex.has(a.record.id) ? manualIndex.get(a.record.id)! : Number.POSITIVE_INFINITY
+      const bi = manualIndex.has(b.record.id) ? manualIndex.get(b.record.id)! : Number.POSITIVE_INFINITY
+      if (ai !== bi) return ai - bi
+      return a.record.name.localeCompare(b.record.name)
+    }
+    return a.record.name.localeCompare(b.record.name)
   }
 
   const sortRec = (list: SlhAppMapTreeNode[]) => {
