@@ -26,6 +26,7 @@ import { isPrimaryOwnerEmail, userScopedKey } from '@/lib/user-storage';
 import { checkIsSlhAdmin } from '@/lib/slh-app-map-api';
 import { buildAllSlhAppsForJournal, normalizeSlhAppName } from '@/lib/slh-app-map';
 import SlhAppMapTab from '../SlhAppMapTab';
+import SlhAppsAutoList from '../SlhAppsAutoList';
 
 function App() {
   const { user } = useAuth();
@@ -664,40 +665,43 @@ function App() {
                       : 'No projects yet. Click "Add Record" to create one!'}
                 </div>
               )}
-              {currentView === 'slh' && isSlhMapAdmin && (
+              {currentView === 'slh' && (
                 <div className="space-y-3">
-                  {straySlhProjects.length > 0 && (
-                    <div className="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/35 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2">
-                      <span>
-                        {straySlhProjects.length} SLH record{straySlhProjects.length === 1 ? '' : 's'} from an earlier import {straySlhProjects.length === 1 ? 'is' : 'are'} in Dev Journal.
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={handleCleanupStraySlhProjects}
-                          className="px-2.5 py-1 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/50 font-bold text-amber-100 cursor-pointer"
-                        >
-                          Remove from Dev Journal
-                        </button>
-                      </div>
-                    </div>
+                  <SlhAppsAutoList />
+                  {isSlhMapAdmin && (
+                    <>
+                      {straySlhProjects.length > 0 && (
+                        <div className="mx-2 sm:mx-4 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/35 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            {straySlhProjects.length} SLH record{straySlhProjects.length === 1 ? '' : 's'} from an earlier import {straySlhProjects.length === 1 ? 'is' : 'are'} in Dev Journal.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleCleanupStraySlhProjects}
+                            className="px-2.5 py-1 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/50 font-bold text-amber-100 cursor-pointer"
+                          >
+                            Remove from Dev Journal
+                          </button>
+                        </div>
+                      )}
+                      {slhBackupExists && (
+                        <div className="mx-2 sm:mx-4 px-3 py-2 rounded-xl bg-sky-500/10 border border-sky-400/30 text-xs text-sky-100 flex items-center justify-between gap-2">
+                          <span>Backup saved from last SLH cleanup/import.</span>
+                          <button
+                            type="button"
+                            onClick={handleUndoSlhImport}
+                            className="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 font-bold cursor-pointer"
+                          >
+                            Undo
+                          </button>
+                        </div>
+                      )}
+                      <SlhAppMapTab
+                        existingJournalNames={existingJournalNames}
+                        onOpenJournalRecord={openOrCreateSlhJournalRecord}
+                      />
+                    </>
                   )}
-                  {slhBackupExists && (
-                    <div className="px-3 py-2 rounded-xl bg-sky-500/10 border border-sky-400/30 text-xs text-sky-100 flex items-center justify-between gap-2">
-                      <span>Backup saved from last SLH cleanup/import.</span>
-                      <button
-                        type="button"
-                        onClick={handleUndoSlhImport}
-                        className="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 font-bold cursor-pointer"
-                      >
-                        Undo
-                      </button>
-                    </div>
-                  )}
-                  <SlhAppMapTab
-                    existingJournalNames={existingJournalNames}
-                    onOpenJournalRecord={openOrCreateSlhJournalRecord}
-                  />
                 </div>
               )}
             </div>
