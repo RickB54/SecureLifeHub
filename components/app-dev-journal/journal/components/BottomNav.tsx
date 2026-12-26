@@ -47,7 +47,7 @@ export default function BottomNav({ onNavChange, currentView }: BottomNavProps) 
     <nav className="fixed bottom-0 left-0 right-0 z-50 bg-journal-cover text-primary-foreground border-t border-border journal-bottom-nav">
       <div
         className="max-w-6xl mx-auto grid items-center"
-        style={{ gridTemplateColumns: 'repeat(8, minmax(0, 1fr))' }}
+        style={{ gridTemplateColumns: 'repeat(7, minmax(0, 1fr))' }}
       >
         {/* 1. Dev Journal */}
         <Button
@@ -62,7 +62,20 @@ export default function BottomNav({ onNavChange, currentView }: BottomNavProps) 
           <span className="text-[10px] sm:text-xs leading-tight mt-0.5 truncate max-w-full">Dev Journal</span>
         </Button>
 
-        {/* 2. AG Account Tracker */}
+        {/* 2. SLH Apps */}
+        <Button
+          variant="ghost"
+          aria-current={!isTrackerOpen && currentView === 'slh' ? 'page' : undefined}
+          onClick={() => handleViewClick('slh')}
+          className="flex flex-col items-center justify-center h-auto py-1 text-muted-foreground hover:bg-journal-cover hover:text-journal-label focus-visible:bg-journal-cover px-0.5 min-w-0"
+          title="SLH Apps"
+          aria-label="SLH Apps"
+        >
+          <Layers size={18} />
+          <span className="text-[10px] sm:text-xs leading-tight mt-0.5 truncate max-w-full">SLH Apps</span>
+        </Button>
+
+        {/* 3. AG Account Tracker */}
         <Button
           variant="ghost"
           aria-current={isTrackerOpen ? 'page' : undefined}
@@ -75,7 +88,7 @@ export default function BottomNav({ onNavChange, currentView }: BottomNavProps) 
           <span className="text-[10px] sm:text-xs leading-tight mt-0.5 truncate max-w-full">AG Tracker</span>
         </Button>
 
-        {/* 3. Favorites */}
+        {/* 4. Favorites */}
         <Button
           variant="ghost"
           aria-current={!isTrackerOpen && currentView === 'favorites' ? 'page' : undefined}
@@ -86,19 +99,6 @@ export default function BottomNav({ onNavChange, currentView }: BottomNavProps) 
         >
           <Star size={18} />
           <span className="text-[10px] sm:text-xs leading-tight mt-0.5 truncate max-w-full">Favorites</span>
-        </Button>
-
-        {/* 4. SLH Apps */}
-        <Button
-          variant="ghost"
-          aria-current={!isTrackerOpen && currentView === 'slh' ? 'page' : undefined}
-          onClick={() => handleViewClick('slh')}
-          className="flex flex-col items-center justify-center h-auto py-1 text-muted-foreground hover:bg-journal-cover hover:text-journal-label focus-visible:bg-journal-cover px-0.5 min-w-0"
-          title="SLH Apps"
-          aria-label="SLH Apps"
-        >
-          <Layers size={18} />
-          <span className="text-[10px] sm:text-xs leading-tight mt-0.5 truncate max-w-full">SLH Apps</span>
         </Button>
 
         {/* 5. Hidden */}
@@ -138,19 +138,6 @@ export default function BottomNav({ onNavChange, currentView }: BottomNavProps) 
         >
           <Lightbulb size={18} />
           <span className="text-[10px] sm:text-xs leading-tight mt-0.5 truncate max-w-full">Ideas</span>
-        </Button>
-
-        {/* 8. Settings */}
-        <Button
-          variant="ghost"
-          aria-current={!isTrackerOpen && currentView === 'settings' ? 'page' : undefined}
-          onClick={() => handleViewClick('settings')}
-          className="flex flex-col items-center justify-center h-auto py-1 text-muted-foreground hover:bg-journal-cover hover:text-journal-label focus-visible:bg-journal-cover px-0.5 min-w-0"
-          title="Settings"
-          aria-label="Settings"
-        >
-          <Settings size={18} />
-          <span className="text-[10px] sm:text-xs leading-tight mt-0.5 truncate max-w-full">Settings</span>
         </Button>
       </div>
     </nav>
