@@ -103,7 +103,9 @@ function App() {
   const [appIds, setAppIds] = useState<string[]>([]);
   const [pendingRecord, setPendingRecord] = useState<string | null>(null);
   const isRecordView = ['projects', 'favorites', 'slh', 'hidden'].includes(currentView);
-  const pageProjects = useMemo(() => currentView === 'hidden' ? projects.filter(p => p.isHidden) : currentView === 'favorites' ? projects.filter(p => p.isFavorite && (!p.isHidden || settings.showHiddenRecords)) : currentView === 'slh' ? projects.filter(p => Boolean(p.isSlhApp) && (!p.isHidden || settings.showHiddenRecords)) : projects, [projects, currentView, settings.showHiddenRecords]);
+  const isImportedSlhProject = (p: Project) =>
+    Boolean(p.slhAppId || p.slhGroup || (Array.isArray(p.subApps) && p.subApps.length > 0) || /^slh[\s\-_]+/i.test(String(p.appName || '').trim()));
+  const pageProjects = useMemo(() => currentView === 'hidden' ? projects.filter(p => p.isHidden) : currentView === 'favorites' ? projects.filter(p => p.isFavorite && (!p.isHidden || settings.showHiddenRecords)) : currentView === 'slh' ? [] : projects.filter(p => !isImportedSlhProject(p)), [projects, currentView, settings.showHiddenRecords]);
   const filteredProjects = useMemo(() => journalRecords(appIds.length ? pageProjects.filter(p => appIds.includes(p.id)) : pageProjects, spreadsheetSort, filterValues, searchTerm, sortDirection, settings.showHiddenRecords || currentView === 'hidden'), [pageProjects, appIds, spreadsheetSort, filterValues, searchTerm, sortDirection, settings.showHiddenRecords, currentView]);
   const filterLabel = [filterValues.map(v => v === FAVORITES_FILTER ? 'Favorites' : v === HIDDEN_FILTER ? 'Hidden Records' : v).join(', '), appIds.length ? `${appIds.length} apps` : ''].filter(Boolean).join('; ');
   const focusedId = isRecordView ? [...expandedCards][0] : undefined;
@@ -315,6 +317,27 @@ function App() {
     }
     const sizeBytes = new Blob([JSON.stringify(simulated)]).size;
     return { totalMain, totalSubApps, toAdd, toMerge, sizeKb: Math.round(sizeBytes / 1024), sizeBytes, simulated };
+  };
+
+  const straySlhProjects = useMemo(
+    () => projects.filter(isImportedSlhProject),
+    [projects]
+  );
+
+  const handleCleanupStraySlhProjects = () => {
+    if (straySlhProjects.length === 0) return;
+    const ok = window.confirm(
+      `Move ${straySlhProjects.length} SLH record(s) out of the Dev Journal?\n\nA local backup will be saved so you can Undo at any time.`
+    );
+    if (!ok) return;
+    try {
+      localStorage.setItem(SLH_IMPORT_BACKUP_KEY, JSON.stringify(projects));
+      setSlhBackupExists(true);
+    } catch {
+      // ignore backup quota error
+    }
+    const strayIds = new Set(straySlhProjects.map((p) => p.id));
+    setProjects((prev) => prev.filter((p) => !strayIds.has(p.id)));
   };
 
   const handleImportAllSlhApps = () => {
@@ -632,7 +655,7 @@ function App() {
                   />
                 </div>
               ))}
-              {shownProjects.length === 0 && !(currentView === 'slh' && isSlhMapAdmin) && (
+              {shownProjects.length === 0 && currentView !== 'slh' && (
                 <div className="text-center text-gray-400 py-8">
                   {searchTerm || filterLabel
                     ? 'No matching projects found'
@@ -642,12 +665,38 @@ function App() {
                 </div>
               )}
               {currentView === 'slh' && isSlhMapAdmin && (
-                <div className="mt-4">
+                <div className="space-y-3">
+                  {straySlhProjects.length > 0 && (
+                    <div className="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/35 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        {straySlhProjects.length} SLH record{straySlhProjects.length === 1 ? '' : 's'} from an earlier import {straySlhProjects.length === 1 ? 'is' : 'are'} in Dev Journal.
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleCleanupStraySlhProjects}
+                          className="px-2.5 py-1 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/50 font-bold text-amber-100 cursor-pointer"
+                        >
+                          Remove from Dev Journal
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {slhBackupExists && (
+                    <div className="px-3 py-2 rounded-xl bg-sky-500/10 border border-sky-400/30 text-xs text-sky-100 flex items-center justify-between gap-2">
+                      <span>Backup saved from last SLH cleanup/import.</span>
+                      <button
+                        type="button"
+                        onClick={handleUndoSlhImport}
+                        className="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 font-bold cursor-pointer"
+                      >
+                        Undo
+                      </button>
+                    </div>
+                  )}
                   <SlhAppMapTab
                     existingJournalNames={existingJournalNames}
                     onOpenJournalRecord={openOrCreateSlhJournalRecord}
-                    onImportAllSlhApps={handleImportAllSlhApps}
-                    onUndoSlhImport={slhBackupExists ? handleUndoSlhImport : undefined}
                   />
                 </div>
               )}

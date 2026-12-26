@@ -252,22 +252,22 @@ export function buildAppMapTree(
     if (r.registry_id) idByRegistry.set(r.registry_id, r.id)
   }
 
-  // Fallback parent map from catalog so sub-apps always nest under their parent even if parent_id is null
-  const catalogParentByReg = new Map<string, string>()
+  // Parents ALWAYS come from the registry catalog for registry items (prevents stray drag-to-reparent nesting)
+  const catalogParentByReg = new Map<string, string | null>()
   for (const item of buildSlhRegistryCatalog()) {
-    if (item.parent_registry_id) {
-      catalogParentByReg.set(item.registry_id, item.parent_registry_id)
-    }
+    catalogParentByReg.set(item.registry_id, item.parent_registry_id || null)
   }
 
   const roots: SlhAppMapTreeNode[] = []
   for (const node of byId.values()) {
-    let pid = node.record.parent_id
-    if ((!pid || !byId.has(pid)) && node.record.registry_id) {
+    let pid: string | null = null
+    if (node.record.registry_id && catalogParentByReg.has(node.record.registry_id)) {
       const parentReg = catalogParentByReg.get(node.record.registry_id)
       if (parentReg && idByRegistry.has(parentReg)) {
         pid = idByRegistry.get(parentReg)!
       }
+    } else {
+      pid = node.record.parent_id || null
     }
     if (pid && pid !== node.record.id && byId.has(pid)) {
       byId.get(pid)!.children.push(node)
