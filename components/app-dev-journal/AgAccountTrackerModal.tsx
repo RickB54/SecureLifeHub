@@ -3673,6 +3673,7 @@ function AgAccountTrackerModalInner({
   const [isPhoneViewport, setIsPhoneViewport] = useState<boolean>(false)
   const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false)
   const [statusModeHelpOpen, setStatusModeHelpOpen] = useState<boolean>(false)
+  const [statusDateMenuOpen, setStatusDateMenuOpen] = useState<{ top: number; left: number } | null>(null)
   const [statusModeSelectedAgents, setStatusModeSelectedAgents] = useState<string[] | null>(null)
   const statusModeHistoryPushedRef = useRef<boolean>(false)
   const savedScrollRef = useRef<{ winY: number; mobileY: number; pcY: number }>({ winY: 0, mobileY: 0, pcY: 0 })
@@ -3813,6 +3814,7 @@ function AgAccountTrackerModalInner({
     setStatusMenu(null)
     setMoreMenuOpen(false)
     setStatusModeHelpOpen(false)
+    setStatusDateMenuOpen(null)
     setStatusModeOpen(false)
     try { window.localStorage.setItem("slh_ag_status_mode_open_v1", "0") } catch {}
     if (typeof document !== "undefined" && document.fullscreenElement) {
@@ -6507,7 +6509,7 @@ function AgAccountTrackerModalInner({
                     aria-label="Exit Status Mode"
                     style={{
                       height: "34px",
-                      padding: "0 10px",
+                      padding: isFullscreenPhone ? "0 8px" : "0 10px",
                       borderRadius: "8px",
                       background: "rgba(56, 189, 248, 0.16)",
                       border: "1px solid rgba(56, 189, 248, 0.55)",
@@ -6524,6 +6526,102 @@ function AgAccountTrackerModalInner({
                     <X className="h-3.5 w-3.5" />
                     <span>Exit</span>
                   </button>
+
+                  {/* Working Date button (matches normal view's selected tracker day, local date, amber if not today) */}
+                  {(() => {
+                    const pad = (n: number) => String(n).padStart(2, "0")
+                    const nowLocal = new Date(nowTick)
+                    const todayYmd = `${nowLocal.getFullYear()}-${pad(nowLocal.getMonth() + 1)}-${pad(nowLocal.getDate())}`
+                    const todayDisplay = formatDisplayDateOnly(todayYmd)
+                    const rawDay = String(currentTracker?.day || "").split("T")[0]
+                    const hasValidDay = /^\d{4}-\d{2}-\d{2}$/.test(rawDay)
+                    const isSelectedToday = hasValidDay && rawDay === todayYmd
+                    const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+                    let shortDateLabel = "Date"
+                    let fullDateLabel = currentTracker?.title || "No date"
+                    if (hasValidDay) {
+                      const [yy, mm, dd] = rawDay.split("-").map(Number)
+                      const localDateObj = new Date(yy, mm - 1, dd)
+                      const dow = dayNames[localDateObj.getDay()] || ""
+                      shortDateLabel = `${dow} ${pad(mm)}-${pad(dd)}`
+                      fullDateLabel = `${dow} ${pad(mm)}-${pad(dd)}-${yy}`
+                    }
+                    const tooltipText = isSelectedToday
+                      ? `Working on ${fullDateLabel} (Today). Tap to change day.`
+                      : `You are working on ${fullDateLabel}. Today is ${todayDisplay}.`
+
+                    return (
+                      <HealthTooltip content={tooltipText}>
+                        <button
+                          type="button"
+                          data-ag-status-date-btn="true"
+                          data-not-today={isSelectedToday ? "false" : "true"}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setStatusMenu(null)
+                            setMoreMenuOpen(false)
+                            const rect = e.currentTarget.getBoundingClientRect()
+                            setStatusDateMenuOpen((prev) =>
+                              prev
+                                ? null
+                                : {
+                                    top: Math.min(rect.bottom + 4, window.innerHeight - 220),
+                                    left: Math.max(8, Math.min(rect.left, window.innerWidth - 236)),
+                                  }
+                            )
+                          }}
+                          aria-label={tooltipText}
+                          style={{
+                            height: "30px",
+                            padding: isFullscreenPhone ? "0 7px" : "0 9px",
+                            borderRadius: "8px",
+                            background: isSelectedToday
+                              ? "rgba(255, 255, 255, 0.06)"
+                              : "rgba(245, 158, 11, 0.16)",
+                            border: isSelectedToday
+                              ? "1px solid rgba(255, 255, 255, 0.16)"
+                              : "1px solid rgba(245, 158, 11, 0.55)",
+                            color: isSelectedToday ? "#e2e8f0" : "#fcd34d",
+                            fontSize: isFullscreenPhone ? "0.7rem" : "0.74rem",
+                            fontWeight: 700,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "4px",
+                            whiteSpace: "nowrap",
+                            flexShrink: 0,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {!isSelectedToday && (
+                            <span
+                              aria-hidden="true"
+                              style={{
+                                width: "6px",
+                                height: "6px",
+                                borderRadius: "9999px",
+                                backgroundColor: "#fbbf24",
+                                flexShrink: 0,
+                              }}
+                            />
+                          )}
+                          <span>{isFullscreenPhone ? shortDateLabel : fullDateLabel}</span>
+                          {!isFullscreenPhone && !isSelectedToday && (
+                            <span
+                              style={{
+                                fontSize: "0.62rem",
+                                padding: "0 4px",
+                                borderRadius: "4px",
+                                background: "rgba(245, 158, 11, 0.25)",
+                                color: "#fde68a",
+                              }}
+                            >
+                              Not today
+                            </span>
+                          )}
+                        </button>
+                      </HealthTooltip>
+                    )
+                  })()}
 
                   {/* Middle: Agent toggle chips */}
                   <div
@@ -8052,6 +8150,94 @@ function AgAccountTrackerModalInner({
         </div>,
         document.body
       )}
+
+      {/* Status Mode Date Picker Popover (does not push or resize rows) */}
+      {statusDateMenuOpen && typeof document !== "undefined" && (() => {
+        const pad = (n: number) => String(n).padStart(2, "0")
+        const nowLocal = new Date(nowTick)
+        const todayYmd = `${nowLocal.getFullYear()}-${pad(nowLocal.getMonth() + 1)}-${pad(nowLocal.getDate())}`
+        // sortedDayOptions is newest-first
+        const curPos = sortedDayOptions.findIndex((o) => o.origIdx === activeIndex)
+        const newerOpt = curPos > 0 ? sortedDayOptions[curPos - 1] : null
+        const olderOpt = curPos >= 0 && curPos < sortedDayOptions.length - 1 ? sortedDayOptions[curPos + 1] : null
+        const todayOpt = sortedDayOptions.find((o) => (o.day || "").split("T")[0] === todayYmd) || null
+
+        const selectDayIdx = (idx: number) => {
+          setData((prev) => ({ ...prev, activeTrackerIndex: idx }))
+          setStatusDateMenuOpen(null)
+        }
+
+        return createPortal(
+          <div
+            style={{ position: "fixed", inset: 0, zIndex: 2147483155 }}
+            onClick={() => setStatusDateMenuOpen(null)}
+          >
+            <div
+              role="dialog"
+              aria-label="Select working date"
+              className="journal-root rounded-xl bg-[#0f172a] border border-sky-400/40 shadow-2xl p-2 space-y-2 text-xs text-white"
+              style={{
+                position: "fixed",
+                top: `${statusDateMenuOpen.top}px`,
+                left: `${statusDateMenuOpen.left}px`,
+                width: "228px",
+                zIndex: 2147483160,
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-1">
+                <button
+                  type="button"
+                  disabled={!olderOpt}
+                  onClick={() => olderOpt && selectDayIdx(olderOpt.origIdx)}
+                  className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/15 disabled:opacity-35 text-[11px] font-semibold cursor-pointer"
+                  aria-label="Previous day"
+                >
+                  Prev
+                </button>
+                <button
+                  type="button"
+                  disabled={!todayOpt || todayOpt.origIdx === activeIndex}
+                  onClick={() => todayOpt && selectDayIdx(todayOpt.origIdx)}
+                  className="px-2 py-1 rounded-md bg-sky-500/20 hover:bg-sky-500/35 disabled:opacity-35 border border-sky-400/40 text-sky-200 text-[11px] font-bold cursor-pointer"
+                  aria-label="Go to today"
+                >
+                  Today
+                </button>
+                <button
+                  type="button"
+                  disabled={!newerOpt}
+                  onClick={() => newerOpt && selectDayIdx(newerOpt.origIdx)}
+                  className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/15 disabled:opacity-35 text-[11px] font-semibold cursor-pointer"
+                  aria-label="Next day"
+                >
+                  Next
+                </button>
+              </div>
+              <div className="max-h-48 overflow-y-auto space-y-0.5 border-t border-white/10 pt-1">
+                {sortedDayOptions.map((opt) => {
+                  const isActive = opt.origIdx === activeIndex
+                  return (
+                    <button
+                      key={`st-day-${opt.id}`}
+                      type="button"
+                      onClick={() => selectDayIdx(opt.origIdx)}
+                      className={`w-full text-left px-2 py-1.5 rounded-md truncate cursor-pointer ${
+                        isActive
+                          ? "bg-sky-500/25 text-sky-200 font-bold"
+                          : "hover:bg-white/10 text-slate-200"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )
+      })()}
 
       {/* Help modal above Status Mode overlay */}
       {statusModeHelpOpen && typeof document !== "undefined" && createPortal(
