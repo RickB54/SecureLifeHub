@@ -3932,3 +3932,35 @@
     }
   }
 
+/* Shared readable dark styling for all Dev Journal & SLH App Map native selects */
+.journal-root select {
+  color-scheme: dark;
+  background-color: #0f172a;
+  color: #e5e7eb;
+  border-color: rgba(255, 255, 255, 0.15);
+}
+.journal-root select option,
+.journal-root select optgroup {
+  background-color: #0f172a;
+  color: #e5e7eb;
+}
+.journal-root select option:checked,
+.journal-root select option:hover {
+  background-color: #1d4ed8;
+  color: #ffffff;
+}
+.journal-root select option:disabled {
+  color: #64748b;
+}
+.journal-root .journal-sort-menu {
+  background-color: #0f172a;
+  color: #e5e7eb;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 0.375rem;
+}
+.journal-root .journal-sort-menu:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.7);
+}
+
+

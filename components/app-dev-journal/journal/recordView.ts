@@ -45,7 +45,7 @@ export function recordFilterOptions(projects: Project[], sort: RecordSort): stri
   return [...new Set(projects.flatMap(project => recordValues(project, sort)))].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
 }
 
-export function sortRecords(projects: Project[], sort: RecordSort = 'platform', direction: SortDirection = 'asc'): Project[] {
+export function sortRecords(projects: Project[], sort: RecordSort = 'appName', direction: SortDirection = 'asc'): Project[] {
   if (sort === 'order') return [...projects];
   return [...projects].sort((a, b) => {
     const comparison = recordValues(a, sort).join('; ').localeCompare(recordValues(b, sort).join('; '), 'en', { sensitivity: 'base' }) || a.appName.localeCompare(b.appName);

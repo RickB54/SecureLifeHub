@@ -16,12 +16,27 @@ export interface JournalSettings {
   autoSave: boolean; autoSaveDelay: number; confirmDelete: boolean;
 }
 export const defaultSettings: JournalSettings = {
-  theme: 'dark', density: 'comfortable', defaultSort: 'platform', defaultTab: 'projects', rememberLastRecord: false, showHiddenRecords: false,
+  theme: 'dark', density: 'comfortable', defaultSort: 'appName', defaultTab: 'projects', rememberLastRecord: false, showHiddenRecords: false,
   pdfOrientation: 'portrait', exportScope: 'summary', autoSave: true, autoSaveDelay: 500, confirmDelete: true,
 };
 export const SETTINGS_KEY = 'journal-settings';
+const SORT_MIGRATED_KEY = 'journal-sort-migrated-appname-v1';
 export function loadSettings(): JournalSettings {
-  try { return { ...defaultSettings, ...JSON.parse(getActiveLocalItem(SETTINGS_KEY) || '{}') }; } catch { return defaultSettings; }
+  try {
+    const raw = getActiveLocalItem(SETTINGS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    const merged: JournalSettings = { ...defaultSettings, ...parsed };
+    if (typeof window !== 'undefined' && !getActiveLocalItem(SORT_MIGRATED_KEY)) {
+      if (parsed.defaultSort === 'platform') {
+        merged.defaultSort = 'appName';
+        setActiveLocalItem(SETTINGS_KEY, JSON.stringify(merged));
+      }
+      setActiveLocalItem(SORT_MIGRATED_KEY, '1');
+    }
+    return merged;
+  } catch {
+    return defaultSettings;
+  }
 }
 export function saveSettings(settings: JournalSettings) { setActiveLocalItem(SETTINGS_KEY, JSON.stringify(settings)); }
 

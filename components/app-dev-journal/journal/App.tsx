@@ -479,13 +479,13 @@ function App() {
                 <Button variant="secondary" size="icon" className="shrink-0" aria-label="Help" title="Help" onClick={() => setShowHelp(true)}><HelpCircle size={18} /></Button>
               </div>
               <div className="journal-header-filters">
-                <select aria-label="Sort records" value={spreadsheetSort} onChange={e => changeSort(e.target.value as RecordSort)} className="journal-sort-menu min-w-0 rounded border border-input bg-secondary text-secondary-foreground px-2 h-8 text-xs">
+                <select aria-label="Sort records" value={spreadsheetSort} onChange={e => changeSort(e.target.value as RecordSort)} className="journal-sort-menu min-w-0 rounded border border-white/15 bg-[#0f172a] text-[#e5e7eb] px-2 h-8 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500">
                   {Object.entries(recordSortLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </select>
                 <Button variant="secondary" size="icon" title={sortDirection === 'asc' ? 'Sort descending' : 'Sort ascending'} aria-label={sortDirection === 'asc' ? 'Sort descending' : 'Sort ascending'} disabled={spreadsheetSort === 'order'} onClick={() => setSortDirection(previous => previous === 'asc' ? 'desc' : 'asc')}><ArrowUpDown size={16} /></Button>
                 <CheckboxFilter label={recordSortLabels[spreadsheetSort]} allLabel={`All ${recordSortLabels[spreadsheetSort]}`} selected={filterValues} onChange={values => { setFilterValues(values); if (focusedId) closeRecord(); }} options={filterOptions.map(value => ({ value, label: value === FAVORITES_FILTER ? 'Favorites' : value === HIDDEN_FILTER ? 'Hidden Records' : spreadsheetSort === 'updatedDate' || spreadsheetSort === 'creationDate' ? formatDate(value) : value }))} />
                 <CheckboxFilter label="Go to Record" allLabel="All apps" selected={appIds} onChange={ids => { setAppIds(ids); if (focusedId) closeRecord(); }} onOpenItem={navigateToRecord} options={[...pageProjects].sort((a, b) => a.appName.localeCompare(b.appName)).map(project => ({ value: project.id, label: project.appName || 'Untitled record', favorite: project.isFavorite, hidden: project.isHidden }))} />
-                <Button variant="secondary" size="icon" aria-label="Reset filters and sorting" title="Reset filters and sorting" onClick={() => { changeSort('platform'); setSearchTerm(''); setAppIds([]); }}><RotateCcw size={16} /></Button>
+                <Button variant="secondary" size="icon" aria-label="Reset filters and sorting" title="Reset filters and sorting" onClick={() => { changeSort('appName'); setSearchTerm(''); setAppIds([]); }}><RotateCcw size={16} /></Button>
               </div>
               <div className="journal-header-search grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1">
                 <input aria-label="Search projects" placeholder="Search projects…" value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="min-w-0 w-full rounded px-2 py-1 text-xs" />
