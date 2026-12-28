@@ -23,6 +23,7 @@ import {
 import {
   DEFAULT_ALLOWED_DOMAINS,
   getDefaultShowcasePageSettings,
+  isValidMemorialHttpsUrl,
   mergeShowcasePageSettings,
   readCachedAdminDefaults,
   resetShowcaseSettingsSection,
@@ -102,6 +103,10 @@ export function ShowcaseAdminSettingsPanel({
   }
 
   const handleSaveForEveryone = async () => {
+    if (activePage === "memories" && cfg.memories.memorialUrl.trim() && !isValidMemorialHttpsUrl(cfg.memories.memorialUrl)) {
+      toast.error("In Memory URL must start with https://")
+      return
+    }
     setSaving(true)
     const res = await saveAdminShowcaseSettingsToDb(activePage, cfg)
     setSaving(false)
@@ -916,6 +921,107 @@ export function ShowcaseAdminSettingsPanel({
                 />
               </label>
             ))}
+          </div>
+
+          <div className="pt-2 border-t border-cyan-500/20 space-y-2">
+            <div className="font-bold text-amber-200 text-[11px]">&quot;In Memory&quot; link card</div>
+            <p className="text-[10px] text-slate-400">
+              Link only — opens your website&apos;s password-protected memorial page in a new tab (no iframe, proxy, or password stored in SLH).
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <HealthTooltip content="Show or hide the In Memory link card at the top of the Memories page.">
+                <label className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    aria-label="Show In Memory card"
+                    checked={cfg.memories.showMemorialCard}
+                    onChange={(e) =>
+                      patchCfg((p) => ({ ...p, memories: { ...p.memories, showMemorialCard: e.target.checked } }))
+                    }
+                    className="accent-amber-500"
+                  />
+                  <span>Show card</span>
+                </label>
+              </HealthTooltip>
+              <HealthTooltip content="Add a small In Memory button beside Contact Studio in the Paintings header.">
+                <label className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    aria-label="Show In Memory button on Paintings header too"
+                    checked={cfg.memories.showMemorialOnPaintingsHeader}
+                    onChange={(e) =>
+                      patchCfg((p) => ({
+                        ...p,
+                        memories: { ...p.memories, showMemorialOnPaintingsHeader: e.target.checked },
+                      }))
+                    }
+                    className="accent-amber-500"
+                  />
+                  <span>Show on Paintings header too</span>
+                </label>
+              </HealthTooltip>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label className="space-y-0.5 block">
+                <span className="text-[10px] text-slate-400">Card title</span>
+                <input
+                  type="text"
+                  aria-label="In Memory card title"
+                  placeholder="In Memory"
+                  value={cfg.memories.memorialTitle}
+                  onChange={(e) =>
+                    patchCfg((p) => ({ ...p, memories: { ...p.memories, memorialTitle: e.target.value } }))
+                  }
+                  className="w-full h-7 px-2 rounded bg-slate-900 border border-slate-700 text-white"
+                />
+              </label>
+              <label className="space-y-0.5 block">
+                <span className="text-[10px] text-slate-400">Subtitle (optional)</span>
+                <input
+                  type="text"
+                  aria-label="In Memory card subtitle"
+                  placeholder="Optional short note"
+                  value={cfg.memories.memorialSubtitle}
+                  onChange={(e) =>
+                    patchCfg((p) => ({ ...p, memories: { ...p.memories, memorialSubtitle: e.target.value } }))
+                  }
+                  className="w-full h-7 px-2 rounded bg-slate-900 border border-slate-700 text-white"
+                />
+              </label>
+              <label className="space-y-0.5 block">
+                <span className="text-[10px] text-slate-400">Button label</span>
+                <input
+                  type="text"
+                  aria-label="In Memory button label"
+                  placeholder="Open In Memory page"
+                  value={cfg.memories.memorialButtonLabel}
+                  onChange={(e) =>
+                    patchCfg((p) => ({ ...p, memories: { ...p.memories, memorialButtonLabel: e.target.value } }))
+                  }
+                  className="w-full h-7 px-2 rounded bg-slate-900 border border-slate-700 text-white"
+                />
+              </label>
+              <label className="space-y-0.5 block">
+                <span className="text-[10px] text-slate-400">Memorial URL (https:// required)</span>
+                <input
+                  type="url"
+                  aria-label="In Memory page URL"
+                  placeholder="https://rjbart.netlify.app/memorial"
+                  value={cfg.memories.memorialUrl}
+                  onChange={(e) =>
+                    patchCfg((p) => ({ ...p, memories: { ...p.memories, memorialUrl: e.target.value } }))
+                  }
+                  className={`w-full h-7 px-2 rounded bg-slate-900 border text-white ${
+                    cfg.memories.memorialUrl.trim() && !isValidMemorialHttpsUrl(cfg.memories.memorialUrl)
+                      ? "border-rose-500"
+                      : "border-slate-700"
+                  }`}
+                />
+                {cfg.memories.memorialUrl.trim() && !isValidMemorialHttpsUrl(cfg.memories.memorialUrl) && (
+                  <span className="text-[10px] text-rose-400 block">URL must start with https://</span>
+                )}
+              </label>
+            </div>
           </div>
         </section>
       )}

@@ -50,6 +50,10 @@ export function ShowcaseHelpPanel({
             body: "Videos play through before the slideshow moves on by itself. You can skip any video at any time with Next, Skip video, or by tapping another item. Pausing a video makes the slideshow wait for you with no time limit. The seconds-per-slide timer applies to pictures only (unless you switch to Timer mode). Your place is remembered on this device only (zero Supabase writes). Use the gear icon to change speed, shuffle, loop, transition, or clear your saved progress.",
           },
           {
+            title: "In Memory Page Link",
+            body: "The memorial page lives on my website and is protected by its own password. SLH controls who sees this button.",
+          },
+          {
             title: "Settings Groups (Admin)",
             body: "Admin Settings are split into sections — each has a Reset section button and its own gear icon on the page: (a) Slideshow (timing, transition, video behavior, resume), (b) Video setup (autoplay, mute, nocookie, start time, allowed domains), (c) Display (grid columns, aspect ratio, thumbnail quality, items per page), (d) Playlists/Collections (order, cover, visibility, sync overwrite), and (f) Memories sources & privacy (Drive, Photos, YouTube, links).",
           },

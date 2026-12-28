@@ -10,9 +10,11 @@ import {
   Film,
   FolderPlus,
   Globe,
+  Heart,
   HelpCircle,
   Info,
   Layers,
+  Lock,
   Mail,
   Maximize2,
   Palette,
@@ -78,6 +80,7 @@ import {
   formatPlaybackTime,
   getSlideshowBookmark,
   getVideoResumePosition,
+  isValidMemorialHttpsUrl,
   loadViewerLocalOverrides,
   mergeShowcasePageSettings,
   readCachedAdminDefaults,
@@ -132,6 +135,9 @@ export function ShowcaseGalleryPage({
   // Admin defaults (from showcase_settings, cached locally) + Viewer local overrides (localStorage only)
   const [adminDefaults, setAdminDefaults] = useState<ShowcasePageSettings>(() =>
     mergeShowcasePageSettings(page, readCachedAdminDefaults(page))
+  )
+  const [memoriesMemorialCfg, setMemoriesMemorialCfg] = useState(() =>
+    mergeShowcasePageSettings("memories", readCachedAdminDefaults("memories")).memories
   )
   const [viewerOverrides, setViewerOverrides] = useState<ViewerLocalOverrides>({})
   const effective = useMemo(
@@ -244,6 +250,14 @@ export function ShowcaseGalleryPage({
         const next = detail?.settings || mergeShowcasePageSettings(page, readCachedAdminDefaults(page))
         setAdminDefaults(next)
         setOverwriteOnSync(next.playlists.overwriteOnSyncDefault)
+        if (page === "memories") setMemoriesMemorialCfg(next.memories)
+      }
+      if (!detail || detail.page === "memories") {
+        const nextMem =
+          detail?.page === "memories" && detail.settings
+            ? detail.settings.memories
+            : mergeShowcasePageSettings("memories", readCachedAdminDefaults("memories")).memories
+        setMemoriesMemorialCfg(nextMem)
       }
     }
     window.addEventListener(SHOWCASE_SETTINGS_EVENT, onSettingsChanged)
@@ -1393,6 +1407,22 @@ export function ShowcaseGalleryPage({
                   </a>
                 </HealthTooltip>
               )}
+              {memoriesMemorialCfg.showMemorialOnPaintingsHeader &&
+                isValidMemorialHttpsUrl(memoriesMemorialCfg.memorialUrl) && (
+                  <HealthTooltip content="Opens the password-protected In Memory page on my website in a new tab.">
+                    <a
+                      href={memoriesMemorialCfg.memorialUrl.trim()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={memoriesMemorialCfg.memorialTitle || "In Memory"}
+                      className="h-8 px-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-xs font-bold text-amber-200 inline-flex items-center gap-1.5"
+                    >
+                      <Heart className="h-3.5 w-3.5 text-amber-300" />
+                      <span>{memoriesMemorialCfg.memorialTitle || "In Memory"}</span>
+                      <ExternalLink className="h-3 w-3 opacity-70" />
+                    </a>
+                  </HealthTooltip>
+                )}
               {studio.showYouTubeBtn && studio.youtubeUrl && (
                 <HealthTooltip content="Open the Rick J Berube Art Studio YouTube channel.">
                   <a
@@ -1459,6 +1489,64 @@ export function ShowcaseGalleryPage({
           )}
         </section>
       )}
+
+      {/* In Memory link card (Memories page, above tabs — link only, no iframe/proxy/password) */}
+      {!isPaintings &&
+        effective.memories.showMemorialCard &&
+        isValidMemorialHttpsUrl(effective.memories.memorialUrl) && (
+          <section
+            aria-label={effective.memories.memorialTitle || "In Memory"}
+            className="rounded-2xl bg-gradient-to-br from-[#211828] via-[#15121f] to-[#0f1320] border border-amber-400/30 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg"
+          >
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="h-10 w-10 rounded-xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center shrink-0">
+                <Heart className="h-5 w-5 text-amber-300" aria-hidden="true" />
+              </div>
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-base font-black tracking-tight text-white font-serif">
+                    {effective.memories.memorialTitle || "In Memory"}
+                  </h2>
+                </div>
+                {effective.memories.memorialSubtitle?.trim() && (
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    {effective.memories.memorialSubtitle.trim()}
+                  </p>
+                )}
+                <p className="text-[11px] text-amber-200/85 inline-flex items-center gap-1.5 flex-wrap">
+                  <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>Password protected on my website. Ask Rick for the password.</span>
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <HealthTooltip content="Opens the password-protected In Memory page on my website in a new tab.">
+                <a
+                  href={effective.memories.memorialUrl.trim()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={effective.memories.memorialButtonLabel || "Open In Memory page"}
+                  className="h-9 px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black inline-flex items-center gap-1.5 shadow transition-colors"
+                >
+                  <span>{effective.memories.memorialButtonLabel || "Open In Memory page"}</span>
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                </a>
+              </HealthTooltip>
+              {!effectiveReadOnly && (
+                <HealthTooltip content="Edit In Memory card title, subtitle, URL, and visibility.">
+                  <button
+                    type="button"
+                    onClick={() => openAdminSection("memories")}
+                    aria-label="In Memory card settings"
+                    className="h-9 w-9 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-300 inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <Settings className="h-3.5 w-3.5" />
+                  </button>
+                </HealthTooltip>
+              )}
+            </div>
+          </section>
+        )}
 
       {/* View Tabs & Filters */}
       <div className="flex flex-col gap-2">

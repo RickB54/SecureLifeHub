@@ -85,6 +85,23 @@ export interface MemoriesOnlySectionSettings {
   enableYouTube: boolean
   enableLinks: boolean
   defaultPrivate: boolean
+  showMemorialCard: boolean
+  memorialTitle: string
+  memorialSubtitle: string
+  memorialButtonLabel: string
+  memorialUrl: string
+  showMemorialOnPaintingsHeader: boolean
+}
+
+export function isValidMemorialHttpsUrl(url: string): boolean {
+  const trimmed = (url || "").trim()
+  if (!trimmed.toLowerCase().startsWith("https://")) return false
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === "https:" && Boolean(parsed.hostname)
+  } catch {
+    return false
+  }
 }
 
 export interface ShowcasePageSettings {
@@ -198,6 +215,12 @@ export function getDefaultShowcasePageSettings(page: ShowcasePageKind = "paintin
       enableYouTube: true,
       enableLinks: true,
       defaultPrivate: true,
+      showMemorialCard: true,
+      memorialTitle: "In Memory",
+      memorialSubtitle: "",
+      memorialButtonLabel: "Open In Memory page",
+      memorialUrl: "https://rjbart.netlify.app/memorial",
+      showMemorialOnPaintingsHeader: false,
     },
   }
 }
