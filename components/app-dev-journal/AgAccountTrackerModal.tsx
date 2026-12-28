@@ -7480,9 +7480,9 @@ function AgAccountTrackerModalInner({
               CLEAN 3-ITEM TOP BAR (Phone & Desktop): Status | + Add account | More ⋯
           ══════════════════════════════════════════════════ */}
           <header
-            className="ag-tracker-header sticky top-0 z-20 min-h-[44px] md:min-h-[50px] px-2 md:px-2.5 py-1 md:py-1.5 flex items-center flex-nowrap gap-[6px] md:gap-2 bg-[#0b1120] border-b border-white/10 shrink-0 box-border overflow-hidden"
+            className="ag-tracker-header sticky top-0 z-20 md:min-h-[50px] md:px-2.5 md:py-1.5 md:flex md:items-center md:flex-nowrap md:gap-2 bg-[#0b1120] border-b border-white/10 shrink-0 box-border overflow-hidden"
           >
-            {/* Mobile-only flexible Tracker Date Selector (flex-1 min-w-0, matches Status Mode & desktop toolbar) */}
+            {/* Mobile-only flexible Tracker Date Selector (column 1 on phone, hidden on desktop) */}
             {(() => {
               const pad = (n: number) => String(n).padStart(2, "0")
               const nowLocal = new Date(nowTick)
@@ -7498,42 +7498,44 @@ function AgAccountTrackerModalInner({
                 : `Choose tracker — You are working on ${fullLabel}. Today is ${formatDisplayDateOnly(todayYmd)}.`
 
               return (
-                <HealthTooltip content={tooltipText}>
-                  <button
-                    type="button"
-                    data-ag-tracker-selector="mobile"
-                    data-not-today={isSelectedToday ? "false" : "true"}
-                    onClick={(e) => {
-                      const rect = e.currentTarget.getBoundingClientRect()
-                      setStatusDateSearch("")
-                      setStatusDateMenuOpen((prev) =>
-                        prev
-                          ? null
-                          : {
-                              top: Math.min(rect.bottom + 4, window.innerHeight - 300),
-                              left: Math.max(8, Math.min(rect.left, window.innerWidth - 280)),
-                            }
-                      )
-                    }}
-                    aria-label={`Choose tracker: ${fullLabel}`}
-                    className={`md:hidden flex-1 min-w-[40px] h-10 px-2 rounded-[10px] border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
-                      isSelectedToday
-                        ? "bg-[#1e293b] border-white/15 text-slate-100"
-                        : "bg-amber-500/15 border-amber-400/50 text-amber-200"
-                    }`}
-                  >
-                    {!isSelectedToday ? (
-                      <span
-                        aria-hidden="true"
-                        className="h-1.5 w-1.5 rounded-full bg-amber-400 shrink-0"
-                      />
-                    ) : (
-                      <Calendar className="h-3.5 w-3.5 text-sky-300 shrink-0" />
-                    )}
-                    <span className="truncate flex-1 text-left">{shortLabel}</span>
-                    <ChevronDown className="h-3 w-3 shrink-0 opacity-75" />
-                  </button>
-                </HealthTooltip>
+                <span className="ag-phone-selector-slot md:hidden block min-w-0 w-full">
+                  <HealthTooltip content={tooltipText}>
+                    <button
+                      type="button"
+                      data-ag-tracker-selector="mobile"
+                      data-not-today={isSelectedToday ? "false" : "true"}
+                      onClick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect()
+                        setStatusDateSearch("")
+                        setStatusDateMenuOpen((prev) =>
+                          prev
+                            ? null
+                            : {
+                                top: Math.min(rect.bottom + 4, window.innerHeight - 300),
+                                left: Math.max(8, Math.min(rect.left, window.innerWidth - 280)),
+                              }
+                        )
+                      }}
+                      aria-label={`Choose tracker: ${fullLabel}`}
+                      className={`ag-phone-btn-selector w-full min-w-0 h-9 px-2 rounded-[10px] border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                        isSelectedToday
+                          ? "bg-[#1e293b] border-white/15 text-slate-100"
+                          : "bg-amber-500/15 border-amber-400/50 text-amber-200"
+                      }`}
+                    >
+                      {!isSelectedToday ? (
+                        <span
+                          aria-hidden="true"
+                          className="h-1.5 w-1.5 rounded-full bg-amber-400 shrink-0"
+                        />
+                      ) : (
+                        <Calendar className="h-3.5 w-3.5 text-sky-300 shrink-0" />
+                      )}
+                      <span className="truncate flex-1 min-w-0 text-left">{shortLabel}</span>
+                      <ChevronDown className="h-3 w-3 shrink-0 opacity-75" />
+                    </button>
+                  </HealthTooltip>
+                </span>
               )
             })()}
 
@@ -7542,40 +7544,38 @@ function AgAccountTrackerModalInner({
               onClick={enterStatusMode}
               title="Status Mode"
               aria-label="Status Mode"
-              className="h-10 min-w-[40px] px-2.5 md:px-4 md:flex-1 md:max-w-[240px] rounded-[10px] bg-gradient-to-br from-sky-500/30 to-blue-500/25 border border-sky-400/70 text-sky-100 text-xs md:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              className="ag-phone-btn-status h-9 md:h-10 min-w-[40px] px-2.5 md:px-4 md:flex-1 md:max-w-[240px] rounded-[10px] bg-gradient-to-br from-sky-500/30 to-blue-500/25 border border-sky-400/70 text-sky-100 text-xs md:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
             >
               <Activity className="h-4 w-4 text-sky-300 shrink-0" />
-              <span className="hidden min-[360px]:inline">Status</span>
+              <span className="ag-phone-status-label">Status</span>
             </button>
 
-            <div className="flex items-center gap-[6px] shrink-0">
-              <button
-                type="button"
-                onClick={handleAddAccountRow}
-                title="Add account"
-                aria-label="Add account"
-                className="h-10 w-10 md:w-auto md:px-3 rounded-[10px] bg-white/[0.06] border border-white/15 text-slate-100 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Plus className="h-4 w-4 text-emerald-400 shrink-0" />
-                <span className="hidden md:inline">Add account</span>
-              </button>
+            <button
+              type="button"
+              onClick={handleAddAccountRow}
+              title="Add account"
+              aria-label="Add account"
+              className="ag-phone-btn-add h-10 w-10 md:w-auto md:px-3 md:ml-auto rounded-[10px] bg-white/[0.06] border border-white/15 text-slate-100 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-4 w-4 text-emerald-400 shrink-0" />
+              <span className="hidden md:inline">Add account</span>
+            </button>
 
-              <button
-                type="button"
-                onClick={() => setMoreMenuOpen((v) => !v)}
-                aria-expanded={moreMenuOpen}
-                aria-label="More"
-                title="More"
-                className={`h-10 w-10 md:w-auto md:px-3 rounded-[10px] border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
-                  moreMenuOpen
-                    ? "bg-sky-500/20 border-sky-400/65 text-sky-200"
-                    : "bg-white/[0.06] border-white/15 text-slate-100"
-                }`}
-              >
-                <span className="hidden md:inline">More</span>
-                <MoreHorizontal className="h-4 w-4 shrink-0" />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setMoreMenuOpen((v) => !v)}
+              aria-expanded={moreMenuOpen}
+              aria-label="More"
+              title="More"
+              className={`ag-phone-btn-more h-10 w-10 md:w-auto md:px-3 rounded-[10px] border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                moreMenuOpen
+                  ? "bg-sky-500/20 border-sky-400/65 text-sky-200"
+                  : "bg-white/[0.06] border-white/15 text-slate-100"
+              }`}
+            >
+              <span className="hidden md:inline">More</span>
+              <MoreHorizontal className="h-4 w-4 shrink-0" />
+            </button>
           </header>
 
           {/* ══════════════════════════════════════════════════

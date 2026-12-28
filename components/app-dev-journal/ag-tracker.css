@@ -2438,14 +2438,110 @@ nav.journal-bottom-nav {
   }
 }
 
-/* Tablet & Mobile (< 768px):
-   Header wraps cleanly: Title on row 1, action buttons wrap in flex grid below */
-@media (max-width: 768px) {
+@media (max-width: 359px) {
+  .journal-root .ag-tracker-header .ag-phone-btn-status {
+    width: 40px !important;
+    padding: 0 !important;
+  }
+  .journal-root .ag-tracker-header .ag-phone-status-label {
+    display: none !important;
+  }
+}
+
+/* Mobile (< 768px):
+   ONE sticky 44px grid row: [selector (1fr)] [Status (auto)] [Add (40px)] [More (40px)] */
+@media (max-width: 767px) {
   .journal-root .ag-tracker-header {
-    flex-direction: column !important;
-    align-items: stretch !important;
-    padding: 0.3rem 0.5rem !important;
-    gap: 0.25rem !important;
+    position: sticky !important;
+    top: calc(var(--slh-app-header-height, 0px) + env(safe-area-inset-top, 0px)) !important;
+    z-index: 25 !important;
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto 40px 40px !important;
+    column-gap: 6px !important;
+    row-gap: 0 !important;
+    align-items: center !important;
+    height: 44px !important;
+    min-height: 44px !important;
+    max-height: 52px !important;
+    padding: 0 8px !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+    overflow: hidden !important;
+    background-color: #0b1120 !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1) !important;
+  }
+
+  .journal-root .ag-tracker-header .ag-phone-selector-slot {
+    display: block !important;
+    min-width: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  .journal-root .ag-tracker-header .ag-phone-btn-selector {
+    display: inline-flex !important;
+    align-items: center !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 0 8px !important;
+    border-radius: 10px !important;
+    overflow: hidden !important;
+    box-sizing: border-box !important;
+    background-color: #1e293b !important;
+    border: 1px solid rgba(255, 255, 255, 0.15) !important;
+    color: #f1f5f9 !important;
+  }
+
+  .journal-root .ag-tracker-header .ag-phone-btn-selector[data-not-today="true"] {
+    background-color: rgba(245, 158, 11, 0.15) !important;
+    border-color: rgba(251, 191, 36, 0.5) !important;
+    color: #fde68a !important;
+  }
+
+  .journal-root .ag-tracker-header .ag-phone-btn-status {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    min-width: 40px !important;
+    padding: 0 10px !important;
+    border-radius: 10px !important;
+    box-sizing: border-box !important;
+    white-space: nowrap !important;
+    background: linear-gradient(135deg, rgba(14, 165, 233, 0.3), rgba(59, 130, 246, 0.25)) !important;
+    border: 1px solid rgba(56, 189, 248, 0.7) !important;
+    color: #e0f2fe !important;
+  }
+
+  .journal-root .ag-tracker-header .ag-phone-btn-add,
+  .journal-root .ag-tracker-header .ag-phone-btn-more {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 40px !important;
+    height: 40px !important;
+    min-width: 40px !important;
+    min-height: 40px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border-radius: 10px !important;
+    background: rgba(255, 255, 255, 0.06) !important;
+    border: 1px solid rgba(255, 255, 255, 0.15) !important;
+    color: #f1f5f9 !important;
+    box-shadow: none !important;
+    outline: none !important;
+    box-sizing: border-box !important;
+  }
+
+  .journal-root .ag-tracker-header .ag-phone-btn-more[aria-expanded="true"] {
+    background: rgba(14, 165, 233, 0.2) !important;
+    border-color: rgba(56, 189, 248, 0.65) !important;
+    color: #bae6fd !important;
   }
 
   .journal-root .ag-tracker-header-left {
