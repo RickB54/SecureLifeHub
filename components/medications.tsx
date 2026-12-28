@@ -5,7 +5,7 @@ import { createPortal } from "react-dom"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useAuth } from "@/components/auth-provider"
 import { supabase } from "@/lib/supabase"
-import { Plus, Edit, Trash, Download, Search, Bell, Calendar as CalendarIcon, Clock, Activity, Pill, AlertCircle, AlertTriangle, Check, X, MessageSquare, Send, ChevronLeft, ChevronRight, ChevronDown, Sparkles, Circle, Droplets, Square, Hexagon, Package, Loader2, FileText, MapPin, Triangle, Wind, Thermometer, Shield, Heart, Printer, FileDown, HelpCircle, Minimize, Info, RotateCcw, FolderCog, Tag, ExternalLink, RefreshCw, Copy, StickyNote, Lock } from "lucide-react"
+import { Plus, Edit, Trash, Download, Search, Bell, Calendar as CalendarIcon, Clock, Activity, Pill, AlertCircle, AlertTriangle, Check, X, MessageSquare, Send, ChevronLeft, ChevronRight, ChevronDown, Sparkles, Circle, Droplets, Square, Hexagon, Package, Loader2, FileText, MapPin, Triangle, Wind, Thermometer, Shield, Heart, Printer, FileDown, HelpCircle, Minimize, Info, RotateCcw, FolderCog, Tag, ExternalLink, RefreshCw, Copy, StickyNote, Lock, Eye, EyeOff } from "lucide-react"
 import { format, addDays, startOfMonth, endOfMonth, startOfWeek, endOfWeek, eachDayOfInterval, isSameMonth, isSameDay, isSameWeek, startOfDay, endOfDay, eachHourOfInterval, addWeeks, subWeeks, addMonths, subMonths, parse, addHours } from "date-fns"
 import { toast } from 'sonner'
 import { fetchOfficialDrugLabels, trimLabelPreview, type OfficialDrugLabel } from '@/lib/drug-database'
@@ -35,6 +35,15 @@ import {
 } from './health-ui/medication-export-modal'
 import { MedicationUsageCalendarModal } from './health-ui/medication-usage-calendar-modal'
 import { DrugMultiPicker, type PickedDrugItem } from './health-ui/drug-multi-picker'
+import {
+    MED_VISIBILITY_STORAGE_KEY,
+    applyVisibilityUpdates,
+    countVisibleMeds,
+    isMedShownOnMedsPage,
+    sanitizeVisibilityMap,
+    type MedVisibilityMap,
+} from '@/lib/med-visibility'
+import { userScopedKey } from '@/lib/user-storage'
 import {
     RX_IMPORT_PRESET_GROUPS,
     doesFlagMatchMedTitle,
@@ -333,6 +342,8 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
     } | null>(null)
     const [pickedDrugs, setPickedDrugs] = useState<PickedDrugItem[]>([])
     const [showPickDrugsModal, setShowPickDrugsModal] = useState(false)
+    const [medVisibilityMap, setMedVisibilityMap] = useState<MedVisibilityMap>({})
+    const [showHiddenMedsTemp, setShowHiddenMedsTemp] = useState(false)
     const [dismissedDupWarningDrugs, setDismissedDupWarningDrugs] = useState<string[]>([])
     const [interactionResult, setInteractionResult] = useState<InteractionCheckResult | null>(null)
     const [checkingInteractions, setCheckingInteractions] = useState(false)
@@ -421,6 +432,92 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             // ignore storage errors
         }
     }, [])
+
+    useEffect(() => {
+        if (!user?.id) {
+            setMedVisibilityMap({})
+            return
+        }
+        try {
+            const storageKey = userScopedKey(MED_VISIBILITY_STORAGE_KEY, user.id)
+            const rawLocal = localStorage.getItem(storageKey)
+            const localMap = rawLocal ? sanitizeVisibilityMap(JSON.parse(rawLocal)) : {}
+            const metaMap = sanitizeVisibilityMap((user as any)?.user_metadata?.medsVisibility)
+            // Merge cloud metadata first, then local overrides
+            const merged = Object.keys(metaMap).length > 0 ? { ...metaMap, ...localMap } : localMap
+            setMedVisibilityMap(merged)
+        } catch {
+            // ignore storage errors
+        }
+    }, [user?.id])
+
+    const persistMedVisibility = (next: MedVisibilityMap) => {
+        setMedVisibilityMap(next)
+        if (!user?.id) return
+        try {
+            const storageKey = userScopedKey(MED_VISIBILITY_STORAGE_KEY, user.id)
+            if (Object.keys(next).length === 0) {
+                localStorage.removeItem(storageKey)
+            } else {
+                localStorage.setItem(storageKey, JSON.stringify(next))
+            }
+        } catch {
+            // ignore storage errors
+        }
+        // Sync across devices using existing Supabase auth metadata (zero new tables or load queries)
+        if (!isLocked) {
+            void supabase.auth.updateUser({ data: { medsVisibility: next } }).catch(() => {})
+        }
+    }
+
+    const handleToggleMedVisibility = (med: any, nextVisible: boolean) => {
+        const next = applyVisibilityUpdates(medVisibilityMap, [med], nextVisible)
+        persistMedVisibility(next)
+    }
+
+    const handleBulkMedVisibility = (meds: any[], nextVisible: boolean, groupLabel: string) => {
+        const prevSnapshot = { ...medVisibilityMap }
+        const next = applyVisibilityUpdates(medVisibilityMap, meds, nextVisible)
+        persistMedVisibility(next)
+        toast(`${nextVisible ? "Shown" : "Hidden"} all in ${groupLabel} (${meds.length})`, {
+            action: {
+                label: "Undo",
+                onClick: () => persistMedVisibility(prevSnapshot),
+            },
+        })
+    }
+
+    const handleResetMedVisibility = () => {
+        const prevSnapshot = { ...medVisibilityMap }
+        persistMedVisibility({})
+        toast("Reset medication visibility to defaults", {
+            action: {
+                label: "Undo",
+                onClick: () => persistMedVisibility(prevSnapshot),
+            },
+        })
+    }
+
+    const handleBulkPickWithUndo = (items: PickedDrugItem[], select: boolean, groupLabel: string) => {
+        const prevSnapshot = [...pickedDrugs]
+        let next: PickedDrugItem[]
+        if (select) {
+            const merged = new Map<string, PickedDrugItem>()
+            for (const p of pickedDrugs) merged.set(p.id, p)
+            for (const it of items) merged.set(it.id, it)
+            next = Array.from(merged.values())
+        } else {
+            const dropIds = new Set(items.map((it) => it.id))
+            next = pickedDrugs.filter((p) => !dropIds.has(p.id))
+        }
+        updatePickedDrugs(next)
+        toast(`${select ? "Picked" : "Cleared"} all in ${groupLabel}`, {
+            action: {
+                label: "Undo",
+                onClick: () => updatePickedDrugs(prevSnapshot),
+            },
+        })
+    }
 
     const updatePickedDrugs = (next: PickedDrugItem[]) => {
         setPickedDrugs(next)
@@ -1008,10 +1105,28 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
         })
     }
 
-    // Filter saved meds by search + multi-select categories (memoized for stable downstream refs)
+    const visibilityCounts = useMemo(
+        () => countVisibleMeds(medRecords, medVisibilityMap),
+        [medRecords, medVisibilityMap]
+    )
+
+    const visibleMedRecords = useMemo(
+        () =>
+            pickedDrugs.length > 0 || showHiddenMedsTemp
+                ? medRecords
+                : medRecords.filter((m) => isMedShownOnMedsPage(m, medVisibilityMap)),
+        [medRecords, medVisibilityMap, pickedDrugs.length, showHiddenMedsTemp]
+    )
+
+    const visibleMedsDueSummary = useMemo(
+        () => computeMedsDueToday(medRecords.filter((m) => isMedShownOnMedsPage(m, medVisibilityMap))),
+        [medRecords, medVisibilityMap]
+    )
+
+    // Filter saved meds by search + multi-select categories + Show on Meds page visibility
     const filteredMeds = useMemo(() => {
         const q = searchQuery.toLowerCase().trim()
-        return medRecords.filter(med => {
+        return visibleMedRecords.filter(med => {
             const matchesLogNotes =
                 Boolean(q) &&
                 [...(Array.isArray(med.item_metadata?.takenLog) ? med.item_metadata.takenLog : []),
@@ -1042,7 +1157,7 @@ export default function Medications({ records, addItem, updateItem, deleteItem, 
             if (activeSelectedCategories.length === 0) return true
             return activeSelectedCategories.includes(getMedCategory(med))
         })
-    }, [medRecords, searchQuery, activeSelectedCategories, dayNotes, isLocked])
+    }, [visibleMedRecords, searchQuery, activeSelectedCategories, dayNotes, isLocked])
 
     // Unsaved Rx Import preview meds for any ticked Rx Import preset groups (never counted in stats, never saved)
     const displayedPreviewMeds = useMemo(() => {
@@ -3839,24 +3954,77 @@ ${selectedMed ? `
                 )}
 
                 {/* Stats */}
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 mb-3">
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 mb-2.5">
                     <div className="px-3 py-2.5 rounded-lg bg-purple-500/10 border border-purple-500/25">
-                        <div className="text-lg md:text-xl font-bold text-purple-400 leading-tight">{medRecords.length}</div>
+                        <div className="text-lg md:text-xl font-bold text-purple-400 leading-tight flex items-baseline gap-1.5 flex-wrap">
+                            <span>{visibilityCounts.shown}</span>
+                            {visibilityCounts.hidden > 0 && (
+                                <span className="text-[11px] font-semibold text-gray-400">
+                                    (+{visibilityCounts.hidden} hidden)
+                                </span>
+                            )}
+                        </div>
                         <div className="text-[10px] text-gray-400 uppercase tracking-wider">Total Meds</div>
                     </div>
                     <div className="px-3 py-2.5 rounded-lg bg-pink-500/10 border border-pink-500/25">
-                        <div className="text-lg md:text-xl font-bold text-pink-400 leading-tight">{medsDueTodaySummary.dosesDue}</div>
+                        <div className="text-lg md:text-xl font-bold text-pink-400 leading-tight flex items-baseline gap-1.5 flex-wrap">
+                            <span>{visibleMedsDueSummary.dosesDue}</span>
+                            {medsDueTodaySummary.dosesDue > visibleMedsDueSummary.dosesDue && (
+                                <span className="text-[11px] font-semibold text-gray-400">
+                                    (+{medsDueTodaySummary.dosesDue - visibleMedsDueSummary.dosesDue} hidden)
+                                </span>
+                            )}
+                        </div>
                         <div className="text-[10px] text-gray-400 uppercase tracking-wider">Due Today</div>
                     </div>
                     <div className="px-3 py-2.5 rounded-lg bg-blue-500/10 border border-blue-500/25">
-                        <div className="text-lg md:text-xl font-bold text-blue-400 leading-tight">{medRecords.filter(m => isMedLowStock(m.item_metadata)).length}</div>
+                        <div className="text-lg md:text-xl font-bold text-blue-400 leading-tight">
+                            {medRecords.filter(m => isMedShownOnMedsPage(m, medVisibilityMap) && isMedLowStock(m.item_metadata)).length}
+                        </div>
                         <div className="text-[10px] text-gray-400 uppercase tracking-wider">Low Stock</div>
                     </div>
                     <div className="px-3 py-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25">
-                        <div className="text-lg md:text-xl font-bold text-emerald-400 leading-tight">{medRecords.reduce((sum, m) => sum + (m.item_metadata?.takenLog?.length || 0), 0)}</div>
+                        <div className="text-lg md:text-xl font-bold text-emerald-400 leading-tight">
+                            {medRecords.filter(m => isMedShownOnMedsPage(m, medVisibilityMap)).reduce((sum, m) => sum + (m.item_metadata?.takenLog?.length || 0), 0)}
+                        </div>
                         <div className="text-[10px] text-gray-400 uppercase tracking-wider">Doses Taken</div>
                     </div>
                 </div>
+
+                {/* Hidden Medications Chip (shown whenever any saved med is hidden from Meds page) */}
+                {visibilityCounts.hidden > 0 && pickedDrugs.length === 0 && (
+                    <div className="mb-2.5 px-3 py-1.5 rounded-lg bg-slate-800/70 border border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-200">
+                        <span className="inline-flex items-center gap-1.5">
+                            <EyeOff className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+                            <span>
+                                <strong>{visibilityCounts.hidden}</strong> hidden medication{visibilityCounts.hidden === 1 ? "" : "s"}
+                                <span className="hidden sm:inline text-gray-400 ml-1">
+                                    (reminders &amp; Pill Box stay active)
+                                </span>
+                            </span>
+                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                            <HealthTooltip content="Temporarily show hidden medications for this session">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowHiddenMedsTemp((v) => !v)}
+                                    className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-white cursor-pointer"
+                                >
+                                    {showHiddenMedsTemp ? "Hide hidden" : "Show hidden"}
+                                </button>
+                            </HealthTooltip>
+                            <HealthTooltip content="Open Pick Drugs modal to manage which medications appear on the Meds page">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowPickDrugsModal(true)}
+                                    className="px-2 py-0.5 rounded bg-purple-600/25 hover:bg-purple-600/40 border border-purple-400/40 text-[11px] font-semibold text-purple-200 cursor-pointer"
+                                >
+                                    Manage
+                                </button>
+                            </HealthTooltip>
+                        </div>
+                    </div>
+                )}
 
                 {/* Row 2: Search (50–60% on desktop) + Timeline sections chips on same line */}
                 <div className="space-y-2">
@@ -4826,6 +4994,7 @@ ${selectedMed ? `
                                 const linkedAltMeds = getLinkedAlternativesForMed(med, medRecords).filter(
                                     (alt) => !isRecordArchived(alt) && !isMedEndedAsOf(alt.item_metadata)
                                 )
+                                const isHiddenMed = !isMedShownOnMedsPage(med, medVisibilityMap)
                                 const leftAccentColor = isInactiveCard
                                     ? "bg-gray-500"
                                     : rxType === "otc"
@@ -4836,11 +5005,22 @@ ${selectedMed ? `
                                 <div
                                     key={med.id}
                                     className={`relative overflow-hidden p-3.5 pl-4 rounded-xl bg-[#1c1f2e] border-[3px] transition-colors space-y-1.5 shadow-md ${
+                                        isHiddenMed ? "opacity-65" : ""
+                                    } ${
                                         isInactiveCard
                                             ? "border-dashed border-[#9ca3af]/80 hover:border-[#d1d5db] focus-within:border-[#e5e7eb]"
                                             : "border-solid border-[#9ca3af] hover:border-[#d1d5db] focus-within:border-[#e5e7eb]"
                                     }`}
                                 >
+                                    {isHiddenMed && (
+                                        <span
+                                            title="Hidden from Meds page (reminders & Pill Box stay active)"
+                                            className="absolute top-2 right-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800/90 border border-white/15 text-[9px] font-bold text-amber-200 z-10"
+                                        >
+                                            <EyeOff className="h-2.5 w-2.5" />
+                                            Hidden
+                                        </span>
+                                    )}
                                     <div className={`pointer-events-none absolute left-0 top-0 bottom-0 w-1.5 ${leftAccentColor}`} aria-hidden="true" />
                                     {/* Line 1: [icon] Name + Dosage (max 2 lines) + Badges below */}
                                     <div className="space-y-1.5 min-w-0">
@@ -6074,61 +6254,82 @@ ${selectedMed ? `
                 />
             )}
 
-            {/* Pick Drugs Modal (Custom selection for List, Timeline, Check interactions & Print/Export) */}
+            {/* Pick Drugs Modal (Larger desktop 840px/85vh, phone bottom sheet 92dvh, sticky header & footer, Pick + Show on Meds page columns) */}
             {showPickDrugsModal && (
                 <div
-                    className="fixed inset-0 z-[135] flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4"
+                    className="fixed inset-0 z-[135] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-0 sm:p-4"
                     onClick={() => setShowPickDrugsModal(false)}
                     role="dialog"
                     aria-modal="true"
-                    aria-label="Pick specific drugs to display"
+                    aria-label="Pick specific drugs to display and manage Meds page visibility"
                 >
                     <div
-                        className="w-full max-w-lg max-h-[88vh] overflow-y-auto custom-scrollbar bg-[#18181b] border border-white/15 rounded-2xl p-4 sm:p-5 shadow-2xl text-white space-y-3"
+                        className="w-full sm:max-w-[840px] h-[92dvh] sm:h-[85vh] flex flex-col bg-[#18181b] border border-white/15 rounded-t-2xl sm:rounded-2xl shadow-2xl text-white overflow-hidden"
                         onClick={(e) => e.stopPropagation()}
                     >
-                        <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+                        <div className="shrink-0 flex items-center justify-between gap-2 border-b border-white/10 px-4 sm:px-5 pt-4 pb-2.5">
                             <div>
                                 <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
                                     <Pill className="h-4 w-4 text-cyan-300" />
-                                    Pick Drugs (Custom Selection)
+                                    Pick Drugs &amp; Show on Meds Page
                                 </h3>
                                 <p className="text-[11px] text-gray-400">
-                                    While active, List, Timeline, Check interactions, and Print/Export show only these drugs. Clearing restores your category filter.
+                                    <strong>Pick</strong> focuses List, Timeline, Check interactions, and Print/Export temporarily (overrides hidden). <strong>Show on Meds page</strong> hides or shows saved meds permanently.
                                 </p>
                             </div>
                             <button
                                 type="button"
                                 onClick={() => setShowPickDrugsModal(false)}
                                 aria-label="Close pick drugs"
-                                className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                                className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
                             >
                                 <X className="h-4 w-4" />
                             </button>
                         </div>
-                        <DrugMultiPicker
-                            medRecords={medRecords}
-                            picked={pickedDrugs}
-                            onChange={updatePickedDrugs}
-                            emptyHint="Pick saved meds, Rx Import presets, or type/dictate any drug name to focus List & Timeline."
-                        />
-                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
-                            {pickedDrugs.length > 0 && (
-                                <button
-                                    type="button"
-                                    onClick={() => updatePickedDrugs([])}
-                                    className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-gray-200 cursor-pointer"
-                                >
-                                    Clear
-                                </button>
-                            )}
+
+                        <div className="flex-1 min-h-0 flex flex-col px-4 sm:px-5 py-3 overflow-hidden">
+                            <DrugMultiPicker
+                                medRecords={medRecords}
+                                picked={pickedDrugs}
+                                onChange={updatePickedDrugs}
+                                showVisibilityColumn
+                                fillHeight
+                                visibilityMap={medVisibilityMap}
+                                onToggleMedVisibility={handleToggleMedVisibility}
+                                onBulkMedVisibility={handleBulkMedVisibility}
+                                onBulkPick={handleBulkPickWithUndo}
+                                emptyHint="Pick saved meds, Rx Import presets, or type/dictate any drug name to focus List & Timeline."
+                            />
+                        </div>
+
+                        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 border-t border-white/10 bg-[#141418]">
                             <button
                                 type="button"
-                                onClick={() => setShowPickDrugsModal(false)}
-                                className="px-4 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-xs font-semibold text-white cursor-pointer"
+                                onClick={handleResetMedVisibility}
+                                className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-semibold text-gray-200 inline-flex items-center gap-1.5 cursor-pointer"
+                                title="Reset Show on Meds page checkboxes to defaults (active shown, ended/archived hidden)"
                             >
-                                Done
+                                <RotateCcw className="h-3.5 w-3.5" />
+                                <span>Reset visibility</span>
                             </button>
+                            <div className="flex items-center gap-2">
+                                {pickedDrugs.length > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => updatePickedDrugs([])}
+                                        className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-gray-200 cursor-pointer"
+                                    >
+                                        Clear Pick
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={() => setShowPickDrugsModal(false)}
+                                    className="px-4 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-xs font-semibold text-white cursor-pointer"
+                                >
+                                    Done
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>

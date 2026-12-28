@@ -610,7 +610,7 @@ export const HEALTH_HUB_HELP_SECTIONS: HealthHelpSection[] = [
       },
       {
         heading: "Rx Quick Import: Built-In Preset Groups vs Your Categories",
-        body: "Tap Import Rx to pick from built-in template groups (Severe Rash, Cold Medicine, Pain Relief, Antihistamines). Built-in groups are starter templates; the Assign medication category dropdown in the footer defaults to that group's name (e.g. Pain Relief) unless you pick another category or manage categories right there. Imported meds start safe with Track pill count OFF and no reminder alarms unless defined. If a drug with the same name and strength is marked Already in your list, it is skipped by default unless you switch duplicates to Update category.",
+        body: "Tap Import Rx to pick from built-in template groups (Severe Rash, Cold Medicine, Pain Relief, Antihistamines). Built-in groups are starter templates; the Assign medication category dropdown in the footer defaults to that group's name (e.g. Pain Relief) unless you pick another category or manage categories right there. Imported meds start safe with Track pill count OFF and no reminder alarms unless defined. If a drug with the same name and strength is marked Already in your list, it is skipped by default unless you switch duplicates to Update category. In the Pick Drugs modal, use the second 'Show on Meds page' column ('Show' on phones) to hide or show saved meds on the Meds page List, Timeline, stats, and search — hidden meds are NOT paused and keep reminders, alarms, Pill Box placement, interaction checks, Quick Reference, visit lists, and exports.",
       },
     ],
   },
