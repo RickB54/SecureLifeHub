@@ -1,9 +1,10 @@
 "use client"
 
-import React, { Component, Suspense, useCallback, useEffect, useRef, useState } from "react"
+import React, { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { usePathname, useSearchParams } from "next/navigation"
 import { StickyNote, AlertTriangle, RefreshCw, X } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
+import { useNotesStore } from "@/store/notes"
 import StickyNotes from "@/components/StickyNotes"
 import {
   resolveStickySourceContext,
@@ -113,6 +114,33 @@ function GlobalStickyNotesLauncherInner() {
   const canAccessStickyNotes = Boolean(
     user && !isLocked && !mustChangePassword && getAppAccess("type-sticky-notes") !== "none"
   )
+
+  const notes = useNotesStore((s) => s.notes)
+  const lastFetchedAt = useNotesStore((s) => s.lastFetchedAt)
+  const lastUserId = useNotesStore((s) => s.lastUserId)
+  const refreshNotes = useNotesStore((s) => s.refresh)
+
+  // Fetch sticky notes at most once per session (reuses 10m store cache; zero polling)
+  useEffect(() => {
+    if (!canAccessStickyNotes || !user?.id) return
+    if (lastUserId !== user.id || !lastFetchedAt) {
+      void refreshNotes(false)
+    }
+  }, [canAccessStickyNotes, user?.id, lastUserId, lastFetchedAt, refreshNotes])
+
+  const currentSourceApp = useMemo(() => {
+    const searchStr = searchParams?.toString()
+    const ctx = resolveStickySourceContext(pathname || "/", searchStr ? `?${searchStr}` : "")
+    return (ctx.source_app || "").trim()
+  }, [pathname, searchParams])
+
+  const pageStickyCount = useMemo(() => {
+    if (!currentSourceApp || currentSourceApp === "Sticky Notes") return 0
+    return notes.reduce(
+      (count, n) => ((n.source_app || "").trim() === currentSourceApp ? count + 1 : count),
+      0
+    )
+  }, [notes, currentSourceApp])
 
   const isOnFullStickyPage =
     pathname === "/" && (searchParams?.get("page") || "") === "type-sticky-notes"
@@ -325,7 +353,13 @@ function GlobalStickyNotesLauncherInner() {
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
         >
-          <HealthTooltip content="Sticky Notes (click to open, drag to move)">
+          <HealthTooltip
+            content={
+              pageStickyCount > 0
+                ? `Sticky Notes — ${pageStickyCount} for ${currentSourceApp} (click to open, drag to move)`
+                : "Sticky Notes (click to open, drag to move)"
+            }
+          >
             <button
               type="button"
               onPointerDown={handlePointerDown}
@@ -339,14 +373,31 @@ function GlobalStickyNotesLauncherInner() {
                   openPopup()
                 }
               }}
-              aria-label="Open Sticky Notes"
-              title="Sticky Notes (drag to move)"
+              aria-label={
+                pageStickyCount > 0
+                  ? `Open Sticky Notes (${pageStickyCount} for ${currentSourceApp})`
+                  : "Open Sticky Notes"
+              }
+              title={
+                pageStickyCount > 0
+                  ? `Sticky Notes (${pageStickyCount} for ${currentSourceApp}, drag to move)`
+                  : "Sticky Notes (drag to move)"
+              }
               data-global-sticky-launcher="true"
-              className={`h-11 w-11 rounded-full bg-amber-400 hover:bg-amber-300 text-zinc-950 shadow-lg shadow-amber-900/40 border border-amber-200/60 flex items-center justify-center select-none ${
+              className={`relative h-11 w-11 rounded-full bg-amber-400 hover:bg-amber-300 text-zinc-950 shadow-lg shadow-amber-900/40 border border-amber-200/60 flex items-center justify-center select-none ${
                 isDragging ? "cursor-grabbing scale-105 ring-2 ring-amber-200" : "cursor-pointer active:scale-95"
               }`}
             >
               <StickyNote className="h-5 w-5 pointer-events-none" />
+              {pageStickyCount > 0 && (
+                <span
+                  data-sticky-count-badge="true"
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-zinc-950 text-amber-300 border border-amber-200/80 text-[10px] font-black leading-none flex items-center justify-center shadow"
+                >
+                  {pageStickyCount > 99 ? "99+" : pageStickyCount}
+                </span>
+              )}
             </button>
           </HealthTooltip>
         </div>
