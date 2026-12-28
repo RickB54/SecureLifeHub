@@ -37,6 +37,7 @@ export interface AgTrackerDayData {
   id: string
   title: string
   appName: string
+  appTags?: string[]
   rows: AgRowData[]
   trackerNotes: string
   day?: string
@@ -48,6 +49,7 @@ export interface AgStorageDataShape {
   options: {
     customGoogleAccounts: string[]
     accountResetHours?: Record<string, number>
+    customAppNames?: string[]
   }
 }
 
@@ -259,7 +261,17 @@ export function trackerDataToCloudRecords(
         disabled: Boolean(row.disabled),
         sort_order: sortIdx++,
         lines_json: Array.isArray(row.lines) ? row.lines : [],
-        options_json: sortIdx === 1 ? (data.options as any) : {},
+        options_json:
+          sortIdx === 1
+            ? {
+                ...(data.options as any),
+                ...(Array.isArray(tr.appTags) && tr.appTags.length > 0
+                  ? { _trackerAppTags: tr.appTags }
+                  : {}),
+              }
+            : Array.isArray(tr.appTags) && tr.appTags.length > 0
+              ? { _trackerAppTags: tr.appTags }
+              : {},
         updated_at: updatedAt,
       }
       accounts.push(accountRow)
@@ -298,15 +310,22 @@ export function cloudRecordsToTrackerData(
         ...(acc.options_json.accountResetHours
           ? { accountResetHours: acc.options_json.accountResetHours }
           : {}),
+        ...(Array.isArray(acc.options_json.customAppNames)
+          ? { customAppNames: acc.options_json.customAppNames }
+          : {}),
       }
     }
     const tid = acc.tracker_id || acc.tracker_day || "default-day"
     let tr = trackerMap.get(tid)
     if (!tr) {
+      const recoveredTags = Array.isArray(acc.options_json?._trackerAppTags)
+        ? acc.options_json._trackerAppTags.map((x: any) => String(x || "").trim()).filter(Boolean)
+        : undefined
       tr = {
         id: tid,
         title: acc.tracker_title || acc.tracker_day || "Tracker",
         appName: acc.app_name || "",
+        ...(recoveredTags && recoveredTags.length > 0 ? { appTags: recoveredTags } : {}),
         rows: [],
         trackerNotes: acc.tracker_notes || "",
         day: acc.tracker_day || acc.tracker_title || "",

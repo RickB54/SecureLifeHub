@@ -45,6 +45,7 @@ import {
 import { toast as sonnerToast } from "sonner"
 import { SmartSelect } from "@/components/health-ui/smart-select"
 import { HealthTooltip } from "@/components/health-ui/health-tooltip"
+import { buildAllSlhAppsForJournal } from "@/lib/slh-app-map"
 import {
   AG_ACCOUNT_NOTE_MAX_LEN,
   applyBulkAgentPlanToRows,
@@ -140,6 +141,7 @@ export interface AccountTracker {
   id: string
   title: string
   appName: string
+  appTags?: string[]
   rows: TrackerRow[]
   trackerNotes: string
   day?: string
@@ -148,6 +150,7 @@ export interface AccountTracker {
 export interface TrackerOptions {
   customGoogleAccounts: string[]
   accountResetHours?: Record<string, number>
+  customAppNames?: string[]
 }
 
 export interface AgTrackerStorageData {
@@ -3674,6 +3677,257 @@ function AgAccountTrackerModalInner({
   const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false)
   const [statusModeHelpOpen, setStatusModeHelpOpen] = useState<boolean>(false)
   const [statusDateMenuOpen, setStatusDateMenuOpen] = useState<{ top: number; left: number } | null>(null)
+  const [statusDateSearch, setStatusDateSearch] = useState<string>("")
+  const [trackerAppFilter, setTrackerAppFilter] = useState<string>("ALL")
+  const [trackerDialog, setTrackerDialog] = useState<{
+    mode: "new" | "edit"
+    day: string
+    appName: string
+    appTags: string[]
+  } | null>(null)
+  const [manageAppNamesOpen, setManageAppNamesOpen] = useState<boolean>(false)
+  const [newCustomAppName, setNewCustomAppName] = useState<string>("")
+  const [renameAppTarget, setRenameAppTarget] = useState<{ oldName: string; draft: string } | null>(null)
+  const [toolbarCustomizeOpen, setToolbarCustomizeOpen] = useState<boolean>(false)
+  const [toolbarConfig, setToolbarConfig] = useState<{
+    selector: boolean
+    status: boolean
+    newBtn: boolean
+    editBtn: boolean
+    deleteBtn: boolean
+    syncBtn: boolean
+    filter: boolean
+    sort: boolean
+    usedToday: boolean
+  }>(() => {
+    const defaults = {
+      selector: true,
+      status: true,
+      newBtn: true,
+      editBtn: true,
+      deleteBtn: true,
+      syncBtn: true,
+      filter: true,
+      sort: true,
+      usedToday: true,
+    }
+    if (typeof window === "undefined") return defaults
+    try {
+      const raw = window.localStorage.getItem("slh_ag_toolbar_config_v1")
+      return raw ? { ...defaults, ...JSON.parse(raw) } : defaults
+    } catch {
+      return defaults
+    }
+  })
+
+  const updateToolbarConfig = useCallback((patch: Partial<typeof toolbarConfig>) => {
+    setToolbarConfig((prev) => {
+      const next = { ...prev, ...patch }
+      try {
+        window.localStorage.setItem("slh_ag_toolbar_config_v1", JSON.stringify(next))
+      } catch {}
+      return next
+    })
+  }, [])
+
+  // Auto-built SLH apps & sub-apps list + user custom app names
+  const slhAppNameCatalog = useMemo(() => {
+    const { apps } = buildAllSlhAppsForJournal()
+    const names: string[] = []
+    for (const a of apps) {
+      names.push(a.name)
+      for (const s of a.subApps) {
+        names.push(`${a.name} › ${s.name}`)
+      }
+    }
+    return names
+  }, [])
+
+  const customAppNames = useMemo(
+    () => (Array.isArray(data.options?.customAppNames) ? data.options.customAppNames : []),
+    [data.options?.customAppNames]
+  )
+
+  const allTrackerAppNames = useMemo(() => {
+    const seen = new Set<string>()
+    const out: string[] = []
+    for (const n of [...customAppNames, ...slhAppNameCatalog]) {
+      const clean = String(n || "").trim()
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase())
+        out.push(clean)
+      }
+    }
+    return out
+  }, [customAppNames, slhAppNameCatalog])
+
+  const getTrackerTags = (tr: AccountTracker): string[] => {
+    const list: string[] = []
+    const seen = new Set<string>()
+    for (const t of [...(Array.isArray(tr.appTags) ? tr.appTags : []), tr.appName || ""]) {
+      const clean = String(t || "").trim()
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase())
+        list.push(clean)
+      }
+    }
+    return list
+  }
+
+  const handleCreateTrackerForDate = useCallback(
+    (ymd: string, appLabel = "", tags: string[] = []) => {
+      const cleanYmd = /^\d{4}-\d{2}-\d{2}$/.test(ymd) ? ymd : getLocalDateStr()
+      const cleanApp = appLabel.trim() || tags[0] || ""
+      updateData((prev) => {
+        const activeTr = prev.trackers[prev.activeTrackerIndex]
+        const rosterLabels = resolveActiveRoster(prev.trackers, activeTr)
+        const defaultAgents = loadSavedDefaultAgents()
+        const newTr: AccountTracker = {
+          ...createDefaultTracker(prev.trackers.length, rosterLabels, () => defaultAgents),
+          id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          day: cleanYmd,
+          title: formatDisplayDateOnly(cleanYmd),
+          appName: cleanApp,
+          appTags: tags.length > 0 ? tags : cleanApp ? [cleanApp] : [],
+        }
+        const nextTrackers = [...prev.trackers, newTr]
+        return { ...prev, trackers: nextTrackers, activeTrackerIndex: nextTrackers.length - 1 }
+      })
+      setStatusDateMenuOpen(null)
+    },
+    [updateData, resolveActiveRoster]
+  )
+
+  const handleDuplicateLastTracker = useCallback(() => {
+    updateData((prev) => {
+      const src = prev.trackers[prev.activeTrackerIndex] || prev.trackers[prev.trackers.length - 1]
+      if (!src) return prev
+      const todayYmd = getLocalDateStr()
+      const clonedRows = (src.rows || []).map((r) => ({
+        ...r,
+        id: `r-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        lines: (r.lines || []).map((l) => ({
+          ...l,
+          id: `l-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        })),
+      }))
+      const newTr: AccountTracker = {
+        ...src,
+        id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        day: todayYmd,
+        title: formatDisplayDateOnly(todayYmd),
+        rows: clonedRows,
+        appTags: Array.isArray(src.appTags) ? [...src.appTags] : src.appName ? [src.appName] : [],
+      }
+      const nextTrackers = [...prev.trackers, newTr]
+      return { ...prev, trackers: nextTrackers, activeTrackerIndex: nextTrackers.length - 1 }
+    })
+    setStatusDateMenuOpen(null)
+    sonnerToast.success("Duplicated tracker for today")
+  }, [updateData])
+
+  const handleAddCustomAppName = useCallback(
+    (name: string) => {
+      const clean = name.trim()
+      if (!clean) return
+      if (allTrackerAppNames.some((n) => n.toLowerCase() === clean.toLowerCase())) {
+        sonnerToast.error(`"${clean}" already exists`)
+        return
+      }
+      updateData((prev) => ({
+        ...prev,
+        options: {
+          ...prev.options,
+          customAppNames: [...(prev.options.customAppNames || []), clean],
+        },
+      }))
+      setNewCustomAppName("")
+    },
+    [allTrackerAppNames, updateData]
+  )
+
+  const handleRenameCustomAppName = useCallback(
+    (oldName: string, nextName: string) => {
+      const cleanNext = nextName.trim()
+      if (!cleanNext || cleanNext.toLowerCase() === oldName.toLowerCase()) {
+        setRenameAppTarget(null)
+        return
+      }
+      if (
+        allTrackerAppNames.some(
+          (n) => n.toLowerCase() === cleanNext.toLowerCase() && n.toLowerCase() !== oldName.toLowerCase()
+        )
+      ) {
+        sonnerToast.error(`"${cleanNext}" already exists`)
+        return
+      }
+      updateData((prev) => ({
+        ...prev,
+        options: {
+          ...prev.options,
+          customAppNames: (prev.options.customAppNames || []).map((n) =>
+            n.toLowerCase() === oldName.toLowerCase() ? cleanNext : n
+          ),
+        },
+        trackers: prev.trackers.map((tr) => ({
+          ...tr,
+          appName: tr.appName?.toLowerCase() === oldName.toLowerCase() ? cleanNext : tr.appName,
+          appTags: Array.isArray(tr.appTags)
+            ? tr.appTags.map((t) => (t.toLowerCase() === oldName.toLowerCase() ? cleanNext : t))
+            : tr.appTags,
+        })),
+      }))
+      setRenameAppTarget(null)
+    },
+    [allTrackerAppNames, updateData]
+  )
+
+  const handleDeleteCustomAppName = useCallback(
+    (target: string) => {
+      const count = data.trackers.filter((tr) =>
+        getTrackerTags(tr).some((t) => t.toLowerCase() === target.toLowerCase())
+      ).length
+      if (
+        !window.confirm(
+          `Delete "${target}"?${count > 0 ? ` It will be removed from ${count} tracker${count === 1 ? "" : "s"}.` : ""}`
+        )
+      ) {
+        return
+      }
+      updateData((prev) => ({
+        ...prev,
+        options: {
+          ...prev.options,
+          customAppNames: (prev.options.customAppNames || []).filter(
+            (n) => n.toLowerCase() !== target.toLowerCase()
+          ),
+        },
+        trackers: prev.trackers.map((tr) => ({
+          ...tr,
+          appName: tr.appName?.toLowerCase() === target.toLowerCase() ? "" : tr.appName,
+          appTags: Array.isArray(tr.appTags)
+            ? tr.appTags.filter((t) => t.toLowerCase() !== target.toLowerCase())
+            : tr.appTags,
+        })),
+      }))
+    },
+    [data.trackers, updateData]
+  )
+
+  const handleMoveCustomAppName = useCallback(
+    (idx: number, dir: -1 | 1) => {
+      updateData((prev) => {
+        const list = [...(prev.options.customAppNames || [])]
+        const target = idx + dir
+        if (target < 0 || target >= list.length) return prev
+        const [item] = list.splice(idx, 1)
+        list.splice(target, 0, item)
+        return { ...prev, options: { ...prev.options, customAppNames: list } }
+      })
+    },
+    [updateData]
+  )
+
   const [statusModeSelectedAgents, setStatusModeSelectedAgents] = useState<string[] | null>(null)
   const statusModeHistoryPushedRef = useRef<boolean>(false)
   const savedScrollRef = useRef<{ winY: number; mobileY: number; pcY: number }>({ winY: 0, mobileY: 0, pcY: 0 })
@@ -6543,8 +6797,13 @@ function AgAccountTrackerModalInner({
                       const [yy, mm, dd] = rawDay.split("-").map(Number)
                       const localDateObj = new Date(yy, mm - 1, dd)
                       const dow = dayNames[localDateObj.getDay()] || ""
-                      shortDateLabel = `${dow} ${pad(mm)}-${pad(dd)}`
-                      fullDateLabel = `${dow} ${pad(mm)}-${pad(dd)}-${yy}`
+                      const activeAppTag = getTrackerTags(currentTracker)[0] || ""
+                      shortDateLabel = activeAppTag
+                        ? `${pad(mm)}-${pad(dd)} · ${activeAppTag}`
+                        : `${dow} ${pad(mm)}-${pad(dd)}`
+                      fullDateLabel = activeAppTag
+                        ? `${dow} ${pad(mm)}-${pad(dd)}-${yy} · ${activeAppTag}`
+                        : `${dow} ${pad(mm)}-${pad(dd)}-${yy}`
                     }
                     const tooltipText = isSelectedToday
                       ? `Working on ${fullDateLabel} (Today). Tap to change day.`
@@ -6589,6 +6848,9 @@ function AgAccountTrackerModalInner({
                             gap: "4px",
                             whiteSpace: "nowrap",
                             flexShrink: 0,
+                            maxWidth: isFullscreenPhone ? "135px" : "240px",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
                             cursor: "pointer",
                           }}
                         >
@@ -6604,7 +6866,7 @@ function AgAccountTrackerModalInner({
                               }}
                             />
                           )}
-                          <span>{isFullscreenPhone ? shortDateLabel : fullDateLabel}</span>
+                          <span className="truncate">{isFullscreenPhone ? shortDateLabel : fullDateLabel}</span>
                           {!isFullscreenPhone && !isSelectedToday && (
                             <span
                               style={{
@@ -7073,6 +7335,147 @@ function AgAccountTrackerModalInner({
             renderStatusModeView(false)
           ) : (
             <>
+          {/* ══════════════════════════════════════════════════
+              PC AT-A-GLANCE TOOLBAR (>= 768px) + PHONE COMPACT SELECTOR
+          ══════════════════════════════════════════════════ */}
+          <div
+            data-ag-toolbar-row="true"
+            className="hidden md:flex items-center flex-wrap gap-1.5 px-2.5 py-1.5 bg-[#0f172a] border-b border-white/10 text-xs shrink-0"
+          >
+            {toolbarConfig.selector && (() => {
+              const pad = (n: number) => String(n).padStart(2, "0")
+              const nowLocal = new Date(nowTick)
+              const todayYmd = `${nowLocal.getFullYear()}-${pad(nowLocal.getMonth() + 1)}-${pad(nowLocal.getDate())}`
+              const rawDay = String(currentTracker?.day || "").split("T")[0]
+              const isSelectedToday = /^\d{4}-\d{2}-\d{2}$/.test(rawDay) && rawDay === todayYmd
+              const tags = currentTracker ? getTrackerTags(currentTracker) : []
+              const labelText = `${currentTracker?.day ? formatDisplayDateOnly(currentTracker.day) : "No Date"}${tags.length ? ` · ${tags.join(", ")}` : ""}`
+              return (
+                <button
+                  type="button"
+                  data-ag-tracker-selector="desktop"
+                  onClick={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect()
+                    setStatusDateSearch("")
+                    setStatusDateMenuOpen((prev) =>
+                      prev
+                        ? null
+                        : {
+                            top: Math.min(rect.bottom + 4, window.innerHeight - 300),
+                            left: Math.max(8, Math.min(rect.left, window.innerWidth - 280)),
+                          }
+                    )
+                  }}
+                  title="Switch tracker, create new, or duplicate"
+                  className={`h-8 px-2.5 rounded-lg border font-bold inline-flex items-center gap-1.5 max-w-[260px] cursor-pointer ${
+                    isSelectedToday
+                      ? "bg-[#1e293b] border-white/15 text-slate-100"
+                      : "bg-amber-500/15 border-amber-400/50 text-amber-200"
+                  }`}
+                >
+                  <Calendar className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{labelText}</span>
+                  {isSelectedToday && (
+                    <span className="px-1 py-0 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-bold shrink-0">
+                      Today
+                    </span>
+                  )}
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                </button>
+              )
+            })()}
+
+            {toolbarConfig.newBtn && (
+              <button
+                type="button"
+                onClick={() =>
+                  setTrackerDialog({
+                    mode: "new",
+                    day: getLocalDateStr(),
+                    appName: "",
+                    appTags: [],
+                  })
+                }
+                className="h-8 px-2 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-400/40 text-emerald-200 font-bold inline-flex items-center gap-1 cursor-pointer"
+                title="Create a new tracker"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>New</span>
+              </button>
+            )}
+
+            {toolbarConfig.editBtn && currentTracker && (
+              <button
+                type="button"
+                onClick={() =>
+                  setTrackerDialog({
+                    mode: "edit",
+                    day: String(currentTracker.day || getLocalDateStr()).split("T")[0],
+                    appName: currentTracker.appName || "",
+                    appTags: getTrackerTags(currentTracker),
+                  })
+                }
+                aria-label="Edit tracker"
+                title="Edit / rename current tracker and associated apps"
+                className="h-8 w-8 rounded-lg bg-white/5 hover:bg-white/15 border border-white/15 text-slate-200 inline-flex items-center justify-center cursor-pointer"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            )}
+
+            {toolbarConfig.deleteBtn && currentTracker && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm(`Delete tracker "${currentTracker.title}"?`)) {
+                    handleDeleteDays([currentTracker.id])
+                  }
+                }}
+                aria-label="Delete tracker"
+                title="Delete current tracker"
+                className="h-8 w-8 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 inline-flex items-center justify-center cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+
+            {toolbarConfig.filter && (
+              <select
+                aria-label="Filter trackers by app"
+                value={trackerAppFilter}
+                onChange={(e) => setTrackerAppFilter(e.target.value)}
+                className="h-8 px-2 rounded-lg bg-[#0f172a] border border-white/15 text-slate-200 text-xs"
+              >
+                <option value="ALL">App: All</option>
+                {allTrackerAppNames.map((n) => (
+                  <option key={`tf-${n}`} value={n}>
+                    App: {n}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {toolbarConfig.sort && (
+              <select
+                aria-label="Sort accounts"
+                value={sortMode}
+                onChange={(e) => setSortMode(e.target.value)}
+                className="h-8 px-2 rounded-lg bg-[#0f172a] border border-white/15 text-slate-200 text-xs"
+              >
+                <option value="manual">Sort: Manual</option>
+                <option value="used-oldest">Sort: Oldest</option>
+                <option value="used-newest">Sort: Newest</option>
+                <option value="next-soonest">Sort: Soonest</option>
+              </select>
+            )}
+
+            {toolbarConfig.usedToday && (
+              <span className="ml-auto px-2 py-1 rounded-lg bg-white/5 border border-white/10 text-[11px] text-slate-300 whitespace-nowrap">
+                Used today: <strong className="text-sky-300">{todayStripData.usedTodayCount}</strong>
+              </span>
+            )}
+          </div>
+
           {/* ══════════════════════════════════════════════════
               CLEAN 3-ITEM TOP BAR (Phone & Desktop): Status | + Add account | More ⋯
           ══════════════════════════════════════════════════ */}
@@ -8123,6 +8526,28 @@ function AgAccountTrackerModalInner({
                 <Zap className="h-4 w-4 text-amber-400 fill-amber-400 shrink-0" />
                 <span>Quick Log</span>
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreMenuOpen(false)
+                  setManageAppNamesOpen(true)
+                }}
+                style={{ minHeight: "42px", padding: "0 12px", borderRadius: "8px", background: "rgba(56,189,248,0.1)", border: "1px solid rgba(56,189,248,0.3)", color: "#bae6fd", fontSize: "0.82rem", fontWeight: 700, display: "flex", alignItems: "center", gap: "8px", cursor: "pointer" }}
+              >
+                <AppWindow className="h-4 w-4 shrink-0" />
+                <span>Manage app names</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreMenuOpen(false)
+                  setToolbarCustomizeOpen(true)
+                }}
+                style={{ minHeight: "42px", padding: "0 12px", borderRadius: "8px", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.14)", color: "#e2e8f0", fontSize: "0.82rem", fontWeight: 700, display: "flex", alignItems: "center", gap: "8px", cursor: "pointer" }}
+              >
+                <Edit2 className="h-4 w-4 shrink-0" />
+                <span>Customize toolbar</span>
+              </button>
             </section>
 
             {/* e. HELP */}
@@ -8151,15 +8576,25 @@ function AgAccountTrackerModalInner({
         document.body
       )}
 
-      {/* Status Mode Date Picker Popover (does not push or resize rows) */}
+      {/* Unified Tracker Selector Popover (Normal View & Status Mode) */}
       {statusDateMenuOpen && typeof document !== "undefined" && (() => {
         const pad = (n: number) => String(n).padStart(2, "0")
         const nowLocal = new Date(nowTick)
         const todayYmd = `${nowLocal.getFullYear()}-${pad(nowLocal.getMonth() + 1)}-${pad(nowLocal.getDate())}`
-        // sortedDayOptions is newest-first
-        const curPos = sortedDayOptions.findIndex((o) => o.origIdx === activeIndex)
-        const newerOpt = curPos > 0 ? sortedDayOptions[curPos - 1] : null
-        const olderOpt = curPos >= 0 && curPos < sortedDayOptions.length - 1 ? sortedDayOptions[curPos + 1] : null
+        const visibleOpts = sortedDayOptions.filter((o) => {
+          const tr = data.trackers[o.origIdx]
+          if (!tr) return false
+          const tags = getTrackerTags(tr)
+          if (trackerAppFilter !== "ALL" && !tags.some((t) => t.toLowerCase() === trackerAppFilter.toLowerCase())) {
+            return false
+          }
+          const q = statusDateSearch.trim().toLowerCase()
+          if (!q) return true
+          return `${o.label} ${tags.join(" ")}`.toLowerCase().includes(q)
+        })
+        const curPos = visibleOpts.findIndex((o) => o.origIdx === activeIndex)
+        const newerOpt = curPos > 0 ? visibleOpts[curPos - 1] : null
+        const olderOpt = curPos >= 0 && curPos < visibleOpts.length - 1 ? visibleOpts[curPos + 1] : null
         const todayOpt = sortedDayOptions.find((o) => (o.day || "").split("T")[0] === todayYmd) || null
 
         const selectDayIdx = (idx: number) => {
@@ -8174,13 +8609,14 @@ function AgAccountTrackerModalInner({
           >
             <div
               role="dialog"
-              aria-label="Select working date"
+              aria-label="Select tracker"
               className="journal-root rounded-xl bg-[#0f172a] border border-sky-400/40 shadow-2xl p-2 space-y-2 text-xs text-white"
               style={{
                 position: "fixed",
                 top: `${statusDateMenuOpen.top}px`,
                 left: `${statusDateMenuOpen.left}px`,
-                width: "228px",
+                width: "268px",
+                maxWidth: "calc(100vw - 16px)",
                 zIndex: 2147483160,
               }}
               onClick={(e) => e.stopPropagation()}
@@ -8191,7 +8627,6 @@ function AgAccountTrackerModalInner({
                   disabled={!olderOpt}
                   onClick={() => olderOpt && selectDayIdx(olderOpt.origIdx)}
                   className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/15 disabled:opacity-35 text-[11px] font-semibold cursor-pointer"
-                  aria-label="Previous day"
                 >
                   Prev
                 </button>
@@ -8200,7 +8635,6 @@ function AgAccountTrackerModalInner({
                   disabled={!todayOpt || todayOpt.origIdx === activeIndex}
                   onClick={() => todayOpt && selectDayIdx(todayOpt.origIdx)}
                   className="px-2 py-1 rounded-md bg-sky-500/20 hover:bg-sky-500/35 disabled:opacity-35 border border-sky-400/40 text-sky-200 text-[11px] font-bold cursor-pointer"
-                  aria-label="Go to today"
                 >
                   Today
                 </button>
@@ -8209,35 +8643,320 @@ function AgAccountTrackerModalInner({
                   disabled={!newerOpt}
                   onClick={() => newerOpt && selectDayIdx(newerOpt.origIdx)}
                   className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/15 disabled:opacity-35 text-[11px] font-semibold cursor-pointer"
-                  aria-label="Next day"
                 >
                   Next
                 </button>
               </div>
+              {sortedDayOptions.length > 10 && (
+                <input
+                  type="text"
+                  value={statusDateSearch}
+                  onChange={(e) => setStatusDateSearch(e.target.value)}
+                  placeholder="Search trackers..."
+                  className="w-full h-7 px-2 rounded-md bg-black/50 border border-white/15 text-xs text-white"
+                />
+              )}
               <div className="max-h-48 overflow-y-auto space-y-0.5 border-t border-white/10 pt-1">
-                {sortedDayOptions.map((opt) => {
+                {visibleOpts.map((opt) => {
                   const isActive = opt.origIdx === activeIndex
+                  const tr = data.trackers[opt.origIdx]
+                  const tags = tr ? getTrackerTags(tr) : []
+                  const isOptToday = (opt.day || "").split("T")[0] === todayYmd
                   return (
                     <button
                       key={`st-day-${opt.id}`}
                       type="button"
                       onClick={() => selectDayIdx(opt.origIdx)}
-                      className={`w-full text-left px-2 py-1.5 rounded-md truncate cursor-pointer ${
+                      className={`w-full text-left px-2 py-1.5 rounded-md cursor-pointer flex flex-wrap items-center gap-1 ${
                         isActive
                           ? "bg-sky-500/25 text-sky-200 font-bold"
                           : "hover:bg-white/10 text-slate-200"
                       }`}
                     >
-                      {opt.label}
+                      <span className="truncate">{opt.day ? formatDisplayDateOnly(opt.day) : "No Date"}</span>
+                      {tags.map((t) => (
+                        <span key={`${opt.id}-${t}`} className="px-1 py-0 rounded bg-violet-500/20 text-violet-200 text-[9px] font-semibold">
+                          {t}
+                        </span>
+                      ))}
+                      {isOptToday && (
+                        <span className="ml-auto px-1 py-0 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-bold">
+                          Today
+                        </span>
+                      )}
                     </button>
                   )
                 })}
+              </div>
+              <div className="border-t border-white/10 pt-1.5 flex flex-col gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleCreateTrackerForDate(todayYmd)}
+                  className="w-full text-left px-2 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 font-semibold cursor-pointer"
+                >
+                  + New tracker (today)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusDateMenuOpen(null)
+                    setTrackerDialog({ mode: "new", day: todayYmd, appName: "", appTags: [] })
+                  }}
+                  className="w-full text-left px-2 py-1 rounded bg-white/5 hover:bg-white/15 text-slate-200 cursor-pointer"
+                >
+                  + New tracker (pick date)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDuplicateLastTracker}
+                  className="w-full text-left px-2 py-1 rounded bg-white/5 hover:bg-white/15 text-slate-200 cursor-pointer"
+                >
+                  Duplicate last tracker
+                </button>
               </div>
             </div>
           </div>,
           document.body
         )
       })()}
+
+      {/* New / Edit Tracker Dialog */}
+      {trackerDialog && typeof document !== "undefined" && createPortal(
+        <div
+          className="fixed inset-0 z-[2147483180] bg-black/75 flex items-center justify-center p-4"
+          onClick={() => setTrackerDialog(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={trackerDialog.mode === "new" ? "New tracker" : "Edit tracker"}
+        >
+          <div
+            className="journal-root w-full max-w-md rounded-2xl bg-[#0f172a] border border-sky-400/40 p-4 space-y-3 text-xs text-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-white">
+                {trackerDialog.mode === "new" ? "New Tracker" : "Edit Tracker"}
+              </h3>
+              <button type="button" onClick={() => setTrackerDialog(null)} className="p-1 text-slate-400 hover:text-white cursor-pointer">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <label className="block space-y-1">
+              <span className="text-[10px] font-bold uppercase text-slate-400">Date</span>
+              <input
+                type="date"
+                value={trackerDialog.day}
+                onChange={(e) => setTrackerDialog({ ...trackerDialog, day: e.target.value })}
+                className="w-full h-9 px-2.5 rounded-lg bg-black/50 border border-white/15 text-xs text-white"
+              />
+            </label>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase text-slate-400">Apps</span>
+                <button
+                  type="button"
+                  onClick={() => setManageAppNamesOpen(true)}
+                  className="text-[11px] text-sky-400 hover:underline cursor-pointer"
+                >
+                  Manage app names
+                </button>
+              </div>
+              <div className="max-h-40 overflow-y-auto flex flex-wrap gap-1.5 p-2 rounded-lg bg-black/30 border border-white/10">
+                {allTrackerAppNames.map((n) => {
+                  const active = trackerDialog.appTags.some((t) => t.toLowerCase() === n.toLowerCase())
+                  return (
+                    <button
+                      key={`dlg-app-${n}`}
+                      type="button"
+                      onClick={() =>
+                        setTrackerDialog({
+                          ...trackerDialog,
+                          appTags: active
+                            ? trackerDialog.appTags.filter((t) => t.toLowerCase() !== n.toLowerCase())
+                            : [...trackerDialog.appTags, n],
+                        })
+                      }
+                      className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold cursor-pointer ${
+                        active
+                          ? "bg-violet-600/35 border-violet-400 text-white"
+                          : "bg-white/5 border-white/15 text-slate-300"
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setTrackerDialog(null)}
+                className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (trackerDialog.mode === "new") {
+                    handleCreateTrackerForDate(trackerDialog.day, trackerDialog.appTags[0] || "", trackerDialog.appTags)
+                  } else {
+                    updateData((prev) => {
+                      const nextTrackers = prev.trackers.map((tr, i) =>
+                        i === activeIndex
+                          ? {
+                              ...tr,
+                              day: trackerDialog.day,
+                              title: formatDisplayDateOnly(trackerDialog.day),
+                              appName: trackerDialog.appTags[0] || "",
+                              appTags: trackerDialog.appTags,
+                            }
+                          : tr
+                      )
+                      return { ...prev, trackers: nextTrackers }
+                    })
+                  }
+                  setTrackerDialog(null)
+                }}
+                className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 font-bold text-white cursor-pointer"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Manage App Names Dialog */}
+      {manageAppNamesOpen && typeof document !== "undefined" && createPortal(
+        <div
+          className="fixed inset-0 z-[2147483190] bg-black/75 flex items-center justify-center p-4"
+          onClick={() => setManageAppNamesOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Manage app names"
+        >
+          <div
+            className="journal-root w-full max-w-sm rounded-2xl bg-[#0f172a] border border-sky-400/40 p-4 space-y-3 text-xs text-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black">Manage app names</h3>
+              <button type="button" onClick={() => setManageAppNamesOpen(false)} className="p-1 text-slate-400 hover:text-white cursor-pointer">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={newCustomAppName}
+                onChange={(e) => setNewCustomAppName(e.target.value)}
+                placeholder="Custom app name..."
+                className="flex-1 h-8 px-2.5 rounded-lg bg-black/50 border border-white/15 text-xs text-white"
+              />
+              <button
+                type="button"
+                onClick={() => handleAddCustomAppName(newCustomAppName)}
+                className="px-3 h-8 rounded-lg bg-sky-600 hover:bg-sky-500 font-bold cursor-pointer"
+              >
+                Add
+              </button>
+            </div>
+            <div className="max-h-56 overflow-y-auto space-y-1.5">
+              {customAppNames.length === 0 ? (
+                <p className="text-slate-400 text-center py-3">No custom names yet. SLH Apps are included automatically.</p>
+              ) : (
+                customAppNames.map((name, idx) => {
+                  const usedCount = data.trackers.filter((tr) =>
+                    getTrackerTags(tr).some((t) => t.toLowerCase() === name.toLowerCase())
+                  ).length
+                  return (
+                    <div key={name} className="flex items-center gap-1.5 p-1.5 rounded-lg bg-white/5 border border-white/10">
+                      {renameAppTarget?.oldName === name ? (
+                        <input
+                          type="text"
+                          value={renameAppTarget.draft}
+                          onChange={(e) => setRenameAppTarget({ ...renameAppTarget, draft: e.target.value })}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") handleRenameCustomAppName(name, renameAppTarget.draft)
+                          }}
+                          className="flex-1 h-7 px-2 rounded bg-black/50 border border-sky-400/50 text-xs text-white"
+                        />
+                      ) : (
+                        <div className="flex-1 min-w-0">
+                          <div className="font-semibold truncate">{name}</div>
+                          <div className="text-[10px] text-slate-400">{usedCount} tracker{usedCount === 1 ? "" : "s"}</div>
+                        </div>
+                      )}
+                      <button type="button" onClick={() => handleMoveCustomAppName(idx, -1)} className="px-1 text-slate-400 hover:text-white cursor-pointer" aria-label="Move up">↑</button>
+                      <button type="button" onClick={() => handleMoveCustomAppName(idx, 1)} className="px-1 text-slate-400 hover:text-white cursor-pointer" aria-label="Move down">↓</button>
+                      {renameAppTarget?.oldName === name ? (
+                        <button type="button" onClick={() => handleRenameCustomAppName(name, renameAppTarget.draft)} className="px-2 py-0.5 rounded bg-sky-600 text-[10px] font-bold cursor-pointer">Save</button>
+                      ) : (
+                        <button type="button" onClick={() => setRenameAppTarget({ oldName: name, draft: name })} className="p-1 text-sky-300 hover:bg-white/10 rounded cursor-pointer" aria-label={`Rename ${name}`}>
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                      )}
+                      <button type="button" onClick={() => handleDeleteCustomAppName(name)} className="p-1 text-rose-300 hover:bg-rose-500/20 rounded cursor-pointer" aria-label={`Delete ${name}`}>
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Customize Toolbar Dialog */}
+      {toolbarCustomizeOpen && typeof document !== "undefined" && createPortal(
+        <div
+          className="fixed inset-0 z-[2147483190] bg-black/75 flex items-center justify-center p-4"
+          onClick={() => setToolbarCustomizeOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Customize toolbar"
+        >
+          <div
+            className="journal-root w-full max-w-xs rounded-2xl bg-[#0f172a] border border-sky-400/40 p-4 space-y-2.5 text-xs text-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black">Customize Toolbar</h3>
+              <button type="button" onClick={() => setToolbarCustomizeOpen(false)} className="p-1 text-slate-400 hover:text-white cursor-pointer">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {(
+              [
+                ["selector", "Tracker selector"],
+                ["status", "Status button"],
+                ["newBtn", "New tracker"],
+                ["editBtn", "Edit / rename"],
+                ["deleteBtn", "Delete"],
+                ["syncBtn", "Sync indicator"],
+                ["filter", "App filter"],
+                ["sort", "Sort"],
+                ["usedToday", "Used today count"],
+              ] as const
+            ).map(([key, label]) => (
+              <label key={key} className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={toolbarConfig[key]}
+                  onChange={(e) => updateToolbarConfig({ [key]: e.target.checked })}
+                />
+                <span>{label}</span>
+              </label>
+            ))}
+          </div>
+        </div>,
+        document.body
+      )}
 
       {/* Help modal above Status Mode overlay */}
       {statusModeHelpOpen && typeof document !== "undefined" && createPortal(
