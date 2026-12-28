@@ -3991,42 +3991,7 @@ ${selectedMed ? `
                     </div>
                 </div>
 
-                {/* Hidden Medications Chip (shown whenever any saved med is hidden from Meds page) */}
-                {visibilityCounts.hidden > 0 && pickedDrugs.length === 0 && (
-                    <div className="mb-2.5 px-3 py-1.5 rounded-lg bg-slate-800/70 border border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-200">
-                        <span className="inline-flex items-center gap-1.5">
-                            <EyeOff className="h-3.5 w-3.5 text-amber-300 shrink-0" />
-                            <span>
-                                <strong>{visibilityCounts.hidden}</strong> hidden medication{visibilityCounts.hidden === 1 ? "" : "s"}
-                                <span className="hidden sm:inline text-gray-400 ml-1">
-                                    (reminders &amp; Pill Box stay active)
-                                </span>
-                            </span>
-                        </span>
-                        <div className="flex items-center gap-2 shrink-0">
-                            <HealthTooltip content="Temporarily show hidden medications for this session">
-                                <button
-                                    type="button"
-                                    onClick={() => setShowHiddenMedsTemp((v) => !v)}
-                                    className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-white cursor-pointer"
-                                >
-                                    {showHiddenMedsTemp ? "Hide hidden" : "Show hidden"}
-                                </button>
-                            </HealthTooltip>
-                            <HealthTooltip content="Open Pick Drugs modal to manage which medications appear on the Meds page">
-                                <button
-                                    type="button"
-                                    onClick={() => setShowPickDrugsModal(true)}
-                                    className="px-2 py-0.5 rounded bg-purple-600/25 hover:bg-purple-600/40 border border-purple-400/40 text-[11px] font-semibold text-purple-200 cursor-pointer"
-                                >
-                                    Manage
-                                </button>
-                            </HealthTooltip>
-                        </div>
-                    </div>
-                )}
-
-                {/* Row 2: Search (50–60% on desktop) + Timeline sections chips on same line */}
+                {/* Stats */}
                 <div className="space-y-2">
                     <div className="flex flex-col md:flex-row md:items-center gap-2">
                         <div className="relative w-full md:w-[55%] md:max-w-[58%] shrink-0">
@@ -4351,6 +4316,35 @@ ${selectedMed ? `
                             archivedCount={countArchivedRecords(allMedRecords)}
                             onToggle={() => setShowArchivedMeds((v) => !v)}
                         />
+                        {visibilityCounts.hidden > 0 && (
+                            <div className="inline-flex items-center gap-1 shrink-0" data-meds-hidden-chip-group="true">
+                                <HealthTooltip content="Medications hidden from the Meds page (alarms, Pill Box & exports stay active). Tap to temporarily show or hide them.">
+                                    <button
+                                        type="button"
+                                        data-meds-hidden-chip="true"
+                                        onClick={() => setShowHiddenMedsTemp((v) => !v)}
+                                        aria-pressed={showHiddenMedsTemp}
+                                        className={`h-9 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                                            showHiddenMedsTemp
+                                                ? "bg-amber-500/25 border-amber-400/60 text-amber-100"
+                                                : "bg-slate-800/80 hover:bg-slate-700/80 border-white/15 text-amber-200"
+                                        }`}
+                                    >
+                                        <EyeOff className="h-3.5 w-3.5 shrink-0" />
+                                        <span>Hidden ({visibilityCounts.hidden})</span>
+                                    </button>
+                                </HealthTooltip>
+                                <HealthTooltip content="Open Pick Drugs modal to manage which medications show on the Meds page">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowPickDrugsModal(true)}
+                                        className="h-9 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-semibold text-purple-300 cursor-pointer whitespace-nowrap"
+                                    >
+                                        Manage
+                                    </button>
+                                </HealthTooltip>
+                            </div>
+                        )}
                         <HealthTooltip content="Create, rename, or delete medication categories">
                             <button
                                 type="button"
@@ -5013,13 +5007,24 @@ ${selectedMed ? `
                                     }`}
                                 >
                                     {isHiddenMed && (
-                                        <span
-                                            title="Hidden from Meds page (reminders & Pill Box stay active)"
-                                            className="absolute top-2 right-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800/90 border border-white/15 text-[9px] font-bold text-amber-200 z-10"
-                                        >
-                                            <EyeOff className="h-2.5 w-2.5" />
-                                            Hidden
-                                        </span>
+                                        <div className="absolute top-2 right-2 flex items-center gap-1 z-10">
+                                            <span
+                                                title="Hidden from Meds page (reminders & Pill Box stay active)"
+                                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800/90 border border-white/15 text-[9px] font-bold text-amber-200"
+                                            >
+                                                <EyeOff className="h-2.5 w-2.5" />
+                                                Hidden
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleToggleMedVisibility(med, true)}
+                                                title="Show this medication on the Meds page again"
+                                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/45 text-[9px] font-bold text-emerald-200 cursor-pointer"
+                                            >
+                                                <Eye className="h-2.5 w-2.5" />
+                                                Show on Meds page
+                                            </button>
+                                        </div>
                                     )}
                                     <div className={`pointer-events-none absolute left-0 top-0 bottom-0 w-1.5 ${leftAccentColor}`} aria-hidden="true" />
                                     {/* Line 1: [icon] Name + Dosage (max 2 lines) + Badges below */}
@@ -6269,9 +6274,14 @@ ${selectedMed ? `
                     >
                         <div className="shrink-0 flex items-center justify-between gap-2 border-b border-white/10 px-4 sm:px-5 pt-4 pb-2.5">
                             <div>
-                                <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                                <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2 flex-wrap">
                                     <Pill className="h-4 w-4 text-cyan-300" />
-                                    Pick Drugs &amp; Show on Meds Page
+                                    <span>Pick Drugs &amp; Show on Meds Page</span>
+                                    {visibilityCounts.hidden > 0 && (
+                                        <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-[10px] font-bold text-amber-200">
+                                            {visibilityCounts.hidden} hidden
+                                        </span>
+                                    )}
                                 </h3>
                                 <p className="text-[11px] text-gray-400">
                                     <strong>Pick</strong> focuses List, Timeline, Check interactions, and Print/Export temporarily (overrides hidden). <strong>Show on Meds page</strong> hides or shows saved meds permanently.
