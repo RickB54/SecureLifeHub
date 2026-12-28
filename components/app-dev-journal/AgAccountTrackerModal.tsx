@@ -7494,6 +7494,61 @@ function AgAccountTrackerModalInner({
               boxSizing: "border-box",
             }}
           >
+            {/* Mobile-only compact Tracker Date Selector (matches Status Mode & desktop toolbar) */}
+            {(() => {
+              const pad = (n: number) => String(n).padStart(2, "0")
+              const nowLocal = new Date(nowTick)
+              const todayYmd = `${nowLocal.getFullYear()}-${pad(nowLocal.getMonth() + 1)}-${pad(nowLocal.getDate())}`
+              const rawDay = String(currentTracker?.day || "").split("T")[0]
+              const isSelectedToday = /^\d{4}-\d{2}-\d{2}$/.test(rawDay) && rawDay === todayYmd
+              const tags = currentTracker ? getTrackerTags(currentTracker) : []
+              const shortDay = /^\d{4}-\d{2}-\d{2}$/.test(rawDay) ? `${rawDay.slice(5, 7)}-${rawDay.slice(8, 10)}` : "Date"
+              const shortLabel = tags[0] ? `${shortDay} · ${tags[0]}` : shortDay
+              const fullLabel = `${currentTracker?.day ? formatDisplayDateOnly(currentTracker.day) : "No Date"}${tags.length ? ` · ${tags.join(", ")}` : ""}`
+              const tooltipText = isSelectedToday
+                ? `Working on ${fullLabel} (Today). Tap to switch tracker.`
+                : `You are working on ${fullLabel}. Today is ${formatDisplayDateOnly(todayYmd)}.`
+
+              return (
+                <HealthTooltip content={tooltipText}>
+                  <button
+                    type="button"
+                    data-ag-tracker-selector="mobile"
+                    data-not-today={isSelectedToday ? "false" : "true"}
+                    onClick={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect()
+                      setStatusDateSearch("")
+                      setStatusDateMenuOpen((prev) =>
+                        prev
+                          ? null
+                          : {
+                              top: Math.min(rect.bottom + 4, window.innerHeight - 300),
+                              left: Math.max(8, Math.min(rect.left, window.innerWidth - 280)),
+                            }
+                      )
+                    }}
+                    aria-label={tooltipText}
+                    className={`md:hidden h-10 px-2.5 rounded-[10px] border text-xs font-bold inline-flex items-center gap-1.5 min-w-0 max-w-[140px] shrink-0 cursor-pointer ${
+                      isSelectedToday
+                        ? "bg-[#1e293b] border-white/15 text-slate-100"
+                        : "bg-amber-500/15 border-amber-400/50 text-amber-200"
+                    }`}
+                  >
+                    {!isSelectedToday ? (
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 rounded-full bg-amber-400 shrink-0"
+                      />
+                    ) : (
+                      <Calendar className="h-3.5 w-3.5 text-sky-300 shrink-0" />
+                    )}
+                    <span className="truncate">{shortLabel}</span>
+                    <ChevronDown className="h-3 w-3 shrink-0 opacity-75" />
+                  </button>
+                </HealthTooltip>
+              )
+            })()}
+
             <button
               type="button"
               onClick={enterStatusMode}
@@ -7503,7 +7558,7 @@ function AgAccountTrackerModalInner({
                 flex: "1 1 auto",
                 maxWidth: "240px",
                 minHeight: "40px",
-                padding: "0 16px",
+                padding: "0 12px",
                 borderRadius: "10px",
                 background: "linear-gradient(135deg, rgba(14, 165, 233, 0.3), rgba(59, 130, 246, 0.25))",
                 border: "1px solid rgba(56, 189, 248, 0.7)",
