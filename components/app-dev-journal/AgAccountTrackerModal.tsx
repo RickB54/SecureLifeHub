@@ -3774,160 +3774,6 @@ function AgAccountTrackerModalInner({
     return list
   }
 
-  const handleCreateTrackerForDate = useCallback(
-    (ymd: string, appLabel = "", tags: string[] = []) => {
-      const cleanYmd = /^\d{4}-\d{2}-\d{2}$/.test(ymd) ? ymd : getLocalDateStr()
-      const cleanApp = appLabel.trim() || tags[0] || ""
-      updateData((prev) => {
-        const activeTr = prev.trackers[prev.activeTrackerIndex]
-        const rosterLabels = resolveActiveRoster(prev.trackers, activeTr)
-        const defaultAgents = loadSavedDefaultAgents()
-        const newTr: AccountTracker = {
-          ...createDefaultTracker(prev.trackers.length, rosterLabels, () => defaultAgents),
-          id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          day: cleanYmd,
-          title: formatDisplayDateOnly(cleanYmd),
-          appName: cleanApp,
-          appTags: tags.length > 0 ? tags : cleanApp ? [cleanApp] : [],
-        }
-        const nextTrackers = [...prev.trackers, newTr]
-        return { ...prev, trackers: nextTrackers, activeTrackerIndex: nextTrackers.length - 1 }
-      })
-      setStatusDateMenuOpen(null)
-    },
-    [updateData, resolveActiveRoster]
-  )
-
-  const handleDuplicateLastTracker = useCallback(() => {
-    updateData((prev) => {
-      const src = prev.trackers[prev.activeTrackerIndex] || prev.trackers[prev.trackers.length - 1]
-      if (!src) return prev
-      const todayYmd = getLocalDateStr()
-      const clonedRows = (src.rows || []).map((r) => ({
-        ...r,
-        id: `r-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        lines: (r.lines || []).map((l) => ({
-          ...l,
-          id: `l-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        })),
-      }))
-      const newTr: AccountTracker = {
-        ...src,
-        id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        day: todayYmd,
-        title: formatDisplayDateOnly(todayYmd),
-        rows: clonedRows,
-        appTags: Array.isArray(src.appTags) ? [...src.appTags] : src.appName ? [src.appName] : [],
-      }
-      const nextTrackers = [...prev.trackers, newTr]
-      return { ...prev, trackers: nextTrackers, activeTrackerIndex: nextTrackers.length - 1 }
-    })
-    setStatusDateMenuOpen(null)
-    sonnerToast.success("Duplicated tracker for today")
-  }, [updateData])
-
-  const handleAddCustomAppName = useCallback(
-    (name: string) => {
-      const clean = name.trim()
-      if (!clean) return
-      if (allTrackerAppNames.some((n) => n.toLowerCase() === clean.toLowerCase())) {
-        sonnerToast.error(`"${clean}" already exists`)
-        return
-      }
-      updateData((prev) => ({
-        ...prev,
-        options: {
-          ...prev.options,
-          customAppNames: [...(prev.options.customAppNames || []), clean],
-        },
-      }))
-      setNewCustomAppName("")
-    },
-    [allTrackerAppNames, updateData]
-  )
-
-  const handleRenameCustomAppName = useCallback(
-    (oldName: string, nextName: string) => {
-      const cleanNext = nextName.trim()
-      if (!cleanNext || cleanNext.toLowerCase() === oldName.toLowerCase()) {
-        setRenameAppTarget(null)
-        return
-      }
-      if (
-        allTrackerAppNames.some(
-          (n) => n.toLowerCase() === cleanNext.toLowerCase() && n.toLowerCase() !== oldName.toLowerCase()
-        )
-      ) {
-        sonnerToast.error(`"${cleanNext}" already exists`)
-        return
-      }
-      updateData((prev) => ({
-        ...prev,
-        options: {
-          ...prev.options,
-          customAppNames: (prev.options.customAppNames || []).map((n) =>
-            n.toLowerCase() === oldName.toLowerCase() ? cleanNext : n
-          ),
-        },
-        trackers: prev.trackers.map((tr) => ({
-          ...tr,
-          appName: tr.appName?.toLowerCase() === oldName.toLowerCase() ? cleanNext : tr.appName,
-          appTags: Array.isArray(tr.appTags)
-            ? tr.appTags.map((t) => (t.toLowerCase() === oldName.toLowerCase() ? cleanNext : t))
-            : tr.appTags,
-        })),
-      }))
-      setRenameAppTarget(null)
-    },
-    [allTrackerAppNames, updateData]
-  )
-
-  const handleDeleteCustomAppName = useCallback(
-    (target: string) => {
-      const count = data.trackers.filter((tr) =>
-        getTrackerTags(tr).some((t) => t.toLowerCase() === target.toLowerCase())
-      ).length
-      if (
-        !window.confirm(
-          `Delete "${target}"?${count > 0 ? ` It will be removed from ${count} tracker${count === 1 ? "" : "s"}.` : ""}`
-        )
-      ) {
-        return
-      }
-      updateData((prev) => ({
-        ...prev,
-        options: {
-          ...prev.options,
-          customAppNames: (prev.options.customAppNames || []).filter(
-            (n) => n.toLowerCase() !== target.toLowerCase()
-          ),
-        },
-        trackers: prev.trackers.map((tr) => ({
-          ...tr,
-          appName: tr.appName?.toLowerCase() === target.toLowerCase() ? "" : tr.appName,
-          appTags: Array.isArray(tr.appTags)
-            ? tr.appTags.filter((t) => t.toLowerCase() !== target.toLowerCase())
-            : tr.appTags,
-        })),
-      }))
-    },
-    [data.trackers, updateData]
-  )
-
-  const handleMoveCustomAppName = useCallback(
-    (idx: number, dir: -1 | 1) => {
-      updateData((prev) => {
-        const list = [...(prev.options.customAppNames || [])]
-        const target = idx + dir
-        if (target < 0 || target >= list.length) return prev
-        const [item] = list.splice(idx, 1)
-        list.splice(target, 0, item)
-        return { ...prev, options: { ...prev.options, customAppNames: list } }
-      })
-    },
-    [updateData]
-  )
-
   const [statusModeSelectedAgents, setStatusModeSelectedAgents] = useState<string[] | null>(null)
   const statusModeHistoryPushedRef = useRef<boolean>(false)
   const savedScrollRef = useRef<{ winY: number; mobileY: number; pcY: number }>({ winY: 0, mobileY: 0, pcY: 0 })
@@ -4659,6 +4505,160 @@ function AgAccountTrackerModalInner({
       })
     },
     [updateData, resolveActiveRoster]
+  )
+
+  const handleCreateTrackerForDate = useCallback(
+    (ymd: string, appLabel = "", tags: string[] = []) => {
+      const cleanYmd = /^\d{4}-\d{2}-\d{2}$/.test(ymd) ? ymd : getLocalDateStr()
+      const cleanApp = appLabel.trim() || tags[0] || ""
+      updateData((prev) => {
+        const activeTr = prev.trackers[prev.activeTrackerIndex]
+        const rosterLabels = resolveActiveRoster(prev.trackers, activeTr)
+        const defaultAgents = loadSavedDefaultAgents()
+        const newTr: AccountTracker = {
+          ...createDefaultTracker(prev.trackers.length, rosterLabels, () => defaultAgents),
+          id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          day: cleanYmd,
+          title: formatDisplayDateOnly(cleanYmd),
+          appName: cleanApp,
+          appTags: tags.length > 0 ? tags : cleanApp ? [cleanApp] : [],
+        }
+        const nextTrackers = [...prev.trackers, newTr]
+        return { ...prev, trackers: nextTrackers, activeTrackerIndex: nextTrackers.length - 1 }
+      })
+      setStatusDateMenuOpen(null)
+    },
+    [updateData, resolveActiveRoster]
+  )
+
+  const handleDuplicateLastTracker = useCallback(() => {
+    updateData((prev) => {
+      const src = prev.trackers[prev.activeTrackerIndex] || prev.trackers[prev.trackers.length - 1]
+      if (!src) return prev
+      const todayYmd = getLocalDateStr()
+      const clonedRows = (src.rows || []).map((r) => ({
+        ...r,
+        id: `r-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        lines: (r.lines || []).map((l) => ({
+          ...l,
+          id: `l-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        })),
+      }))
+      const newTr: AccountTracker = {
+        ...src,
+        id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        day: todayYmd,
+        title: formatDisplayDateOnly(todayYmd),
+        rows: clonedRows,
+        appTags: Array.isArray(src.appTags) ? [...src.appTags] : src.appName ? [src.appName] : [],
+      }
+      const nextTrackers = [...prev.trackers, newTr]
+      return { ...prev, trackers: nextTrackers, activeTrackerIndex: nextTrackers.length - 1 }
+    })
+    setStatusDateMenuOpen(null)
+    sonnerToast.success("Duplicated tracker for today")
+  }, [updateData])
+
+  const handleAddCustomAppName = useCallback(
+    (name: string) => {
+      const clean = name.trim()
+      if (!clean) return
+      if (allTrackerAppNames.some((n) => n.toLowerCase() === clean.toLowerCase())) {
+        sonnerToast.error(`"${clean}" already exists`)
+        return
+      }
+      updateData((prev) => ({
+        ...prev,
+        options: {
+          ...prev.options,
+          customAppNames: [...(prev.options.customAppNames || []), clean],
+        },
+      }))
+      setNewCustomAppName("")
+    },
+    [allTrackerAppNames, updateData]
+  )
+
+  const handleRenameCustomAppName = useCallback(
+    (oldName: string, nextName: string) => {
+      const cleanNext = nextName.trim()
+      if (!cleanNext || cleanNext.toLowerCase() === oldName.toLowerCase()) {
+        setRenameAppTarget(null)
+        return
+      }
+      if (
+        allTrackerAppNames.some(
+          (n) => n.toLowerCase() === cleanNext.toLowerCase() && n.toLowerCase() !== oldName.toLowerCase()
+        )
+      ) {
+        sonnerToast.error(`"${cleanNext}" already exists`)
+        return
+      }
+      updateData((prev) => ({
+        ...prev,
+        options: {
+          ...prev.options,
+          customAppNames: (prev.options.customAppNames || []).map((n) =>
+            n.toLowerCase() === oldName.toLowerCase() ? cleanNext : n
+          ),
+        },
+        trackers: prev.trackers.map((tr) => ({
+          ...tr,
+          appName: tr.appName?.toLowerCase() === oldName.toLowerCase() ? cleanNext : tr.appName,
+          appTags: Array.isArray(tr.appTags)
+            ? tr.appTags.map((t) => (t.toLowerCase() === oldName.toLowerCase() ? cleanNext : t))
+            : tr.appTags,
+        })),
+      }))
+      setRenameAppTarget(null)
+    },
+    [allTrackerAppNames, updateData]
+  )
+
+  const handleDeleteCustomAppName = useCallback(
+    (target: string) => {
+      const count = data.trackers.filter((tr) =>
+        getTrackerTags(tr).some((t) => t.toLowerCase() === target.toLowerCase())
+      ).length
+      if (
+        !window.confirm(
+          `Delete "${target}"?${count > 0 ? ` It will be removed from ${count} tracker${count === 1 ? "" : "s"}.` : ""}`
+        )
+      ) {
+        return
+      }
+      updateData((prev) => ({
+        ...prev,
+        options: {
+          ...prev.options,
+          customAppNames: (prev.options.customAppNames || []).filter(
+            (n) => n.toLowerCase() !== target.toLowerCase()
+          ),
+        },
+        trackers: prev.trackers.map((tr) => ({
+          ...tr,
+          appName: tr.appName?.toLowerCase() === target.toLowerCase() ? "" : tr.appName,
+          appTags: Array.isArray(tr.appTags)
+            ? tr.appTags.filter((t) => t.toLowerCase() !== target.toLowerCase())
+            : tr.appTags,
+        })),
+      }))
+    },
+    [data.trackers, updateData]
+  )
+
+  const handleMoveCustomAppName = useCallback(
+    (idx: number, dir: -1 | 1) => {
+      updateData((prev) => {
+        const list = [...(prev.options.customAppNames || [])]
+        const target = idx + dir
+        if (target < 0 || target >= list.length) return prev
+        const [item] = list.splice(idx, 1)
+        list.splice(target, 0, item)
+        return { ...prev, options: { ...prev.options, customAppNames: list } }
+      })
+    },
+    [updateData]
   )
 
   // Account readiness calc
