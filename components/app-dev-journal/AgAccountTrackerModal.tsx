@@ -7480,21 +7480,9 @@ function AgAccountTrackerModalInner({
               CLEAN 3-ITEM TOP BAR (Phone & Desktop): Status | + Add account | More ⋯
           ══════════════════════════════════════════════════ */}
           <header
-            className="ag-tracker-header"
-            style={{
-              minHeight: "50px",
-              flexShrink: 0,
-              padding: "6px 10px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "8px",
-              backgroundColor: "#0b1120",
-              borderBottom: "1px solid rgba(255, 255, 255, 0.1)",
-              boxSizing: "border-box",
-            }}
+            className="ag-tracker-header sticky top-0 z-20 min-h-[44px] md:min-h-[50px] px-2 md:px-2.5 py-1 md:py-1.5 flex items-center flex-nowrap gap-[6px] md:gap-2 bg-[#0b1120] border-b border-white/10 shrink-0 box-border overflow-hidden"
           >
-            {/* Mobile-only compact Tracker Date Selector (matches Status Mode & desktop toolbar) */}
+            {/* Mobile-only flexible Tracker Date Selector (flex-1 min-w-0, matches Status Mode & desktop toolbar) */}
             {(() => {
               const pad = (n: number) => String(n).padStart(2, "0")
               const nowLocal = new Date(nowTick)
@@ -7506,8 +7494,8 @@ function AgAccountTrackerModalInner({
               const shortLabel = tags[0] ? `${shortDay} · ${tags[0]}` : shortDay
               const fullLabel = `${currentTracker?.day ? formatDisplayDateOnly(currentTracker.day) : "No Date"}${tags.length ? ` · ${tags.join(", ")}` : ""}`
               const tooltipText = isSelectedToday
-                ? `Working on ${fullLabel} (Today). Tap to switch tracker.`
-                : `You are working on ${fullLabel}. Today is ${formatDisplayDateOnly(todayYmd)}.`
+                ? `Choose tracker — ${fullLabel} (Today).`
+                : `Choose tracker — You are working on ${fullLabel}. Today is ${formatDisplayDateOnly(todayYmd)}.`
 
               return (
                 <HealthTooltip content={tooltipText}>
@@ -7527,8 +7515,8 @@ function AgAccountTrackerModalInner({
                             }
                       )
                     }}
-                    aria-label={tooltipText}
-                    className={`md:hidden h-10 px-2.5 rounded-[10px] border text-xs font-bold inline-flex items-center gap-1.5 min-w-0 max-w-[140px] shrink-0 cursor-pointer ${
+                    aria-label={`Choose tracker: ${fullLabel}`}
+                    className={`md:hidden flex-1 min-w-[40px] h-10 px-2 rounded-[10px] border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
                       isSelectedToday
                         ? "bg-[#1e293b] border-white/15 text-slate-100"
                         : "bg-amber-500/15 border-amber-400/50 text-amber-200"
@@ -7542,7 +7530,7 @@ function AgAccountTrackerModalInner({
                     ) : (
                       <Calendar className="h-3.5 w-3.5 text-sky-300 shrink-0" />
                     )}
-                    <span className="truncate">{shortLabel}</span>
+                    <span className="truncate flex-1 text-left">{shortLabel}</span>
                     <ChevronDown className="h-3 w-3 shrink-0 opacity-75" />
                   </button>
                 </HealthTooltip>
@@ -7552,82 +7540,39 @@ function AgAccountTrackerModalInner({
             <button
               type="button"
               onClick={enterStatusMode}
-              title="Open full-screen Status Mode"
-              aria-label="Open Status Mode"
-              style={{
-                flex: "1 1 auto",
-                maxWidth: "240px",
-                minHeight: "40px",
-                padding: "0 12px",
-                borderRadius: "10px",
-                background: "linear-gradient(135deg, rgba(14, 165, 233, 0.3), rgba(59, 130, 246, 0.25))",
-                border: "1px solid rgba(56, 189, 248, 0.7)",
-                color: "#e0f2fe",
-                fontSize: "0.9rem",
-                fontWeight: 800,
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: "6px",
-                cursor: "pointer",
-                whiteSpace: "nowrap",
-              }}
+              title="Status Mode"
+              aria-label="Status Mode"
+              className="h-10 min-w-[40px] px-2.5 md:px-4 md:flex-1 md:max-w-[240px] rounded-[10px] bg-gradient-to-br from-sky-500/30 to-blue-500/25 border border-sky-400/70 text-sky-100 text-xs md:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
             >
               <Activity className="h-4 w-4 text-sky-300 shrink-0" />
-              <span>Status</span>
+              <span className="hidden min-[360px]:inline">Status</span>
             </button>
 
-            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+            <div className="flex items-center gap-[6px] shrink-0">
               <button
                 type="button"
                 onClick={handleAddAccountRow}
-                title="Add a new account row"
+                title="Add account"
                 aria-label="Add account"
-                style={{
-                  minHeight: "40px",
-                  padding: "0 12px",
-                  borderRadius: "10px",
-                  background: "rgba(255, 255, 255, 0.06)",
-                  border: "1px solid rgba(255, 255, 255, 0.16)",
-                  color: "#f1f5f9",
-                  fontSize: "0.82rem",
-                  fontWeight: 700,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: "5px",
-                  cursor: "pointer",
-                  whiteSpace: "nowrap",
-                }}
+                className="h-10 w-10 md:w-auto md:px-3 rounded-[10px] bg-white/[0.06] border border-white/15 text-slate-100 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Plus className="h-4 w-4 text-emerald-400 shrink-0" />
-                <span>Add account</span>
+                <span className="hidden md:inline">Add account</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setMoreMenuOpen((v) => !v)}
                 aria-expanded={moreMenuOpen}
-                aria-label="More options"
-                title="More controls (Agents, View, Data, Log, Help)"
-                style={{
-                  minHeight: "40px",
-                  padding: "0 12px",
-                  borderRadius: "10px",
-                  background: moreMenuOpen ? "rgba(56, 189, 248, 0.22)" : "rgba(255, 255, 255, 0.06)",
-                  border: moreMenuOpen ? "1px solid rgba(56, 189, 248, 0.65)" : "1px solid rgba(255, 255, 255, 0.16)",
-                  color: moreMenuOpen ? "#bae6fd" : "#f1f5f9",
-                  fontSize: "0.82rem",
-                  fontWeight: 700,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: "5px",
-                  cursor: "pointer",
-                  whiteSpace: "nowrap",
-                }}
+                aria-label="More"
+                title="More"
+                className={`h-10 w-10 md:w-auto md:px-3 rounded-[10px] border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                  moreMenuOpen
+                    ? "bg-sky-500/20 border-sky-400/65 text-sky-200"
+                    : "bg-white/[0.06] border-white/15 text-slate-100"
+                }`}
               >
-                <span>More</span>
+                <span className="hidden md:inline">More</span>
                 <MoreHorizontal className="h-4 w-4 shrink-0" />
               </button>
             </div>
