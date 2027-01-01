@@ -269,6 +269,10 @@ export function AdminUsersPanel({
 
   const handleCheckNow = async () => {
     setError(null)
+    if (!open) {
+      setOpen(true)
+      try { localStorage.setItem(PANEL_OPEN_LS_KEY, "1") } catch {}
+    }
     if (monitoringOff) {
       setError("Monitoring is OFF. No data is being collected or read.")
       return
@@ -347,8 +351,12 @@ export function AdminUsersPanel({
   }
 
   const handleOpenSettings = async () => {
-    const next = !settingsOpen
+    const next = open ? !settingsOpen : true
     setSettingsOpen(next)
+    if (next && !open) {
+      setOpen(true)
+      try { localStorage.setItem(PANEL_OPEN_LS_KEY, "1") } catch {}
+    }
     if (next && !settingsRow) {
       const s = await fetchAdminPanelSettings()
       if (s) setSettingsRow(s)
