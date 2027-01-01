@@ -309,7 +309,7 @@ export interface TestDataCounts {
 
 export interface AdminUserDetailData {
   egress_by_day: { day: string; egress_kb: number }[]
-  opens_by_app: { app_id: string; opens: number; egress_kb: number; last_day: string }[]
+  opens_by_app: { app_id: string; opens: number; writes?: number; egress_kb: number; last_day: string }[]
   size_by_app_kb: Record<string, number>
   recent_sessions: { started_at: string; device_type: string; app_build: string }[]
   prev_7d_egress_kb: number
@@ -515,17 +515,18 @@ export function isDisplayableAdminAppId(appId?: string | null): boolean {
 }
 
 export function dedupeAppsByOpens(
-  list: { app_id: string; opens: number; egress_kb: number; last_day: string }[]
-): { app_id: string; opens: number; egress_kb: number; last_day: string }[] {
-  const map = new Map<string, { app_id: string; opens: number; egress_kb: number; last_day: string }>()
+  list: { app_id: string; opens: number; writes?: number; egress_kb: number; last_day: string }[]
+): { app_id: string; opens: number; writes: number; egress_kb: number; last_day: string }[] {
+  const map = new Map<string, { app_id: string; opens: number; writes: number; egress_kb: number; last_day: string }>()
   for (const row of list || []) {
     const key = String(row.app_id || "").trim().toLowerCase()
     if (!isDisplayableAdminAppId(key)) continue
     const prev = map.get(key)
     if (!prev) {
-      map.set(key, { ...row })
+      map.set(key, { ...row, writes: row.writes || 0 })
     } else {
       prev.opens += row.opens || 0
+      prev.writes += row.writes || 0
       prev.egress_kb += row.egress_kb || 0
       if (row.last_day > prev.last_day) prev.last_day = row.last_day
     }
@@ -900,8 +901,12 @@ export async function initUserActivityTracking(userId: string): Promise<AdminPan
 
   if (!flags.monitoring_enabled || !flags.collect_usage) {
     activityState.active = false
-    const g = globalThis as unknown as { __slhRecordAppEgressBytes?: (bytes: number, url: string) => void }
+    const g = globalThis as unknown as {
+      __slhRecordAppEgressBytes?: (bytes: number, url: string) => void
+      __slhRecordAppWrite?: (url: string) => void
+    }
     g.__slhRecordAppEgressBytes = undefined
+    g.__slhRecordAppWrite = undefined
     return flags
   }
 
@@ -922,13 +927,22 @@ export async function initUserActivityTracking(userId: string): Promise<AdminPan
     }
   }
 
-  // Attach lightweight response-size hook to supabase fetch wrapper
-  const g = globalThis as unknown as { __slhRecordAppEgressBytes?: (bytes: number, url: string) => void }
+  // Attach lightweight response-size & write-count hooks to supabase fetch wrapper
+  const g = globalThis as unknown as {
+    __slhRecordAppEgressBytes?: (bytes: number, url: string) => void
+    __slhRecordAppWrite?: (url: string) => void
+  }
   g.__slhRecordAppEgressBytes = (bytes: number, url: string) => {
     if (!activityState.active) return
     if (url.includes("user_activity_daily") || url.includes("user_sessions")) return
     const appId = inferAppIdFromUrl(url)
     bumpCounter(appId, { bytes })
+  }
+  g.__slhRecordAppWrite = (url: string) => {
+    if (!activityState.active) return
+    if (url.includes("user_activity_daily") || url.includes("user_sessions") || url.includes("admin_panel_settings")) return
+    const appId = inferAppIdFromUrl(url)
+    bumpCounter(appId, { writes: 1 })
   }
 
   // Attach pagehide + visibilitychange flush once (NO idle polling interval)

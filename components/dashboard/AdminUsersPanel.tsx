@@ -122,6 +122,8 @@ export function AdminUsersPanel({
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [loadingSummary, setLoadingSummary] = useState(false)
+  const [refreshingAll, setRefreshingAll] = useState(false)
+  const [updatedTimeLabel, setUpdatedTimeLabel] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [cached, setCached] = useState<CachedSummary | null>(null)
   const [settingsRow, setSettingsRow] = useState<AdminPanelSettingsRow | null>(null)
@@ -317,6 +319,49 @@ export function AdminUsersPanel({
       }
     } finally {
       setLoadingSummary(false)
+      refreshStats()
+    }
+  }
+
+  // Bypass every cache & reload user summary + expanded user detail (60s cooldown, does NOT count against daily cap)
+  const handleRefreshAll = async () => {
+    setError(null)
+    if (!open) {
+      setOpen(true)
+      try { localStorage.setItem(PANEL_OPEN_LS_KEY, "1") } catch {}
+    }
+    const now = Date.now()
+    if (lastCheckLocalMs > 0 && now - lastCheckLocalMs < SUMMARY_THROTTLE_MS) {
+      const waitSec = Math.ceil((SUMMARY_THROTTLE_MS - (now - lastCheckLocalMs)) / 1000)
+      setError(`Please wait ${waitSec}s before refreshing again.`)
+      return
+    }
+    setRefreshingAll(true)
+    try {
+      clearCachedUserDetails()
+      setDetailsByUser({})
+      const res = await runAdminUserSummaryCheck(false)
+      if (res.error) {
+        setError(res.error)
+      } else {
+        const nowIso = new Date().toISOString()
+        setCached({ asOf: nowIso, rows: res.rows })
+        setLastCheckLocalMs(Date.now())
+        setUpdatedTimeLabel(new Date(nowIso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }))
+        if (expandedUserId) {
+          setLoadingUserId(expandedUserId)
+          const dRes = await fetchAdminUserDetail(expandedUserId)
+          setLoadingUserId(null)
+          if (dRes.data) {
+            setDetailsByUser((prev) => ({ ...prev, [expandedUserId]: dRes.data! }))
+          } else if (dRes.error) {
+            setError(dRes.error)
+          }
+        }
+        toast.success(`Updated ${res.rows.length} user(s)`)
+      }
+    } finally {
+      setRefreshingAll(false)
       refreshStats()
     }
   }
@@ -742,11 +787,28 @@ export function AdminUsersPanel({
         <div className="flex items-center gap-2 text-[10px] text-slate-400 flex-wrap">
           <span className="hidden sm:inline">Newest: {newestSignIn}</span>
           <span>
-            Last checked: <strong className="text-slate-200">{formatDateTimeLocal(cached?.asOf)}</strong>
-            {cached?.asOf && prefs.showRelativeHints && (
-              <span className="ml-1 text-slate-500">({formatRelativeHint(cached.asOf)})</span>
+            {updatedTimeLabel ? (
+              <>Updated <strong className="text-emerald-300">{updatedTimeLabel}</strong></>
+            ) : (
+              <>
+                Last checked: <strong className="text-slate-200">{formatDateTimeLocal(cached?.asOf)}</strong>
+                {cached?.asOf && prefs.showRelativeHints && (
+                  <span className="ml-1 text-slate-500">({formatRelativeHint(cached.asOf)})</span>
+                )}
+              </>
             )}
           </span>
+          <HealthTooltip content="Reload all user data bypassing caches (60s cooldown, does not count against daily cap).">
+            <button
+              type="button"
+              disabled={refreshingAll || loadingSummary}
+              onClick={() => void handleRefreshAll()}
+              aria-label="Refresh user data"
+              className="p-1 rounded-full text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshingAll ? "animate-spin" : ""}`} />
+            </button>
+          </HealthTooltip>
           <HealthTooltip content="Open Admin Panel help.">
             <button
               type="button"
@@ -1254,9 +1316,10 @@ export function AdminUsersPanel({
                                 <div className="text-[10px] text-slate-500">No app opens recorded in the last 30 days.</div>
                               ) : (
                                 <div className="space-y-0.5 text-[10px]">
-                                  <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 pb-1 border-b border-white/10 text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                                  <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-x-2.5 pb-1 border-b border-white/10 text-[9px] font-bold uppercase tracking-wider text-slate-500">
                                     <span>App</span>
                                     <span className="text-right">Opens</span>
+                                    <span className="text-right">Edits</span>
                                     <span className="text-right">Last used</span>
                                   </div>
                                   {dedupedApps.map((a) => {
@@ -1267,10 +1330,11 @@ export function AdminUsersPanel({
                                     return (
                                       <div
                                         key={a.app_id}
-                                        className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 py-0.5 items-center border-b border-white/[0.04] last:border-b-0"
+                                        className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-x-2.5 py-0.5 items-center border-b border-white/[0.04] last:border-b-0"
                                       >
                                         <span className="truncate text-slate-200 font-medium" title={appLabel}>{appLabel}</span>
                                         <span className="text-right text-sky-300 font-bold tabular-nums">{a.opens}</span>
+                                        <span className="text-right text-emerald-300 font-bold tabular-nums">{a.writes || 0}</span>
                                         <span className="text-right text-slate-400 tabular-nums shrink-0">{a.last_day || "—"}</span>
                                       </div>
                                     )

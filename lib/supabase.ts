@@ -18,6 +18,7 @@ const globalForSupabase = globalThis as unknown as {
     __slhSupabase?: SupabaseClient;
     __slhRecordEgressBytes?: (bytes: number) => void;
     __slhRecordAppEgressBytes?: (bytes: number, url: string) => void;
+    __slhRecordAppWrite?: (url: string) => void;
 };
 
 // Lightweight optional fetch wrapper for client-side egress estimation (no-op unless enabled)
@@ -25,9 +26,14 @@ const trackedFetch: typeof fetch = async (input, init) => {
     const res = await fetch(input, init);
     const recorder = globalForSupabase.__slhRecordEgressBytes;
     const appRecorder = globalForSupabase.__slhRecordAppEgressBytes;
-    if (recorder || appRecorder) {
+    const writeRecorder = globalForSupabase.__slhRecordAppWrite;
+    if (recorder || appRecorder || writeRecorder) {
         try {
             const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+            const method = String(init?.method || (typeof input !== 'string' && !(input instanceof URL) ? input.method : 'GET')).toUpperCase();
+            if (writeRecorder && res.ok && (method === 'POST' || method === 'PATCH' || method === 'PUT') && url.includes('/rest/v1/') && !url.includes('/rest/v1/rpc/')) {
+                writeRecorder(url);
+            }
             const lenHeader = res.headers.get('content-length');
             const parsed = lenHeader ? Number(lenHeader) : 0;
             if (parsed > 0 && Number.isFinite(parsed)) {
