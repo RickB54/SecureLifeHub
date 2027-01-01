@@ -1245,16 +1245,35 @@ export function AdminUsersPanel({
                               </div>
                             </div>
 
-                            <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 max-h-40 overflow-y-auto">
-                              <div className="text-[10px] font-bold text-slate-300 mb-1">Last Activity per App</div>
-                              <div className="space-y-1 text-[10px]">
-                                {dedupedApps.map((a) => (
-                                  <div key={a.app_id} className="flex justify-between text-slate-400">
-                                    <span className="truncate">{a.app_id} ({a.opens})</span>
-                                    <span className="shrink-0 text-slate-200">{a.last_day}</span>
+                            <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 max-h-48 overflow-y-auto">
+                              <div className="text-[10px] font-bold text-slate-300 mb-1.5">Most-Used Apps (Last 30 Days)</div>
+                              {dedupedApps.length === 0 ? (
+                                <div className="text-[10px] text-slate-500">No app opens recorded in the last 30 days.</div>
+                              ) : (
+                                <div className="space-y-0.5 text-[10px]">
+                                  <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 pb-1 border-b border-white/10 text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                                    <span>App</span>
+                                    <span className="text-right">Opens</span>
+                                    <span className="text-right">Last used</span>
                                   </div>
-                                ))}
-                              </div>
+                                  {dedupedApps.map((a) => {
+                                    const catalogMatch = APP_ACCESS_CATALOG.find(
+                                      (c) => c.id.toLowerCase() === String(a.app_id || "").trim().toLowerCase()
+                                    )
+                                    const appLabel = catalogMatch ? catalogMatch.label : a.app_id
+                                    return (
+                                      <div
+                                        key={a.app_id}
+                                        className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 py-0.5 items-center border-b border-white/[0.04] last:border-b-0"
+                                      >
+                                        <span className="truncate text-slate-200 font-medium" title={appLabel}>{appLabel}</span>
+                                        <span className="text-right text-sky-300 font-bold tabular-nums">{a.opens}</span>
+                                        <span className="text-right text-slate-400 tabular-nums shrink-0">{a.last_day || "—"}</span>
+                                      </div>
+                                    )
+                                  })}
+                                </div>
+                              )}
                             </div>
                           </div>
                         ) : (
