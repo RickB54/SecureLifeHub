@@ -197,7 +197,7 @@ export function getDefaultShowcasePageSettings(page: ShowcasePageKind = "paintin
       aboutUrl: "https://rjbart.netlify.app/about",
       galleryUrl: "https://rjbart.netlify.app/gallery",
       commissionsUrl: "https://rjbart.netlify.app/commissions",
-      youtubeUrl: "https://www.youtube.com/",
+      youtubeUrl: "https://www.youtube.com/@RickJBerubeArtStudio",
       aboutHeadline: "About Rick J Berube Art Studio",
       aboutText:
         "Explore painting time-lapses and tutorials organized by subject — Floral, Wildlife, Watercolor, Acrylic, Landscapes, Portraits, and more. Visit rjbart.netlify.app for original works, commissions, prints, and direct contact.",
@@ -249,7 +249,14 @@ export function mergeShowcasePageSettings(
         ? partial.playlists.hiddenPlaylists.map(String)
         : def.playlists.hiddenPlaylists,
     },
-    studio: { ...def.studio, ...(partial.studio || {}) },
+    studio: (() => {
+      const merged = { ...def.studio, ...(partial.studio || {}) }
+      const rawYt = String(merged.youtubeUrl || "").trim().replace(/\/+$/, "").toLowerCase()
+      if (!rawYt || rawYt === "https://www.youtube.com" || rawYt === "https://youtube.com" || rawYt === "http://www.youtube.com" || rawYt === "http://youtube.com") {
+        merged.youtubeUrl = "https://www.youtube.com/@RickJBerubeArtStudio"
+      }
+      return merged
+    })(),
     memories: { ...def.memories, ...(partial.memories || {}) },
   }
 }
