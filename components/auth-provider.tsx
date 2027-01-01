@@ -15,6 +15,7 @@ import { migrateOwnerLocalStorageOnce, setActiveStorageUserId } from "@/lib/user
 import { resetHealthStoreCache } from "@/lib/health-store"
 import { resetPlanningStoreCache } from "@/lib/goals-store"
 import { clearSharedCalendarCache } from "@/lib/calendar-section-config"
+import { flushUserActivity } from "@/lib/admin-activity-tracker"
 import {
     prefetchDashboardCalendarEvents,
     resetDashboardCalendarMemoryState,
@@ -466,6 +467,10 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
                 }
             } catch {}
         }
+        // Flush any buffered daily app-open counts before clearing session/tokens
+        try {
+            await flushUserActivity(false)
+        } catch {}
         setLockedWithPersistence(false)
         prevUserIdRef.current = null
         clearTransientSessionState()

@@ -706,6 +706,16 @@ export function saveCachedUserDetail(userId: string, data: AdminUserDetailData):
   } catch {}
 }
 
+export function clearCachedUserDetails(): void {
+  if (typeof window === "undefined") return
+  try {
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const k = sessionStorage.key(i)
+      if (k && k.startsWith(DETAIL_CACHE_PREFIX)) sessionStorage.removeItem(k)
+    }
+  } catch {}
+}
+
 // ---------- In-memory per-app activity accumulator ----------
 
 interface AppCounter {

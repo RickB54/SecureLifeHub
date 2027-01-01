@@ -40,6 +40,7 @@ import {
   buildFriendlyWarningTemplates,
   buildMailtoHref,
   cleanupAdminTestData,
+  clearCachedUserDetails,
   computeEgressWarning,
   computeUserStatus,
   computeUserWarnings,
@@ -303,6 +304,8 @@ export function AdminUsersPanel({
       if (res.error) {
         setError(res.error)
       } else {
+        clearCachedUserDetails()
+        setDetailsByUser({})
         setCached({ asOf: new Date().toISOString(), rows: res.rows })
         setLastCheckLocalMs(Date.now())
         if (s) {
