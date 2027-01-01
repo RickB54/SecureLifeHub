@@ -28,7 +28,8 @@ export const DISPLAY_PREFS_LS_KEY = "slh_admin_display_prefs_v1"
 
 export const FLAGS_TTL_MS = 30 * 60 * 1000 // 30 minutes
 export const NOTES_TTL_MS = 30 * 60 * 1000 // 30 minutes
-export const FLUSH_INTERVAL_MS = 15 * 60 * 1000 // 15 minutes
+export const FLUSH_INTERVAL_MS = 60 * 1000 // 1 minute (one-shot timeout only when dirty)
+export const DAILY_COUNTERS_LS_PREFIX = "slh_act_daily_v1_"
 export const SUMMARY_THROTTLE_MS = 60 * 1000 // 60 seconds
 
 export const QUICK_NOTE_TEMPLATES = [
@@ -529,7 +530,11 @@ export function dedupeAppsByOpens(
       if (row.last_day > prev.last_day) prev.last_day = row.last_day
     }
   }
-  return Array.from(map.values()).sort((a, b) => b.opens - a.opens)
+  return Array.from(map.values()).sort((a, b) => {
+    const dayCmp = String(b.last_day || "").localeCompare(String(a.last_day || ""))
+    if (dayCmp !== 0) return dayCmp
+    return (b.opens || 0) - (a.opens || 0)
+  })
 }
 
 export function summarizeTestAccountsByApp(
@@ -726,6 +731,7 @@ interface AppCounter {
 
 const activityState: {
   userId: string | null
+  day: string
   active: boolean
   dirty: boolean
   lastFlushMs: number
@@ -734,16 +740,68 @@ const activityState: {
   listenersAttached: boolean
 } = {
   userId: null,
+  day: "",
   active: false,
   dirty: false,
-  lastFlushMs: Date.now(),
+  lastFlushMs: 0,
   counters: {},
   timerId: null,
   listenersAttached: false,
 }
 
+function dailyCountersKey(userId: string, day: string): string {
+  return `${DAILY_COUNTERS_LS_PREFIX}${userId}_${day}`
+}
+
+function loadDailyCounters(userId: string, day: string): Record<string, AppCounter> {
+  if (typeof window === "undefined") return {}
+  try {
+    const raw = JSON.parse(localStorage.getItem(dailyCountersKey(userId, day)) || "null")
+    if (raw && typeof raw === "object") return raw as Record<string, AppCounter>
+  } catch {}
+  return {}
+}
+
+function saveDailyCounters(userId: string, day: string, counters: Record<string, AppCounter>): void {
+  if (typeof window === "undefined") return
+  try {
+    localStorage.setItem(dailyCountersKey(userId, day), JSON.stringify(counters))
+  } catch {}
+}
+
+function scheduleFlush(): void {
+  if (typeof window === "undefined" || activityState.timerId !== null) return
+  activityState.timerId = window.setTimeout(() => {
+    activityState.timerId = null
+    if (activityState.dirty) {
+      void flushUserActivity(false)
+    }
+  }, FLUSH_INTERVAL_MS)
+}
+
+function clearScheduledFlush(): void {
+  if (typeof window !== "undefined" && activityState.timerId !== null) {
+    window.clearTimeout(activityState.timerId)
+    activityState.timerId = null
+  }
+}
+
+export function resetActivityTrackingState(): void {
+  clearScheduledFlush()
+  activityState.userId = null
+  activityState.day = ""
+  activityState.active = false
+  activityState.dirty = false
+  activityState.counters = {}
+}
+
 function bumpCounter(appId: string, delta: Partial<AppCounter>): void {
   if (!activityState.active || !activityState.userId) return
+  const day = todayKey()
+  if (activityState.day !== day) {
+    activityState.day = day
+    activityState.counters = loadDailyCounters(activityState.userId, day)
+  }
   const key = (appId || "app").slice(0, 32)
   const curr = activityState.counters[key] || { opens: 0, bytes: 0, writes: 0 }
   curr.opens += delta.opens || 0
@@ -751,6 +809,8 @@ function bumpCounter(appId: string, delta: Partial<AppCounter>): void {
   curr.writes += delta.writes || 0
   activityState.counters[key] = curr
   activityState.dirty = true
+  saveDailyCounters(activityState.userId, day, activityState.counters)
+  scheduleFlush()
 }
 
 export function recordAppOpen(appId: string): void {
@@ -795,7 +855,7 @@ export async function flushUserActivity(useBeacon = false): Promise<boolean> {
     return false
   }
 
-  const day = todayKey()
+  const day = activityState.day || todayKey()
   const rows = entries.map(([app_id, c]) => ({
     user_id: activityState.userId!,
     day,
@@ -806,36 +866,37 @@ export async function flushUserActivity(useBeacon = false): Promise<boolean> {
     updated_at: new Date().toISOString(),
   }))
 
+  clearScheduledFlush()
   activityState.dirty = false
   activityState.lastFlushMs = Date.now()
 
   try {
-    if (useBeacon && typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
-      // Fall back cleanly to keepalive via supabase upsert with return=minimal
-      await supabase
-        .from("user_activity_daily")
-        .upsert(rows, { onConflict: "user_id,day,app_id" })
-      return true
-    }
     const { error } = await supabase
       .from("user_activity_daily")
       .upsert(rows, { onConflict: "user_id,day,app_id" })
     if (error) {
       recordSyncStatus("admin", { ok: false, error: error.message, table: "user_activity_daily" })
       activityState.dirty = true
+      if (!useBeacon) scheduleFlush()
       return false
     }
     recordSyncStatus("admin", { ok: true, table: "user_activity_daily" })
     return true
   } catch {
     activityState.dirty = true
+    if (!useBeacon) scheduleFlush()
     return false
   }
 }
 
 export async function initUserActivityTracking(userId: string): Promise<AdminPanelFlags> {
   const flags = await fetchAdminFlagsOnce()
-  activityState.userId = userId
+  const day = todayKey()
+  if (activityState.userId !== userId || activityState.day !== day) {
+    activityState.userId = userId
+    activityState.day = day
+    activityState.counters = loadDailyCounters(userId, day)
+  }
 
   if (!flags.monitoring_enabled || !flags.collect_usage) {
     activityState.active = false
@@ -870,7 +931,7 @@ export async function initUserActivityTracking(userId: string): Promise<AdminPan
     bumpCounter(appId, { bytes })
   }
 
-  // Attach pagehide flush once
+  // Attach pagehide + visibilitychange flush once (NO idle polling interval)
   if (typeof window !== "undefined" && !activityState.listenersAttached) {
     activityState.listenersAttached = true
     window.addEventListener("pagehide", () => {
@@ -881,11 +942,6 @@ export async function initUserActivityTracking(userId: string): Promise<AdminPan
         void flushUserActivity(true)
       }
     })
-    activityState.timerId = window.setInterval(() => {
-      if (shouldFlushActivity(activityState.lastFlushMs, Date.now(), activityState.dirty)) {
-        void flushUserActivity(false)
-      }
-    }, FLUSH_INTERVAL_MS)
   }
 
   return flags

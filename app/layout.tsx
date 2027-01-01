@@ -39,6 +39,7 @@ import AuthProvider from "@/components/auth-provider"
 import { Toaster } from "@/components/ui/toaster"
 import ScrollToTopButton from "@/components/scroll-to-top-button"
 import GlobalStickyNotesLauncher from "@/components/global-sticky-notes-launcher"
+import { GlobalAppActivityTracker } from "@/components/GlobalAppActivityTracker"
 
 export default function RootLayout({
   children,
@@ -49,6 +50,7 @@ export default function RootLayout({
     <html lang="en">
       <body suppressHydrationWarning>
         <AuthProvider>
+          <GlobalAppActivityTracker />
           {children}
           <GlobalStickyNotesLauncher />
         </AuthProvider>

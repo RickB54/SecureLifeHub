@@ -114,7 +114,7 @@ class GuidedTourErrorBoundary extends React.Component<
     return this.props.children
   }
 }
-import { initUserActivityTracking, isAdminPanelEmail, recordAppOpen } from "@/lib/admin-activity-tracker"
+import { isAdminPanelEmail } from "@/lib/admin-activity-tracker"
 import { useUserAppAccess } from "@/lib/user-app-access"
 import { computeDashboardTodayStrip, computeTileQuickView } from "@/lib/dashboard-quick-views"
 import { subscribeHealthStore } from "@/lib/health-store"
@@ -289,11 +289,6 @@ export function DashboardTileGrid({
   const { settings, updateSettings } = useDashboardSettings(user?.id)
   const isAdminOwner = isAdminPanelEmail(user?.email)
   const { isEnabled: isAppEnabledForAccess } = useUserAppAccess(user?.id, isAdminOwner)
-
-  useEffect(() => {
-    if (!user?.id) return
-    void initUserActivityTracking(user.id)
-  }, [user?.id])
 
   const [settingsModalOpen, setSettingsModalOpen] = useState(false)
   const [hideAllDetails, setHideAllDetails] = useState(false)
@@ -579,7 +574,6 @@ export function DashboardTileGrid({
 
     const handleTileClick = () => {
       if (parentAllowed) {
-        recordAppOpen(id)
         if (id === "memories" || id === "paintings") {
           router.push(`/${id}`)
           return
@@ -589,7 +583,6 @@ export function DashboardTileGrid({
       }
       // User only has access to merged child(ren) under this tile
       if (subItems.length === 1) {
-        recordAppOpen(subItems[0].id)
         onOpenTile(subItems[0].id)
       } else if (subItems.length > 0) {
         setOpenSubmenuTileId((cur) => (cur === id ? null : id))
@@ -920,7 +913,6 @@ export function DashboardTileGrid({
                         role="menuitem"
                         onClick={() => {
                           setOpenSubmenuTileId(null)
-                          recordAppOpen(item.id)
                           onOpenTile(item.id)
                         }}
                         className="flex-1 min-w-0 px-2.5 py-2 text-left text-xs font-semibold text-slate-200 hover:text-white flex items-center justify-between gap-2 cursor-pointer"
@@ -1050,7 +1042,6 @@ export function DashboardTileGrid({
                 }
 
                 const handleOpenFav = () => {
-                  recordAppOpen(fav.id)
                   if (fav.isSubPage && fav.href) {
                     router.push(fav.href, { scroll: false })
                     return
