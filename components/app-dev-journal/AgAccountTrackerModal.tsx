@@ -1932,6 +1932,7 @@ function ExpandedRowSection({
   onNextAvailableChoice,
   onLabelChange,
   onCollapse,
+  onDeleteAccount,
   onCustomAgentsChange,
 }: {
   row: TrackerRow
@@ -1946,6 +1947,7 @@ function ExpandedRowSection({
   onNextAvailableChoice: (rIdx: number, lIdx: number, choice: string) => void
   onLabelChange: (rIdx: number, label: string) => void
   onCollapse: () => void
+  onDeleteAccount?: (rIdx: number) => void
   onCustomAgentsChange: (agents: string[]) => void
 }) {
   const [addAgentOpen, setAddAgentOpen] = useState(false)
@@ -1994,6 +1996,24 @@ function ExpandedRowSection({
         >
           <Bot className="h-3 w-3" /> Add agent
         </button>
+        {onDeleteAccount && (
+          <button
+            type="button"
+            className="ag-tracker-btn ag-tracker-btn-danger"
+            onClick={() => onDeleteAccount(rIdx)}
+            title={`Delete account "${row.label}"`}
+            aria-label={`Delete account ${row.label}`}
+            style={{
+              fontSize: "0.75rem",
+              padding: "0.2rem 0.5rem",
+              borderColor: "rgba(244, 63, 94, 0.45)",
+              color: "#fda4af",
+              background: "rgba(244, 63, 94, 0.12)",
+            }}
+          >
+            <Trash2 className="h-3 w-3" /> Delete Account
+          </button>
+        )}
         <button
           type="button"
           className="ag-tracker-btn"
@@ -3845,6 +3865,31 @@ function AgAccountTrackerModalInner({
       }
     })
     if (addedLabel) sonnerToast.success(`Added account "${addedLabel}"`)
+  }
+
+  const handleDeleteAccountRow = (rIdx: number) => {
+    const targetRow = currentTracker?.rows?.[rIdx]
+    if (!targetRow) return
+    const label = targetRow.label || `Account ${rIdx + 1}`
+    const lineCount = targetRow.lines?.length || 0
+    const warnMsg =
+      lineCount > 0
+        ? `Delete account "${label}"?\n\nThis will permanently remove "${label}" and its ${lineCount} agent line${lineCount === 1 ? "" : "s"} (statuses, dates, and notes) from this tracker.`
+        : `Delete account "${label}"?\n\nThis will permanently remove "${label}" from this tracker.`
+    if (typeof window !== "undefined" && !window.confirm(warnMsg)) return
+
+    const rowKey = targetRow.id || String(rIdx)
+    updateCurrentTracker((tr) => ({
+      ...tr,
+      rows: tr.rows.filter((_, idx) => idx !== rIdx),
+    }))
+    setExpandedRows((prev) => {
+      const next = { ...prev }
+      delete next[rowKey]
+      saveExpandedRows(next)
+      return next
+    })
+    sonnerToast.success(`Deleted account "${label}"`)
   }
 
   const toggleStatusModeAgentChip = useCallback((agent: string, allAvailable: string[]) => {
@@ -6411,6 +6456,7 @@ function AgAccountTrackerModalInner({
                 onNextAvailableChoice={handleNextAvailableChoice}
                 onLabelChange={(ri, label) => updateCurrentTracker((tr) => { const newRows = [...tr.rows]; newRows[ri] = { ...newRows[ri], label }; return { ...tr, rows: newRows } })}
                 onCollapse={() => toggleRowExpand(rowKey)}
+                onDeleteAccount={handleDeleteAccountRow}
                 onCustomAgentsChange={(agents) => setCustomAgents(agents)}
               />
             </td>
@@ -8030,6 +8076,7 @@ function AgAccountTrackerModalInner({
                           })
                         }
                         onCollapse={() => toggleRowExpand(rowKey)}
+                onDeleteAccount={handleDeleteAccountRow}
                         onCustomAgentsChange={(agents) => setCustomAgents(agents)}
                       />
                     </div>
